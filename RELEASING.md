@@ -39,7 +39,7 @@ gh auth status              # push rights to both repos
    both.
 
    ```sh
-   make report
+   make build report
    git add CHANGELOG.md reports/evaluation/latest.md
    git commit -m "docs: changelog and evaluation report for X.Y.Z"
    ```
