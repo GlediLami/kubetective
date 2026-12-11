@@ -52,10 +52,10 @@ nfpms:
   - id: kubetective
     package_name: kubetective
     vendor: GlediLami
-    homepage: https://github.com/GlediLami/kubetective
-    description: Kubernetes incident investigation engine
+    homepage: https://gledilami.github.io/kubetective/
+    description: Deterministic Kubernetes incident investigation with evidence-scored root causes
     license: Apache-2.0
-    maintainer: Gledi Lami <gledi.lami@example.com>
+    maintainer: Gledis Lami <lamigledi@gmail.com>
     formats: [deb, rpm]
     bindir: /usr/bin
     contents:
@@ -94,6 +94,9 @@ dockers:
       - "--label=org.opencontainers.image.version={{ .Version }}"
       - "--label=org.opencontainers.image.source=https://github.com/GlediLami/kubetective"
       - "--label=org.opencontainers.image.licenses=Apache-2.0"
+      # The official MCP Registry checks this label to prove the image
+      # belongs to the server.json entry (see RELEASING.md).
+      - "--label=io.modelcontextprotocol.server.name=io.github.GlediLami/kubetective"
 
 # Sign the checksum manifest rather than every artifact: checksums.txt covers
 # each file by digest, so one signature transitively covers the whole release

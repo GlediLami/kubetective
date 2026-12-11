@@ -1,0 +1,48 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.GlediLami/kubetective",
+  "title": "KubeTective",
+  "description": "Deterministic Kubernetes incident investigation: evidence-scored root causes linked to Git changes.",
+  "repository": {
+    "url": "https://github.com/GlediLami/kubetective",
+    "source": "github"
+  },
+  "websiteUrl": "https://gledilami.github.io/kubetective/",
+  "version": "1.0.2",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/gledilami/kubetective:1.0.2",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "-v",
+          "value": "{kubeconfig}:/kube/config:ro",
+          "description": "Mount the kubeconfig read-only into the container",
+          "variables": {
+            "kubeconfig": {
+              "description": "Path to your kubeconfig file",
+              "format": "filepath",
+              "isRequired": true,
+              "default": "~/.kube/config"
+            }
+          }
+        },
+        {
+          "type": "named",
+          "name": "-e",
+          "value": "KUBECONFIG=/kube/config"
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

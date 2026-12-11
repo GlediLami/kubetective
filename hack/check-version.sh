@@ -10,6 +10,11 @@
 #   formula  Formula/kubetective.rb          -- url must pin the LATEST git
 #                                              tag (release-pinned by design),
 #                                              sha256 64-hex
+#   mcp      server.json                     -- version + image tag = the last
+#                                              release (engine version unless
+#                                              it is a -dev version)
+#   site     site/index.html                 -- JSON-LD softwareVersion and the
+#                                              .deb/.rpm file names, same rule
 #   docs     CONTRIBUTING.md                 -- no literal "git tag v<num>"
 #                                              release example (script-driven)
 #
@@ -100,6 +105,35 @@ else
   fi
 fi
 
+# --- MCP Registry entry + site JSON-LD (describe the last release) ---------------------
+[ "$QUIET" = 1 ] || printf "\n== server.json + site JSON-LD\n"
+if [[ "$ENGINE_VERSION" == *-* ]]; then
+  WANT="${LATEST_TAG#v}"
+else
+  WANT="${ENGINE_VERSION#v}"
+fi
+if [ -z "$WANT" ]; then
+  wrn "no release version to compare server.json against"
+else
+  SJ_VERSION="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' server.json)"
+  if [ "$SJ_VERSION" = "$WANT" ] && grep -q "ghcr.io/gledilami/kubetective:${WANT}\"" server.json; then
+    ok "server.json version + image tag ${WANT}"
+  else
+    bad "server.json must pin ${WANT} (version '${SJ_VERSION:-unreadable}'; run hack/bump-version.sh v${WANT})"
+  fi
+  if grep -q "\"softwareVersion\": \"${WANT}\"" site/index.html; then
+    ok "site JSON-LD softwareVersion ${WANT}"
+  else
+    bad "site/index.html JSON-LD softwareVersion must be ${WANT}"
+  fi
+  STALE_PKG="$(grep -oE 'kubetective_[0-9][0-9.]*_linux' site/index.html | grep -v "kubetective_${WANT}_linux" || true)"
+  if [ -z "$STALE_PKG" ]; then
+    ok "site .deb/.rpm names use ${WANT}"
+  else
+    bad "site/index.html package names are stale: $(echo $STALE_PKG)"
+  fi
+fi
+
 # --- brew tap coordinates ---------------------------------------------------------------
 # `brew install <owner>/<tap>/<formula>` resolves to the repo
 # <owner>/homebrew-<tap>. Ours is GlediLami/homebrew-kubetective, so the tap
@@ -108,7 +142,7 @@ fi
 # this check is why it will not again.
 [ "$QUIET" = 1 ] || printf "\n== brew install one-liner\n"
 BREW_EXPECT="gledilami/kubetective/kubetective"
-BREW_LINES="$(grep -rhoiE 'brew install [a-z0-9./-]+' README.md site/index.html CONTRIBUTING.md 2>/dev/null | sed 's/^[Bb]rew install //' | sort -u || true)"
+BREW_LINES="$(grep -rhoiE 'brew install [a-z0-9./-]+' README.md site/index.html site/llms.txt CONTRIBUTING.md RELEASING.md skills/*/SKILL.md 2>/dev/null | sed 's/^[Bb]rew install //' | grep -i kubetective | sort -u || true)"
 if [ -z "$BREW_LINES" ]; then
   wrn "no brew install command found in the docs"
 else
@@ -124,7 +158,7 @@ fi
 
 # --- docs freshness ----------------------------------------------------------------------
 [ "$QUIET" = 1 ] || printf "== CONTRIBUTING.md\n"
-if grep -nE 'git tag v[0-9]' CONTRIBUTING.md; then
+if grep -nE 'git tag v[0-9]' CONTRIBUTING.md RELEASING.md; then
   bad "CONTRIBUTING.md contains a literal-release example; use make release VERSION=..."
 else
   ok "no pinned tag example in CONTRIBUTING.md"

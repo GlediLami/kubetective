@@ -23,6 +23,23 @@ run() {
 
 cd "$(git rev-parse --show-toplevel)"
 
+echo "== preflight"
+if [ "$(git rev-parse --abbrev-ref HEAD)" != "main" ]; then
+  echo "release: run from main (on $(git rev-parse --abbrev-ref HEAD))" >&2
+  exit 1
+fi
+if [ -n "$(git status --porcelain)" ]; then
+  echo "release: working tree is not clean" >&2
+  exit 1
+fi
+# The changelog section is written by hand before releasing: move the
+# [Unreleased] notes under "## [X.Y.Z] - YYYY-MM-DD" and commit that first.
+if ! grep -q "^## \[${TAG#v}\]" CHANGELOG.md; then
+  echo "release: CHANGELOG.md has no '## [${TAG#v}]' section yet" >&2
+  exit 1
+fi
+echo "  on main, clean tree, changelog section present"
+
 echo "== version"
 if [ "$DRY" = 1 ]; then
   echo "  [dry-run] would bump version sinks to ${TAG}"
@@ -39,8 +56,8 @@ go test ./...
 echo "== commit the bump"
 if [ "$DRY" = 1 ]; then
   echo "  [dry-run] would commit 'chore: bump version to ${TAG}'"
-elif [ -n "$(git status --porcelain internal/engine/engine.go Dockerfile)" ]; then
-  git add internal/engine/engine.go Dockerfile
+elif [ -n "$(git status --porcelain internal/engine/engine.go Dockerfile server.json site/index.html)" ]; then
+  git add internal/engine/engine.go Dockerfile server.json site/index.html
   git commit -m "chore: bump version to ${TAG}"
 fi
 
@@ -67,6 +84,10 @@ else
 fi
 
 echo
-echo "release ${TAG} done${DRY:+, continuing}."
+if [ "$DRY" = 1 ]; then echo "dry run of ${TAG} done, nothing changed."; exit 0; fi
+echo "release ${TAG} done."
 echo "the release workflow is now publishing ${TAG}: watch it with"
 echo "  gh run watch \$(gh run list --workflow=release --limit=1 --json databaseId -q '.[0].databaseId')"
+echo "when it is green, publish the MCP Registry entry (needs the new image):"
+echo "  mcp-publisher login github && mcp-publisher publish"
+echo "then start the next cycle: make bump-version VERSION=<next>-dev"
