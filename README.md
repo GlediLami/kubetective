@@ -126,6 +126,23 @@ score, the cause or the action.
 Remediation is read-only by default. `kubetective action <incident-id>` shows
 the change. It runs only with `--apply <action-id> --yes`.
 
+## Use it from an AI agent
+
+`kubetective mcp` is a local MCP server over stdio. Its tools (`investigate`,
+`replay`, `list_incidents`, `read_incident`, `action_preview`) are read-only.
+
+```sh
+claude mcp add kubetective -- kubetective mcp
+```
+
+The [agent skill](skills/kubernetes-incident-investigation/SKILL.md) tells a
+coding agent when to use KubeTective and how to report its findings without
+inventing causes. Copy the folder into `~/.claude/skills/` (Claude Code) or
+your agent's skills directory. For assistants that read docs,
+[llms.txt](https://gledilami.github.io/kubetective/llms.txt) is a short index
+and [llms-full.txt](https://gledilami.github.io/kubetective/llms-full.txt) has
+everything in one file.
+
 ## Benchmark
 
 The scenario suite runs on every commit:
@@ -169,6 +186,8 @@ config is not touched.
 | [Architecture](docs/architecture.md) | Pipeline and safety model |
 | [Alert integrations](docs/alerts.md) | PagerDuty, Grafana, Slack webhooks |
 | [Benchmark suite](scenarios/README.md) | What the gates measure |
+| [Releasing](RELEASING.md) | Release runbook, Homebrew tap, MCP Registry |
+| [AI discoverability](docs/ai-discoverability.md) | llms.txt, listings, monthly assistant benchmark |
 
 ## Contributing
 

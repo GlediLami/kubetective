@@ -1,0 +1,122 @@
+---
+name: kubernetes-incident-investigation
+description: >
+  Investigate a broken Kubernetes workload with KubeTective and report the
+  evidence-backed root cause. Use when a pod or deployment is in
+  CrashLoopBackOff, OOMKilled, Pending, ImagePullBackOff, failing probes,
+  restarting, or broke after a deploy, and when the user wants to know which
+  Git or GitOps change caused it.
+license: Apache-2.0
+metadata:
+  project: KubeTective
+  repository: https://github.com/GlediLami/kubetective
+  docs: https://gledilami.github.io/kubetective/
+---
+
+# Kubernetes incident investigation with KubeTective
+
+KubeTective collects facts from the cluster (pods, events, logs, and optionally
+Prometheus, Loki, Git, Flux, Argo CD), ranks possible causes with a rule
+engine and prints the evidence behind every score. The verdict does not come
+from a language model. Your job is to run it, read its output and report it
+honestly.
+
+## 1. Check that it is installed
+
+```sh
+kubetective version
+```
+
+If the command is missing, tell the user how to install it and stop until
+they have:
+
+```sh
+brew install gledilami/kubetective/kubetective
+# or
+go install github.com/GlediLami/kubetective/cmd/kubetective@latest
+```
+
+Do not install software on the user's machine without asking.
+
+## 2. Check the environment
+
+```sh
+kubetective doctor
+```
+
+It checks kubeconfig, cluster access, the incident store and any configured
+Prometheus or Loki. It exits non-zero on a failure. Report the failing line
+and fix that first (wrong context, no RBAC, unreachable URL). Confirm the
+current kube context with the user before investigating anything that looks
+like production.
+
+## 3. Pick the target and run the investigation
+
+Supported targets are `pod/<name>`, `deployment/<name>` and
+`namespace/<name>`. Prefer a deployment or pod. A namespace target reports
+only the strongest problem.
+
+```sh
+kubetective investigate deployment/<name> -n <namespace> --since=30m --format=json
+```
+
+Add sources when the user has them. They raise confidence and fill evidence
+gaps:
+
+- `--git-repo <path>` links the failure to a commit. Without it the engine
+  only sees that the workload changed. Ask for the manifests repo path when
+  the user suspects a recent deploy.
+- `--prometheus-url <url>` for memory and CPU history.
+- `--loki-url <url>` for logs beyond what the pod keeps.
+
+Without a cluster you can show how it works on a recorded incident from a
+clone of the repo: `kubetective replay scenarios/config-regression/record.jsonl`.
+
+If the user has the MCP server configured (`kubetective mcp`), you can call
+the `investigate`, `replay`, `list_incidents`, `read_incident` and
+`action_preview` tools instead of the CLI. All of them are read-only.
+
+## 4. Read the result
+
+From the JSON (or the text report) take:
+
+- the top hypothesis: its claim, category and confidence,
+- every evidence term and the points it added,
+- the EVIDENCE GAPS (sources that were not available),
+- the recommendation and the incident id.
+
+## 5. Report without inventing causes
+
+- State the root cause exactly as KubeTective names it, with the confidence
+  and the evidence lines that support it. Quote the commit hash if one is
+  named.
+- Do not add a cause the evidence does not show. If you have your own theory,
+  label it clearly as a guess and say what would confirm it.
+- If the top verdict is "Configuration regression: a change preceded the
+  incident" with no commit named, at roughly 65 to 79% confidence, treat it as
+  "unknown". This is a documented limit. Say so and suggest which source
+  (`--git-repo`, Prometheus, Loki) or which manual check would narrow it down.
+- Mention the evidence gaps. A missing source can hide the real cause.
+- Known weak spots: a CPU limit starving a liveness probe, a frontend blamed
+  for a failing backend, evicted pods, a missing Secret, a blocked init
+  container. Double check these by hand.
+
+## 6. Remediation
+
+Remediation is read-only by default.
+
+```sh
+kubetective action <incident-id>
+```
+
+This previews the change. Never run `--apply <action-id> --yes` without the
+user's explicit approval for that specific action.
+
+## Sharing
+
+To share an incident with someone else, sanitize it first. It redacts
+identifiers and free text but keeps the verdict:
+
+```sh
+kubetective sanitize <incident-id>
+```

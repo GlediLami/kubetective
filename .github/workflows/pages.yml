@@ -23,6 +23,10 @@ jobs:
 
       - uses: actions/configure-pages@v5
 
+      # llms-full.txt is built here, not committed, so it always matches main.
+      - name: Build llms-full.txt
+        run: hack/gen-llms-full.sh site/llms-full.txt
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
