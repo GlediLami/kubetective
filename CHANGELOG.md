@@ -6,6 +6,31 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-11
+
+No engine changes. This release makes KubeTective easier to find and to use
+from AI agents, and tightens the release flow.
+
+### Added
+
+- MCP Registry entry (`server.json`, name `io.github.GlediLami/kubetective`).
+  The container image carries the `io.modelcontextprotocol.server.name` label
+  the registry checks.
+- Agent skill `skills/kubernetes-incident-investigation`: when a coding agent
+  should use KubeTective and how to report its findings.
+- `llms.txt` and a generated `llms-full.txt` on the docs site, plus canonical
+  URL, Open Graph and JSON-LD metadata and a sitemap.
+- `RELEASING.md`, the full release runbook.
+
+### Changed
+
+- The docs site is rewritten for users.
+- `hack/release.sh` stops when not on main, on a dirty tree or without a
+  changelog section. `server.json` and the site's version numbers are checked
+  by `hack/check-version.sh`.
+- deb/rpm packages list a real maintainer address and the docs site as
+  homepage.
+
 ## [1.0.2] - 2026-10-16
 
 Fixes from a live check on a kind cluster (Kubernetes v1.36).

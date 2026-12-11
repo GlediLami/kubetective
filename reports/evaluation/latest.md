@@ -1,7 +1,7 @@
 # KubeTective Evaluation Report
 
 - engine: `v1.0.2`
-- date: 2026-10-16 17:41:09 UTC
+- date: 2026-12-11 17:34:18 UTC
 - suite: 25 scenarios
 
 ## Scenario results
@@ -70,7 +70,7 @@
 | LOO ECE (reported, does not gate) | 15.1% |
 | scan grid | [17.8, 535.0] |
 | recalibrated T adopted | yes |
-| operating T | 26.0 |
+| operating T | 54.0 |
 
 > Adoption is decided on out-of-sample NLL **and** Brier, both of which must
 > beat the default by at least 2%. ECE is reported because it is the
