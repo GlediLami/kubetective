@@ -15,31 +15,6 @@ the same recording always gives the same result.
 
 ![demo](demo.gif)
 
-## Example
-
-```sh
-$ kubectl investigate deployment/checkout -n prod --since=30m
-╭──────────────────────────────────────────────────╮
-│ INCIDENT: deployment/prod/checkout               │
-│ Status: OOMKILLED                                │
-│ Severity: HIGH                                   │
-│ Confidence: 97%                                  │
-╰──────────────────────────────────────────────────╯
-
-ROOT CAUSE
-  Configuration regression: commit 9f2c1a7d (checkout: bump CACHE_SIZE
-  5000 -> 50000) preceded the failure
-
-EVIDENCE
-  ✓ commit 9f2c1a7d: checkout: bump CACHE_SIZE 5000 -> 50000 (+30)
-  ✓ commit 6 min before onset (+25)
-  ✓ workload observed changed in window (+10)
-  ✓ mechanism: failure follows the change (+30)
-
-RECOMMENDATION
-  roll back deployment/prod/checkout to the last known-good revision [MEDIUM]
-```
-
 Kubernetes reports the symptom (`OOMKilled`). KubeTective links it to the
 commit that came six minutes before. Each line under EVIDENCE adds to the
 score, and the numbers in brackets show how much.
