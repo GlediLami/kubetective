@@ -5,7 +5,10 @@
 // raw API payloads, log lines, and annotations never leave the collector layer.
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // ResourceRef identifies any resource (Kubernetes today, infra resources later).
 type ResourceRef struct {
@@ -125,6 +128,13 @@ const (
 	CatNetwork    HypothesisCategory = "network"
 	CatDNS        HypothesisCategory = "dns"
 	CatUnknown    HypothesisCategory = "unknown"
+
+	CatMissingSecret HypothesisCategory = "missing-secret"
+	CatMissingConfig HypothesisCategory = "missing-config"
+	CatInit          HypothesisCategory = "init-dependency"
+	CatStorage       HypothesisCategory = "storage-exhaustion"
+	CatCPU           HypothesisCategory = "cpu-throttling"
+	CatUpstream      HypothesisCategory = "upstream-dependency"
 )
 
 type HypothesisStatus string
@@ -223,6 +233,13 @@ const (
 	RiskHigh   Risk = "HIGH"
 )
 
+// StatusUnknown is the status of an incident that is real and unexplained.
+const StatusUnknown = "UNKNOWN"
+
+// StatusNoData is the status when the cluster could not be read. It says
+// nothing about the health of the target.
+const StatusNoData = "NODATA"
+
 // IncidentSummary is the header card of an investigation.
 type IncidentSummary struct {
 	ID         string      `json:"id"`
@@ -231,6 +248,9 @@ type IncidentSummary struct {
 	Severity   Severity    `json:"severity"`
 	Confidence float64     `json:"confidence"`
 	Onset      time.Time   `json:"onset,omitempty"`
+	// Unexplained lists what is visibly broken when no analyzer can name a
+	// cause. Status is StatusUnknown exactly when this is set.
+	Unexplained []string `json:"unexplained,omitempty"`
 }
 
 // ResultMeta records how the investigation ran (auditability + performance).
@@ -250,6 +270,7 @@ type Incident struct {
 	Meta         IncidentMeta          `json:"meta"`
 	Observations []Observation         `json:"observations"`
 	Result       *IncidentResultRecord `json:"result,omitempty"`
+	Resolution   *Resolution           `json:"resolution,omitempty"`
 }
 
 type IncidentMeta struct {
@@ -259,6 +280,31 @@ type IncidentMeta struct {
 	RecordVersion int    `json:"record_version"`
 	Target        string `json:"target,omitempty"` // request target (for replay)
 	UserNote      string `json:"user_note,omitempty"`
+}
+
+// Resolution is what fixed an incident.
+type Resolution struct {
+	Note string    `json:"note"`
+	By   string    `json:"by,omitempty"`
+	At   time.Time `json:"at"`
+}
+
+// PastIncident is an earlier incident with the same cause.
+type PastIncident struct {
+	ID     string    `json:"id"`
+	At     time.Time `json:"at"`
+	Target string    `json:"target"`
+	Cause  string    `json:"cause"`
+	// SameWorkload is false when another workload failed for the same reason.
+	SameWorkload bool        `json:"same_workload"`
+	Resolution   *Resolution `json:"resolution,omitempty"`
+}
+
+// Dependent is a workload that calls the target.
+type Dependent struct {
+	Workload string `json:"workload"`
+	Service  string `json:"service"` // the service it calls
+	Failing  bool   `json:"failing"`
 }
 
 // IncidentResultRecord is a re-importable result snapshot.
@@ -279,4 +325,25 @@ type EvidenceRequest struct {
 	Collector    string // e.g. "kubernetes", "prometheus"
 	QueryHint    string // e.g. "logs" — collector-specific
 	Cost         int    // rough relative cost, used by the engine's budget
+}
+
+// kindAliases are the short names kubectl users type.
+var kindAliases = map[string]string{
+	"po": "pod", "pods": "pod",
+	"deploy": "deployment", "deployments": "deployment",
+	"sts": "statefulset", "statefulsets": "statefulset",
+	"ds": "daemonset", "daemonsets": "daemonset",
+	"svc": "service", "services": "service",
+	"ns": "namespace", "namespaces": "namespace",
+	"no": "node", "nodes": "node",
+}
+
+// CanonicalKind turns a kind as typed into the form records use, so
+// "deploy/web" and "deployment/web" are the same workload everywhere.
+func CanonicalKind(kind string) string {
+	k := strings.ToLower(kind)
+	if full, ok := kindAliases[k]; ok {
+		return full
+	}
+	return k
 }

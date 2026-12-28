@@ -12,6 +12,7 @@ import (
 
 	"github.com/GlediLami/kubetective/internal/engine"
 	"github.com/GlediLami/kubetective/internal/logging"
+	"github.com/GlediLami/kubetective/internal/memory"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/record"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -26,6 +27,9 @@ type REST struct {
 	// ClusterID tags records saved through this server (multi-cluster
 	// memory scoping, v0.9). Empty means the environment default.
 	ClusterID string
+	// Alerts receives alert webhooks. Nil or without a secret, the endpoint
+	// does not exist.
+	Alerts *Alerts
 }
 
 func (s *REST) Handler() http.Handler {
@@ -36,12 +40,19 @@ func (s *REST) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/investigate", s.handleInvestigate)
 	mux.HandleFunc("GET /v1/incidents", s.handleListIncidents)
 	mux.HandleFunc("GET /v1/incidents/{id}", s.handleGetIncident)
+	if s.Alerts.Enabled() {
+		mux.Handle("POST /v1/alerts/{provider}", s.Alerts)
+	}
 	// Read-only web UI + self-telemetry (v0.8).
 	mux.HandleFunc("GET /", s.handleUI)
 	mux.HandleFunc("GET /incidents/{id}", s.handleIncidentUI)
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
 	return withLogging(mux)
 }
+
+// defaultWindow applies when a request names none. Without it an OOM kill from
+// last month would count as current.
+const defaultWindow = 30 * time.Minute
 
 type investigateRequest struct {
 	Target       string `json:"target"`
@@ -61,7 +72,7 @@ func (s *REST) handleInvestigate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	req := &api.InvestigationRequest{Target: target}
+	req := &api.InvestigationRequest{Target: target, Window: api.Since(defaultWindow)}
 	if body.SinceMinutes > 0 {
 		req.Window = api.Window{Start: time.Now().UTC().Add(-time.Duration(body.SinceMinutes) * time.Minute), End: time.Now().UTC()}
 	}
@@ -83,6 +94,7 @@ func (s *REST) handleInvestigate(w http.ResponseWriter, r *http.Request) {
 		if id, serr := s.Store.Save(inc); serr == nil {
 			res.Meta.RecordID = id
 		}
+		res.SeenBefore = memory.SeenBefore(s.Store, inc, time.Now())
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -118,8 +130,15 @@ func (s *REST) handleGetIncident(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, inc)
 }
 
-// parseRef accepts "kind/name", "namespace/kind/name", or "kind/ns:name"
-// forms plus a namespace override.
+// kinds are the names a target kind can have. They tell the two three-part
+// forms apart.
+var kinds = map[string]bool{
+	"pod": true, "po": true, "deployment": true, "deploy": true, "service": true, "svc": true,
+	"statefulset": true, "sts": true, "daemonset": true, "ds": true, "namespace": true, "ns": true,
+}
+
+// parseRef accepts "kind/name", "kind/namespace/name" (the form incident
+// records and the CLI use), and the older "namespace/kind/name".
 func parseRef(raw, namespace string) (model.ResourceRef, error) {
 	ref := model.ResourceRef{Namespace: namespace}
 	parts := strings.Split(raw, "/")
@@ -127,9 +146,15 @@ func parseRef(raw, namespace string) (model.ResourceRef, error) {
 	case 2:
 		ref.Kind, ref.Name = parts[0], parts[1]
 	case 3:
-		ref.Namespace, ref.Kind, ref.Name = parts[0], parts[1], parts[2]
+		ref.Kind, ref.Namespace, ref.Name = parts[0], parts[1], parts[2]
+		if !kinds[strings.ToLower(parts[0])] && kinds[strings.ToLower(parts[1])] {
+			ref.Namespace, ref.Kind = parts[0], parts[1]
+		}
+		if ref.Namespace == "" { // "pod//name"
+			ref.Namespace = namespace
+		}
 	default:
-		return ref, fmt.Errorf("target %q: want kind/name or namespace/kind/name", raw)
+		return ref, fmt.Errorf("target %q: want kind/name or kind/namespace/name", raw)
 	}
 	if ref.Kind == "" || ref.Name == "" {
 		return ref, fmt.Errorf("target %q: empty kind or name", raw)

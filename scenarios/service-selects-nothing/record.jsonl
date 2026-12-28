@@ -1,0 +1,2 @@
+{"type":"meta","meta":{"incident_id":"record","record_version":1,"engine_version":"v1.1.0","target":"service/prod/typo","cluster_id":"cluster-1","created":"2026-12-28T23:09:14Z"}}
+{"type":"observation","observation":{"id":"obs-7eeb6ea232113c58","kind":"service.state","source":{"system":"k8s","query":"GET /api/v1/namespaces/prod/services/typo"},"timestamp":"0001-01-01T00:00:00Z","resource":{"kind":"service","namespace":"prod","name":"typo"},"payload":{"matching_pods":0,"ports":0,"ready_endpoints":0,"selector":{"app":"wbe"},"total_endpoints":0},"confidence":1,"provenance":""}}

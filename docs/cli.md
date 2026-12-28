@@ -4,17 +4,24 @@ Run `kubetective <command> --help` for every flag.
 
 | Command | Description |
 |---|---|
-| `kubetective investigate <resource>` | Run an investigation (flags: `--since`, `--namespace`, `--no-logs`, `--format=json`, `--prometheus-url`, `--loki-url`, `--git-repo`, `--llm*`) |
-| `kubetective replay <incident-id>` | Re-run a recorded investigation through the current engine (deterministic) |
+| `kubetective demo [commit\|config\|upstream]` | A real report without a cluster (`--format`) |
+| `kubetective scan` | Rank everything that is broken right now (`-n`, `--since`, `--max`, `--format`). Read-only, writes no records |
+| `kubetective investigate <resource>` | Run an investigation. Targets: `pod`, `deployment`, `statefulset`, `daemonset`, `service`, `namespace` (flags: `--since`, `--namespace`, `--no-logs`, `--format=text\|json\|markdown`, `--exit-code[=severity]`, `--prometheus-url`, `--loki-url`, `--git-repo`, `--llm*`) |
+| `kubetective replay <incident-id>` | Re-run a recorded investigation through the current engine (deterministic; `--format`, `--exit-code`) |
 | `kubetective sanitize <incident-id>` | Redact a record for sharing: pseudonymised identifiers, scrubbed free text, verdict preserved |
 | `kubetective scenario new <incident-id>` | Draft a benchmark scenario from a recording: sanitises it, replays it, sweeps the evidence, and proposes mutations (`--name`, `--dir`, `--force`) |
 | `kubetective incidents` | List recorded incident ids, newest first |
 | `kubetective incidents similar <id> [--cluster <id>]` | Find similar past incidents (incident memory, Jaccard overlap; `--cluster` scopes the lookup to one cluster) |
-| `kubetective alert <pagerduty\|grafana\|slack>` | Investigate from a webhook alert payload (stdin or `--file`; zero API keys) |
+| `kubetective incidents resolve <id> <what fixed it>` | Write down the fix. The next report with the same cause shows it |
+| `kubetective alert <alertmanager\|pagerduty\|grafana\|slack>` | Investigate from a webhook alert payload (stdin or `--file`; `--reply` answers in the thread, `--exit-code`) |
 | `kubetective doctor` | Health check (version, config file, calibration, cluster connectivity, incident store, Prometheus/Loki reachability); exits non-zero on any failure |
 | `kubetective action <incident-id>` | Preview remediation actions (read-only; `--apply <id> --yes` to execute with approval) |
 | `kubetective benchmark [suite]` | Run the scenario suite gate. Exits 1 on any regression |
 | `kubetective evaluate [suite]` | Markdown evaluation report (per-category accuracy, calibration, FP check) |
-| `kubetective serve --listen :8080` | REST API server |
+| `kubetective serve --listen :8080` | REST API server, and alert webhooks when a token is set (see [alerts](alerts.md)) |
 | `kubetective mcp` | MCP server over stdio (read-only tools) |
 | `kubetective version` | Print the engine version |
+
+Exit codes: 0 on success, 1 on an error. With `--exit-code`: 2 when the verdict
+reaches the severity, 3 when there is no verdict because the cluster or the
+target could not be read.

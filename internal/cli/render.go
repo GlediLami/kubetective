@@ -13,6 +13,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/diag"
 	"github.com/GlediLami/kubetective/internal/llm"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/internal/score"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
@@ -21,8 +22,7 @@ import (
 // header card → ROOT CAUSE → EVIDENCE → TIMELINE → WHAT CHANGED →
 // RELATIONSHIPS → GAPS → RECOMMENDATION → AI SYNTHESIS (optional).
 // "Collect more than you show".
-func renderText(res *api.InvestigationResult, explanation *llm.Explanation) error {
-	w := os.Stdout
+func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Explanation) error {
 	inc := res.Incident
 
 	card := newCard(w)
@@ -54,6 +54,31 @@ func renderText(res *api.InvestigationResult, explanation *llm.Explanation) erro
 		if len(top.Missing) > 0 {
 			fmt.Fprintf(w, "  ! missing expected evidence: %d item(s)\n", len(top.Missing))
 		}
+	} else if inc != nil && len(inc.Unexplained) > 0 {
+		fmt.Fprintln(w, "\nROOT CAUSE")
+		fmt.Fprintln(w, "  Unknown. Something is broken, and the evidence does not say why:")
+		for _, u := range inc.Unexplained {
+			fmt.Fprintf(w, "  - %s\n", u)
+		}
+	}
+
+	if inc != nil && inc.Status == model.StatusNoData {
+		fmt.Fprintln(w, "\nNO VERDICT")
+		fmt.Fprintln(w, "  The target could not be read, so this says nothing about its health.")
+	}
+
+	if len(res.SeenBefore) > 0 {
+		fmt.Fprintln(w, "\nSEEN BEFORE")
+		for _, p := range res.SeenBefore {
+			fmt.Fprintf(w, "  %s\n", report.Past(p))
+		}
+	}
+
+	if len(res.Dependents) > 0 {
+		fmt.Fprintln(w, "\nBLAST RADIUS")
+		for _, d := range res.Dependents {
+			fmt.Fprintf(w, "  %s\n", report.DependentLine(d))
+		}
 	}
 
 	if len(res.Timeline) > 0 {
@@ -69,7 +94,7 @@ func renderText(res *api.InvestigationResult, explanation *llm.Explanation) erro
 				ev.Observation.Timestamp.Format("15:04:05"),
 				int(ev.Offset.Minutes()),
 				ev.Observation.Kind,
-				shortPayload(ev.Observation.Payload),
+				report.Reason(ev.Observation.Payload),
 			)
 		}
 	}
@@ -177,8 +202,8 @@ func (c *card) row(label, value string) {
 }
 
 // renderJSON emits the complete InvestigationResult for scripting.
-func renderJSON(res *api.InvestigationResult) error {
-	enc := json.NewEncoder(os.Stdout)
+func renderJSON(w io.Writer, res any) error {
+	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(res)
 }
@@ -350,30 +375,7 @@ func stringsJoin(parts []string, sep string) string {
 }
 
 func topHypothesis(res *api.InvestigationResult) *model.Hypothesis {
-	var top *model.Hypothesis
-	for i := range res.Hypotheses {
-		h := &res.Hypotheses[i]
-		if h.Score == nil {
-			continue
-		}
-		if top == nil || h.Score.Score > top.Score.Score {
-			top = h
-		}
-	}
-	return top
-}
-
-func shortPayload(p map[string]any) string {
-	if p == nil {
-		return ""
-	}
-	if r, ok := p["reason"].(string); ok && r != "" {
-		return r
-	}
-	if p["phase"] != nil {
-		return fmt.Sprintf("%v", p["phase"])
-	}
-	return ""
+	return score.Top(res.Hypotheses)
 }
 
 func truncate(s string, n int) string {

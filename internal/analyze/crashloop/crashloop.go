@@ -20,6 +20,7 @@ const (
 	weightRestarts = score.WeightContextual
 	weightLogs     = score.WeightContextual    // container logs captured (adaptive collection)
 	weightOOM      = score.WeightCorroborating // contradiction: OOMKilled is the more specific explanation
+	weightUpstream = score.WeightCorroborating // contradiction: the app exits because something it needs is down
 )
 
 type Analyzer struct{}
@@ -98,6 +99,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			oomOnResource[o.Resource.String()] = true
 		}
 	}
+	dead := analyze.DeadDependencies(in.Observations)
 	// Log snippets (adaptive collection): captured logs corroborate the crash
 	// and are kept for human inspection.
 	logLines := map[string]int{}
@@ -194,6 +196,15 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			}
 			evs = append(evs, eOOM)
 			terms = append(terms, score.EvidenceTerm{ID: eOOM.ID, Label: "contradicting: OOMKilled present (more specific explanation)", Weight: weightOOM, Strength: 1.0, Polarity: -1})
+		}
+		if d := dead[key]; len(d) > 0 {
+			eUp := model.Evidence{
+				ID:     fmt.Sprintf("crashloop.%s.upstream", res.Name),
+				Claim:  "a service this pod calls is down",
+				Weight: weightUpstream, Strength: 1.0,
+			}
+			evs = append(evs, eUp)
+			terms = append(terms, score.EvidenceTerm{ID: eUp.ID, Label: fmt.Sprintf("contradicting: service %s, which this pod calls, is down", d[0].Service), Weight: weightUpstream, Strength: 1.0, Polarity: -1})
 		}
 		if n := logLines[key]; n > 0 {
 			eLogs := model.Evidence{

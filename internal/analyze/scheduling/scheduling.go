@@ -107,6 +107,12 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	for _, key := range order {
 		g := groups[key]
 		res := g.state.Resource
+		// A pod with a node is scheduled. It can still be Pending while its
+		// image, volumes or init containers are not ready, and that is not the
+		// scheduler's problem.
+		if node, _ := g.state.Payload["node"].(string); node != "" {
+			continue
+		}
 
 		msg := g.failedMsg
 		if msg == "" {

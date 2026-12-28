@@ -71,7 +71,7 @@ paths:
               podNoLogs:
                 summary: A pod, skipping log collection
                 value:
-                  target: prod/pod/checkout-7f84c9
+                  target: pod/prod/checkout-7f84c9
                   logs: false
       responses:
         '200':
@@ -85,7 +85,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
-              example: { error: 'target "checkout": want kind/name or namespace/kind/name' }
+              example: { error: 'target "checkout": want kind/name or kind/namespace/name' }
         '502':
           description: The engine failed — typically no collectors reachable.
           content:
@@ -148,6 +148,32 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /v1/alerts/{provider}:
+    post:
+      operationId: receiveAlert
+      summary: Investigate an alert and answer in its thread
+      description: >-
+        Exists only when an alert token or a Slack signing secret is configured.
+        Returns before the investigation starts. Slack requests are checked by
+        their signature, all others by the bearer token.
+      security: [{ alertToken: [] }]
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, enum: [alertmanager, grafana, pagerduty, slack] }
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object } }
+          application/x-www-form-urlencoded: { schema: { type: object } }
+      responses:
+        '200': { description: 'Ignored: resolved, repeated, or without a Kubernetes target. Slack commands always get 200.' }
+        '202': { description: Accepted. }
+        '400': { description: Malformed payload or unknown provider. }
+        '401': { description: Missing or wrong token or signature. }
+        '503': { description: Too many alerts are waiting. }
+
   /healthz:
     get:
       tags: [ops]
@@ -208,6 +234,8 @@ paths:
           description: Unknown incident.
 
 components:
+  securitySchemes:
+    alertToken: { type: http, scheme: bearer }
   schemas:
 
     Error:
@@ -448,10 +476,11 @@ components:
       properties:
         id: { type: string }
         target: { $ref: '#/components/schemas/ResourceRef' }
-        status: { type: string, examples: [OOMKILLED, CRASHLOOPBACKOFF, PENDING, INVESTIGATED] }
+        status: { type: string, examples: [OOMKILLED, CRASHLOOPBACKOFF, PENDING, INVESTIGATED, UNKNOWN, NODATA], description: "INVESTIGATED: nothing wrong was found. UNKNOWN: broken, cause not known. NODATA: the target could not be read." }
         severity: { $ref: '#/components/schemas/Severity' }
         confidence: { type: number, minimum: 0, maximum: 1 }
         onset: { type: string, format: date-time }
+        unexplained: { type: array, items: { type: string }, description: What is visibly broken when the status is UNKNOWN. }
 
     ResultMeta:
       type: object
@@ -481,7 +510,40 @@ components:
         findings: { type: array, items: { $ref: '#/components/schemas/Finding' } }
         recommendations: { type: array, items: { $ref: '#/components/schemas/Recommendation' } }
         evidence_gaps: { type: array, items: { $ref: '#/components/schemas/EvidenceGap' } }
+        dependents:
+          type: array
+          description: Workloads that call the target.
+          items:
+            type: object
+            required: [workload, service, failing]
+            properties:
+              workload: { type: string }
+              service: { type: string }
+              failing: { type: boolean }
+        seen_before:
+          type: array
+          description: Earlier incidents with the same cause, the same workload first.
+          items: { $ref: '#/components/schemas/PastIncident' }
         meta: { $ref: '#/components/schemas/ResultMeta' }
+
+    Resolution:
+      type: object
+      required: [note, at]
+      properties:
+        note: { type: string }
+        by: { type: string }
+        at: { type: string, format: date-time }
+
+    PastIncident:
+      type: object
+      required: [id, at, target, cause, same_workload]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        target: { type: string }
+        cause: { type: string }
+        same_workload: { type: boolean }
+        resolution: { $ref: '#/components/schemas/Resolution' }
 
     Incident:
       type: object
@@ -509,3 +571,4 @@ components:
             findings: { type: array, items: { $ref: '#/components/schemas/Finding' } }
             changes: { type: array, items: { $ref: '#/components/schemas/Change' } }
             gaps: { type: array, items: { $ref: '#/components/schemas/EvidenceGap' } }
+        resolution: { $ref: '#/components/schemas/Resolution' }

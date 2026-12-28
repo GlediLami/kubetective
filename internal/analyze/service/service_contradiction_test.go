@@ -16,8 +16,8 @@ func cobs(kind string, res model.ResourceRef, ts time.Time, payload map[string]a
 
 // Empty endpoints only indict the selector when there are healthy pods that
 // should have been selected. With every pod down, the empty endpoint list is a
-// consequence of the pods, and the service hypothesis must say so.
-func TestServiceContradictedByFailingPods(t *testing.T) {
+// consequence of the pods. It stays a finding and is not offered as a cause.
+func TestServiceIsNotTheCauseWhenPodsFail(t *testing.T) {
 	svc := model.ResourceRef{Kind: "service", Namespace: "prod", Name: "checkout"}
 	base := time.Date(2026, 8, 7, 14, 0, 0, 0, time.UTC)
 	svcObs := cobs("service.state", svc, base, map[string]any{
@@ -43,22 +43,8 @@ func TestServiceContradictedByFailingPods(t *testing.T) {
 	if err != nil || len(hs) != 1 {
 		t.Fatalf("healthy: %v, hypotheses=%d", err, len(hs))
 	}
-	_, hs2, _, err := New().Analyze(context.Background(), broken)
-	if err != nil || len(hs2) != 1 {
-		t.Fatalf("broken: %v, hypotheses=%d", err, len(hs2))
-	}
-
-	if hs2[0].Score.Score >= hs[0].Score.Score {
-		t.Errorf("score with no ready pods (%.3f) must be below the score with healthy pods (%.3f)",
-			hs2[0].Score.Score, hs[0].Score.Score)
-	}
-	neg := false
-	for _, l := range hs2[0].Score.Lines {
-		if l.Delta < 0 {
-			neg = true
-		}
-	}
-	if !neg {
-		t.Error("no contradicting line recorded for the failing pods")
+	fs, hs2, _, err := New().Analyze(context.Background(), broken)
+	if err != nil || len(fs) != 1 || len(hs2) != 0 {
+		t.Fatalf("broken: %v, findings=%d, hypotheses=%d, want one finding and no cause", err, len(fs), len(hs2))
 	}
 }

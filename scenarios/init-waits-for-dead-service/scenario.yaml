@@ -1,0 +1,21 @@
+name: init-waits-for-dead-service
+description: >-
+  An init container waits for a database whose pod cannot pull its image.
+  The blocked init container is the symptom.
+  Recorded from the fake cluster in internal/cli/diagnose_test.go, not from a
+  live one.
+ground_truth:
+  root_cause: >-
+    The database pod cannot pull its image, so the init container that waits for
+    its Service never finishes.
+  top_hypothesis_category: upstream-dependency
+  min_score: 0.8
+  expected_finding_analyzers: [upstream]
+  expected_status: UPSTREAMDOWN
+mutations:
+  - name: without-the-dependency
+    reason: >-
+      Without the dependency the engine still sees an init container that does
+      not finish, and that is what it must fall back to.
+    remove_kinds: [dependency.state]
+    expect_category: init-dependency

@@ -11,6 +11,7 @@ package configregression
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,12 +21,13 @@ import (
 )
 
 const (
-	weightCommit       = score.WeightPrimary    // git commit touching the workload
-	weightRecency      = score.WeightStrong     // commit close before the incident onset
-	weightGitOps       = score.WeightStrong     // GitOps controller reports trouble around the onset
-	weightChange       = score.WeightContextual // cluster-observed change on the workload
-	weightNodePressure = score.WeightSupporting // contradiction: infrastructure trouble competes with the change
-	weightSymptom      = score.WeightPrimary    // mechanism: the failure follows the change
+	weightCommit       = score.WeightPrimary       // git commit touching the workload
+	weightRecency      = score.WeightStrong        // commit close before the incident onset
+	weightGitOps       = score.WeightStrong        // GitOps controller reports trouble around the onset
+	weightChange       = score.WeightContextual    // cluster-observed change on the workload
+	weightNodePressure = score.WeightSupporting    // contradiction: infrastructure trouble competes with the change
+	weightEarlier      = score.WeightCorroborating // contradiction: it was broken before the commit
+	weightSymptom      = score.WeightPrimary       // mechanism: the failure follows the change
 )
 
 // maxRegressionAge is how far before the onset a commit still counts as a
@@ -131,7 +133,26 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 	}
 
-	for key := range keys {
+	// Sorted, because a map walk would let equal scores swap places between
+	// two runs over the same recording.
+	for _, key := range sortedKeys(keys) {
+		// A change is only a cause when something points at it: a commit, or a
+		// GitOps controller that reports trouble. "The workload exists and is
+		// failing" is true of every investigation.
+		_, hasCommit := commits[key]
+		if !hasCommit && !gitopsTroubled(gitops[key]) {
+			continue
+		}
+		// A commit cannot cause what happened before it.
+		failedBefore := false
+		if hasCommit {
+			at := commits[key].Timestamp.Add(-clockSkew)
+			first, last := terminations(in.Observations, commits[key].Resource)
+			if !last.IsZero() && last.Before(at) {
+				continue
+			}
+			failedBefore = !first.IsZero() && first.Before(at)
+		}
 		var terms []score.EvidenceTerm
 		var evs []model.Evidence
 
@@ -199,19 +220,27 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "workload observed changed in window", Weight: weightChange, Strength: 1.0, Polarity: +1})
 		}
 
+		if failedBefore {
+			e := model.Evidence{
+				ID:     fmt.Sprintf("configregression.%s.earlier", resName(res)),
+				Claim:  "the workload failed before the commit too",
+				Weight: weightEarlier, Strength: 1.0,
+			}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "contradicting: the workload failed before the commit too", Weight: weightEarlier, Strength: 1.0, Polarity: -1})
+		}
+
 		// Mechanism: the failure follows the change. This is what makes the
 		// regression hypothesis the *explanation* rather than a coincidence:
 		// change applied → symptom observed, temporally ordered.
-		eSymptom := model.Evidence{
-			ID:     fmt.Sprintf("configregression.%s.symptom", resName(res)),
-			Claim:  "failure observed after the change",
-			Weight: weightSymptom, Strength: 1.0,
-		}
-		evs = append(evs, eSymptom)
-		terms = append(terms, score.EvidenceTerm{ID: eSymptom.ID, Label: "mechanism: failure follows the change", Weight: weightSymptom, Strength: 1.0, Polarity: +1})
-
-		if len(terms) == 0 {
-			continue
+		if !failedBefore {
+			eSymptom := model.Evidence{
+				ID:     fmt.Sprintf("configregression.%s.symptom", resName(res)),
+				Claim:  "failure observed after the change",
+				Weight: weightSymptom, Strength: 1.0,
+			}
+			evs = append(evs, eSymptom)
+			terms = append(terms, score.EvidenceTerm{ID: eSymptom.ID, Label: "mechanism: failure follows the change", Weight: weightSymptom, Strength: 1.0, Polarity: +1})
 		}
 
 		missing := 0
@@ -275,6 +304,9 @@ func onsetOf(obs []model.Observation) time.Time {
 	for _, o := range obs {
 		switch o.Kind {
 		case "container.terminated", "container.waiting":
+			if o.Payload["reason"] == "Completed" {
+				continue
+			}
 			if onset.IsZero() || o.Timestamp.Before(onset) {
 				onset = o.Timestamp
 			}
@@ -289,7 +321,9 @@ func hasSymptom(obs []model.Observation) bool {
 	for _, o := range obs {
 		switch o.Kind {
 		case "container.terminated":
-			return true
+			if o.Payload["reason"] != "Completed" {
+				return true
+			}
 		case "container.waiting":
 			return true
 		case "pod.state":
@@ -309,6 +343,37 @@ func gitopsTroubled(o model.Observation) bool {
 	}
 	health, _ := o.Payload["health"].(string)
 	return health == "Degraded" || health == "Missing"
+}
+
+// clockSkew is how far the clocks of a laptop and a node may differ.
+const clockSkew = time.Minute
+
+// terminations returns the first and the last recorded crash of the pods of a
+// workload. Waiting states carry the start time of the pod and not the time of
+// a failure, so they do not count.
+func terminations(obs []model.Observation, workload model.ResourceRef) (first, last time.Time) {
+	for _, o := range obs {
+		if o.Kind != "container.terminated" || o.Payload["reason"] == "Completed" || o.Resource.Namespace != workload.Namespace ||
+			(o.Resource.Name != workload.Name && !strings.HasPrefix(o.Resource.Name, workload.Name+"-")) {
+			continue
+		}
+		if first.IsZero() || o.Timestamp.Before(first) {
+			first = o.Timestamp
+		}
+		if o.Timestamp.After(last) {
+			last = o.Timestamp
+		}
+	}
+	return first, last
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func resName(r model.ResourceRef) string { return r.Name }

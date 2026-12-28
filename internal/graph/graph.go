@@ -108,6 +108,14 @@ func Build(observations []model.Observation, changes []model.Change, onset *mode
 			}
 		case "deployment.state":
 			ensureNode(o.Resource)
+		case "dependency.state":
+			// pod → the service it calls (DEPENDS_ON).
+			if svc := str(o.Payload, "service"); svc != "" {
+				to := model.ResourceRef{Kind: "service", Namespace: o.Resource.Namespace, Name: svc}
+				ensureNode(o.Resource)
+				ensureNode(to)
+				addEdge(o.Resource, to, model.EdgeDependsOn, o.ID, 1.0)
+			}
 		}
 	}
 

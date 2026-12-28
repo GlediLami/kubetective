@@ -182,3 +182,11 @@ footer {
   padding: 1rem;
   text-align: center;
 }
+
+/* guides and articles */
+.article h1 { font-size: 1.9rem; line-height: 1.25; margin: .5rem 0 .25rem; }
+.article h2 { margin-top: 2.25rem; scroll-margin-top: 3.5rem; }
+.byline { color: var(--muted); margin: 0 0 1.5rem; }
+.table { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid var(--border); }

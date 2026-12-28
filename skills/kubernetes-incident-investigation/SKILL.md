@@ -52,9 +52,16 @@ like production.
 
 ## 3. Pick the target and run the investigation
 
-Supported targets are `pod/<name>`, `deployment/<name>` and
-`namespace/<name>`. Prefer a deployment or pod. A namespace target reports
-only the strongest problem.
+If the user does not name a workload, start with a ranked list of everything
+that is broken:
+
+```sh
+kubetective scan --format=json          # add -n <namespace> to narrow it
+```
+
+Supported targets are `pod/<name>`, `deployment/<name>`, `statefulset/<name>`,
+`daemonset/<name>`, `service/<name>` and `namespace/<name>`. Prefer a deployment
+or a service.
 
 ```sh
 kubetective investigate deployment/<name> -n <namespace> --since=30m --format=json
@@ -69,11 +76,10 @@ gaps:
 - `--prometheus-url <url>` for memory and CPU history.
 - `--loki-url <url>` for logs beyond what the pod keeps.
 
-Without a cluster you can show how it works on a recorded incident from a
-clone of the repo: `kubetective replay scenarios/config-regression/record.jsonl`.
+Without a cluster you can show how it works: `kubetective demo`.
 
 If the user has the MCP server configured (`kubetective mcp`), you can call
-the `investigate`, `replay`, `list_incidents`, `read_incident` and
+the `investigate`, `scan`, `replay`, `list_incidents`, `read_incident` and
 `action_preview` tools instead of the CLI. All of them are read-only.
 
 ## 4. Read the result
@@ -83,6 +89,9 @@ From the JSON (or the text report) take:
 - the top hypothesis: its claim, category and confidence,
 - every evidence term and the points it added,
 - the EVIDENCE GAPS (sources that were not available),
+- SEEN BEFORE (`seen_before`): an earlier incident with the same cause, and what
+  fixed it,
+- BLAST RADIUS (`dependents`): the workloads that call this one,
 - the recommendation and the incident id.
 
 ## 5. Report without inventing causes
@@ -92,14 +101,17 @@ From the JSON (or the text report) take:
   named.
 - Do not add a cause the evidence does not show. If you have your own theory,
   label it clearly as a guess and say what would confirm it.
-- If the top verdict is "Configuration regression: a change preceded the
-  incident" with no commit named, at roughly 65 to 79% confidence, treat it as
-  "unknown". This is a documented limit. Say so and suggest which source
+- If the status is `UNKNOWN`, say that something is broken and the cause is not
+  known. List what the report shows as broken, and suggest which source
   (`--git-repo`, Prometheus, Loki) or which manual check would narrow it down.
+- If the status is `NODATA`, the target could not be read. That is not a healthy
+  result. Check the name, the namespace and the permissions.
+- "Upstream dependency" means the fault is in another service. Investigate that
+  one next.
 - Mention the evidence gaps. A missing source can hide the real cause.
-- Known weak spots: a CPU limit starving a liveness probe, a frontend blamed
-  for a failing backend, evicted pods, a missing Secret, a blocked init
-  container. Double check these by hand.
+- Known weak spots: a commit is linked by time and by the files it changed, which
+  is not proof. CPU throttling without Prometheus is inferred. A dependency that
+  is configured in a ConfigMap, a Secret or code is not seen.
 
 ## 6. Remediation
 
@@ -111,6 +123,15 @@ kubetective action <incident-id>
 
 This previews the change. Never run `--apply <action-id> --yes` without the
 user's explicit approval for that specific action.
+
+## After the fix
+
+When the user confirms what fixed it, offer to write it down. The next report
+with the same cause shows it:
+
+```sh
+kubetective incidents resolve <incident-id> "rolled back 9f2c1a7"
+```
 
 ## Sharing
 

@@ -33,6 +33,6 @@ the core difference is what kind of artifact they produce:
 | Regression-tested against real incidents | ✗ | ✓ `kubetective benchmark` is the merge gate |
 | Can undo / plan the fix with a trail | ✗ (text suggestions) | ✓ read-only preview → approved apply → audit record |
 
-Where they shine and we don't (yet): cluster-wide scanning, a bigger analyzer
-catalog, LLM backend breadth, and an operator for continuous monitoring —
-all on our roadmap, all reproducible from our side.
+Where they shine and we don't (yet): a bigger analyzer catalog, LLM backend
+breadth, and an operator for continuous monitoring. `kubetective scan` covers the
+whole cluster once, when you run it.

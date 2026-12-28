@@ -19,6 +19,9 @@ const (
 	weightMessage = score.WeightCorroborating
 	weightRestart = score.WeightContextual
 	weightOOM     = score.WeightCorroborating // contradiction: an OOMKill outranks a failing probe
+	// contradiction: the probe reports a problem that is explained elsewhere,
+	// by a starved CPU or a dead dependency. The probe did its job.
+	weightExplained = score.WeightPrimary
 )
 
 type Analyzer struct{}
@@ -71,6 +74,8 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			oomOnResource[o.Resource.String()] = true
 		}
 	}
+	starved := analyze.CPUStarved(in.Observations)
+	dead := analyze.DeadDependencies(in.Observations)
 	for _, o := range in.Observations {
 		g := groups[o.Resource.String()]
 		if g == nil {
@@ -138,6 +143,18 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			}
 			evs = append(evs, eOOM)
 			terms = append(terms, score.EvidenceTerm{ID: eOOM.ID, Label: "contradicting: OOMKilled present (probe failure is the symptom)", Weight: weightOOM, Strength: 1.0, Polarity: -1})
+		}
+
+		against := func(key, label string, weight float64) {
+			e := model.Evidence{ID: fmt.Sprintf("probe.%s.%s", res.Name, key), Claim: label, Weight: weight, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "contradicting: " + label, Weight: weight, Strength: 1.0, Polarity: -1})
+		}
+		if s, ok := starved[key]; ok {
+			against("cpu", fmt.Sprintf("CPU limit of %s explains the timeouts", s.Limit), weightExplained)
+		}
+		if d := dead[key]; len(d) > 0 {
+			against("upstream", fmt.Sprintf("service %s, which this pod calls, is down", d[0].Service), weightExplained)
 		}
 
 		h := model.Hypothesis{

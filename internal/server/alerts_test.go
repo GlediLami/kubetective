@@ -1,0 +1,359 @@
+package server
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/GlediLami/kubetective/internal/alert"
+	"github.com/GlediLami/kubetective/internal/model"
+)
+
+const (
+	testToken  = "s3cret"
+	testSecret = "signing-secret"
+)
+
+// testClock is a clock the test moves by hand.
+type testClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *testClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *testClock) add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// startAlerts runs an endpoint whose handled payloads arrive on the channel.
+func startAlerts(t *testing.T) (*Alerts, chan *alert.Payload, *testClock) {
+	t.Helper()
+	got := make(chan *alert.Payload, 100)
+	clock := &testClock{t: time.Now()}
+	a := &Alerts{
+		Token: testToken, SlackSigningSecret: testSecret, now: clock.now,
+		Handle: func(_ context.Context, p *alert.Payload) error { got <- p; return nil },
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	a.Start(ctx)
+	return a, got, clock
+}
+
+// send posts through the real router, so the provider comes from the path.
+func send(a *Alerts, provider, body string, header map[string]string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, "/v1/alerts/"+provider, strings.NewReader(body))
+	for k, v := range header {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	(&REST{Alerts: a}).Handler().ServeHTTP(w, r)
+	return w
+}
+
+func bearer(token string) map[string]string {
+	return map[string]string{"Authorization": "Bearer " + token}
+}
+
+func firing(pod string) string {
+	return fmt.Sprintf(`{"version":"4","status":"firing","alerts":[{"status":"firing","labels":{"alertname":"X","namespace":"prod","pod":%q}}]}`, pod)
+}
+
+func signed(secret, body string, at time.Time) map[string]string {
+	ts := strconv.FormatInt(at.Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("v0:" + ts + ":" + body))
+	return map[string]string{
+		"Content-Type":              "application/x-www-form-urlencoded",
+		"X-Slack-Request-Timestamp": ts,
+		"X-Slack-Signature":         "v0=" + hex.EncodeToString(mac.Sum(nil)),
+	}
+}
+
+func wantHandled(t *testing.T, got chan *alert.Payload) *alert.Payload {
+	t.Helper()
+	select {
+	case p := <-got:
+		return p
+	case <-time.After(5 * time.Second):
+		t.Fatal("alert was not handled")
+		return nil
+	}
+}
+
+func wantStatus(t *testing.T, w *httptest.ResponseRecorder, code int, text string) {
+	t.Helper()
+	if w.Code != code || !strings.Contains(w.Body.String(), text) {
+		t.Fatalf("got %d %s, want %d with %q", w.Code, w.Body, code, text)
+	}
+}
+
+func TestAlertsDisabledWithoutSecrets(t *testing.T) {
+	for name, a := range map[string]*Alerts{"nil": nil, "no secrets": {}} {
+		if a.Enabled() {
+			t.Errorf("%s: enabled", name)
+		}
+		for _, h := range []map[string]string{nil, bearer(""), bearer("x")} {
+			if w := send(a, "alertmanager", firing("a"), h); w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+				t.Errorf("%s: status = %d, want no such endpoint", name, w.Code)
+			}
+		}
+	}
+}
+
+func TestAlertsToken(t *testing.T) {
+	a, got, _ := startAlerts(t)
+	for name, h := range map[string]map[string]string{
+		"missing": nil, "empty": bearer(""), "wrong": bearer("nope"), "prefix": bearer("s3cre"),
+		"longer": bearer(testToken + "x"), "basic": {"Authorization": "Basic " + testToken}, "bare": {"Authorization": testToken},
+	} {
+		w := send(a, "alertmanager", firing("a"), h)
+		if w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") == "" {
+			t.Errorf("%s token: status = %d, want 401 with a challenge", name, w.Code)
+		}
+	}
+	wantStatus(t, send(a, "alertmanager", firing("a"), bearer(testToken)), http.StatusAccepted, "pod/prod/a")
+	if p := wantHandled(t, got); p.Target != (model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "a"}) {
+		t.Errorf("target = %+v", p.Target)
+	}
+	if len(got) != 0 {
+		t.Error("a rejected request was handled")
+	}
+}
+
+// With only a Slack secret, the other providers must stay closed, also for an
+// empty bearer token.
+func TestAlertsSlackOnly(t *testing.T) {
+	a := &Alerts{SlackSigningSecret: testSecret}
+	for _, h := range []map[string]string{nil, bearer(""), {"Authorization": "Bearer"}} {
+		wantStatus(t, send(a, "alertmanager", firing("a"), h), http.StatusUnauthorized, "")
+	}
+}
+
+func TestAlertsSlackSignature(t *testing.T) {
+	a, got, clock := startAlerts(t)
+	body := url.Values{
+		"user_name": {"alice"}, "command": {"/kubetective"}, "text": {"deployment/checkout ns=prod since=2h"},
+		"response_url": {"https://hooks.slack.com/commands/T/1/x"},
+	}.Encode()
+	now := clock.now()
+
+	bad := map[string]map[string]string{
+		"unsigned":       {},
+		"bearer only":    bearer(testToken),
+		"wrong secret":   signed("other", body, now),
+		"empty secret":   signed("", body, now),
+		"other body":     signed(testSecret, body+"&x=1", now),
+		"stale":          signed(testSecret, body, now.Add(-6*time.Minute)),
+		"from future":    signed(testSecret, body, now.Add(6*time.Minute)),
+		"far timestamp":  {"X-Slack-Request-Timestamp": "9223372036854775807", "X-Slack-Signature": "v0="},
+		"text timestamp": {"X-Slack-Request-Timestamp": "now", "X-Slack-Signature": "v0="},
+	}
+	moved := signed(testSecret, body, now.Add(-6*time.Minute))
+	moved["X-Slack-Request-Timestamp"] = strconv.FormatInt(now.Unix(), 10)
+	bad["old signature, new timestamp"] = moved
+	for name, h := range bad {
+		if w := send(a, "slack", body, h); w.Code != http.StatusUnauthorized {
+			t.Errorf("%s: status = %d, want 401", name, w.Code)
+		}
+	}
+
+	wantStatus(t, send(a, "slack", body, signed(testSecret, body, now)), http.StatusOK, "Investigating deployment/prod/checkout")
+	p := wantHandled(t, got)
+	if p.Window != 2*time.Hour || p.ResponseURL != "https://hooks.slack.com/commands/T/1/x" {
+		t.Errorf("payload = %+v", p)
+	}
+	// A person who asks twice gets two answers.
+	wantStatus(t, send(a, "slack", body, signed(testSecret, body, now)), http.StatusOK, "Investigating")
+	wantHandled(t, got)
+
+	// Slack shows the text of a 200 only.
+	help := "user_name=alice&text="
+	wantStatus(t, send(a, "slack", help, signed(testSecret, help, now)), http.StatusOK, "Name a target")
+
+	// A signature made with the empty key must not open an endpoint that has
+	// no signing secret.
+	open := &Alerts{Token: testToken}
+	for _, h := range []map[string]string{signed("", body, time.Now()), bearer(testToken)} {
+		wantStatus(t, send(open, "slack", body, h), http.StatusUnauthorized, "")
+	}
+}
+
+func TestAlertsAnswersToPayloads(t *testing.T) {
+	a, got, _ := startAlerts(t)
+	cases := []struct {
+		name, provider, body string
+		code                 int
+		text                 string
+	}{
+		{"resolved", "alertmanager", `{"alerts":[{"status":"resolved","labels":{"pod":"a"}}]}`, 200, "ignored"},
+		{"no target", "alertmanager", `{"alerts":[{"status":"firing","labels":{"alertname":"Watchdog"}}]}`, 200, "ignored"},
+		{"annotated", "pagerduty", `{"event":{"event_type":"incident.annotated","data":{"content":"KubeTective: pod/prod/a"}}}`, 200, "ignored"},
+		{"not json", "alertmanager", `nope`, 400, "error"},
+		{"unknown provider", "email", `{}`, 400, "unknown alert type"},
+	}
+	for _, c := range cases {
+		if w := send(a, c.provider, c.body, bearer(testToken)); w.Code != c.code || !strings.Contains(w.Body.String(), c.text) {
+			t.Errorf("%s: got %d %s, want %d with %q", c.name, w.Code, w.Body, c.code, c.text)
+		}
+	}
+	if len(got) != 0 {
+		t.Error("something was investigated")
+	}
+}
+
+func TestAlertsDedup(t *testing.T) {
+	a, got, clock := startAlerts(t)
+	post := func() *httptest.ResponseRecorder { return send(a, "alertmanager", firing("a"), bearer(testToken)) }
+
+	wantStatus(t, post(), http.StatusAccepted, "accepted")
+	wantHandled(t, got)
+	clock.add(alertRepeat)
+	wantStatus(t, post(), http.StatusOK, "ignored")
+	wantStatus(t, send(a, "alertmanager", firing("b"), bearer(testToken)), http.StatusAccepted, "accepted")
+	wantHandled(t, got)
+	// The ignored repeat must not have extended the wait.
+	clock.add(time.Second)
+	wantStatus(t, post(), http.StatusAccepted, "accepted")
+	wantHandled(t, got)
+
+	clock.add(2 * alertRepeat)
+	send(a, "alertmanager", firing("c"), bearer(testToken))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.seen) != 1 {
+		t.Errorf("seen = %v, want expired targets removed", a.seen)
+	}
+}
+
+func TestAlertsQueueFull(t *testing.T) {
+	started, release := make(chan struct{}, 100), make(chan struct{})
+	a := &Alerts{Token: testToken, SlackSigningSecret: testSecret, Handle: func(context.Context, *alert.Payload) error {
+		started <- struct{}{}
+		<-release
+		return nil
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.Start(ctx)
+
+	post := func(pod string) *httptest.ResponseRecorder {
+		return send(a, "alertmanager", firing(pod), bearer(testToken))
+	}
+	wantStatus(t, post("running"), http.StatusAccepted, "")
+	<-started // the worker holds one, the queue is empty
+	for i := range alertQueue {
+		wantStatus(t, post(fmt.Sprintf("p%d", i)), http.StatusAccepted, "")
+	}
+	wantStatus(t, post("late"), http.StatusServiceUnavailable, "too many")
+	wantStatus(t, post("late"), http.StatusServiceUnavailable, "too many")
+
+	// A command that does not fit must not make the endpoint forget that the
+	// same target is already waiting.
+	body := "user_name=alice&text=pod/prod/p0"
+	wantStatus(t, send(a, "slack", body, signed(testSecret, body, time.Now())), http.StatusServiceUnavailable, "too many")
+	wantStatus(t, post("p0"), http.StatusOK, "ignored")
+
+	close(release)
+	for range alertQueue {
+		<-started
+	}
+	wantStatus(t, post("late"), http.StatusAccepted, "accepted")
+	<-started
+}
+
+func TestAlertsOversizedBody(t *testing.T) {
+	a, _, _ := startAlerts(t)
+	wantStatus(t, send(a, "alertmanager", strings.Repeat("x", 1<<20+1), bearer(testToken)), http.StatusRequestEntityTooLarge, "too large")
+}
+
+func TestAlertsWorkerSurvives(t *testing.T) {
+	a, got, _ := startAlerts(t)
+	a.Handle = func(ctx context.Context, p *alert.Payload) error {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("investigation has no timeout")
+		}
+		got <- p
+		switch p.Target.Name {
+		case "fails":
+			return errors.New("no such pod")
+		case "panics":
+			panic("nil somewhere")
+		}
+		return nil
+	}
+	for _, pod := range []string{"fails", "panics", "works"} {
+		wantStatus(t, send(a, "alertmanager", firing(pod), bearer(testToken)), http.StatusAccepted, "")
+		if p := wantHandled(t, got); p.Target.Name != pod {
+			t.Errorf("handled %s, want %s", p.Target.Name, pod)
+		}
+	}
+}
+
+// An alert nobody will investigate must be refused, so the sender retries.
+func TestAlertsBeforeStartAndAfterShutdown(t *testing.T) {
+	started, done := make(chan struct{}), make(chan struct{})
+	a := &Alerts{Token: testToken, SlackSigningSecret: testSecret, Handle: func(ctx context.Context, _ *alert.Payload) error {
+		close(started)
+		<-ctx.Done()
+		close(done)
+		return ctx.Err()
+	}}
+	post := func() *httptest.ResponseRecorder {
+		return send(a, "alertmanager", firing("a"), bearer(testToken))
+	}
+	body := "user_name=alice&text=pod/prod/a"
+	wantStatus(t, post(), http.StatusServiceUnavailable, "")
+	wantStatus(t, send(a, "slack", body, signed(testSecret, body, time.Now())), http.StatusServiceUnavailable, "")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	a.Start(ctx)
+	wantStatus(t, post(), http.StatusAccepted, "") // not a repeat of the refused one
+	<-started
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown did not stop the investigation")
+	}
+	wantStatus(t, send(a, "alertmanager", firing("b"), bearer(testToken)), http.StatusServiceUnavailable, "")
+}
+
+func TestAlertsConcurrentRepeats(t *testing.T) {
+	a, got, _ := startAlerts(t)
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() { send(a, "alertmanager", firing("same"), bearer(testToken)) })
+	}
+	wg.Wait()
+	wantHandled(t, got)
+	send(a, "alertmanager", firing("last"), bearer(testToken))
+	if p := wantHandled(t, got); p.Target.Name != "last" {
+		t.Errorf("%s was investigated twice", p.Target)
+	}
+}
+
+func TestRepeatKeyKeepsProvidersApart(t *testing.T) {
+	ref := model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "web"}
+	if repeatKey(&alert.Payload{Kind: alert.PagerDuty, Target: ref}) == repeatKey(&alert.Payload{Kind: alert.Alertmanager, Target: ref}) {
+		t.Error("a PagerDuty incident would get no note after an Alertmanager alert")
+	}
+}

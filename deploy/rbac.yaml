@@ -1,4 +1,4 @@
-# KubeTLS: least-privilege RBAC (roadmap v0.9)
+# KubeTective: least-privilege RBAC (roadmap v0.9)
 #
 # Separation of concerns:
 #   ClusterRole  - read-only investigation (everything the collector reads)
@@ -7,8 +7,11 @@
 #
 # Read path (investigate):
 #   pods + logs, nodes, events, pvcs, services, endpoints, hpas, ingresses,
-#   deployments/replicasets/statefulsets/daemonsets, secrets (resolved),
+#   deployments/replicasets/statefulsets/daemonsets,
 #   plus gitops CRDs (Flux Kustomization/HelmRelease, ArgoCD Application).
+#
+# Secrets are not on the list. A missing Secret is found in the kubelet's own
+# event, and kubetective never reads one.
 #
 # Write path (human-gated actions only, per namespace):
 #   deployments/update (rollback), pods/delete (restart).
@@ -30,7 +33,7 @@ rules:
     verbs: ["get", "list"]
   - apiGroups: [""]
     resources:
-      ["events", "secrets", "persistentvolumeclaims", "services", "endpoints"]
+      ["events", "persistentvolumeclaims", "services", "endpoints"]
     verbs: ["get", "list"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]

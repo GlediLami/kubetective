@@ -6,6 +6,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
@@ -17,7 +18,6 @@ const (
 	weightNoEndpoints = score.WeightPrimary
 	weightMismatch    = score.WeightCorroborating // selector matches pods but endpoints are empty
 	weightPods        = score.WeightContextual    // healthy pods that should be endpoints
-	weightUnhealthy   = score.WeightCorroborating // contradiction: with no ready pod, empty endpoints are a symptom
 )
 
 type Analyzer struct{}
@@ -89,11 +89,21 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		selector, _ := analyze.PayloadStringMap(s.obs.Payload, "selector")
 		failingPods := failingByNamespace[res.Namespace]
 
+		matching, counted := analyze.PayloadInt64(s.obs.Payload, "matching_pods")
+		noMatch := counted && matching == 0 && len(selector) > 0
+		// Addresses that exist but are not ready prove the selector works. The
+		// pods behind it are the problem.
+		mismatch := len(selector) > 0 && s.readyPods > 0 && total == 0 && !noMatch
+
 		severity := model.SevWarning
 		title := "Service has no ready endpoints"
-		if len(selector) > 0 && s.readyPods > 0 {
+		if mismatch {
 			severity = model.SevHigh
 			title = "Service selector mismatch - ready pods not in endpoints"
+		}
+		if noMatch {
+			severity = model.SevHigh
+			title = "Service selector matches no pods"
 		}
 
 		findings = append(findings, model.Finding{
@@ -104,6 +114,14 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			Description: fmt.Sprintf("service %s: %d endpoints (0 ready) while %d pod(s) run", res.Name, total, s.readyPods),
 			Timestamp:   s.obs.Timestamp,
 		})
+
+		// Empty endpoints only indict the selector when healthy pods should have
+		// been selected. If the selector finds pods that are not ready, or every
+		// pod is down, the empty endpoints are a symptom. The finding stays, and
+		// no cause is claimed.
+		if total > 0 || (s.readyPods == 0 && failingPods > 0 && !noMatch) {
+			continue
+		}
 
 		var terms []score.EvidenceTerm
 		var evs []model.Evidence
@@ -116,7 +134,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		evs = append(evs, eNoEndpoints)
 		terms = append(terms, score.EvidenceTerm{ID: eNoEndpoints.ID, Label: fmt.Sprintf("0 ready endpoints (of %d)", total), Weight: weightNoEndpoints, Strength: 1.0, Polarity: +1})
 
-		if len(selector) > 0 && s.readyPods > 0 {
+		if mismatch {
 			eMismatch := model.Evidence{
 				ID:     fmt.Sprintf("service.%s.mismatch", res.Name),
 				Claim:  "selector matches running pods, endpoints empty",
@@ -135,23 +153,23 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			terms = append(terms, score.EvidenceTerm{ID: ePods.ID, Label: fmt.Sprintf("selector: %s", fmtSelector(selector)), Weight: weightPods, Strength: 1.0, Polarity: +1})
 		}
 
-		// Empty endpoints only indict the selector when there are healthy pods
-		// that *should* have been selected. With nothing ready, the absent
-		// endpoints are downstream of whatever is breaking the pods.
-		if s.readyPods == 0 && failingPods > 0 {
-			eUnhealthy := model.Evidence{
-				ID:          fmt.Sprintf("service.%s.unhealthy", res.Name),
-				Claim:       "no pod is ready - empty endpoints follow from the pods, not the selector",
-				Contradicts: []string{},
-				Weight:      weightUnhealthy, Strength: 1.0,
+		if noMatch {
+			e := model.Evidence{
+				ID:     fmt.Sprintf("service.%s.nomatch", res.Name),
+				Claim:  "selector matches no pods",
+				Weight: weightMismatch, Strength: 1.0,
 			}
-			evs = append(evs, eUnhealthy)
-			terms = append(terms, score.EvidenceTerm{ID: eUnhealthy.ID, Label: fmt.Sprintf("contradicting: %d pod(s) not ready - endpoints are empty as a consequence", failingPods), Weight: weightUnhealthy, Strength: 1.0, Polarity: -1})
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "the selector matches no pod in the namespace", Weight: weightMismatch, Strength: 1.0, Polarity: +1})
 		}
 
+		claim := fmt.Sprintf("Service %s has no ready endpoints (%d pod(s) running)", res.Name, s.readyPods)
+		if noMatch {
+			claim = fmt.Sprintf("Service %s selects no pods: nothing in the namespace has the labels %s", res.Name, fmtSelector(selector))
+		}
 		h := model.Hypothesis{
 			ID:       fmt.Sprintf("service.%s", res.Name),
-			Claim:    fmt.Sprintf("Service %s has no ready endpoints (%d pod(s) running)", res.Name, s.readyPods),
+			Claim:    claim,
 			Category: model.CatService,
 			Status:   model.StatusLikely,
 			Score:    breakdown(terms),
@@ -170,6 +188,7 @@ func fmtSelector(sel map[string]string) string {
 	for k, v := range sel {
 		parts = append(parts, k+"="+v)
 	}
+	sort.Strings(parts) // map order must not change the report
 	return strings.Join(parts, ", ")
 }
 

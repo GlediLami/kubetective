@@ -1,0 +1,66 @@
+name: KubeTective rollout check
+description: Wait for a Kubernetes rollout. If it fails, find the cause and the commit, and comment on the pull request.
+author: GlediLami
+branding:
+  icon: search
+  color: blue
+
+inputs:
+  target:
+    description: What to watch, as kind/name. Kinds are deployment, statefulset and daemonset. Separate several with spaces or newlines.
+    required: true
+  namespace:
+    description: Namespace of the targets.
+    default: default
+  timeout:
+    description: How long to wait for all targets together, for example 5m or 1h30m.
+    default: 5m
+  since:
+    description: How far back the investigation looks. Empty means 30m, or timeout plus 10m if that is longer.
+    default: ""
+  version:
+    description: KubeTective release to use, v1.1.0 or later.
+    default: v1.1.0
+  context:
+    description: Kubeconfig context. Empty means the current context.
+    default: ""
+  git-repo:
+    description: Path to the git checkout with the manifests. Empty means the workspace.
+    default: ""
+  comment:
+    description: Comment on the pull request, true or false.
+    default: "true"
+  github-token:
+    description: Token used to find and write the pull request comment.
+    default: ${{ github.token }}
+  prometheus-url:
+    description: Prometheus base URL for metric evidence. Optional.
+    default: ""
+
+outputs:
+  result:
+    description: healthy or failed.
+    value: ${{ steps.run.outputs.result }}
+  report:
+    description: Path of the markdown report. Empty when the rollout is healthy.
+    value: ${{ steps.run.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      # Inputs reach the script as environment variables only. An expression
+      # inside the run line would let an input become shell code.
+      env:
+        KT_TARGET: ${{ inputs.target }}
+        KT_NAMESPACE: ${{ inputs.namespace }}
+        KT_TIMEOUT: ${{ inputs.timeout }}
+        KT_SINCE: ${{ inputs.since }}
+        KT_VERSION: ${{ inputs.version }}
+        KT_CONTEXT: ${{ inputs.context }}
+        KT_GIT_REPO: ${{ inputs.git-repo }}
+        KT_COMMENT: ${{ inputs.comment }}
+        KT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        KT_PROMETHEUS_URL: ${{ inputs.prometheus-url }}
+      run: bash "$GITHUB_ACTION_PATH/hack/action/run.sh"

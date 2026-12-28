@@ -1,0 +1,402 @@
+package kubernetes
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/GlediLami/kubetective/internal/collect"
+	"github.com/GlediLami/kubetective/internal/model"
+)
+
+// Dependencies between workloads are not declared anywhere in Kubernetes. They
+// can be read from the pod spec: a probe, an init container, an env variable
+// or an argument that names a Service in the cluster.
+//
+// Values are matched against the names of Services and then dropped. Only the
+// name of the Service and the place it was found are kept, because an env
+// value can hold a password. Values that come from a ConfigMap or a Secret are
+// not read at all.
+
+const (
+	// maxDependencyDepth: frontend -> backend -> database.
+	maxDependencyDepth = 2
+	// maxDependents bounds the blast radius list.
+	maxDependents = 20
+	// podListCap bounds the pod list used to look behind a service.
+	podListCap = 1000
+)
+
+// reference is one mention of a service in a pod spec.
+type reference struct {
+	service   string
+	namespace string
+	viaKind   string // probe | init | env | args
+	via       string
+	exists    bool
+}
+
+var viaRank = map[string]int{"probe": 0, "init": 1, "env": 2, "args": 3}
+
+// addressKeyRE matches env names that hold the address of something. A value
+// like "backend" only counts as a host under such a name.
+var addressKeyRE = regexp.MustCompile(`(?i)(host|addr|url|uri|endpoint|server|upstream|backend|dsn|broker|service)`)
+
+// svcHostRE matches an explicit in-cluster host: name.ns.svc
+var svcHostRE = regexp.MustCompile(`\b([a-z0-9](?:[-a-z0-9]*[a-z0-9])?)\.([a-z0-9](?:[-a-z0-9]*[a-z0-9])?)\.svc\b`)
+
+// mentions reports whether text uses name as a host. With loose set, the bare
+// word counts too ("nc -z db 5432").
+func mentions(text, name, ns string, loose bool) bool {
+	for from := 0; ; {
+		i := strings.Index(text[from:], name)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(name)
+		from = start + 1
+		if start > 0 && isNameChar(text[start-1]) {
+			continue
+		}
+		rest := text[end:]
+		if rest != "" && isNameChar(rest[0]) && rest[0] != '.' {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(rest, "."+ns+".svc"), rest == "."+ns, strings.HasPrefix(rest, "."+ns+":"), strings.HasPrefix(rest, "."+ns+"/"):
+			return true
+		case strings.HasPrefix(rest, "."):
+			continue // backend.example.com is another host
+		case len(rest) > 1 && rest[0] == ':' && rest[1] >= '0' && rest[1] <= '9':
+			return true
+		case strings.HasSuffix(text[:start], "://"), strings.HasSuffix(text[:start], "@"):
+			return true
+		case loose:
+			return true
+		}
+	}
+}
+
+func isNameChar(b byte) bool {
+	return b == '-' || b == '_' || b == '.' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+// references lists the services a pod mentions, strongest place first and one
+// entry per service. Services that select the pod itself are left out.
+func (c *run) references(ctx context.Context, pod *corev1.Pod) []reference {
+	services, err := c.servicesInNamespace(ctx, pod.Namespace)
+	if err != nil {
+		return nil
+	}
+	found := map[string]reference{}
+	note := func(r reference) {
+		key := r.namespace + "/" + r.service
+		if cur, ok := found[key]; !ok || viaRank[r.viaKind] < viaRank[cur.viaKind] {
+			found[key] = r
+		}
+	}
+	scan := func(text, viaKind, via string, loose bool) {
+		if text == "" {
+			return
+		}
+		for i := range services {
+			s := &services[i]
+			own := len(s.Spec.Selector) > 0 && labelsMatch(s.Spec.Selector, pod.Labels)
+			if own || s.Spec.Type == corev1.ServiceTypeExternalName {
+				continue
+			}
+			if mentions(text, s.Name, s.Namespace, loose) {
+				note(reference{service: s.Name, namespace: s.Namespace, viaKind: viaKind, via: via, exists: true})
+			}
+		}
+		// name.ns.svc is unambiguous, so it also proves a missing service.
+		for _, g := range svcHostRE.FindAllStringSubmatch(text, -1) {
+			if g[2] != pod.Namespace {
+				continue
+			}
+			known := false
+			for i := range services {
+				known = known || services[i].Name == g[1]
+			}
+			if !known {
+				note(reference{service: g[1], namespace: g[2], viaKind: viaKind, via: via})
+			}
+		}
+	}
+	container := func(ctr *corev1.Container, init bool) {
+		kind, where := "args", "arguments of container "+ctr.Name
+		if init {
+			kind, where = "init", "init container "+ctr.Name
+		}
+		scan(strings.Join(append(append([]string{}, ctr.Command...), ctr.Args...), " "), kind, where, init)
+		for _, e := range ctr.Env {
+			envKind := "env"
+			if init {
+				envKind = "init"
+			}
+			scan(e.Value, envKind, "env "+e.Name, addressKeyRE.MatchString(e.Name) && isBareHost(e.Value))
+		}
+		for name, p := range map[string]*corev1.Probe{"liveness": ctr.LivenessProbe, "readiness": ctr.ReadinessProbe, "startup": ctr.StartupProbe} {
+			if p == nil {
+				continue
+			}
+			if p.Exec != nil {
+				scan(strings.Join(p.Exec.Command, " "), "probe", name+" probe", true)
+			}
+			if p.HTTPGet != nil {
+				scan(p.HTTPGet.Host, "probe", name+" probe", true)
+			}
+			if p.TCPSocket != nil {
+				scan(p.TCPSocket.Host, "probe", name+" probe", true)
+			}
+		}
+	}
+	for i := range pod.Spec.InitContainers {
+		container(&pod.Spec.InitContainers[i], true)
+	}
+	for i := range pod.Spec.Containers {
+		container(&pod.Spec.Containers[i], false)
+	}
+	out := make([]reference, 0, len(found))
+	for _, r := range found {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].service < out[j].service })
+	return out
+}
+
+// isBareHost reports whether an env value is one word, like "db".
+func isBareHost(v string) bool { return v != "" && !strings.ContainsAny(v, " \t\n,;/") }
+
+// dependencyObservations emits one dependency.state per service the pod calls,
+// with what is broken behind that service. The pods behind it are summarised
+// here and not collected as evidence: they belong to another workload, and
+// their failures must not be read as failures of the target.
+func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res model.ResourceRef, ref model.SourceRef) []model.Observation {
+	var obs []model.Observation
+	for _, r := range c.references(ctx, pod) {
+		payload := map[string]any{
+			"service":  r.service,
+			"via_kind": r.viaKind,
+			"via":      r.via,
+			"exists":   r.exists,
+		}
+		ts := pod.CreationTimestamp.Time
+		if r.exists {
+			svc := c.service(ctx, r.namespace, r.service)
+			if svc == nil {
+				continue
+			}
+			ready, total := c.endpointsCount(ctx, svc)
+			payload["ready_endpoints"], payload["total_endpoints"] = ready, total
+			if ready == 0 {
+				bad, reason := c.failingPodBehind(ctx, svc)
+				if bad != nil {
+					payload["failing_pod"], payload["failing_reason"] = bad.Name, reason
+					if root := c.rootService(ctx, bad, map[string]bool{r.service: true}, maxDependencyDepth-1); root != "" {
+						payload["root_service"] = root
+					}
+				}
+			}
+		} else {
+			payload["ready_endpoints"], payload["total_endpoints"] = 0, 0
+		}
+		obs = append(obs, collect.NewObservation("dependency.state", ref, ts, res, payload, 1.0))
+	}
+	return obs
+}
+
+// rootService follows a failing pod to the service it waits for itself.
+func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]bool, depth int) string {
+	if depth <= 0 {
+		return ""
+	}
+	for _, r := range c.references(ctx, pod) {
+		if seen[r.service] {
+			continue
+		}
+		seen[r.service] = true
+		if !r.exists {
+			return r.service
+		}
+		svc := c.service(ctx, r.namespace, r.service)
+		if svc == nil {
+			continue
+		}
+		if ready, _ := c.endpointsCount(ctx, svc); ready > 0 {
+			continue
+		}
+		if bad, _ := c.failingPodBehind(ctx, svc); bad != nil {
+			if deeper := c.rootService(ctx, bad, seen, depth-1); deeper != "" {
+				return deeper
+			}
+		}
+		return r.service
+	}
+	return ""
+}
+
+// failingPodBehind returns the first broken pod a service selects, by name.
+func (c *run) failingPodBehind(ctx context.Context, svc *corev1.Service) (*corev1.Pod, string) {
+	for _, p := range c.podsSelectedBy(ctx, svc) {
+		if reason := PodProblem(p); reason != "" {
+			return p, reason
+		}
+	}
+	return nil, ""
+}
+
+// podsSelectedBy lists the pods a service selects.
+func (c *run) podsSelectedBy(ctx context.Context, svc *corev1.Service) []*corev1.Pod {
+	if len(svc.Spec.Selector) == 0 {
+		return nil
+	}
+	var out []*corev1.Pod
+	pods, _ := c.podsInNamespace(ctx, svc.Namespace)
+	for i := range pods {
+		if labelsMatch(svc.Spec.Selector, pods[i].Labels) {
+			out = append(out, &pods[i])
+		}
+	}
+	return out
+}
+
+// dependentObservations lists the workloads that call a service in front of
+// the given pods: the blast radius of the target.
+func (c *run) dependentObservations(ctx context.Context, ns string, targets []*corev1.Pod, ref model.SourceRef) []model.Observation {
+	services, err := c.servicesInNamespace(ctx, ns)
+	if err != nil || len(targets) == 0 {
+		return nil
+	}
+	front := map[string]bool{}
+	for i := range services {
+		for _, p := range targets {
+			if len(services[i].Spec.Selector) > 0 && labelsMatch(services[i].Spec.Selector, p.Labels) {
+				front[services[i].Name] = true
+			}
+		}
+	}
+	if len(front) == 0 {
+		return nil
+	}
+	pods, err := c.podsInNamespace(ctx, ns)
+	if err != nil {
+		return nil
+	}
+	type hit struct {
+		service string
+		failing bool
+	}
+	hits := map[string]*hit{}
+	for i := range pods {
+		p := &pods[i]
+		for _, r := range c.references(ctx, p) {
+			if !front[r.service] {
+				continue
+			}
+			w := WorkloadName(p)
+			if hits[w] == nil {
+				hits[w] = &hit{service: r.service}
+			}
+			hits[w].failing = hits[w].failing || PodProblem(p) != ""
+		}
+	}
+	names := make([]string, 0, len(hits))
+	for n := range hits {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	if len(names) > maxDependents {
+		names = names[:maxDependents]
+	}
+	var obs []model.Observation
+	for _, n := range names {
+		obs = append(obs, collect.NewObservation("dependency.dependent", ref, targets[0].CreationTimestamp.Time,
+			model.ResourceRef{Kind: "service", Namespace: ns, Name: hits[n].service},
+			map[string]any{"dependent": n, "failing": hits[n].failing}, 1.0))
+	}
+	return obs
+}
+
+// WorkloadName is the name of the workload a pod belongs to. A ReplicaSet name
+// is the Deployment name plus a hash, so the hash is cut off.
+func WorkloadName(p *corev1.Pod) string {
+	for _, o := range p.OwnerReferences {
+		if o.Kind == "ReplicaSet" {
+			if h := p.Labels["pod-template-hash"]; h != "" {
+				return strings.TrimSuffix(o.Name, "-"+h)
+			}
+		}
+		return o.Name
+	}
+	return p.Name
+}
+
+// PodProblem names what is wrong with a pod right now, or "" when nothing is.
+func PodProblem(p *corev1.Pod) string {
+	if p.Status.Phase == corev1.PodSucceeded || p.DeletionTimestamp != nil {
+		return ""
+	}
+	if p.Status.Phase == corev1.PodFailed {
+		if p.Status.Reason != "" {
+			return p.Status.Reason
+		}
+		return "Failed"
+	}
+	for _, list := range [][]corev1.ContainerStatus{p.Status.InitContainerStatuses, p.Status.ContainerStatuses} {
+		for _, s := range list {
+			if w := s.State.Waiting; w != nil && w.Reason != "" && w.Reason != "ContainerCreating" && w.Reason != "PodInitializing" {
+				return w.Reason
+			}
+			if t := s.State.Terminated; t != nil && t.ExitCode != 0 {
+				if t.Reason != "" {
+					return t.Reason
+				}
+				return fmt.Sprintf("exit code %d", t.ExitCode)
+			}
+		}
+	}
+	if p.Status.Phase == corev1.PodPending {
+		return "Pending"
+	}
+	for _, cond := range p.Status.Conditions {
+		if cond.Type == corev1.PodReady && cond.Status == corev1.ConditionFalse {
+			return "NotReady"
+		}
+	}
+	return ""
+}
+
+// service returns one service from the cached list.
+func (c *run) service(ctx context.Context, ns, name string) *corev1.Service {
+	list, err := c.servicesInNamespace(ctx, ns)
+	if err != nil {
+		return nil
+	}
+	for i := range list {
+		if list[i].Name == name {
+			return &list[i]
+		}
+	}
+	return nil
+}
+
+// podsInNamespace lists a namespace's pods once per collection, sorted by name.
+func (c *run) podsInNamespace(ctx context.Context, ns string) ([]corev1.Pod, error) {
+	if l, ok := c.pods[ns]; ok {
+		return l.items, l.err
+	}
+	list, err := c.client.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{Limit: podListCap})
+	l := podList{err: err}
+	if err == nil {
+		l.items = list.Items
+		sort.Slice(l.items, func(i, j int) bool { return l.items[i].Name < l.items[j].Name })
+	}
+	c.pods[ns] = l
+	return l.items, l.err
+}

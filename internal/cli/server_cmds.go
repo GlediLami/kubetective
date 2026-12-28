@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	contextPkg "context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -18,10 +19,15 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/GlediLami/kubetective/internal/action"
+	"github.com/GlediLami/kubetective/internal/alert"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
+	"github.com/GlediLami/kubetective/internal/config"
 	"github.com/GlediLami/kubetective/internal/memory"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/record"
+	"github.com/GlediLami/kubetective/internal/reply"
+	"github.com/GlediLami/kubetective/internal/report"
+	"github.com/GlediLami/kubetective/internal/scan"
 	"github.com/GlediLami/kubetective/internal/server"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
@@ -44,6 +50,10 @@ func newServeCmd() *cobra.Command {
   GET  /v1/incidents     list recorded incidents
   GET  /v1/incidents/{id} read a full incident record
   GET  /healthz          liveness
+  POST /v1/alerts/{alertmanager|grafana|pagerduty|slack}
+                         investigate an alert and answer it in its thread.
+                         Off unless KUBETECTIVE_ALERT_TOKEN (bearer token) or
+                         KUBETECTIVE_SLACK_SIGNING_SECRET is set
 
 Gracefully drains on SIGINT/SIGTERM. With --pprof, runtime profiling
 endpoints are exposed under /debug/pprof/ (cpu/mem dumps for on-call
@@ -54,6 +64,9 @@ debugging - only enable when you need a profile).`,
 				return err
 			}
 			rest := &server.REST{Inv: newEngine(collectors...), Store: record.NewDefaultStore(), ClusterID: clusterID}
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			rest.Alerts = alertEndpoint(ctx, kubeconfig, kubeCtx)
 			var handler http.Handler = rest.Handler()
 			if enablePprof {
 				mux := http.NewServeMux()
@@ -66,9 +79,7 @@ debugging - only enable when you need a profile).`,
 				handler = mux
 			}
 
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			srv := &http.Server{Addr: listen, Handler: handler}
+			srv := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 			errCh := make(chan error, 1)
 			go func() {
 				slog.Info("serve listening", "addr", listen, "pprof", enablePprof)
@@ -97,6 +108,52 @@ debugging - only enable when you need a profile).`,
 	return cmd
 }
 
+// alertEndpoint wires the alert webhooks to the live pipeline and the reply
+// channels. It returns nil when no secret is configured.
+func alertEndpoint(ctx contextPkg.Context, kubeconfig, kubeCtx string) *server.Alerts {
+	st := currentSettings.ForContext(config.FirstNonEmpty(kubeCtx, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
+	secrets := st.Alerts.WithEnv()
+	answers := reply.New(replyConfig(st))
+	a := &server.Alerts{
+		Token:              secrets.Token,
+		SlackSigningSecret: secrets.SlackSigningSecret,
+		Handle: func(ctx contextPkg.Context, p *alert.Payload) error {
+			window := p.Window
+			if window == 0 {
+				window = 30 * time.Minute
+				if d, err := time.ParseDuration(st.Since); err == nil && d > 0 {
+					window = d
+				}
+			}
+			res, err := runInvestigationPipeline(ctx, p.Target, window, investigateOptions{kubeconfig: kubeconfig, context: kubeCtx})
+			if err != nil {
+				// The person or channel that asked should not wait for nothing.
+				// The investigation may have failed because its time ran out.
+				rctx, cancel := contextPkg.WithTimeout(contextPkg.WithoutCancel(ctx), 30*time.Second)
+				defer cancel()
+				if _, rerr := answers.Send(rctx, p, "could not investigate "+p.Target.String()+", see the server log"); rerr != nil && !errors.Is(rerr, reply.ErrNowhere) {
+					slog.Warn("reply not sent", "error", rerr)
+				}
+				return err
+			}
+			where, err := answers.Send(ctx, p, report.Plain(res))
+			if errors.Is(err, reply.ErrNowhere) {
+				slog.Info("alert investigated, no reply channel configured", "target", p.Target.String())
+				return nil
+			}
+			if err == nil {
+				slog.Info("alert answered", "target", p.Target.String(), "where", where)
+			}
+			return err
+		},
+	}
+	if !a.Enabled() {
+		return nil
+	}
+	a.Start(ctx)
+	return a
+}
+
 // newMCPCmd runs the Model Context Protocol server over stdio (thin
 // wrapper over the same pipeline).
 func newMCPCmd() *cobra.Command {
@@ -108,19 +165,23 @@ func newMCPCmd() *cobra.Command {
 		Use:   "mcp",
 		Short: "Run the MCP server over stdio (Model Context Protocol)",
 		Long: `Runs a minimal MCP server (JSON-RPC 2.0 over stdio) exposing
-read-only tools: investigate, replay, list_incidents, read_incident,
+read-only tools: investigate, scan, replay, list_incidents, read_incident,
 action_preview. Remediation stays human-gated in the CLI - there is
 deliberately no apply tool.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			collectors, _, _, err := buildLiveCollectors(kubeconfig, kubeCtx, "", "", "")
+			collectors, client, clusterID, err := buildLiveCollectors(kubeconfig, kubeCtx, "", "", "")
 			if err != nil {
 				return err
 			}
 			live := newEngine(collectors...)
 			store := record.NewDefaultStore()
 			mcp := &server.MCPServer{
-				Inv:   live,
-				Store: store,
+				Inv:       live,
+				Store:     store,
+				ClusterID: clusterID,
+				Scan: func(ctx contextPkg.Context, namespace string) (any, error) {
+					return scan.Run(ctx, client, live, scan.Options{Namespace: namespace, Since: 30 * time.Minute})
+				},
 				Replay: func(ctx contextPkg.Context, incidentID string, target model.ResourceRef) (*api.InvestigationResult, error) {
 					inc, err := store.Load(incidentID)
 					if err != nil {
@@ -265,6 +326,29 @@ severity, and time window. Memory-before-AI: the same store that powers
 		Short: "List recorded incidents",
 		RunE:  list.RunE,
 	}
+	var resolvedBy string
+	resolve := &cobra.Command{
+		Use:   "resolve <incident-id> <what fixed it>",
+		Short: "Write down what fixed an incident",
+		Long: `Appends what fixed an incident to its record. The next report with the same
+cause on the same workload shows it under SEEN BEFORE. A fix applied with
+"kubetective action --apply" is recorded without this command.`,
+		Example: `  kubetective incidents resolve incident-1786145202-checkout "rolled back 9f2c1a7"`,
+		Args:    cobra.MinimumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			note := strings.TrimSpace(strings.Join(args[1:], " "))
+			if note == "" {
+				return fmt.Errorf("say what fixed the incident")
+			}
+			if err := record.NewDefaultStore().Resolve(args[0], model.Resolution{Note: note, By: resolvedBy, At: time.Now().UTC()}); err != nil {
+				return fmt.Errorf("resolve %q: %w", args[0], err)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "noted for %s\n", args[0])
+			return nil
+		},
+	}
+	resolve.Flags().StringVar(&resolvedBy, "by", "", "who fixed it (optional)")
+	cmd.AddCommand(resolve)
 	cmd.AddCommand(list)
 	cmd.AddCommand(similar)
 	cmd.AddCommand(search)

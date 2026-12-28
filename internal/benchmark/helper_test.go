@@ -3,16 +3,21 @@ package benchmark
 import (
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/analyze/configregression"
+	"github.com/GlediLami/kubetective/internal/analyze/cputhrottle"
 	"github.com/GlediLami/kubetective/internal/analyze/crashloop"
 	"github.com/GlediLami/kubetective/internal/analyze/dns"
+	"github.com/GlediLami/kubetective/internal/analyze/eviction"
 	"github.com/GlediLami/kubetective/internal/analyze/hpa"
 	"github.com/GlediLami/kubetective/internal/analyze/imagepull"
+	"github.com/GlediLami/kubetective/internal/analyze/initblocked"
+	"github.com/GlediLami/kubetective/internal/analyze/missingref"
 	"github.com/GlediLami/kubetective/internal/analyze/nodepressure"
 	"github.com/GlediLami/kubetective/internal/analyze/oom"
 	"github.com/GlediLami/kubetective/internal/analyze/probe"
 	"github.com/GlediLami/kubetective/internal/analyze/pvc"
 	"github.com/GlediLami/kubetective/internal/analyze/scheduling"
 	"github.com/GlediLami/kubetective/internal/analyze/service"
+	"github.com/GlediLami/kubetective/internal/analyze/upstream"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/engine"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -33,7 +38,8 @@ func contractFactory(cs ...collect.Collector) api.Investigator {
 	for _, a := range []analyze.Analyzer{
 		oom.New(), crashloop.New(), imagepull.New(), scheduling.New(),
 		probe.New(), service.New(), nodepressure.New(), configregression.New(),
-		dns.New(), pvc.New(), hpa.New(),
+		dns.New(), pvc.New(), hpa.New(), missingref.New(), initblocked.New(),
+		eviction.New(), cputhrottle.New(), upstream.New(),
 	} {
 		areg.Register(a)
 	}

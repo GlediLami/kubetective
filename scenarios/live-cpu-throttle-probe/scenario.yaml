@@ -1,6 +1,6 @@
 name: live-cpu-throttle-probe
 description: >-
-  HARD SET, RECORDED LIVE. A container is given a 10m CPU limit — one hundredth
+  RECORDED LIVE. A container is given a 10m CPU limit — one hundredth
   of a core — and a liveness probe that has to finish inside one second. The
   process is healthy and does nothing wrong; it simply never gets enough CPU to
   answer in time, so the kubelet kills it, and keeps killing it.
@@ -14,15 +14,19 @@ description: >-
 
   Kept as a coverage gap made executable. When someone adds CPU throttling
   analysis, this scenario starts passing on its own.
+
+  FIXED IN 1.1. The text above describes the engine up to 1.0. The cputhrottle
+  analyzer blames the 10m limit. No throttling metric was recorded, so confidence
+  stays below what a measurement would give.
 ground_truth:
   root_cause: >-
     The container's 10m CPU limit starves the liveness probe, which times out
     and causes the kubelet to restart a process that was never unhealthy.
   top_hypothesis_category: cpu-throttling
-  advisory: true
-  # Confidently wrong is worse than hedged wrong. An engine with no visibility
-  # into CPU should not report 91% on a workload whose failure it cannot see.
+  # Inferred from the limit and the timeouts, not measured.
   max_score: 0.80
+  expected_finding_analyzers: [cputhrottle]
+  expected_status: CPUTHROTTLED
 
 mutations:
   - name: without-the-probe-events

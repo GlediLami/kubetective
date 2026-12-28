@@ -8,6 +8,7 @@ import (
 
 	"github.com/GlediLami/kubetective/internal/action"
 	"github.com/GlediLami/kubetective/internal/engine"
+	"github.com/GlediLami/kubetective/internal/memory"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/record"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -21,12 +22,16 @@ const mcpProtocolVersion = "2024-11-05"
 // tools/list, tools/call, ping) speaking the Model Context Protocol over
 // stdio.
 //
-// Tools are read-only: investigate, replay, list_incidents, read_incident,
+// Tools are read-only: investigate, scan, replay, list_incidents, read_incident,
 // action_preview. There is deliberately no apply tool - remediation stays
 // human-gated in the CLI.
 type MCPServer struct {
 	Inv   api.Investigator
 	Store *record.Store
+	// ClusterID limits the memory of past incidents to this cluster.
+	ClusterID string
+	// Scan ranks everything broken; empty namespace means all.
+	Scan func(ctx context.Context, namespace string) (any, error)
 	// Replay re-runs a recorded incident; wired by the CLI with a
 	// replay-backed engine. Required by the replay/action_preview tools.
 	Replay func(ctx context.Context, incidentID string, target model.ResourceRef) (*api.InvestigationResult, error)
@@ -107,10 +112,14 @@ func (m *MCPServer) tools() []toolSpec {
 	return []toolSpec{
 		{Name: "investigate", Description: "Run an investigation against the cluster and return the full result",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{
-				"target":    str("resource to investigate, e.g. deployment/checkout"),
+				"target":    str("resource to investigate: pod, deployment, statefulset, daemonset, service or namespace, e.g. deployment/checkout"),
 				"namespace": str("namespace (optional)"),
 				"since":     str("window, e.g. 30m, 2h (optional)"),
 			}, "required": []string{"target"}}},
+		{Name: "scan", Description: "Find everything that is broken in the cluster right now, ranked, with the cause of each. Start here when no workload is named",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{
+				"namespace": str("namespace (optional, default: all namespaces)"),
+			}}},
 		{Name: "replay", Description: "Replay a recorded incident through the current engine",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{
 				"incident_id": str("incident id or path to a .jsonl record"),
@@ -155,13 +164,27 @@ func (m *MCPServer) handleToolCall(id json.RawMessage, params json.RawMessage) (
 		if err != nil {
 			return textResult(map[string]string{"error": err.Error()}, true)
 		}
-		req := &api.InvestigationRequest{Target: ref}
+		req := &api.InvestigationRequest{Target: ref, Window: api.Since(defaultWindow)}
 		if since := strArg(call.Arguments, "since"); since != "" {
-			if d, derr := time.ParseDuration(since); derr == nil {
-				req.Window = api.Since(d)
+			d, derr := time.ParseDuration(since)
+			if derr != nil || d <= 0 {
+				return textResult(map[string]string{"error": fmt.Sprintf("invalid since %q, use for example 30m or 2h", since)}, true)
 			}
+			req.Window = api.Since(d)
 		}
 		res, err := m.Inv.Investigate(ctx, req)
+		if err != nil {
+			return textResult(map[string]string{"error": err.Error()}, true)
+		}
+		if m.Store != nil {
+			res.SeenBefore = memory.SeenBefore(m.Store, record.BuildIncident(engine.Version, req, res, m.ClusterID), time.Now())
+		}
+		return textResult(res, false)
+	case "scan":
+		if m.Scan == nil {
+			return textResult(map[string]string{"error": "scan needs a live cluster"}, true)
+		}
+		res, err := m.Scan(ctx, strArg(call.Arguments, "namespace"))
 		if err != nil {
 			return textResult(map[string]string{"error": err.Error()}, true)
 		}

@@ -33,6 +33,8 @@ func fixtureResponse(t *testing.T) http.HandlerFunc {
 				"metric":{"container":"checkout"},
 				"values":[[1754582400,"0"],[1754582460,"0"]]
 			}]}}`)
+		case query == `sum by (container) (container_cpu_cfs_periods_total{namespace="prod", pod="checkout-7f84c9"})`:
+			fmt.Fprint(w, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
 		case query == `sum by (container) (container_cpu_usage_seconds_total{namespace="prod", pod="checkout-7f84c9"})`:
 			fmt.Fprint(w, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
 		default:

@@ -103,6 +103,15 @@ var scrubbers = []struct {
 	{"opaque", regexp.MustCompile(`\b[A-Za-z0-9+/]{40,}={0,2}\b`), "<opaque>"},
 }
 
+// Scrub removes anything that looks like a secret, an address or an email from
+// free text. It keeps names. Use it for text that leaves the terminal.
+func Scrub(s string) string {
+	for _, sc := range scrubbers {
+		s = sc.re.ReplaceAllString(s, sc.replace)
+	}
+	return s
+}
+
 // Well-known Kubernetes names are not organisational identifiers — every
 // cluster has a kube-system namespace and a coredns deployment. Pseudonymising
 // them removes no information about who runs the cluster and does remove
@@ -355,12 +364,16 @@ func (r *Redactor) resourceString(s string) string {
 // identityKeys are payload fields that name a thing rather than describe one.
 // They are pseudonymised, never scrubbed, so correlation survives.
 var identityKeys = map[string]string{
-	"container":   "container",
-	"node":        "node",
-	"owner_name":  "workload",
-	"workload":    "workload",
-	"pod":         "workload",
-	"volume_name": "workload",
+	"container":    "container",
+	"node":         "node",
+	"owner_name":   "workload",
+	"workload":     "workload",
+	"pod":          "workload",
+	"volume_name":  "workload",
+	"service":      "workload",
+	"root_service": "workload",
+	"failing_pod":  "workload",
+	"dependent":    "workload",
 }
 
 // structuralKeys carry engine semantics ("OOMKilled", "Running", "MemoryPressure").
@@ -369,6 +382,7 @@ var structuralKeys = map[string]bool{
 	"reason": true, "phase": true, "status": true, "type": true,
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
 	"health": true, "sync": true, "controller": true,
+	"via_kind": true, "failing_reason": true,
 }
 
 func (r *Redactor) payload(p map[string]any) map[string]any {

@@ -6,6 +6,68 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-29
+
+The verdicts that were wrong in 1.0 are fixed, and the engine says "unknown" when
+it does not know. New: a demo, a cluster scan, markdown reports, exit codes, a
+GitHub Action, and answers in the alert's thread.
+
+### Added
+
+- Five analyzers: missing Secret or ConfigMap (or a key in one), blocked init
+  container, eviction, CPU throttling, and upstream dependency.
+- Dependencies. The collector finds the Services a pod calls in its probes, init
+  containers, env values and arguments. A frontend is no longer blamed for its
+  backend, and the cause is followed two steps. Only the name of the Service is
+  kept, never the value it was found in.
+- `BLAST RADIUS` in the report: the workloads that call the broken one.
+- Targets `service/`, `statefulset/` and `daemonset/`, and the short names
+  `deploy`, `po`, `svc`, `sts`, `ds`, `ns`.
+- `kubetective demo`: a real report without a cluster.
+- `kubetective scan`: finds everything that is broken, investigates one pod per
+  workload and ranks the results. Also an MCP tool.
+- `--format=markdown` for `investigate`, `replay`, `alert`, `demo` and `scan`
+  (#4). Secrets are scrubbed, and text from the cluster cannot add links or
+  mentions.
+- `--exit-code[=severity]` for `investigate`, `replay` and `alert` (#5): 2 when
+  the verdict reaches the severity, 3 when there is no verdict.
+- A GitHub Action that waits for a rollout and comments the cause on the pull
+  request when it fails. See `docs/github-action.md`.
+- Alertmanager payloads, PagerDuty v3 webhooks, `alert --reply`, and the endpoint
+  `POST /v1/alerts/{provider}` in `serve`. The verdict is posted to the Slack
+  thread of the alert or to the PagerDuty incident. The endpoint is off until a
+  token is set.
+- `SEEN BEFORE` in every report: earlier incidents with the same cause and what
+  fixed them. `kubetective incidents resolve <id> <note>` writes down a fix.
+
+### Changed
+
+- "Configuration regression" needs a commit, or a GitOps controller that reports
+  trouble. Before, it was the fallback for everything, at 65 to 79%.
+- When something is broken and no analyzer matches, the status is `UNKNOWN` and
+  the report lists what is broken. When the target cannot be read, the status is
+  `NODATA`. Both used to look like a healthy result.
+- Four of the five live recordings the engine got wrong now gate the build. The
+  suite has 31 scenarios.
+- The note about similar incidents on stderr is gone. `SEEN BEFORE` replaces it.
+- `deploy/rbac.yaml` no longer asks for access to Secrets. It was never used.
+
+### Fixed
+
+- An OOM kill was missed once the container had restarted. The kubelet keeps it
+  only in the last state, which was not recorded as a termination.
+- A commit made after the crash was still blamed for it.
+- Init containers were always recorded as waiting, because their state was read
+  from the wrong list.
+- A pod that already has a node is not reported as unschedulable.
+- A Service whose pods are not ready is not reported as a selector mismatch.
+- `serve` and `mcp` kept the list of Services from the first request for their
+  whole life, and parallel requests could race on it.
+- REST and MCP read `kind/namespace/name`, the form that records use, in the
+  wrong order.
+- Resolved Grafana alerts no longer start an investigation.
+- Deprecation warnings of the Kubernetes API are not printed into the report.
+
 ## [1.0.3] - 2026-12-11
 
 No engine changes. This release makes KubeTective easier to find and to use

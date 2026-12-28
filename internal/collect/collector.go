@@ -5,6 +5,7 @@ package collect
 
 import (
 	"context"
+	"time"
 
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -16,8 +17,11 @@ import (
 // Kubernetes collector's pod.state observations. EvidenceRequests carries the
 // adaptive loop's targeted asks.
 type ScopePlan struct {
-	Targets          []model.ResourceRef
-	Window           api.Window
+	Targets []model.ResourceRef
+	Window  api.Window
+	// Now is the moment of the investigation. It stays the same across
+	// collection rounds, so ages do not change an observation's identity.
+	Now              time.Time
 	Logs             bool
 	MaxLogLines      int
 	Prior            []model.Observation

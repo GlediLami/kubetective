@@ -1,0 +1,20 @@
+name: upstream-two-hops
+description: >-
+  Frontend calls backend, backend calls a database, and the database cannot
+  pull its image. The frontend's report must name the database.
+  Recorded from the fake cluster in internal/cli/diagnose_test.go, not from a
+  live one.
+ground_truth:
+  root_cause: >-
+    The database image cannot be pulled. Backend and frontend fail behind it.
+  top_hypothesis_category: upstream-dependency
+  min_score: 0.8
+  expected_finding_analyzers: [upstream]
+  expected_status: UPSTREAMDOWN
+mutations:
+  - name: without-the-dependency
+    reason: >-
+      The dependency record is the only fact that connects this workload to the
+      one that broke. Without it the engine must not blame another service.
+    remove_kinds: [dependency.state]
+    expect_category_not: upstream-dependency

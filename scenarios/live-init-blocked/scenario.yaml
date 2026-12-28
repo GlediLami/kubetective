@@ -1,6 +1,6 @@
 name: live-init-blocked
 description: >-
-  HARD SET, RECORDED LIVE. An init container polls for a database Service that
+  RECORDED LIVE. An init container polls for a database Service that
   nobody ever deployed, and will keep polling forever. The pod is scheduled, the
   image is pulled, nothing has crashed and nothing is being killed — it is
   Init:0/1, quietly, for as long as anyone leaves it.
@@ -17,10 +17,21 @@ description: >-
   An engine that cannot explain an incident should say so. "I have no
   hypothesis" is a supported outcome — the `healthy` scenario proves the engine
   can stay silent — and it is the correct one here.
+
+  FIXED IN 1.1. The text above describes the engine up to 1.0. The initblocked
+  analyzer names the init container. This recording does not say how long it has
+  been running, so confidence has to stay low. New recordings carry the time.
 ground_truth:
   root_cause: >-
     An init container blocks forever waiting for a Service that was never
     deployed, so the pod never progresses past initialisation.
   top_hypothesis_category: init-dependency
-  advisory: true
+  # No duration in the record: this could be a pod that started a second ago.
   max_score: 0.60
+  expected_finding_analyzers: [initblocked]
+  expected_status: INITBLOCKED
+mutations:
+  - name: without-waiting-state
+    reason: PodInitializing is the only sign that an init container is in the way.
+    remove_kinds: [container.waiting]
+    expect_category: "-"

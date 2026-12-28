@@ -10,6 +10,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -19,6 +20,44 @@ type LLMSettings struct {
 	Model   string `yaml:"model,omitempty"`
 	BaseURL string `yaml:"base_url,omitempty"`
 	APIKey  string `yaml:"api_key,omitempty"`
+}
+
+// AlertSettings connects alerts to replies. Prefer the environment variables
+// for the tokens.
+type AlertSettings struct {
+	// Token protects POST /v1/alerts/{provider}. Slack commands use the signing
+	// secret instead. Without either the endpoint is off.
+	Token              string `yaml:"token,omitempty"`
+	SlackSigningSecret string `yaml:"slack_signing_secret,omitempty"`
+	SlackToken         string `yaml:"slack_token,omitempty"`
+	SlackChannel       string `yaml:"slack_channel,omitempty"`
+	PagerDutyToken     string `yaml:"pagerduty_token,omitempty"`
+	PagerDutyFrom      string `yaml:"pagerduty_from,omitempty"`
+}
+
+// WithEnv overlays the environment variables. Values lose surrounding
+// whitespace: a Kubernetes Secret made with echo ends in a newline, and with it
+// no token matches and no header is valid.
+func (a AlertSettings) WithEnv() AlertSettings {
+	env := func(key string) string { return strings.TrimSpace(os.Getenv(key)) }
+	return a.merge(AlertSettings{
+		Token:              env("KUBETECTIVE_ALERT_TOKEN"),
+		SlackSigningSecret: env("KUBETECTIVE_SLACK_SIGNING_SECRET"),
+		SlackToken:         env("KUBETECTIVE_SLACK_TOKEN"),
+		SlackChannel:       env("KUBETECTIVE_SLACK_CHANNEL"),
+		PagerDutyToken:     env("KUBETECTIVE_PAGERDUTY_TOKEN"),
+		PagerDutyFrom:      env("KUBETECTIVE_PAGERDUTY_FROM"),
+	})
+}
+
+func (a AlertSettings) merge(p AlertSettings) AlertSettings {
+	a.Token = FirstNonEmpty(p.Token, a.Token)
+	a.SlackSigningSecret = FirstNonEmpty(p.SlackSigningSecret, a.SlackSigningSecret)
+	a.SlackToken = FirstNonEmpty(p.SlackToken, a.SlackToken)
+	a.SlackChannel = FirstNonEmpty(p.SlackChannel, a.SlackChannel)
+	a.PagerDutyToken = FirstNonEmpty(p.PagerDutyToken, a.PagerDutyToken)
+	a.PagerDutyFrom = FirstNonEmpty(p.PagerDutyFrom, a.PagerDutyFrom)
+	return a
 }
 
 // Settings is the user-facing configuration schema (kubetective.yaml).
@@ -34,9 +73,11 @@ type Settings struct {
 	LLM           LLMSettings `yaml:"llm,omitempty"`
 	ServerListen  string      `yaml:"server_listen,omitempty"`
 	// Webhook fires on completed investigations (opt-in, HMAC-secured).
-	WebhookURL    string              `yaml:"webhook_url,omitempty"`
-	WebhookSecret string              `yaml:"webhook_secret,omitempty"`
-	Clusters      map[string]Settings `yaml:"clusters,omitempty"` // per-context overrides (v0.9)
+	WebhookURL    string `yaml:"webhook_url,omitempty"`
+	WebhookSecret string `yaml:"webhook_secret,omitempty"`
+	// Alerts answers alerts where they were raised.
+	Alerts   AlertSettings       `yaml:"alerts,omitempty"`
+	Clusters map[string]Settings `yaml:"clusters,omitempty"` // per-context overrides (v0.9)
 }
 
 // ForContext returns the effective settings for a kubeconfig context: the
@@ -63,6 +104,7 @@ func (s Settings) merge(p Settings) Settings {
 	s.ServerListen = FirstNonEmpty(p.ServerListen, s.ServerListen)
 	s.WebhookURL = FirstNonEmpty(p.WebhookURL, s.WebhookURL)
 	s.WebhookSecret = FirstNonEmpty(p.WebhookSecret, s.WebhookSecret)
+	s.Alerts = s.Alerts.merge(p.Alerts)
 	s.LLM.Model = FirstNonEmpty(p.LLM.Model, s.LLM.Model)
 	s.LLM.BaseURL = FirstNonEmpty(p.LLM.BaseURL, s.LLM.BaseURL)
 	s.LLM.APIKey = FirstNonEmpty(p.LLM.APIKey, s.LLM.APIKey)

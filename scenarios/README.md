@@ -38,7 +38,7 @@ mutations:
 ```
 
 The gate deletes that evidence, replays, and requires the verdict to move as
-declared. Fifteen such claims are checked. One of them is inverted on purpose
+declared. One of them is inverted on purpose
 (`oom-after-deploy/termination-records-are-redundant`) and asserts the verdict
 must *not* move — documenting where the engine's redundancy actually lies.
 
@@ -67,50 +67,44 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (25)
+## Current suite (31)
 
-**From a live cluster (6).** Recorded off real kind clusters against a real API
-server, real kubelet events and real container logs, then sanitised for
-publication. **Five of the six are misses**, and they are the most valuable
-records here.
+**From a live cluster (6).** Recorded on real kind clusters with real kubelet
+events and container logs, then sanitised.
 
-| Scenario | What it is | Engine says |
-|---|---|---|
-| `live-oom-config-regression` | OOMKill traced to the commit that caused it | ✅ correct, 97% |
-| `live-cpu-throttle-probe` | A 10m CPU limit starves the liveness probe; the kubelet kills a healthy process | ❌ `probe`, 91% — the symptom |
-| `live-upstream-dependency` | Frontend readiness fails because its backend never pulled its image | ❌ `probe`, 87% — blames the healthy workload |
-| `live-ephemeral-storage-evict` | Container writes past its emptyDir sizeLimit; kubelet evicts it | ❌ `config-regression`, 79% — no change identified |
-| `live-missing-secret-mount` | Pod mounts a Secret that was never created | ❌ `config-regression`, 79% |
-| `live-init-blocked` | Init container waits forever for a Service nobody deployed | ❌ `config-regression`, 79% |
+| Scenario | What it is | Engine 1.0 | Engine 1.1 |
+|---|---|---|---|
+| `live-oom-config-regression` | OOMKill traced to the commit that caused it | correct, 97% | correct, 97% |
+| `live-missing-secret-mount` | Pod mounts a Secret that was never created | wrong, `config-regression` 79% | correct, 91% |
+| `live-ephemeral-storage-evict` | Container writes past its emptyDir limit and is evicted | wrong, `config-regression` 79% | correct, 91% |
+| `live-cpu-throttle-probe` | A 10m CPU limit starves the liveness probe | wrong, `probe` 91% | correct, 79% |
+| `live-init-blocked` | An init container waits for a Service nobody deployed | wrong, `config-regression` 79% | correct, 59% |
+| `live-upstream-dependency` | Frontend readiness fails because its backend never started | wrong, `probe` 87% | wrong, `probe` 87% |
 
-The bottom three are one bug seen from three unrelated incidents. The verdict
-survives deleting every recorded event, which means it does not rest on evidence
-about the failure — it rests on the deployment being present in the recording,
-which is true of every investigation ever run. Those three carry **no
-mutations**, deliberately: a mutation is a claim that a verdict depends on a
-specific fact, and this one depends on none.
+The four fixed ones gate the build now. The new analyzers were written with these
+recordings in view, so passing them shows the bug is gone. It does not show how
+well the analyzers do on incidents nobody has recorded yet.
 
-The middle two are coverage gaps rather than bugs: there is no CPU analyzer, and
-causation does not travel across a Service edge to whatever is behind it. Both
-are gaps made executable — when someone closes them, the scenarios start passing
-on their own.
+`live-upstream-dependency` stays a miss. The recording was made before the engine
+collected dependencies, so the fact that decides it is not in the file.
+`upstream-dependency` is the same incident with that fact recorded.
 
-**Gated (17).** Including `live-oom-config-regression`, plus `oom-after-deploy`,
-`oom-memory-growth`, `crashloop`, `imagepull`, `pending-unschedulable`,
-`bad-readiness-probe`, `liveness-probe-failure`, `node-pressure`,
-`pvc-unschedulable`, `service-selector-mismatch`, `hpa-at-max`,
-`config-regression`, `gitops-drift`, `dns-failure`, `dns-events-only`
-(secondary-signal lock), `healthy` (negative control — the engine must stay
-silent).
+**From the fake cluster (6).** `upstream-dependency`, `upstream-two-hops`,
+`init-waits-for-dead-service`, `missing-configmap-key`,
+`service-selects-nothing` and `unexplained-not-ready` are recorded from
+`internal/cli/diagnose_test.go`. The collector and the engine are the real ones.
+The cluster behind them is not.
 
-**Hard set (8, advisory).** The three ambiguous scenarios above, plus the five
-live misses.
+`unexplained-not-ready` checks that the engine says `UNKNOWN` when nothing in the
+record names a cause.
 
-Six of the gated scenarios are discriminative: the correct verdict has to beat
-a plausible competitor. `config-regression` must beat plain memory,
-`dns-failure` must beat crashloop, `node-pressure` must beat per-pod memory,
-`pvc-unschedulable` must beat generic scheduling, `liveness-probe-failure` must
-beat crashloop, `gitops-drift` must beat crashloop.
+**Hard set (4, advisory).** The three ambiguous scenarios above, and
+`live-upstream-dependency`.
+
+All others gate the build. In several of them the right verdict has to beat a
+plausible competitor: `config-regression` must beat plain memory, `dns-failure`
+must beat crashloop, `node-pressure` must beat per-pod memory, and
+`upstream-dependency` must beat the failing probe.
 
 ## Contributing a scenario
 

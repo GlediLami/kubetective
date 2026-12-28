@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -55,7 +56,14 @@ type line struct {
 	// Result is lazy-parsed: the file is an append-only log that also carries
 	// foreign line kinds (action.audit etc.) whose fields must never break
 	// replay (regression: audit's string "result" field collided here).
-	Result json.RawMessage `json:"result,omitempty"`
+	Result     json.RawMessage   `json:"result,omitempty"`
+	Resolution *model.Resolution `json:"resolution,omitempty"`
+
+	// Fields of an action.audit line, which carries "kind" and no "type".
+	Kind      string `json:"kind,omitempty"`
+	User      string `json:"user,omitempty"`
+	Timestamp string `json:"timestamp,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 type incidentMetaLine struct {
@@ -188,9 +196,15 @@ func (s *Store) Load(id string) (*model.Incident, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return Read(f, path)
+}
 
+// Read parses an incident record. name is used for the incident id and in
+// error messages.
+func Read(rd io.Reader, path string) (*model.Incident, error) {
 	inc := &model.Incident{ID: strings.TrimSuffix(filepath.Base(path), ".jsonl")}
-	sc := bufio.NewScanner(f)
+	explicit := false
+	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	lineNo := 0
 	for sc.Scan() {
@@ -218,6 +232,18 @@ func (s *Store) Load(id string) (*model.Incident, error) {
 					inc.Result = &rr
 				}
 			}
+		case "resolution":
+			if l.Resolution != nil {
+				inc.Resolution, explicit = l.Resolution, true // the last one wins
+			}
+		case "":
+			// A fix that was applied through kubetective is a resolution too,
+			// unless a person wrote down a better one.
+			var result string
+			if l.Kind == "action.audit" && l.Error == "" && !explicit && json.Unmarshal(l.Result, &result) == nil && result != "" {
+				at, _ := time.Parse(time.RFC3339, l.Timestamp)
+				inc.Resolution = &model.Resolution{Note: result, By: l.User, At: at}
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -237,6 +263,27 @@ func (s *Store) Load(id string) (*model.Incident, error) {
 	}
 	return inc, nil
 }
+
+// Resolve appends what fixed an incident to its record.
+func (s *Store) Resolve(id string, r model.Resolution) error {
+	inc, err := s.LoadID(id)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(s.dir, inc.ID+".jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := json.NewEncoder(f).Encode(line{Type: "resolution", Resolution: &r}); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// Created reads the creation time out of an incident id. It is zero for ids
+// that do not carry one.
+func Created(id string) time.Time { return idTimestamp(id) }
 
 // List returns incident IDs, newest first.
 func (s *Store) List() ([]string, error) {

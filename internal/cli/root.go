@@ -6,6 +6,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -19,16 +20,21 @@ import (
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/analyze/configregression"
+	"github.com/GlediLami/kubetective/internal/analyze/cputhrottle"
 	"github.com/GlediLami/kubetective/internal/analyze/crashloop"
 	"github.com/GlediLami/kubetective/internal/analyze/dns"
+	"github.com/GlediLami/kubetective/internal/analyze/eviction"
 	"github.com/GlediLami/kubetective/internal/analyze/hpa"
 	"github.com/GlediLami/kubetective/internal/analyze/imagepull"
+	"github.com/GlediLami/kubetective/internal/analyze/initblocked"
+	"github.com/GlediLami/kubetective/internal/analyze/missingref"
 	"github.com/GlediLami/kubetective/internal/analyze/nodepressure"
 	"github.com/GlediLami/kubetective/internal/analyze/oom"
 	"github.com/GlediLami/kubetective/internal/analyze/probe"
 	"github.com/GlediLami/kubetective/internal/analyze/pvc"
 	"github.com/GlediLami/kubetective/internal/analyze/scheduling"
 	"github.com/GlediLami/kubetective/internal/analyze/service"
+	"github.com/GlediLami/kubetective/internal/analyze/upstream"
 	"github.com/GlediLami/kubetective/internal/benchmark"
 	"github.com/GlediLami/kubetective/internal/config"
 	"github.com/GlediLami/kubetective/internal/score"
@@ -83,13 +89,22 @@ func Execute() {
 	// `kubectl-investigate <target>`, so the first positional argument is the
 	// investigation target, not a subcommand.
 	if isPluginInvocation() {
+		// Help must show the command the user can type.
+		root.Annotations = map[string]string{cobra.CommandDisplayNameAnnotation: "kubectl investigate"}
 		args := os.Args[1:]
-		if len(args) > 0 && !isKnownCommand(args[0]) {
+		if len(args) > 0 && !isKnownCommand(root, args[0]) {
 			args = append([]string{"investigate"}, args...)
 			root.SetArgs(args)
 		}
 	}
 	if err := root.Execute(); err != nil {
+		var ex *exitError
+		if errors.As(err, &ex) {
+			if ex.err != nil {
+				fmt.Fprintln(os.Stderr, "error:", ex.err)
+			}
+			os.Exit(ex.code)
+		}
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
@@ -100,10 +115,17 @@ func isPluginInvocation() bool {
 	return base == "kubectl-investigate" || strings.HasPrefix(base, "kubectl-investigate")
 }
 
-func isKnownCommand(arg string) bool {
+// isKnownCommand asks the command tree, so a new subcommand is never taken for
+// a pod of that name.
+func isKnownCommand(root *cobra.Command, arg string) bool {
 	switch arg {
-	case "investigate", "replay", "benchmark", "doctor", "version", "help", "completion", "alert":
+	case "help", "completion", "-h", "--help", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
 		return true
+	}
+	for _, c := range root.Commands() {
+		if c.Name() == arg || c.HasAlias(arg) {
+			return true
+		}
 	}
 	return false
 }
@@ -131,6 +153,8 @@ Install as a kubectl plugin (binary named kubectl-investigate) and run:
 		SilenceErrors: true, // Execute() prints the error exactly once
 	}
 	root.AddCommand(newInvestigateCmd())
+	root.AddCommand(newScanCmd())
+	root.AddCommand(newDemoCmd())
 	root.AddCommand(newReplayCmd())
 	root.AddCommand(newBenchmarkCmd())
 	root.AddCommand(newDoctorCmd())
@@ -174,6 +198,11 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(pvc.New())
 	ar.Register(service.New())
 	ar.Register(hpa.New())
+	ar.Register(missingref.New())
+	ar.Register(initblocked.New())
+	ar.Register(eviction.New())
+	ar.Register(cputhrottle.New())
+	ar.Register(upstream.New())
 	ar.Register(configregression.New())
 	return engine.New(reg, ar)
 }
@@ -233,6 +262,7 @@ func newInvestigateCmd() *cobra.Command {
 		llmModel      string
 		llmBaseURL    string
 		llmAPIKey     string
+		gate          exitGate
 	)
 	cmd := &cobra.Command{
 		Use:   "investigate <resource>",
@@ -241,7 +271,10 @@ func newInvestigateCmd() *cobra.Command {
   kubectl investigate deployment/checkout --since=2h
   kubectl investigate --namespace production --since=30m --prometheus-url=http://localhost:9090`,
 		Args: cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: gate.wrap(func(cmd *cobra.Command, args []string) error {
+			if err := checkFormat(format); err != nil {
+				return err
+			}
 			// Settings defaults (lowest precedence): per-context profile,
 			// then top-level, for namespace + window.
 			st := currentSettings.ForContext(config.FirstNonEmpty(context, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
@@ -267,12 +300,12 @@ func newInvestigateCmd() *cobra.Command {
 				lokiURL:       lokiURL,
 				gitRepo:       gitRepo,
 			}
-			res, err := runInvestigationPipeline(cmd, target, since, opts)
+			res, err := runInvestigationPipeline(cmd.Context(), target, since, opts)
 			if err != nil {
 				return err
 			}
-			if format == "json" {
-				return renderJSON(res)
+			if format != "text" {
+				return gate.finish(render(cmd.OutOrStdout(), format, res), res)
 			}
 			// Optional AI synthesis: digest-only, validated, never
 			// authoritative - the engine's verdicts stand alone.
@@ -306,13 +339,14 @@ func newInvestigateCmd() *cobra.Command {
 					explanation = exp
 				}
 			}
-			return renderText(res, explanation)
-		},
+			return gate.finish(renderText(cmd.OutOrStdout(), res, explanation), res)
+		}),
 	}
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "kubernetes namespace")
 	cmd.Flags().DurationVar(&since, "since", 30*time.Minute, "investigation window: how far back to look")
 	cmd.Flags().BoolVar(&noLogs, "no-logs", false, "skip container log collection")
-	cmd.Flags().StringVar(&format, "format", "text", "output format: text | json")
+	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
+	gate.register(cmd)
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "path to kubeconfig (default: KUBECONFIG or ~/.kube/config)")
 	cmd.Flags().StringVar(&context, "context", "", "kubeconfig context to use")
 	cmd.Flags().StringVar(&prometheusURL, "prometheus-url", "", "Prometheus base URL (or KUBETECTIVE_PROMETHEUS env) for metric evidence")
@@ -340,7 +374,7 @@ type investigateOptions struct {
 // `investigate` and `alert`: wire collectors -> engine -> record -> webhook
 // -> memory note. The caller renders the result (text/JSON) and may add the
 // optional AI layer on top.
-func runInvestigationPipeline(cmd *cobra.Command, target model.ResourceRef, since time.Duration, opts investigateOptions) (*api.InvestigationResult, error) {
+func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, since time.Duration, opts investigateOptions) (*api.InvestigationResult, error) {
 	st := currentSettings.ForContext(config.FirstNonEmpty(opts.context, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
 	collectors, _, clusterID, err := buildLiveCollectors(opts.kubeconfig, opts.context, opts.prometheusURL, opts.gitRepo, opts.lokiURL)
 	if err != nil {
@@ -359,7 +393,7 @@ func runInvestigationPipeline(cmd *cobra.Command, target model.ResourceRef, sinc
 		Window: api.Since(since),
 		Scope:  api.ScopeOptions{Logs: !opts.noLogs},
 	}
-	res, err := eng.Investigate(cmd.Context(), req)
+	res, err := eng.Investigate(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -369,6 +403,7 @@ func runInvestigationPipeline(cmd *cobra.Command, target model.ResourceRef, sinc
 	if path, serr := store.Save(inc); serr == nil {
 		res.Meta.RecordID = path
 	}
+	res.SeenBefore = memory.SeenBefore(store, inc, time.Now())
 	slog.Info("investigation completed",
 		"target", target.String(),
 		"incident_id", filepath.Base(strings.TrimSuffix(res.Meta.RecordID, ".jsonl")),
@@ -396,25 +431,19 @@ func runInvestigationPipeline(cmd *cobra.Command, target model.ResourceRef, sinc
 			n.Findings = append(n.Findings, notify.Finding{Analyzer: f.Analyzer, Severity: string(f.Severity), Title: f.Title})
 		}
 		secret := config.FirstNonEmpty(os.Getenv("KUBETECTIVE_WEBHOOK_SECRET"), st.WebhookSecret)
-		if werr := notify.Send(cmd.Context(), url, secret, n); werr != nil {
+		if werr := notify.Send(ctx, url, secret, n); werr != nil {
 			fmt.Fprintf(os.Stderr, "note: webhook notification failed: %v\n", werr)
-		}
-	}
-	// Incident memory: "seen this before?" (v0.8) — surface similar past
-	// incidents before the main output.
-	if id := res.Meta.RecordID; id != "" {
-		if matches, merr := memory.Similar(store, filepath.Base(id), 3, clusterID); merr == nil && len(matches) > 0 {
-			fmt.Fprintf(os.Stderr, "note: similar past incident(s):\n")
-			for _, m := range matches {
-				fmt.Fprintf(os.Stderr, "  %s (overlap %.0f%%, %s) target=%s cluster=%s\n", m.IncidentID, m.Overlap*100, memory.Describe(m.Overlap), m.Target, clusterID)
-			}
 		}
 	}
 	return res, nil
 }
 
 func newReplayCmd() *cobra.Command {
-	return &cobra.Command{
+	var (
+		format string
+		gate   exitGate
+	)
+	cmd := &cobra.Command{
 		Use:   "replay <incident-id>",
 		Short: "Replay a recorded investigation",
 		Long: `Replays a recorded investigation through the current engine version:
@@ -422,25 +451,34 @@ loads the JSONL incident record, serves the recorded observations back to the
 pipeline, and re-runs analysis. Deterministic: same record + same engine →
 same result.`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			store := record.NewDefaultStore()
-			inc, err := store.Load(args[0])
+		RunE: gate.wrap(func(cmd *cobra.Command, args []string) error {
+			if err := checkFormat(format); err != nil {
+				return err
+			}
+			inc, err := record.NewDefaultStore().Load(args[0])
 			if err != nil {
 				return fmt.Errorf("load incident %q: %w", args[0], err)
 			}
-			target, err := parseResourceRef(inc.Meta.Target, "")
-			if err != nil {
-				target = model.ResourceRef{Kind: "pod", Name: "scenario"}
-			}
-			eng := newEngine(record.NewReplayCollector(inc.Observations))
-			res, err := eng.Investigate(cmd.Context(), &api.InvestigationRequest{Target: target})
+			res, err := replay(cmd.Context(), inc)
 			if err != nil {
 				return err
 			}
 			res.Meta.RecordID = args[0]
-			return renderText(res, nil)
-		},
+			return gate.finish(render(cmd.OutOrStdout(), format, res), res)
+		}),
 	}
+	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
+	gate.register(cmd)
+	return cmd
+}
+
+// replay runs the current engine over a recording.
+func replay(ctx context.Context, inc *model.Incident) (*api.InvestigationResult, error) {
+	target, err := parseResourceRef(inc.Meta.Target, "")
+	if err != nil {
+		target = model.ResourceRef{Kind: "pod", Name: "scenario"}
+	}
+	return newEngine(record.NewReplayCollector(inc.Observations)).Investigate(ctx, &api.InvestigationRequest{Target: target})
 }
 
 func newBenchmarkCmd() *cobra.Command {
@@ -582,6 +620,7 @@ func parseResourceRef(raw, namespace string) (model.ResourceRef, error) {
 	default:
 		return model.ResourceRef{}, fmt.Errorf("invalid target %q - use kind/name or kind/namespace/name", raw)
 	}
+	ref.Kind = model.CanonicalKind(ref.Kind)
 	if ref.Kind == "" || ref.Name == "" {
 		return model.ResourceRef{}, fmt.Errorf("invalid target %q - use kind/name (e.g. deployment/checkout)", raw)
 	}

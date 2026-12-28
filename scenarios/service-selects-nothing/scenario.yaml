@@ -1,0 +1,17 @@
+name: service-selects-nothing
+description: >-
+  A typo in a Service selector. Healthy pods run next to it and none matches.
+  Recorded from the fake cluster in internal/cli/diagnose_test.go, not from a
+  live one.
+ground_truth:
+  root_cause: >-
+    The Service selector does not match the labels of any pod.
+  top_hypothesis_category: service
+  min_score: 0.8
+  expected_finding_analyzers: [service]
+  expected_status: NOENDPOINTS
+mutations:
+  - name: without-the-service-state
+    reason: The Service is the only broken object. Everything else is healthy.
+    remove_kinds: [service.state]
+    expect_category: "-"
