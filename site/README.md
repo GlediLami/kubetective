@@ -17,10 +17,9 @@ There is no `robots.txt` here. Crawlers read it only at the root of the domain
 
 ## Edit
 
-Keep `index.html` in sync with the README when features change. The text of
-`articles/oomkill-to-commit/` is also in `docs/articles/oomkill-to-commit.md`
-for dev.to. Change both. The questions under `#faq` are repeated in the JSON-LD
-block at the top of `index.html`. Change both there too.
+Keep `index.html` in sync with the README when features change. The questions
+under `#faq` are repeated in the JSON-LD block at the top of `index.html`.
+Change both.
 
 A new page needs a title, a description, a canonical URL, a line in
 `sitemap.xml` and a link from `#guides`. Do not put release numbers of

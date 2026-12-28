@@ -263,22 +263,17 @@ Row for awesome-kubectl-plugins. The next free number was 116:
 
 ## The article
 
-[docs/articles/oomkill-to-commit.md](articles/oomkill-to-commit.md) is ready for
-dev.to. The same text is on the
-[site](https://gledilami.github.io/kubetective/articles/oomkill-to-commit/),
-which is the canonical address.
+It is on the
+[site](https://gledilami.github.io/kubetective/articles/oomkill-to-commit/).
+That is the canonical address.
 
 1. Read it and change what does not sound like you. It says "I" in your name.
-   Run the replay command in it and check the numbers.
-2. Publish the site first, so the canonical URL exists.
-3. On dev.to, paste the whole file with its header. The header has
-   `published: false`, so it starts as a draft. `canonical_url` tells Google
-   which copy is the original. `ai_disclosure_level: some_ai` is there because
-   the draft was written with AI. Keep it true. The fields are listed in the
+2. If you post it on dev.to too, set `canonical_url` to the address above, so
+   Google knows which copy is the original. The fields are listed in the
    [editor guide](https://dev.to/p/editor_guide).
-4. On Hacker News, submit the URL of the site with the title of the article.
+3. On Hacker News, submit the URL of the site with the title of the article.
    Do not use "Show HN" for it. Blog posts are
    [not allowed there](https://news.ycombinator.com/showhn.html). A Show HN fits
    the tool itself, linked to the repository, when v1.1.0 is out and you have
    time to answer comments that day.
-5. Read the self-promotion rules of a subreddit before you post there.
+4. Read the self-promotion rules of a subreddit before you post there.
