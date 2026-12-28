@@ -1,0 +1,10 @@
+name: unexplained-not-ready
+description: >-
+  A container runs, is not ready, and nothing in the record says why. The only
+  honest answer is "unknown". Until 1.1 the engine named a configuration
+  regression here. Recorded from the fake cluster in
+  internal/cli/diagnose_test.go, not from a live one.
+ground_truth:
+  root_cause: not determinable from the record
+  expect_no_findings: true
+  expected_status: UNKNOWN

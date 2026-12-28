@@ -12,14 +12,16 @@ import (
 
 	"github.com/GlediLami/kubetective/internal/alert"
 	"github.com/GlediLami/kubetective/internal/config"
+	"github.com/GlediLami/kubetective/internal/reply"
+	"github.com/GlediLami/kubetective/internal/report"
 )
 
 // parseAlertPayload loads and parses the payload into an investigation seed,
 // turning provider quirks into actionable errors.
 func parseAlertPayload(typeStr, file string) (*alert.Payload, error) {
 	kind := alertKindFromString(typeStr)
-	if kind != alert.PagerDuty && kind != alert.Grafana && kind != alert.Slack {
-		return nil, fmt.Errorf("alert requires a provider type: pagerduty, grafana, or slack (got %q)", typeStr)
+	if kind != alert.Alertmanager && kind != alert.PagerDuty && kind != alert.Grafana && kind != alert.Slack {
+		return nil, fmt.Errorf("alert requires a provider type: alertmanager, pagerduty, grafana, or slack (got %q)", typeStr)
 	}
 	body, err := readAlertPayload(file)
 	if err != nil {
@@ -28,11 +30,19 @@ func parseAlertPayload(typeStr, file string) (*alert.Payload, error) {
 	p, err := alert.Parse(kind, body)
 	if err != nil {
 		if errors.Is(err, alert.ErrNoTarget) {
-			return nil, fmt.Errorf("%s alert: no Kubernetes target in the payload - add a kubernetes_* alert label (Grafana), a resource name in the incident title (PagerDuty), or kind/name text (Slack)", typeStr)
+			return nil, fmt.Errorf("%s alert: no Kubernetes target in the payload - add a pod, deployment or namespace label (Alertmanager, Grafana), a resource name in the incident title (PagerDuty), or kind/name text (Slack)", typeStr)
 		}
 		return nil, err
 	}
 	return p, nil
+}
+
+func replyConfig(st config.Settings) reply.Config {
+	a := st.Alerts.WithEnv()
+	return reply.Config{
+		SlackToken: a.SlackToken, SlackChannel: a.SlackChannel,
+		PagerDutyToken: a.PagerDutyToken, PagerDutyFrom: a.PagerDutyFrom,
+	}
 }
 
 // newAlertCmd is the inbound integration surface (roadmap v1.0): it turns a
@@ -52,11 +62,13 @@ func newAlertCmd() *cobra.Command {
 		prometheusURL string
 		lokiURL       string
 		gitRepo       string
+		answer        bool
+		gate          exitGate
 	)
 	cmd := &cobra.Command{
-		Use:   "alert [pagerduty|grafana|slack]",
-		Short: "Investigate from a webhook alert payload (PagerDuty, Grafana, Slack)",
-		Long: `Parses a PagerDuty / Grafana / Slack webhook payload (stdin or --file)
+		Use:   "alert [alertmanager|pagerduty|grafana|slack]",
+		Short: "Investigate from a webhook alert payload (Alertmanager, PagerDuty, Grafana, Slack)",
+		Long: `Parses an Alertmanager / PagerDuty / Grafana / Slack webhook payload (stdin or --file)
 and investigates the Kubernetes target it names - with zero API keys: the
 payload is parsed locally, the engine uses its existing cluster access, and
 the opt-in completion webhook reports the result back out.
@@ -65,16 +77,28 @@ the opt-in completion webhook reports the result back out.
   kubetective alert grafana --file=alert.json --format=json
   echo '{"text":"deployment/checkout since=2h"}' | kubetective alert slack
 
-Supported payload fields (see docs/alerting or the README): Grafana
-kubernetes_* alert labels, PagerDuty incident titles carrying a resource,
+With --reply the verdict is posted where the alert came from: the Slack thread
+of the alert, the notes of the PagerDuty incident, or the slash command. See
+docs/alerts.md for the tokens. To receive webhooks directly, run
+"kubetective serve" with KUBETECTIVE_ALERT_TOKEN set.
+
+Supported payload fields (see docs/alerts.md): Alertmanager and Grafana
+workload labels (pod, deployment, namespace, ...), PagerDuty incident titles carrying a resource,
 and Slack slash-command text ("deployment/checkout since=2h"). Alerts
 without a Kubernetes target fail with a readable error instead of guessing.`,
 		Args: cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: gate.wrap(func(cmd *cobra.Command, args []string) error {
+			if err := checkFormat(format); err != nil {
+				return err
+			}
 			if len(args) == 1 {
 				alertType = args[0]
 			}
 			p, err := parseAlertPayload(alertType, file)
+			if errors.Is(err, alert.ErrNotFiring) {
+				fmt.Fprintln(cmd.ErrOrStderr(), "note: nothing to do,", err)
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -106,19 +130,28 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 				lokiURL:       lokiURL,
 				gitRepo:       gitRepo,
 			}
-			res, err := runInvestigationPipeline(cmd, target, window, opts)
+			res, err := runInvestigationPipeline(cmd.Context(), target, window, opts)
 			if err != nil {
 				return err
 			}
-			if format == "json" {
-				return renderJSON(res)
+			if answer {
+				// The verdict is printed even when nobody could be told.
+				st := currentSettings.ForContext(config.FirstNonEmpty(context, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
+				where, rerr := reply.New(replyConfig(st)).Send(cmd.Context(), p, report.Plain(res))
+				if rerr != nil {
+					fmt.Fprintln(cmd.ErrOrStderr(), "note: reply not sent:", rerr)
+				} else {
+					fmt.Fprintln(cmd.ErrOrStderr(), "note: replied to", where)
+				}
 			}
-			return renderText(res, nil)
-		},
+			return gate.finish(render(cmd.OutOrStdout(), format, res), res)
+		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "payload file (default: read stdin; use - for stdin)")
 	cmd.Flags().DurationVar(&since, "since", 0, "investigation window (overrides the payload window)")
-	cmd.Flags().StringVar(&format, "format", "text", "output format: text | json")
+	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
+	cmd.Flags().BoolVar(&answer, "reply", false, "post the verdict where the alert came from (needs tokens, see docs/alerts.md)")
+	gate.register(cmd)
 	cmd.Flags().BoolVar(&noLogs, "no-logs", false, "skip container log collection")
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "kubernetes namespace (scopes a target without one)")
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "path to kubeconfig (default: KUBECONFIG or ~/.kube/config)")
@@ -152,6 +185,8 @@ func alertKindFromString(s string) alert.Kind {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "pagerduty", "pd":
 		return alert.PagerDuty
+	case "alertmanager", "am":
+		return alert.Alertmanager
 	case "grafana":
 		return alert.Grafana
 	case "slack":

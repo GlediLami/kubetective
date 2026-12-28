@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pod stuck in Init:0/1 or PodInitializing: what to check</title>
+  <meta name="description" content="A pod stays in Init:0/1 or PodInitializing. Find the init container that does not finish, read its logs, and check the service it waits for.">
+  <link rel="canonical" href="https://gledilami.github.io/kubetective/guides/pod-stuck-init/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="KubeTective">
+  <meta property="og:title" content="Pod stuck in Init:0/1 or PodInitializing: what to check">
+  <meta property="og:description" content="A pod stays in Init:0/1 or PodInitializing. Find the init container that does not finish, read its logs, and check the service it waits for.">
+  <meta property="og:url" content="https://gledilami.github.io/kubetective/guides/pod-stuck-init/">
+  <meta property="og:image" content="https://gledilami.github.io/kubetective/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="KubeTective report that names a commit as the cause of an OOMKilled deployment">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "@id": "https://gledilami.github.io/kubetective/guides/pod-stuck-init/#article",
+        "headline": "Pod stuck in Init or PodInitializing: find what it waits for",
+        "description": "A pod stays in Init:0/1 or PodInitializing. Find the init container that does not finish, read its logs, and check the service it waits for.",
+        "url": "https://gledilami.github.io/kubetective/guides/pod-stuck-init/",
+        "mainEntityOfPage": "https://gledilami.github.io/kubetective/guides/pod-stuck-init/",
+        "image": "https://gledilami.github.io/kubetective/og.png",
+        "datePublished": "2026-12-29",
+        "dateModified": "2026-12-29",
+        "inLanguage": "en",
+        "author": {
+          "@type": "Person",
+          "@id": "https://github.com/GlediLami#person",
+          "name": "Gledis Lami",
+          "url": "https://github.com/GlediLami"
+        },
+        "about": {
+          "@id": "https://gledilami.github.io/kubetective/#software"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "KubeTective",
+            "item": "https://gledilami.github.io/kubetective/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Pod stuck in Init or PodInitializing: find what it waits for",
+            "item": "https://gledilami.github.io/kubetective/guides/pod-stuck-init/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <nav class="toc" aria-label="Site">
+    <a href="../../">KubeTective</a>
+    <a href="../../#install">Install</a>
+    <a href="../../#guides">Guides</a>
+    <a href="../../#faq">FAQ</a>
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a>
+  </nav>
+
+  <main class="article">
+    <h1>Pod stuck in Init or PodInitializing: find what it waits for</h1>
+    <p class="byline">Gledis Lami, <time datetime="2026-12-29">29 December 2026</time></p>
+<p>Init containers run before the main containers, one after the other. Each one has to finish. If one does not finish, the pod waits, often without any warning event. This guide shows how to find what it waits for.</p>
+<h2 id="1-read-the-status">1. Read the status</h2>
+<pre><code>kubectl -n prod get pod &lt;pod&gt;
+</code></pre>
+<ul>
+<li><strong><code>Init:0/2</code></strong>: none of the two init containers has finished. The first one is running or waiting.</li>
+<li><strong><code>Init:Error</code></strong> or <strong><code>Init:CrashLoopBackOff</code></strong>: an init container fails. Go to its logs.</li>
+<li><strong><code>PodInitializing</code></strong> as the pod status: the init containers are done and the main container is about to start. In the state of a main container, the same word means that it still waits for them.</li>
+</ul>
+<h2 id="2-find-the-container-that-does-not-finish">2. Find the container that does not finish</h2>
+<pre><code>kubectl -n prod get pod &lt;pod&gt; \
+  -o jsonpath='{range .status.initContainerStatuses[*]}{.name}{&quot;\t&quot;}{.state}{&quot;\n&quot;}{end}'
+</code></pre>
+<p>The first one that is not <code>terminated</code> with exit code 0 is the one to look at. An init container with <code>restartPolicy: Always</code> is a sidecar. It is meant to keep running, so skip it.</p>
+<h2 id="3-read-its-logs">3. Read its logs</h2>
+<pre><code>kubectl -n prod logs &lt;pod&gt; -c &lt;init-container&gt;
+</code></pre>
+<p>You need <code>-c</code>. Without it, <code>kubectl</code> picks the main container, which has not started.</p>
+<p>If the logs are empty, look at the command it runs:</p>
+<pre><code>kubectl -n prod get pod &lt;pod&gt; \
+  -o jsonpath='{range .spec.initContainers[*]}{.name}{&quot;\t&quot;}{.command}{&quot; &quot;}{.args}{&quot;\n&quot;}{end}'
+</code></pre>
+<h2 id="4-check-what-it-waits-for">4. Check what it waits for</h2>
+<p>Many init containers wait for a service, for example a database. Check that the service has ready pods behind it:</p>
+<pre><code>kubectl -n prod get service db
+kubectl -n prod get endpointslices -l kubernetes.io/service-name=db
+kubectl -n prod get pods
+</code></pre>
+<ul>
+<li><strong>No service:</strong> wrong name or wrong namespace. A name like <code>db</code> only works inside the same namespace.</li>
+<li><strong>A service without ready endpoints:</strong> the problem is in the pods behind it. Look at those, not at this pod.</li>
+<li><strong>Ready endpoints:</strong> test the connection. A NetworkPolicy, a wrong port or DNS can block it.</li>
+</ul>
+<p>Other common reasons are a migration that waits for a lock, and a download from a host the cluster cannot reach.</p>
+<h2 id="5-fix-it">5. Fix it</h2>
+<p>Fix the thing it waits for. The init container then finishes and the pod starts. Restarting the waiting pod does not help.</p>
+<p>Give a wait loop a time limit. Then the init container fails with a clear error and does not hang forever.</p>
+<h2 id="the-same-with-kubetective">The same with KubeTective</h2>
+<p>Since version 1.1.0, <a href="../../">KubeTective</a> reads init containers and follows the service they wait for.</p>
+<pre><code>kubetective investigate deployment/api -n prod
+</code></pre>
+<p>This is the output for a sample incident in the repository. The init container of <code>api</code> waits for <code>db</code>, and <code>db</code> cannot pull its image:</p>
+<pre><code>╭──────────────────────────────────────────────────╮
+│ INCIDENT: deployment/prod/api                    │
+│ Status: UPSTREAMDOWN                             │
+│ Severity: HIGH                                   │
+│ Confidence: 95%                                  │
+╰──────────────────────────────────────────────────╯
+
+ROOT CAUSE
+  Upstream dependency: service db has no ready endpoints (pod db-abc12-x1: ImagePullBackOff)
+
+EVIDENCE
+  ✓ service db has no ready endpoints (0 of 1) (+30)
+  ✓ this pod waits for it (init container wait) (+25)
+  ✓ pod db-abc12-x1 behind it is failing (ImagePullBackOff) (+20)
+</code></pre>
+<p>If it cannot tell what the init container waits for, it says that the init container has not finished and shows its last log line. It waits two minutes before it calls an init container blocked, because a slow start is normal.</p>
+<p>It finds the service from the pod's own configuration. If the address comes from a ConfigMap, a Secret or a script inside the image, it cannot see it.</p>
+    <section id="more">
+      <h2>More guides</h2>
+      <ul>
+        <li><a href="../../articles/oomkill-to-commit/">Linking an OOMKill to the commit that caused it</a></li>
+        <li><a href="../../guides/oomkilled/">OOMKilled: find the root cause</a></li>
+        <li><a href="../../guides/createcontainerconfigerror/">Missing Secret or ConfigMap</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <p>Apache-2.0 · <a href="../../">KubeTective</a> ·
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a> ·
+    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a></p>
+  </footer>
+
+  <script src="../../copy.js"></script>
+</body>
+</html>

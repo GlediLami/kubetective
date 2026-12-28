@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
@@ -61,6 +62,9 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 	if req == nil {
 		return nil, errors.New("engine: nil investigation request")
 	}
+	if req.Target.Kind != "" {
+		req.Target.Kind = model.CanonicalKind(req.Target.Kind)
+	}
 	if len(e.collectors.All()) == 0 {
 		return nil, ErrNoCollectors
 	}
@@ -70,6 +74,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 	scopePlan := &collect.ScopePlan{
 		Targets:     []model.ResourceRef{req.Target},
 		Window:      req.Window,
+		Now:         started,
 		Logs:        req.Scope.Logs,
 		MaxLogLines: req.Scope.MaxLogLines,
 	}
@@ -123,6 +128,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		Hypotheses:   hypotheses,
 		Findings:     findings,
 		EvidenceGaps: gaps,
+		Dependents:   dependents(observations),
 		Meta: model.ResultMeta{
 			EngineVersion: Version,
 			Started:       started,
@@ -130,12 +136,58 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			SourcesHit:    sources,
 		},
 	}
-	if top := score.Top(hypotheses); top != nil {
+	if top := score.Top(hypotheses); top == nil {
+		// Nothing matched. If something is visibly broken, say that the cause
+		// is unknown. Naming a cause the evidence does not support is worse
+		// than naming none.
+		for _, s := range analyze.Symptoms(observations) {
+			summary.Unexplained = append(summary.Unexplained, s.Text)
+		}
+		if len(summary.Unexplained) > 0 {
+			summary.Status = model.StatusUnknown
+			if summary.Severity == model.SevInfo {
+				summary.Severity = model.SevHigh
+			}
+		} else if clusterUnread(gaps, observations) {
+			// No access is not good health. Without this, a typo in the name
+			// or a missing permission reads as "nothing found".
+			summary.Status = model.StatusNoData
+		}
+	} else {
 		summary.Confidence = top.Score.Score
 		// Deterministic, risk-leveled recommendations (Phase 2, read-only).
 		res.Recommendations = recommend.ForTop(top, req.Target)
 	}
 	return res, nil
+}
+
+// clusterUnread reports whether a collector failed and no pod was seen.
+func clusterUnread(gaps []model.EvidenceGap, obs []model.Observation) bool {
+	for _, o := range obs {
+		if o.Kind == "pod.state" {
+			return false
+		}
+	}
+	for _, g := range gaps {
+		if g.Category == "collector-down" && strings.Contains(g.Description, "collector kubernetes ") {
+			return true
+		}
+	}
+	return false
+}
+
+// dependents reads the blast radius out of the observations.
+func dependents(obs []model.Observation) []model.Dependent {
+	var out []model.Dependent
+	for _, o := range obs {
+		if o.Kind != "dependency.dependent" {
+			continue
+		}
+		w, _ := o.Payload["dependent"].(string)
+		failing, _ := o.Payload["failing"].(bool)
+		out = append(out, model.Dependent{Workload: w, Service: o.Resource.Name, Failing: failing})
+	}
+	return out
 }
 
 // collectAll runs every collector with the current scope plan (staged:

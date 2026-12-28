@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Linking an OOMKill to the commit that caused it</title>
+  <meta name="description" content="Get from OOMKilled to the change behind it. First by hand with kubectl and git, then with a rule-based tool, and where that tool gets it wrong.">
+  <link rel="canonical" href="https://gledilami.github.io/kubetective/articles/oomkill-to-commit/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="KubeTective">
+  <meta property="og:title" content="Linking an OOMKill to the commit that caused it">
+  <meta property="og:description" content="Get from OOMKilled to the change behind it. First by hand with kubectl and git, then with a rule-based tool, and where that tool gets it wrong.">
+  <meta property="og:url" content="https://gledilami.github.io/kubetective/articles/oomkill-to-commit/">
+  <meta property="og:image" content="https://gledilami.github.io/kubetective/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="KubeTective report that names a commit as the cause of an OOMKilled deployment">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "@id": "https://gledilami.github.io/kubetective/articles/oomkill-to-commit/#article",
+        "headline": "Linking an OOMKill to the commit that caused it",
+        "description": "Get from OOMKilled to the change behind it. First by hand with kubectl and git, then with a rule-based tool, and where that tool gets it wrong.",
+        "url": "https://gledilami.github.io/kubetective/articles/oomkill-to-commit/",
+        "mainEntityOfPage": "https://gledilami.github.io/kubetective/articles/oomkill-to-commit/",
+        "image": "https://gledilami.github.io/kubetective/og.png",
+        "datePublished": "2026-12-29",
+        "dateModified": "2026-12-29",
+        "inLanguage": "en",
+        "author": {
+          "@type": "Person",
+          "@id": "https://github.com/GlediLami#person",
+          "name": "Gledis Lami",
+          "url": "https://github.com/GlediLami"
+        },
+        "about": {
+          "@id": "https://gledilami.github.io/kubetective/#software"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "KubeTective",
+            "item": "https://gledilami.github.io/kubetective/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Linking an OOMKill to the commit that caused it",
+            "item": "https://gledilami.github.io/kubetective/articles/oomkill-to-commit/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <nav class="toc" aria-label="Site">
+    <a href="../../">KubeTective</a>
+    <a href="../../#install">Install</a>
+    <a href="../../#guides">Guides</a>
+    <a href="../../#faq">FAQ</a>
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a>
+  </nav>
+
+  <main class="article">
+    <h1>Linking an OOMKill to the commit that caused it</h1>
+    <p class="byline">Gledis Lami, <time datetime="2026-12-29">29 December 2026</time></p>
+<p><code>kubectl describe pod</code> tells you that a container was OOMKilled. That is the symptom. The next question is almost always the same. What changed?</p>
+<p>The answer is often a commit, and <code>kubectl</code> does not know about commits. So you open a second window and compare timestamps by hand.</p>
+<p>This post shows how to do that by hand. Then it shows how I automated it in <a href="https://github.com/GlediLami/kubetective">KubeTective</a>, an open source tool I write. It also shows where the tool gets it wrong.</p>
+<h2 id="the-incident">The incident</h2>
+<p>I staged this one on a test cluster and recorded it. It is not a production outage.</p>
+<p>A deployment has a memory limit of 256Mi. It fills a cache when it starts. A commit raises the cache from 64MB to 512MB. The commit message says "raise warm cache 64MB -&gt; 512MB for hit rate". Nobody touches the limit.</p>
+<p>The new pod is created one second after the commit. Eighteen seconds later its container has restarted twice and is OOMKilled again. In the recording the process is <code>stress</code>, which stands in for the cache.</p>
+<h2 id="by-hand">By hand</h2>
+<p>First, get the time and the reason of the last kill.</p>
+<pre><code>kubectl -n prod get pod &lt;pod&gt; \
+  -o jsonpath='{range .status.containerStatuses[*]}{.name}{&quot;\t&quot;}{.lastState.terminated.reason}{&quot;\t&quot;}{.lastState.terminated.finishedAt}{&quot;\n&quot;}{end}'
+</code></pre>
+<p>If the container has not restarted yet, look at <code>.state.terminated</code> instead of <code>.lastState.terminated</code>.</p>
+<p>Second, see when the current version was rolled out.</p>
+<pre><code>kubectl -n prod get replicasets --sort-by=.metadata.creationTimestamp
+</code></pre>
+<p>Third, list the commits that touched the manifests of this workload before that time.</p>
+<pre><code>git log --format='%h  %cI  %an  %s' --until='2026-08-16T11:35:31Z' -5 -- apps/checkout/
+</code></pre>
+<p>Fourth, read the diff.</p>
+<pre><code>git show &lt;commit&gt;
+</code></pre>
+<p>The fourth step is the one that matters. A commit that landed just before the failure is a suspect. The diff tells you if it could have done it. Here it can. A 512MB cache does not fit in 256Mi.</p>
+<h2 id="with-a-tool">With a tool</h2>
+<p>KubeTective does the first three steps. You point it at the workload and at a checkout of your manifests.</p>
+<pre><code>kubetective investigate deployment/checkout -n prod --git-repo ~/code/manifests
+</code></pre>
+<p>This is the output for the recorded incident, cut after the evidence. The recording is anonymised, so the names are generic and the commit hash is all zeros.</p>
+<pre><code>╭──────────────────────────────────────────────────╮
+│ INCIDENT: deployment/ns-1/workload-1             │
+│ Status: OOMKILLED                                │
+│ Severity: HIGH                                   │
+│ Confidence: 97%                                  │
+╰──────────────────────────────────────────────────╯
+
+ROOT CAUSE
+  Configuration regression: commit 0000000 (workload-1: raise warm cache 64MB -&gt; 512MB for hit rate) preceded the failure
+
+EVIDENCE
+  ✓ commit 0000000: workload-1: raise warm cache 64MB -&gt; 512MB for hit rate (+30)
+  ✓ commit 0 min before onset (+25)
+  ✓ workload observed changed in window (+10)
+  ✓ mechanism: failure follows the change (+30)
+</code></pre>
+<p>There is no AI model in this verdict. It is a sum of fixed weights.</p>
+<h2 id="how-the-score-works">How the score works</h2>
+<p>Each rule adds points when it finds its evidence.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Evidence for "a commit did this"</th>
+<th>Points</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A commit touched a file of this workload</td>
+<td>30</td>
+</tr>
+<tr>
+<td>The commit is at most 30 minutes older than the failure</td>
+<td>25</td>
+</tr>
+<tr>
+<td>The workload is failing</td>
+<td>30</td>
+</tr>
+<tr>
+<td>The cluster shows the workload was created or updated</td>
+<td>10</td>
+</tr>
+<tr>
+<td><strong>Total</strong></td>
+<td><strong>95</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>The plain memory explanation is scored too, on the same scale.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Evidence for "it ran out of memory"</th>
+<th>Points</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The container was OOMKilled</td>
+<td>20</td>
+</tr>
+<tr>
+<td>A memory limit is set</td>
+<td>15</td>
+</tr>
+<tr>
+<td>It happened again after a restart</td>
+<td>10</td>
+</tr>
+<tr>
+<td>The kill is inside the time window</td>
+<td>27</td>
+</tr>
+<tr>
+<td><strong>Total</strong></td>
+<td><strong>72</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>95 beats 72, so the commit is reported as the cause. Both explanations are true. The commit is the more useful one, because you can revert it.</p>
+<p>The percentage comes from the total. The formula is <code>1 / (1 + e^(-total / 26))</code>. A total of 95 gives 97%. A total of 72 gives 94%. This is a score, not a probability that the commit is guilty.</p>
+<p>You can check that the commit carries the verdict. Remove the commits from the recording and replay it. The answer changes to "Memory exhaustion" at 94%. The test suite does this on every run.</p>
+<h2 id="which-commits-it-looks-at">Which commits it looks at</h2>
+<p>The rules are simple.</p>
+<ul>
+<li>It reads the branch that is checked out, up to 200 commits back.</li>
+<li>It goes back 48 hours before the start of the time window. The window is 30 minutes by default.</li>
+<li>A commit counts when a changed file has the workload name in its file name, or sits in a folder with that name.</li>
+<li>If several commits match, only the newest one is used.</li>
+<li>The time is the committer time.</li>
+</ul>
+<h2 id="where-it-is-wrong">Where it is wrong</h2>
+<p><strong>Time is not proof.</strong> The tool does not read the diff. I changed the commit message in the recording to "fix a typo in a comment" and replayed it. It still said 97%. Any commit to the right file in the right half hour gets the full score. You still have to do the fourth step.</p>
+<p><strong>Old commits can win.</strong> I moved the commits in the recording to 40 minutes before the kill. They lost the 25 points, and the memory explanation won with 72 against 70. That is close. For a plain crash loop it goes the wrong way. One test case has a harmless commit 52 minutes before the first crash. The crash loop gets 55 points and the commit gets 70. The tool blames the commit at 94%. That is a known failure and it is still open.</p>
+<p><strong>It needs the files.</strong> Without a Git checkout of the manifests there is no commit to name. If your change is in a shared <code>values-prod.yaml</code>, the name match does not find it. A shallow clone has no history to search.</p>
+<p><strong>Commit time is not deploy time.</strong> If a change is merged in the morning and synced in the evening, the 30 minute rule does not see it.</p>
+<p>The test suite has 31 incidents. Most are written by hand. Six were recorded on a real cluster. Version 1.1 gets 27 of the 31 right, and I wrote parts of it with the failing cases in front of me. So this number does not tell you how it does on your cluster. The four misses stay in the suite and are printed. You can run it yourself with <code>kubetective benchmark</code>.</p>
+<h2 id="try-it">Try it</h2>
+<p>Version 1.1.0 has a demo that needs no cluster. It runs the same engine on a similar incident that ships in the binary.</p>
+<pre><code>brew install gledilami/kubetective/kubetective
+kubetective demo commit
+</code></pre>
+<p>To replay the exact recording from this post, use the repository.</p>
+<pre><code>git clone https://github.com/GlediLami/kubetective.git
+cd kubetective
+make build
+bin/kubetective replay scenarios/live-oom-config-regression/record.jsonl
+</code></pre>
+<p>The recording is a text file. You can open it, change a line and replay it. That is how I got the numbers above.</p>
+<p>If you have an incident that it gets wrong, I would like to see it. The <a href="https://github.com/GlediLami/kubetective/issues">issue tracker</a> is open.</p>
+    <section id="more">
+      <h2>More guides</h2>
+      <ul>
+        <li><a href="../../guides/oomkilled/">OOMKilled: find the root cause</a></li>
+        <li><a href="../../guides/createcontainerconfigerror/">Missing Secret or ConfigMap</a></li>
+        <li><a href="../../guides/pod-stuck-init/">Pod stuck in Init</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <p>Apache-2.0 · <a href="../../">KubeTective</a> ·
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a> ·
+    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a></p>
+  </footer>
+
+  <script src="../../copy.js"></script>
+</body>
+</html>

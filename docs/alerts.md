@@ -1,26 +1,83 @@
-# Alert integrations (inbound)
+# Alerts
 
-Point a PagerDuty/Grafana/Slack webhook at `kubetective alert` and every alert
-becomes an investigation with **zero API keys**: the payload is parsed locally,
-the engine uses its existing cluster access, and the opt-in completion webhook
-reports the result back out.
+KubeTective reads an alert, investigates the workload it names, and can answer
+where the alert was raised. The payload is parsed locally.
+
+## One alert from the command line
 
 ```sh
-# Grafana alert webhook (body from the alert, e.g. a captured POST body):
+kubetective alert alertmanager --file=alert.json
 kubetective alert grafana --file=alert.json --format=json
-
-# PagerDuty v2 webhook:
-echo '{...}' | kubetective alert pagerduty
-
-# Slack slash-command payload:
+echo '{...}' | kubetective alert pagerduty --reply
 echo '{"text":"deployment/checkout since=2h"}' | kubetective alert slack
 ```
 
-The target is extracted from the payload: Grafana `kubernetes_pod_name` /
-`kubernetes_namespace_name` alert labels (also `pod`, `deployment`, `namespace`;
-legacy `evalMatches` and unified `alerts[].labels` shapes), PagerDuty incident
-titles carrying a resource name (plus `impacted_services`/`service.summary` and
-Events API v2 `details` fields), and Slack command text (`deployment/checkout
-since=2h`, the `since=` window is honored). Payloads without a Kubernetes target
-fail with a readable message instead of guessing. Window precedence:
-`--since` flag > payload > `kubetective.yaml` > 30m.
+`--reply` posts the verdict (see below). `--exit-code` sets the exit code from
+the verdict, see the [README](../README.md#exit-codes-for-scripts).
+
+The window is taken from `--since`, then the payload, then `kubetective.yaml`,
+then 30 minutes.
+
+## Receive webhooks
+
+`kubetective serve` has the endpoint `POST /v1/alerts/{provider}`. The provider
+is `alertmanager`, `grafana`, `pagerduty` or `slack`. **The endpoint does not
+exist until you set a secret.**
+
+```sh
+export KUBETECTIVE_ALERT_TOKEN="$(openssl rand -hex 32)"
+kubetective serve --listen :8080
+```
+
+Senders present the token as `Authorization: Bearer <token>`. For Alertmanager:
+
+```yaml
+receivers:
+  - name: kubetective
+    webhook_configs:
+      - url: http://kubetective.kubetective.svc:8080/v1/alerts/alertmanager
+        send_resolved: false
+        http_config:
+          authorization:
+            credentials_file: /etc/alertmanager/secrets/kubetective/token
+```
+
+Keep your Slack or PagerDuty receiver as it is, and add this one next to it with
+`continue: true` in the route. Grafana (contact point, authorization header) and
+PagerDuty (webhook subscription, custom header) can send the same header.
+
+The request returns at once and the investigation runs in the background, one at
+a time. The same target from the same sender is investigated once in ten minutes. Resolved alerts,
+acknowledgements and notes are ignored.
+
+The token protects only this endpoint. The rest of the server has no
+authentication, see the [API reference](api.md#things-worth-knowing).
+
+## Where the answer goes
+
+| Alert from | Answer | Needs |
+|---|---|---|
+| PagerDuty | A note on the incident | `KUBETECTIVE_PAGERDUTY_TOKEN` (REST API key) and `KUBETECTIVE_PAGERDUTY_FROM` (email of a PagerDuty user) |
+| Alertmanager, Grafana | The Slack thread of the alert | `KUBETECTIVE_SLACK_TOKEN` and `KUBETECTIVE_SLACK_CHANNEL` (the channel id) |
+| Slack command | The channel where it was typed | `KUBETECTIVE_SLACK_SIGNING_SECRET` for `serve` |
+
+The Slack token is a bot token with the scopes `chat:write` and
+`channels:history` (`groups:history` for a private channel). The bot must be in
+the channel. KubeTective looks for a message of the last 15 minutes that names
+the alert and answers below it. If it finds none, it posts to the channel.
+
+The same settings can be in `kubetective.yaml` under `alerts:`, see
+[configuration](configuration.md).
+
+Secrets, tokens, URLs and IP addresses are removed from the answer. Names of
+workloads, images and services are not. Post only to channels that may see them.
+
+## How the target is found
+
+| Provider | Read from |
+|---|---|
+| Alertmanager, Grafana | Labels of the first firing alert: `exported_pod`, `pod`, `deployment`, `statefulset`, `daemonset` and the `kubernetes_*` forms, then `namespace` |
+| PagerDuty | The incident title, for example `deployment/checkout in namespace prod`, then the service name |
+| Slack | The command text: `deployment/checkout ns=prod since=2h` |
+
+A payload that names no Kubernetes target is refused with a message.

@@ -144,6 +144,17 @@ else
   done
 fi
 
+# --- GitHub Action ------------------------------------------------------------------------
+# Checked for release versions only: between releases action.yml may already name
+# the release that is being prepared.
+if [[ "$ENGINE_VERSION" != *-* ]]; then
+  if grep -q "^    default: ${ENGINE_VERSION}$" action.yml && grep -qF "GlediLami/kubetective@${ENGINE_VERSION}" docs/github-action.md; then
+    ok "action.yml and docs/github-action.md use ${ENGINE_VERSION}"
+  else
+    bad "action.yml default version and docs/github-action.md must be ${ENGINE_VERSION}"
+  fi
+fi
+
 # --- brew tap coordinates ---------------------------------------------------------------
 # `brew install <owner>/<tap>/<formula>` resolves to the repo
 # <owner>/homebrew-<tap>. Ours is GlediLami/homebrew-kubetective, so the tap

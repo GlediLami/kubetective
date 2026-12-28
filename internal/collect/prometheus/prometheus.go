@@ -33,6 +33,7 @@ const step = 30 * time.Second
 const (
 	MetricMemory   = "container_memory_working_set_bytes"
 	MetricThrottle = "container_cpu_cfs_throttled_periods_total"
+	MetricPeriods  = "container_cpu_cfs_periods_total"
 	MetricCPUUsage = "container_cpu_usage_seconds_total"
 )
 
@@ -89,7 +90,7 @@ func (c *Collector) Collect(ctx context.Context, scope *collect.ScopePlan) ([]mo
 	var obs []model.Observation
 	var refs []model.SourceRef
 	for _, pod := range pods {
-		for _, metric := range []string{MetricMemory, MetricThrottle, MetricCPUUsage} {
+		for _, metric := range []string{MetricMemory, MetricThrottle, MetricPeriods, MetricCPUUsage} {
 			query := fmt.Sprintf(`sum by (container) (%s{namespace=%q, pod=%q})`, metric, pod.Namespace, pod.Name)
 			o, ref, err := c.fetchSeries(ctx, scope, query, metric, pod)
 			if err != nil {
@@ -214,7 +215,9 @@ func unitFor(metric string) string {
 	switch metric {
 	case MetricMemory:
 		return "bytes"
-	case MetricThrottle, MetricCPUUsage:
+	case MetricThrottle, MetricPeriods:
+		return "periods"
+	case MetricCPUUsage:
 		return "seconds"
 	}
 	return ""

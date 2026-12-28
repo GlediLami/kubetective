@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://gledilami.github.io/kubetective/</loc></url>
+  <url><loc>https://gledilami.github.io/kubetective/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://gledilami.github.io/kubetective/articles/oomkill-to-commit/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://gledilami.github.io/kubetective/guides/oomkilled/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://gledilami.github.io/kubetective/guides/createcontainerconfigerror/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://gledilami.github.io/kubetective/guides/pod-stuck-init/</loc><lastmod>2026-12-29</lastmod></url>
   <url><loc>https://gledilami.github.io/kubetective/llms.txt</loc></url>
   <url><loc>https://gledilami.github.io/kubetective/llms-full.txt</loc></url>
 </urlset>

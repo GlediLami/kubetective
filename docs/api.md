@@ -29,6 +29,7 @@ docker run -p 8081:8080 -e SWAGGER_JSON=/spec/openapi.yaml \
 | `POST` | `/v1/investigate` | Run an investigation, return the full result |
 | `GET` | `/v1/incidents` | List recorded incident ids, newest first |
 | `GET` | `/v1/incidents/{id}` | Read a full incident record |
+| `POST` | `/v1/alerts/{provider}` | Investigate an alert and answer in its thread. Only with a token, see [alerts](alerts.md) |
 | `GET` | `/healthz` | Liveness |
 | `GET` | `/metrics` | Self-telemetry (expvar counters) |
 | `GET` | `/` | Read-only web UI (incident list) |
@@ -69,7 +70,7 @@ argues *against* its own conclusion, not only what supports it.
 
 ### Things worth knowing
 
-- **No authentication.** Run it inside a cluster behind an ingress or mesh that
+- **No authentication**, except for `/v1/alerts`. Run it inside a cluster behind an ingress or mesh that
   terminates auth, or on localhost. Do not expose it to untrusted networks.
 - **Read-only.** There is no remediation endpoint. Applying an action stays
   human-gated in the CLI behind an explicit `--yes`.
@@ -84,7 +85,7 @@ argues *against* its own conclusion, not only what supports it.
 kubetective mcp   # JSON-RPC 2.0 over stdio
 ```
 
-Tools: `investigate`, `replay`, `list_incidents`, `read_incident`,
+Tools: `investigate`, `scan`, `replay`, `list_incidents`, `read_incident`,
 `action_preview`. All read-only.
 
 There is deliberately no apply tool. An agent can investigate, read history, and
@@ -117,6 +118,8 @@ API return all of it:
 | `graph` | Resource relationships (owns, runs-on, selects) |
 | `changes` | The "what changed?" ranking |
 | `recommendations` | Typed actions from a rule table, with risk |
+| `dependents` | The blast radius: workloads that call the target |
+| `seen_before` | Earlier incidents with the same cause, and what fixed them |
 | `evidence_gaps` | What was expected and missing — never silent |
 | `meta` | Engine version, duration, sources hit, record id |
 

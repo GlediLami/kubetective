@@ -22,13 +22,14 @@ score, and the numbers in brackets show how much.
 ## Try it without a cluster
 
 ```sh
-git clone https://github.com/GlediLami/kubetective.git && cd kubetective
-make build
-bin/kubetective replay scenarios/config-regression/record.jsonl
+brew install gledilami/kubetective/kubetective
+kubetective demo             # an OOM kill and the commit behind it
+kubetective demo upstream    # a frontend that fails because of a database
 ```
 
-This replays the incident above from a recorded file. Every folder in
-[`scenarios/`](scenarios/) works the same way.
+The demo runs the real engine over an incident that ships inside the binary. It
+needs no cluster and writes nothing. More recordings are in
+[`scenarios/`](scenarios/), and `kubetective replay` runs them.
 
 ## Install
 
@@ -56,14 +57,46 @@ Building from source needs Go 1.26 or newer.
 ```sh
 kubetective investigate deployment/checkout -n prod --since=30m
 kubetective investigate pod/checkout-7f84c9 -n prod
-kubetective investigate namespace/prod
+kubetective investigate service/checkout -n prod
+kubetective scan                       # rank everything that is broken
 kubetective incidents                  # list recorded investigations
 kubetective replay <incident-id>       # run one again
+kubetective incidents resolve <incident-id> "rolled back 9f2c1a7"
 kubetective action <incident-id>       # preview a fix (read-only)
 kubetective doctor                     # check kubeconfig, store and sources
 ```
 
-Supported targets are `pod`, `deployment` and `namespace`.
+Supported targets are `pod`, `deployment`, `statefulset`, `daemonset`,
+`service` and `namespace`.
+
+`--format=markdown` prints a report for a pull request or a postmortem.
+`--format=json` prints everything.
+
+### Exit codes for scripts
+
+`--exit-code` works with `investigate`, `replay` and `alert`.
+
+| Code | Meaning |
+|---|---|
+| 0 | No incident, or one below the threshold |
+| 1 | Wrong usage |
+| 2 | The verdict has at least the given severity (default `high`, or for example `--exit-code=critical`) |
+| 3 | No verdict: the cluster or the target could not be read |
+
+A failure without a known cause counts as `high`.
+
+### Seen before
+
+When the same workload fails for the same reason again, the report says so and
+shows what fixed it last time. The fix comes from `kubetective incidents
+resolve`, or from an action applied with `kubetective action --apply`.
+
+### In CI and in alerts
+
+- The [GitHub Action](docs/github-action.md) waits for a rollout. When it fails,
+  it comments the cause and the commit on the pull request.
+- [Alert integrations](docs/alerts.md) take Alertmanager, Grafana, PagerDuty and
+  Slack webhooks and answer in the alert's thread.
 
 More evidence sources are optional. If a source is missing, the report lists
 it under EVIDENCE GAPS.
@@ -80,10 +113,19 @@ only see that the workload changed.
 
 ## What it detects
 
-There are 11 analyzers: OOM kills, crash loops, image pull failures,
+There are 16 analyzers: OOM kills, crash loops, image pull failures, missing
+Secrets and ConfigMaps, blocked init containers, evictions, CPU throttling,
 unschedulable pods, node pressure, liveness and readiness probes, PVC binding,
-service selector mismatches, HPA limits, DNS failures, and configuration
-regressions linked to a Git or GitOps commit.
+service selector mismatches, broken upstream services, HPA limits, DNS failures,
+and configuration regressions linked to a Git or GitOps commit.
+
+A workload that fails because of another one is reported that way. The engine
+finds the services a pod calls in its probes, init containers, env values and
+arguments, and follows them two steps. It keeps the name of the service, never
+the env value. The report also lists who calls the broken workload.
+
+If nothing matches, the verdict is "Unknown" and the report lists what is
+visibly broken.
 
 Evidence comes from Kubernetes, Prometheus, Loki, Git, Flux and Argo CD.
 
@@ -104,11 +146,13 @@ the change. It runs only with `--apply <action-id> --yes`.
 ## Use it from an AI agent
 
 `kubetective mcp` is a local MCP server over stdio. Its tools (`investigate`,
-`replay`, `list_incidents`, `read_incident`, `action_preview`) are read-only.
+`scan`, `replay`, `list_incidents`, `read_incident`, `action_preview`) are read-only.
 
 ```sh
 claude mcp add kubetective -- kubetective mcp
 ```
+
+[![KubeTective MCP server](https://glama.ai/mcp/servers/GlediLami/kubetective/badges/score.svg)](https://glama.ai/mcp/servers/GlediLami/kubetective)
 
 The [agent skill](skills/kubernetes-incident-investigation/SKILL.md) tells a
 coding agent when to use KubeTective and how to report its findings without
@@ -123,17 +167,17 @@ everything in one file.
 The scenario suite runs on every commit:
 
 ```
-17/25 scenarios passed (8 hard scenarios are advisory: they calibrate, they do not gate)
-mutation gate: 17/17 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    25/25 verdicts held under 500 irrelevant observations
-calibration:   24 ground-truth points (7 incorrect), accuracy 71%
+27/31 scenarios passed (4 hard scenarios are advisory: they calibrate, they do not gate)
+mutation gate: 25/25 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    31/31 verdicts held under 500 irrelevant observations
+calibration:   29 ground-truth points (3 incorrect), accuracy 90%
 ```
 
-Six scenarios were recorded from a live cluster. The engine gets five of them
-wrong: a CPU limit that starves a liveness probe, a frontend blamed for its
-backend, an evicted pod, a missing Secret and a blocked init container. They
-stay in the suite on purpose, because a suite with only solved cases cannot
-calibrate confidence.
+Six scenarios were recorded from a live cluster. Version 1.0 got five of them
+wrong, and 1.1 gets one wrong. The new analyzers were written with those
+recordings in view, so the 90% says that known bugs are fixed. It is not a
+measure of incidents nobody has recorded. The
+[scenario notes](scenarios/README.md) list every case and its limits.
 
 `kubetective benchmark --adopt` writes the fitted calibration to
 `~/.kubetective/config.json`. After that, displayed confidence values change
@@ -142,14 +186,14 @@ config is not touched.
 
 ## Known limits
 
-- When no analyzer matches, the engine can fall back to "Configuration
-  regression: a change preceded the incident" at about 65 to 79%, with no
-  commit named. A missing Secret mount is one such case. Treat that verdict as
-  "unknown".
-- `namespace/...` reports only the strongest problem in the namespace.
-  Investigate a deployment or pod to see the others.
-- `service/...` targets are not supported yet. Investigate the deployment
-  instead.
+- A link to a commit is a correlation in time. The report shows how many minutes
+  lie between the two, and you decide.
+- Without Prometheus, CPU throttling is inferred from a very small CPU limit and
+  probe timeouts. The score stays below 80% then.
+- Dependencies are found by the name of a Service in the same namespace. A
+  service named in a ConfigMap, a Secret or application code is not seen.
+- `namespace/...` reports only the strongest problem in the namespace. Use
+  `kubetective scan -n <namespace>` to see all of them.
 
 ## Documentation
 
@@ -159,7 +203,8 @@ config is not touched.
 | [Configuration](docs/configuration.md) | Config file, env vars, per-context profiles |
 | [API reference](docs/api.md) · [OpenAPI spec](docs/openapi.yaml) | REST and MCP servers |
 | [Architecture](docs/architecture.md) | Pipeline and safety model |
-| [Alert integrations](docs/alerts.md) | PagerDuty, Grafana, Slack webhooks |
+| [Alert integrations](docs/alerts.md) | Alertmanager, Grafana, PagerDuty and Slack webhooks, replies in the thread |
+| [GitHub Action](docs/github-action.md) | Deploy gate with a pull request comment |
 | [Benchmark suite](scenarios/README.md) | What the gates measure |
 | [Releasing](RELEASING.md) | Release runbook, Homebrew tap, MCP Registry |
 | [AI discoverability](docs/ai-discoverability.md) | llms.txt, listings, monthly assistant benchmark |

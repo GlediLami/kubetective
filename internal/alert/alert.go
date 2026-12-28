@@ -1,4 +1,4 @@
-// Package alert turns PagerDuty / Grafana / Slack webhook payloads into an
+// Package alert turns Alertmanager / PagerDuty / Grafana / Slack webhook payloads into an
 // investigation request (roadmap v1.0 integration surfaces). It is inbound
 // only: it parses a payload and extracts the Kubernetes target, so wiring a
 // webhook costs zero API keys - the engine investigates with its existing
@@ -25,14 +25,20 @@ import (
 type Kind string
 
 const (
-	PagerDuty Kind = "pagerduty"
-	Grafana   Kind = "grafana"
-	Slack     Kind = "slack"
+	PagerDuty    Kind = "pagerduty"
+	Grafana      Kind = "grafana"
+	Slack        Kind = "slack"
+	Alertmanager Kind = "alertmanager"
 )
 
 // ErrNoTarget is returned when a well-formed payload carries no Kubernetes
 // target to investigate.
 var ErrNoTarget = errors.New("no Kubernetes target in payload")
+
+// ErrNotFiring is returned for notifications that report no new problem:
+// resolved alerts, acknowledgements, notes and test pings. Investigating those
+// would find a healthy cluster, and a note of our own would start a loop.
+var ErrNotFiring = errors.New("the notification reports no firing alert")
 
 // Payload is the parsed investigation seed.
 type Payload struct {
@@ -42,6 +48,8 @@ type Payload struct {
 	Target      model.ResourceRef
 	Window      time.Duration // 0 = caller default
 	SourceID    string        // provider-side alert identifier, if any
+	AlertName   string        // name of the alert rule, to find its message in a channel
+	ResponseURL string        // where a Slack slash command wants its answer
 }
 
 // Parse extracts an investigation seed from a provider webhook payload.
@@ -59,8 +67,10 @@ func Parse(kind Kind, body []byte) (*Payload, error) {
 		p, err = parseGrafana(body)
 	case Slack:
 		p, err = parseSlack(body)
+	case Alertmanager:
+		p, err = parseAlertmanager(body)
 	default:
-		return nil, fmt.Errorf("unknown alert type %q (want pagerduty, grafana, slack)", kind)
+		return nil, fmt.Errorf("unknown alert type %q (want alertmanager, pagerduty, grafana, slack)", kind)
 	}
 	if err != nil {
 		return nil, err
@@ -74,6 +84,71 @@ func Parse(kind Kind, body []byte) (*Payload, error) {
 func (p *Payload) validate() error {
 	if (p.Target == model.ResourceRef{}) {
 		return ErrNoTarget
+	}
+	return nil
+}
+
+// --- Alertmanager -----------------------------------------------------------
+//
+// Supported: the webhook_configs payload, version 4. One notification can hold
+// a whole group of alerts. The first firing one with a Kubernetes target is
+// investigated.
+
+type alertmanagerWebhook struct {
+	Version      string         `json:"version"`
+	GroupKey     string         `json:"groupKey"`
+	Status       string         `json:"status"`
+	CommonLabels map[string]any `json:"commonLabels"`
+	Alerts       []labelAlert   `json:"alerts"`
+}
+
+// labelAlert is one alert of a group. Grafana's unified alerting uses the
+// format of Alertmanager here.
+type labelAlert struct {
+	Status      string         `json:"status"`
+	Labels      map[string]any `json:"labels"`
+	Annotations map[string]any `json:"annotations"`
+	Fingerprint string         `json:"fingerprint"`
+}
+
+func parseAlertmanager(body []byte) (*Payload, error) {
+	p := &Payload{Kind: Alertmanager}
+	var w alertmanagerWebhook
+	if err := json.Unmarshal(body, &w); err != nil {
+		return nil, fmt.Errorf("alertmanager payload: %w", err)
+	}
+	if len(w.Alerts) == 0 {
+		return nil, errors.New("alertmanager payload: no alerts[] found")
+	}
+	p.SourceID = w.GroupKey
+	if err := p.fromAlerts(w.Alerts); err != nil {
+		return nil, err
+	}
+	p.Title = firstNonEmpty(p.Title, p.AlertName)
+	return p, nil
+}
+
+// fromAlerts fills the payload from the first firing alert that names a
+// target, a workload before a bare namespace.
+func (p *Payload) fromAlerts(alerts []labelAlert) error {
+	firing := false
+	for _, a := range alerts {
+		if strings.EqualFold(a.Status, "resolved") {
+			continue
+		}
+		firing = true
+		ref, ok := targetFromLabels(a.Labels)
+		if ok && (p.Target.Name == "" || (p.Target.Kind == "namespace" && ref.Kind != "namespace")) {
+			p.Target = ref
+			p.AlertName, _ = a.Labels["alertname"].(string)
+			p.Description, _ = a.Annotations["summary"].(string)
+		}
+		if p.AlertName == "" {
+			p.AlertName, _ = a.Labels["alertname"].(string)
+		}
+	}
+	if !firing {
+		return ErrNotFiring
 	}
 	return nil
 }
@@ -118,13 +193,43 @@ type pdEventV2 struct {
 	} `json:"event"`
 }
 
+type pdWebhookV3 struct {
+	Event struct {
+		EventType string `json:"event_type"`
+		Data      struct {
+			ID      string `json:"id"`
+			Title   string `json:"title"`
+			Service struct {
+				Summary string `json:"summary"`
+			} `json:"service"`
+		} `json:"data"`
+	} `json:"event"`
+}
+
 func parsePagerDuty(body []byte) (*Payload, error) {
 	p := &Payload{Kind: PagerDuty}
 	var w pdWebhook
 	if err := json.Unmarshal(body, &w); err != nil {
 		return nil, fmt.Errorf("pagerduty payload: %w", err)
 	}
+	// Webhooks v3: the event object carries its type and the incident itself.
+	var v3 pdWebhookV3
+	if json.Unmarshal(body, &v3) == nil && v3.Event.EventType != "" {
+		if v3.Event.EventType != "incident.triggered" {
+			return nil, ErrNotFiring
+		}
+		w.Data.Incident.ID = v3.Event.Data.ID
+		w.Data.Incident.Title = v3.Event.Data.Title
+		w.Data.Service.Summary = v3.Event.Data.Service.Summary
+	}
+	// The older shapes name the event in a string.
+	var event string
+	if json.Unmarshal(w.Event, &event) == nil && strings.HasPrefix(event, "incident.") &&
+		event != "incident.triggered" && event != "incident.trigger" {
+		return nil, ErrNotFiring
+	}
 	p.Title = strings.TrimSpace(w.Data.Incident.Title)
+	p.AlertName = p.Title
 	p.SourceID = firstNonEmpty(p.SourceID, w.Data.Incident.ID)
 
 	if p.Title == "" {
@@ -133,19 +238,7 @@ func parsePagerDuty(body []byte) (*Payload, error) {
 		var ev pdEventV2
 		if err := json.Unmarshal(body, &ev); err == nil {
 			p.SourceID = firstNonEmpty(p.SourceID, ev.Event.ID)
-			for _, key := range []string{"pod", "pod_name", "kubernetes_pod_name"} {
-				if s, ok := ev.Event.Data.Details[key].(string); ok && s != "" {
-					p.Target = model.ResourceRef{Kind: "pod", Name: s}
-				}
-			}
-			if p.Target.Name == "" {
-				for _, key := range []string{"deployment", "workload", "statefulset"} {
-					if s, ok := ev.Event.Data.Details[key].(string); ok && s != "" {
-						p.Target = model.ResourceRef{Kind: key, Name: s}
-						break
-					}
-				}
-			}
+			p.Target, _ = targetFromLabels(ev.Event.Data.Details)
 		}
 	}
 
@@ -199,14 +292,11 @@ type grafanaLegacy struct {
 }
 
 type grafanaUnified struct {
-	Title   string `json:"title"`
-	State   string `json:"state"`
-	Message string `json:"message"`
-	RuleID  string `json:"ruleId"`
-	Alerts  []struct {
-		Status string         `json:"status"`
-		Labels map[string]any `json:"labels"`
-	} `json:"alerts"`
+	Title   string       `json:"title"`
+	State   string       `json:"state"`
+	Message string       `json:"message"`
+	RuleID  any          `json:"ruleId"` // a number in the legacy webhook
+	Alerts  []labelAlert `json:"alerts"`
 }
 
 func parseGrafana(body []byte) (*Payload, error) {
@@ -217,14 +307,11 @@ func parseGrafana(body []byte) (*Payload, error) {
 	}
 	if len(un.Alerts) > 0 {
 		p.Title = strings.TrimSpace(un.Title)
-		p.SourceID = un.RuleID
-		p.Description = strings.TrimSpace(un.Message)
-		for _, a := range un.Alerts {
-			if ref, ok := targetFromLabels(a.Labels); ok {
-				p.Target = ref
-				break
-			}
+		p.SourceID, _ = un.RuleID.(string)
+		if err := p.fromAlerts(un.Alerts); err != nil {
+			return nil, err
 		}
+		p.Description = firstNonEmpty(strings.TrimSpace(un.Message), p.Description)
 		if (p.Target == model.ResourceRef{}) {
 			for _, c := range []string{un.Title, un.Message} {
 				if ref, ok := targetFromText(c); ok {
@@ -242,7 +329,11 @@ func parseGrafana(body []byte) (*Payload, error) {
 	if lg.Title == "" && lg.State == "" {
 		return nil, errors.New("grafana payload: neither unified alerts[] nor legacy title found")
 	}
+	if s := strings.ToLower(lg.State); s == "ok" || s == "paused" {
+		return nil, ErrNotFiring
+	}
 	p.Title = strings.TrimSpace(lg.Title)
+	p.AlertName = firstNonEmpty(lg.RuleName, p.Title)
 	p.Description = strings.TrimSpace(lg.Message)
 	for _, m := range lg.EvalMatches {
 		if ref, ok := targetFromLabels(m.Tags); ok {
@@ -291,6 +382,7 @@ func parseSlack(body []byte) (*Payload, error) {
 	}
 	p.Description = text
 	p.SourceID = firstNonEmpty(sc.TriggerID, sc.TeamDomain)
+	p.ResponseURL = sc.ResponseURL
 	ref, ok := targetFromText(text)
 	if !ok {
 		if token, single := singleToken(text); single {
@@ -317,6 +409,9 @@ type labelHint struct {
 }
 
 var labelKeys = []labelHint{
+	// Prometheus renames a label of the metric to exported_* when it clashes
+	// with a label of the scrape target. Then "pod" is the exporter itself.
+	{"exported_pod", "pod"},
 	{"kubernetes_pod_name", "pod"},
 	{"pod_name", "pod"},
 	{"pod", "pod"},
@@ -325,6 +420,7 @@ var labelKeys = []labelHint{
 	{"deployment", "deployment"},
 	{"workload", "deployment"},
 	{"statefulset", "statefulset"},
+	{"daemonset", "daemonset"},
 	{"kubernetes_namespace_name", "namespace"},
 	{"namespace", "namespace"},
 }
@@ -333,13 +429,30 @@ var labelKeys = []labelHint{
 // workload label wins and scopes the namespace into the 3-part target form
 // (kind/ns/name) that incident records store; namespace alone yields a
 // namespace-scoped investigation.
+//
+// The "pod" label can name the exporter that reported the problem. That is so
+// when Prometheus had to rename the namespace of the metric, and for the
+// controller metrics of kube-state-metrics, which have no pod of their own.
 func targetFromLabels(labels map[string]any) (model.ResourceRef, bool) {
-	ns, _ := labels["kubernetes_namespace_name"].(string)
-	if ns == "" {
-		ns, _ = labels["namespace"].(string)
+	ns := ""
+	for _, k := range []string{"exported_namespace", "kubernetes_namespace_name", "namespace"} {
+		if ns == "" {
+			ns, _ = labels[k].(string)
+		}
+	}
+	exporter := false
+	if s, _ := labels["exported_namespace"].(string); s != "" {
+		exporter = true
+	}
+	if s, _ := labels["pod"].(string); strings.Contains(s, "kube-state-metrics") {
+		for _, k := range []string{"deployment", "statefulset", "daemonset"} {
+			if c, _ := labels[k].(string); c != "" {
+				exporter = true
+			}
+		}
 	}
 	for _, k := range labelKeys {
-		if k.typ == "namespace" {
+		if k.typ == "namespace" || (k.key == "pod" && exporter) {
 			continue
 		}
 		if s, ok := labels[k.key].(string); ok && s != "" {
@@ -354,16 +467,26 @@ func targetFromLabels(labels map[string]any) (model.ResourceRef, bool) {
 
 // kindNameRE recognizes "deployment/checkout", "pod checkout-7f84c9" etc.
 var (
-	kindNsSlashRE = regexp.MustCompile(`(?:^|\s|\()((?:deployment|pod|daemonset|statefulset|service|pvc|hpa))/([a-z0-9][a-z0-9-]{0,62})/([a-z0-9][a-z0-9.-]{0,63})`)
+	kindNsSlashRE = regexp.MustCompile(`(?:^|\s|\()((?i:deployment|pod|daemonset|statefulset|service|pvc|hpa))/([a-z0-9][a-z0-9-]{0,62})/([a-z0-9][a-z0-9.-]{0,63})`)
 	nsTextRE      = regexp.MustCompile(`(?:^|\s)(?:namespace|ns)\s*=\s*([a-z0-9][a-z0-9-]{0,62})|(?:^|\s)(?:-n|--namespace)\s+([a-z0-9][a-z0-9-]{0,62})|\sin\s+namespace\s+([a-z0-9][a-z0-9-]{0,62})`)
-	kindSlashRE   = regexp.MustCompile(`(?:^|\s|\()((?:deployment|pod|daemonset|statefulset|service|pvc|hpa))/([a-z0-9][a-z0-9.-]{0,63})`)
-	kindSpaceRE   = regexp.MustCompile(`(?:^|\s|\()((?:deployment|pod|daemonset|statefulset|service))\s+([a-z0-9][a-z0-9.-]{0,63})`)
+	kindSlashRE   = regexp.MustCompile(`(?:^|\s|\()((?i:deployment|pod|daemonset|statefulset|service|pvc|hpa))/([a-z0-9][a-z0-9.-]{0,63})`)
+	kindSpaceRE   = regexp.MustCompile(`(?:^|\s|\()((?i:deployment|pod|daemonset|statefulset|service))\s+([a-z0-9][a-z0-9.-]{0,63})`)
 	barePodRE     = regexp.MustCompile(`(?:^|\s|\()([a-z0-9][a-z0-9.-]{0,63})`)
+	nameRE        = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
 )
+
+// notNames are words that follow a kind in a sentence ("pod is crashing").
+var notNames = map[string]bool{
+	"is": true, "are": true, "was": true, "has": true, "had": true, "not": true, "in": true, "on": true,
+	"of": true, "for": true, "to": true, "and": true, "or": true, "at": true, "with": true, "from": true,
+	"down": true, "unavailable": true, "failed": true, "failing": true, "failure": true, "error": true, "errors": true,
+	"restarted": true, "restarting": true, "restarts": true, "crashed": true, "crashing": true, "evicted": true,
+	"pending": true, "stuck": true, "unhealthy": true, "replicas": true, "rollout": true,
+}
 
 // targetFromText recognizes a k8s-style kind/name in free text. The bare
 // name fallback is deliberately conservative: a name must look generated
-// (contain a hyphen or a digit) so prose words like "back" or "now" are not
+// (contain a hyphen or a digit, and not start with a digit like "5xx") so prose words like "back" or "now" are not
 // mistaken for pods. Structured command text (Slack) relaxes this to a
 // single token, see parseSlack.
 func targetFromText(text string) (model.ResourceRef, bool) {
@@ -390,26 +513,19 @@ func namespaceFromText(text string) string {
 func targetFromTextNoNS(text string) (model.ResourceRef, bool) {
 	clean := func(s string) string { return strings.Trim(s, ".,;:!?") }
 	if g := kindNsSlashRE.FindStringSubmatch(text); len(g) == 4 {
-		return model.ResourceRef{Kind: g[1], Namespace: g[2], Name: clean(g[3])}, true
+		return model.ResourceRef{Kind: strings.ToLower(g[1]), Namespace: g[2], Name: clean(g[3])}, true
 	}
-	for _, m := range []struct {
-		re *regexp.Regexp
-		fn func([]string) (model.ResourceRef, bool)
-	}{
-		{kindSlashRE, func(g []string) (model.ResourceRef, bool) {
-			return model.ResourceRef{Kind: g[1], Name: clean(g[2])}, true
-		}},
-		{kindSpaceRE, func(g []string) (model.ResourceRef, bool) {
-			return model.ResourceRef{Kind: g[1], Name: clean(g[2])}, true
-		}},
-	} {
-		if g := m.re.FindStringSubmatch(text); len(g) == 3 && g[1] != "" && g[2] != "" {
-			return m.fn(g)
+	if g := kindSlashRE.FindStringSubmatch(text); len(g) == 3 {
+		return model.ResourceRef{Kind: strings.ToLower(g[1]), Name: clean(g[2])}, true
+	}
+	for _, g := range kindSpaceRE.FindAllStringSubmatch(text, -1) {
+		if name := clean(g[2]); !notNames[name] {
+			return model.ResourceRef{Kind: strings.ToLower(g[1]), Name: name}, true
 		}
 	}
 	if m := barePodRE.FindStringSubmatch(text); len(m) == 2 {
 		name := clean(m[1])
-		if strings.ContainsAny(name, "-0123456789") {
+		if strings.ContainsAny(name, "-0123456789") && name[0] > '9' {
 			return model.ResourceRef{Kind: "pod", Name: name}, true
 		}
 	}
@@ -420,7 +536,7 @@ func targetFromTextNoNS(text string) (model.ResourceRef, bool) {
 // e.g. a Slack command argument like "checkout" or "shop-7f8842".
 func singleToken(text string) (string, bool) {
 	t := strings.TrimSpace(text)
-	if t == "" || strings.ContainsAny(t, " \t/") {
+	if !nameRE.MatchString(t) {
 		return "", false
 	}
 	return t, true
@@ -435,11 +551,18 @@ func sinceFromText(text string) time.Duration {
 	if len(m) != 3 {
 		return 0
 	}
+	days := m[2] == "d" // time.ParseDuration has no days
+	if days {
+		m[2] = "h"
+	}
 	d, err := time.ParseDuration(m[1] + m[2])
 	if err != nil {
 		return 0
 	}
-	return d
+	if days {
+		d *= 24
+	}
+	return max(d, 0) // the product can overflow
 }
 
 func firstNonEmpty(vals ...string) string {

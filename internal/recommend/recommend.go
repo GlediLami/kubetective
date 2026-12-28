@@ -68,6 +68,36 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Risk:   model.RiskLow,
 			Reason: "the HPA is pinned at its maximum - scale-out cannot compensate",
 		},
+		model.CatMissingSecret: {
+			Action: "create the missing Secret (or key) in the pod's namespace, or fix the reference",
+			Risk:   model.RiskLow,
+			Reason: "the kubelet cannot start the container without it - the pod recovers on its own once it exists",
+		},
+		model.CatMissingConfig: {
+			Action: "create the missing ConfigMap (or key) in the pod's namespace, or fix the reference",
+			Risk:   model.RiskLow,
+			Reason: "the kubelet cannot start the container without it - the pod recovers on its own once it exists",
+		},
+		model.CatInit: {
+			Action: "read the init container's logs and fix what it waits for",
+			Risk:   model.RiskLow,
+			Reason: "the main container starts only after every init container has finished",
+		},
+		model.CatStorage: {
+			Action: "raise the volume or ephemeral-storage limit, or make the application write less",
+			Risk:   model.RiskLow,
+			Reason: "every replacement pod fills the same limit and is evicted again",
+		},
+		model.CatCPU: {
+			Action: "raise or remove the CPU limit, then check the probe timeout",
+			Risk:   model.RiskLow,
+			Reason: "the container is throttled before it can answer the probe - the process itself is healthy",
+		},
+		model.CatUpstream: {
+			Action: "fix the service this workload depends on, not this workload",
+			Risk:   model.RiskLow,
+			Reason: "the failure starts in the dependency - restarting or rolling back this workload does not help",
+		},
 	}
 	r, ok := table[h.Category]
 	if !ok {

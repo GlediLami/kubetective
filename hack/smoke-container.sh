@@ -185,6 +185,13 @@ for attempt in $(seq 1 5); do
 done
 [ -n "$ACT_ID" ] || { echo "SMOKE FAIL: preview planned no restart-pod action (5 tries)" >&2; exit 1; }
 
+echo "== job: scan ranks the broken workload (cluster-wide read under rbac.yaml)"
+run_job kt-scan scan
+kubectl wait --for=condition=complete job/kt-scan --namespace "$NS" --timeout=180s
+kubectl logs job/kt-scan --namespace "$NS" > /tmp/kt-scan.out
+grep -q 'deployment/.*/crashy' /tmp/kt-scan.out \
+  || { cat /tmp/kt-scan.out >&2; echo "SMOKE FAIL: scan did not list crashy" >&2; exit 1; }
+
 echo "== job: apply without --yes must be rejected (gate)"
 run_job kt-actions-gate action "$POD_INCIDENT_ID" --apply "$ACT_ID"
 kubectl wait --for=jsonpath='{.status.phase}'=Failed pod --selector=job-name=kt-actions-gate --namespace "$NS" --timeout=180s >/dev/null

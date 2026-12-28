@@ -18,6 +18,11 @@ git_repo: ~/code/payments-manifests
 cluster_id: prod-eu # optional: override the auto-derived cluster identity
 # webhook_url: https://ops.example.com/kubetective-hook   # opt-in completion notification
 # webhook_secret: s3cret                                # HMAC key for the notification signature
+# alerts:                          # answer alerts, see docs/alerts.md
+#   slack_channel: C0123456789
+#   pagerduty_from: oncall@example.com
+#   # token, slack_signing_secret, slack_token and pagerduty_token work here
+#   # too. Prefer the environment variables for them.
 llm:
   provider: openai      # or ollama, vllm, llama.cpp
   model: gpt-4o-mini
@@ -53,6 +58,10 @@ Precedence is CLI flag > environment variable > per-context profile
 | `KUBETECTIVE_LLM_API_KEY` | API key (local servers like Ollama don't need one) |
 | `KUBETECTIVE_WEBHOOK_URL` | POST a signed completion notification after every investigation (opt-in) |
 | `KUBETECTIVE_WEBHOOK_SECRET` | Shared HMAC secret; the webhook body is signed with it (verify on the receiver side) |
+| `KUBETECTIVE_ALERT_TOKEN` | Bearer token for `POST /v1/alerts/{provider}`. Without it the endpoint is off |
+| `KUBETECTIVE_SLACK_SIGNING_SECRET` | Lets Slack slash commands reach that endpoint |
+| `KUBETECTIVE_SLACK_TOKEN`, `KUBETECTIVE_SLACK_CHANNEL` | Bot token and channel id for answers in Slack threads |
+| `KUBETECTIVE_PAGERDUTY_TOKEN`, `KUBETECTIVE_PAGERDUTY_FROM` | API key and user email for notes on PagerDuty incidents |
 | `KUBETECTIVE_LOG_FORMAT` | Structured logs to stderr: `json` or `text` (off unless set; same as `--log-format`) |
 | `KUBETECTIVE_LOG_LEVEL` | Log level: `debug`, `info`, `warn` (default `info`) |
 | `KUBETECTIVE_HOME` | State directory (default `~/.kubetective`: incidents, config) |

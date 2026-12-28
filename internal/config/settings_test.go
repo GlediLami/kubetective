@@ -145,3 +145,33 @@ func TestLoadSettingsWithClusters(t *testing.T) {
 		t.Fatal("non-matching context must keep top-level namespace")
 	}
 }
+
+func TestAlertSettings(t *testing.T) {
+	for _, k := range []string{"ALERT_TOKEN", "SLACK_SIGNING_SECRET", "SLACK_TOKEN", "SLACK_CHANNEL", "PAGERDUTY_TOKEN", "PAGERDUTY_FROM"} {
+		t.Setenv("KUBETECTIVE_"+k, "")
+	}
+	if got := (AlertSettings{}).WithEnv(); got != (AlertSettings{}) {
+		t.Fatalf("without settings = %+v, want empty", got)
+	}
+	var s Settings
+	file := "alerts:\n  token: t\n  slack_signing_secret: sig\n  slack_token: st\n  slack_channel: C1\n  pagerduty_token: pt\n  pagerduty_from: a@example.com\n" +
+		"clusters:\n  prod:\n    alerts:\n      slack_channel: C2\n"
+	if err := yaml.Unmarshal([]byte(file), &s); err != nil {
+		t.Fatal(err)
+	}
+	want := AlertSettings{Token: "t", SlackSigningSecret: "sig", SlackToken: "st", SlackChannel: "C2", PagerDutyToken: "pt", PagerDutyFrom: "a@example.com"}
+	if got := s.ForContext("prod").Alerts.WithEnv(); got != want {
+		t.Errorf("profile merge = %+v, want %+v", got, want)
+	}
+	// Each variable must reach its own field, without the newline of a Secret.
+	t.Setenv("KUBETECTIVE_ALERT_TOKEN", "1\n")
+	t.Setenv("KUBETECTIVE_SLACK_SIGNING_SECRET", "2")
+	t.Setenv("KUBETECTIVE_SLACK_TOKEN", "3")
+	t.Setenv("KUBETECTIVE_SLACK_CHANNEL", "4")
+	t.Setenv("KUBETECTIVE_PAGERDUTY_TOKEN", "5")
+	t.Setenv("KUBETECTIVE_PAGERDUTY_FROM", "6")
+	want = AlertSettings{Token: "1", SlackSigningSecret: "2", SlackToken: "3", SlackChannel: "4", PagerDutyToken: "5", PagerDutyFrom: "6"}
+	if got := s.ForContext("prod").Alerts.WithEnv(); got != want {
+		t.Errorf("environment = %+v, want %+v", got, want)
+	}
+}

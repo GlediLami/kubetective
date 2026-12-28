@@ -333,3 +333,41 @@ func TestDefaultDirFollowsHome(t *testing.T) {
 		t.Errorf("DefaultDir = %q, want the explicit incidents dir", got)
 	}
 }
+
+// A fix applied through `kubetective action` counts as the resolution, and a
+// note from a person replaces it.
+func TestResolutionFromAuditAndNote(t *testing.T) {
+	s := NewStore(t.TempDir())
+	inc := &model.Incident{ID: "incident-1-x", Meta: model.IncidentMeta{RecordVersion: RecordVersion}}
+	path, err := s.Save(inc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(l string) {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(l + "\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(`{"kind":"action.audit","user":"ann","timestamp":"2026-11-03T10:00:00Z","result":"","error":"forbidden"}`)
+	if got, _ := s.Load(inc.ID); got.Resolution != nil {
+		t.Errorf("a failed action resolved the incident: %+v", got.Resolution)
+	}
+	add(`{"kind":"action.audit","user":"ann","timestamp":"2026-11-03T10:00:00Z","result":"rolled back deployment/x"}`)
+	if got, _ := s.Load(inc.ID); got.Resolution == nil || got.Resolution.Note != "rolled back deployment/x" || got.Resolution.By != "ann" {
+		t.Errorf("resolution = %+v", got.Resolution)
+	}
+	if err := s.Resolve(inc.ID, model.Resolution{Note: "raised the limit"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Load(inc.ID); got.Resolution.Note != "raised the limit" {
+		t.Errorf("resolution = %+v", got.Resolution)
+	}
+	if err := s.Resolve("../x", model.Resolution{}); err == nil {
+		t.Error("a path was accepted as an id")
+	}
+}

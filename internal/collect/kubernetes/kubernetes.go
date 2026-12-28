@@ -37,6 +37,14 @@ func Client(kubeconfig, context string) (kubernetes.Interface, *rest.Config, err
 		}
 		return nil, nil, err
 	}
+	// client-go allows 5 requests per second by default. An investigation is a
+	// short burst of small reads, and a scan runs several of them.
+	if cfg.QPS == 0 {
+		cfg.QPS, cfg.Burst = 30, 60
+	}
+	// API deprecation notices are for developers. Printed between the report
+	// and the prompt they look like errors.
+	cfg.WarningHandler = rest.NoWarnings{}
 	c, err := kubernetes.NewForConfig(cfg)
 	return c, cfg, err
 }

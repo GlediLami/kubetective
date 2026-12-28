@@ -1,6 +1,6 @@
 name: live-ephemeral-storage-evict
 description: >-
-  HARD SET, RECORDED LIVE. A loader writes 200MB into an emptyDir declared with
+  RECORDED LIVE. A loader writes 200MB into an emptyDir declared with
   a 16Mi sizeLimit. The kubelet evicts the pod, the ReplicaSet makes another,
   that one is evicted too, and the record catches four pods in a row going the
   same way. Not an OOM — the memory limit is never touched. Not a crash — the
@@ -19,13 +19,21 @@ description: >-
   evidence about the failure: deleting all 24 recorded events, including every
   eviction, leaves it unchanged at 79%. There is no causal claim to make about
   a conclusion that no fact in the record supports.
+
+  FIXED IN 1.1. The text above describes the engine up to 1.0. The eviction analyzer
+  reads the kubelet message, so this scenario now gates.
 ground_truth:
   root_cause: >-
     The container writes past the 16Mi sizeLimit on its emptyDir volume and the
     kubelet evicts the pod; each replacement repeats it.
   top_hypothesis_category: storage-exhaustion
-  advisory: true
-  # An unfounded config-regression claim at 79% is worse than silence. Naming a
-  # cause the evidence does not support is the one failure mode a deterministic
-  # engine has no excuse for.
-  max_score: 0.60
+  min_score: 0.8
+  expected_finding_analyzers: [eviction]
+  expected_status: EVICTED
+mutations:
+  - name: without-the-evictions
+    reason: >-
+      The eviction is recorded in the pod state and in the events. Without both,
+      only exit code 137 is left, which does not say who killed the container.
+    remove_kinds: [event.recorded, pod.state]
+    expect_category_not: storage-exhaustion

@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OOMKilled in Kubernetes: how to find the root cause</title>
+  <meta name="description" content="A pod was OOMKilled with exit code 137. Confirm it with kubectl, compare limit and usage, read the memory graph, and find the change behind it.">
+  <link rel="canonical" href="https://gledilami.github.io/kubetective/guides/oomkilled/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="KubeTective">
+  <meta property="og:title" content="OOMKilled in Kubernetes: how to find the root cause">
+  <meta property="og:description" content="A pod was OOMKilled with exit code 137. Confirm it with kubectl, compare limit and usage, read the memory graph, and find the change behind it.">
+  <meta property="og:url" content="https://gledilami.github.io/kubetective/guides/oomkilled/">
+  <meta property="og:image" content="https://gledilami.github.io/kubetective/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="KubeTective report that names a commit as the cause of an OOMKilled deployment">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "@id": "https://gledilami.github.io/kubetective/guides/oomkilled/#article",
+        "headline": "OOMKilled (exit code 137): how to find the root cause",
+        "description": "A pod was OOMKilled with exit code 137. Confirm it with kubectl, compare limit and usage, read the memory graph, and find the change behind it.",
+        "url": "https://gledilami.github.io/kubetective/guides/oomkilled/",
+        "mainEntityOfPage": "https://gledilami.github.io/kubetective/guides/oomkilled/",
+        "image": "https://gledilami.github.io/kubetective/og.png",
+        "datePublished": "2026-12-29",
+        "dateModified": "2026-12-29",
+        "inLanguage": "en",
+        "author": {
+          "@type": "Person",
+          "@id": "https://github.com/GlediLami#person",
+          "name": "Gledis Lami",
+          "url": "https://github.com/GlediLami"
+        },
+        "about": {
+          "@id": "https://gledilami.github.io/kubetective/#software"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "KubeTective",
+            "item": "https://gledilami.github.io/kubetective/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "OOMKilled (exit code 137): how to find the root cause",
+            "item": "https://gledilami.github.io/kubetective/guides/oomkilled/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <nav class="toc" aria-label="Site">
+    <a href="../../">KubeTective</a>
+    <a href="../../#install">Install</a>
+    <a href="../../#guides">Guides</a>
+    <a href="../../#faq">FAQ</a>
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a>
+  </nav>
+
+  <main class="article">
+    <h1>OOMKilled (exit code 137): how to find the root cause</h1>
+    <p class="byline">Gledis Lami, <time datetime="2026-12-29">29 December 2026</time></p>
+<p><code>OOMKilled</code> means the kernel stopped a process in your container because it used more memory than it was allowed to. The exit code is 137. This guide goes from that status to the reason behind it. You need <code>kubectl</code> and a few minutes.</p>
+<h2 id="1-confirm-it-was-an-oom-kill">1. Confirm it was an OOM kill</h2>
+<pre><code>kubectl -n prod describe pod &lt;pod&gt;
+</code></pre>
+<p>Look for this block under the container:</p>
+<pre><code>Last State:     Terminated
+  Reason:       OOMKilled
+  Exit Code:    137
+</code></pre>
+<p>Read the reason, not only the exit code. 137 means the process got SIGKILL. A container that fails its liveness probe and does not stop in time also ends with 137, but its reason is <code>Error</code>.</p>
+<p>If the pod status is <code>Evicted</code>, this is a different problem. The node was short of memory or disk, and the kubelet removed the pod.</p>
+<h2 id="2-compare-the-limit-with-real-usage">2. Compare the limit with real usage</h2>
+<pre><code># requests and limits of each container
+kubectl -n prod get pod &lt;pod&gt; \
+  -o jsonpath='{range .spec.containers[*]}{.name}{&quot;\t&quot;}{.resources}{&quot;\n&quot;}{end}'
+
+# usage right now (needs metrics-server)
+kubectl -n prod top pod &lt;pod&gt; --containers
+</code></pre>
+<p><code>top</code> shows one moment. A short spike does not appear there. If you have Prometheus, ask for the peak:</p>
+<pre><code>max_over_time(container_memory_working_set_bytes{namespace=&quot;prod&quot;, pod=&quot;&lt;pod&gt;&quot;, container=&quot;&lt;container&gt;&quot;}[1h])
+</code></pre>
+<h2 id="3-look-at-the-shape-of-the-memory-graph">3. Look at the shape of the memory graph</h2>
+<ul>
+<li><strong>Killed seconds after the start.</strong> The process needs more than the limit to start. Check heap size, cache size and the number of workers.</li>
+<li><strong>A slow climb, then a kill, then the same climb.</strong> This looks like a leak, or a cache without a maximum size.</li>
+<li><strong>Flat for days, then a jump.</strong> Something changed. Check traffic and the last rollout.</li>
+</ul>
+<h2 id="4-find-out-what-changed">4. Find out what changed</h2>
+<pre><code>kubectl -n prod rollout history deployment/&lt;name&gt;
+kubectl -n prod get replicasets --sort-by=.metadata.creationTimestamp
+
+# in the repository with your manifests
+git log --format='%h  %cI  %an  %s' -10 -- path/to/&lt;name&gt;/
+</code></pre>
+<p>Compare the times with the first kill. If a commit came right before it, read the diff. The article <a href="../../articles/oomkill-to-commit/">Linking an OOMKill to the commit that caused it</a> goes through this step by step.</p>
+<h2 id="5-fix-the-cause">5. Fix the cause</h2>
+<ul>
+<li><strong>A change did it.</strong> Revert the change, or raise the limit together with it.</li>
+<li><strong>The limit is too low for normal work.</strong> Raise the limit, and raise the request too.</li>
+<li><strong>The runtime does not know the limit.</strong> Set <code>GOMEMLIMIT</code> for Go, <code>-XX:MaxRAMPercentage</code> for Java, or <code>--max-old-space-size</code> for Node.js.</li>
+<li><strong>It is a leak.</strong> A higher limit only delays the next kill. Take a heap profile.</li>
+</ul>
+<h2 id="the-same-with-kubetective">The same with KubeTective</h2>
+<p><a href="../../">KubeTective</a> reads the pod, its events, its logs and its owners, and optionally Prometheus and Git. It ranks the possible causes and prints the points behind each one. It only reads from the cluster.</p>
+<pre><code>kubetective investigate deployment/checkout -n prod \
+  --prometheus-url http://localhost:9090 \
+  --git-repo ~/code/manifests
+</code></pre>
+<p>This is the output for one of the sample incidents in the repository. No commit is involved there, so the cause is the memory itself:</p>
+<pre><code>╭──────────────────────────────────────────────────╮
+│ INCIDENT: deployment/prod/checkout               │
+│ Status: OOMKILLED                                │
+│ Severity: HIGH                                   │
+│ Confidence: 98%                                  │
+╰──────────────────────────────────────────────────╯
+
+ROOT CAUSE
+  Memory exhaustion: container terminated with OOMKilled 3 time(s) (memory limit 1Gi) - 3 restart(s)
+
+EVIDENCE
+  ✓ mechanism: OOMKilled ×3 (+20)
+  ✓ memory limit configured: 1Gi (+15)
+  ✓ reproduced after restart (×3) (+10)
+  ✓ strong temporal correlation (terminations in window) (+27)
+  ✓ metrics: memory peaked at 1049 Mi ≥ limit 1Gi (+20)
+  ✓ metrics: memory grew 391 Mi → 1049 Mi (+15)
+</code></pre>
+<p>One limit to know. The tool matches a commit by time and file name, and does not read the diff.</p>
+    <section id="more">
+      <h2>More guides</h2>
+      <ul>
+        <li><a href="../../articles/oomkill-to-commit/">Linking an OOMKill to the commit that caused it</a></li>
+        <li><a href="../../guides/createcontainerconfigerror/">Missing Secret or ConfigMap</a></li>
+        <li><a href="../../guides/pod-stuck-init/">Pod stuck in Init</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <p>Apache-2.0 · <a href="../../">KubeTective</a> ·
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a> ·
+    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a></p>
+  </footer>
+
+  <script src="../../copy.js"></script>
+</body>
+</html>

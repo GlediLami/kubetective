@@ -11,6 +11,7 @@ listed here so nothing lives only in someone's head.
 | `Dockerfile` | ldflags version stamp | `hack/bump-version.sh` |
 | `server.json` | MCP Registry version and image tag | `hack/bump-version.sh` (release versions only) |
 | `site/index.html` | JSON-LD `softwareVersion`, .deb/.rpm file names | `hack/bump-version.sh` (release versions only) |
+| `action.yml`, `docs/github-action.md` | CLI version the GitHub Action installs | `hack/bump-version.sh` (release versions only) |
 | `CHANGELOG.md` | `## [X.Y.Z] - date` section | you, by hand, before the release |
 | `reports/evaluation/latest.md` | evaluation report | you, with `make report` |
 | `Formula/kubetective.rb` | tarball url and sha256 of the new tag | `hack/update-formula.sh` |

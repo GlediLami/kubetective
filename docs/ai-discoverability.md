@@ -35,12 +35,10 @@ Each one needs a person to submit it. Do not post the same text everywhere.
    (v1.0.3 or later). Downstream directories read from it.
 2. **Glama** (glama.ai/mcp/servers). Add the repo. The awesome-mcp-servers
    list wants a Glama link.
-3. **punkpeye/awesome-mcp-servers.** One line, alphabetical, under a
-   Kubernetes/cloud section. Draft:
-   `- [GlediLami/kubetective](https://github.com/GlediLami/kubetective) 🏎️ 🏠 🍎 🐧 - Deterministic Kubernetes incident investigation. Evidence-scored root causes, linked to Git and GitOps changes. Read-only tools.`
-4. **krew-index** (kubernetes-sigs/krew-index). For `kubectl investigate`.
-   Needs a plugin manifest and the Kubernetes CLA. Krew was dropped from the
-   release in v1.0.1, so this needs that work first.
+3. **punkpeye/awesome-mcp-servers.** Steps and the exact line are in
+   [listings.md](listings.md#awesome-mcp-servers).
+4. **krew-index** (kubernetes-sigs/krew-index). For `kubectl investigate`. Steps
+   and the manifest are in [listings.md](listings.md#krew).
 5. **Kubernetes awesome lists**: ishantanu/awesome-kubectl-plugins,
    tomhuang12/awesome-k8s-resources (Testing and Troubleshooting),
    nubenetes/awesome-kubernetes. Read each list's contributing rules first.
@@ -83,6 +81,8 @@ Per answer, record:
 Summary line per month: mention rate, recommendation rate and citation rate
 over all 40 answers, and the number of incorrect claims. Compare with the
 previous month. GitHub traffic is not this metric.
+
+Since then (2026-12-29) the MCP Registry and Glama listings are live.
 
 Baseline (2026-12-11, before any of the above was public): not in the MCP
 Registry, Glama, mcp.so or any awesome list. The only third-party pages were

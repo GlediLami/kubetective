@@ -13,6 +13,8 @@ mutations:
   - name: without-waiting-state
     reason: >-
       ImagePullBackOff lives in the container's waiting reason. Without it the
-      pod is merely Pending and the honest verdict is a scheduling problem.
+      pod is Pending on a node it was already assigned to. That is not a
+      scheduling problem, and nothing else in the record names a cause, so the
+      engine must name none.
     remove_kinds: [container.waiting]
-    expect_category: scheduling
+    expect_category: "-"

@@ -1,0 +1,363 @@
+// Package scan finds what is broken in a cluster right now, investigates one
+// pod per broken workload, and ranks the results.
+package scan
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/GlediLami/kubetective/internal/analyze"
+	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
+	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/redact"
+	"github.com/GlediLami/kubetective/internal/score"
+	"github.com/GlediLami/kubetective/pkg/api"
+)
+
+const (
+	pageSize = 500
+	parallel = 4
+)
+
+// Options bound a scan.
+type Options struct {
+	Namespace string        // empty means every namespace
+	Since     time.Duration // window for restarts, events and investigations
+	Max       int           // most workloads to investigate
+	Now       time.Time
+}
+
+// Item is one broken workload with its verdict.
+type Item struct {
+	Target     model.ResourceRef        `json:"target"`
+	Pods       int                      `json:"pods_failing"`
+	PodsTotal  int                      `json:"pods_total"`
+	Symptom    string                   `json:"symptom"`
+	Status     string                   `json:"status"`
+	Severity   model.Severity           `json:"severity"`
+	Confidence float64                  `json:"confidence,omitempty"`
+	Category   model.HypothesisCategory `json:"category,omitempty"`
+	Cause      string                   `json:"cause"`
+	Dependents int                      `json:"dependents,omitempty"`
+	Error      string                   `json:"error,omitempty"`
+
+	pod model.ResourceRef
+}
+
+// Result is a ranked scan.
+type Result struct {
+	Items       []Item `json:"items"`
+	PodsScanned int    `json:"pods_scanned"`
+	// Skipped counts broken workloads beyond Options.Max.
+	Skipped int `json:"skipped,omitempty"`
+}
+
+// Run scans the cluster. It only reads.
+func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator, opt Options) (*Result, error) {
+	if opt.Now.IsZero() {
+		opt.Now = time.Now()
+	}
+	if opt.Max <= 0 {
+		opt.Max = 20
+	}
+	if opt.Since <= 0 {
+		opt.Since = 30 * time.Minute
+	}
+	items, total, err := broken(ctx, client, opt)
+	if err != nil {
+		return nil, err
+	}
+	res := &Result{PodsScanned: total, Items: items}
+	if len(items) > opt.Max {
+		res.Items, res.Skipped = items[:opt.Max], len(items)-opt.Max
+	}
+
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, parallel)
+	for i := range res.Items {
+		wg.Add(1)
+		go func(it *Item) {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			diagnose(ctx, inv, it, opt)
+		}(&res.Items[i])
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	rank(res.Items)
+	return res, nil
+}
+
+// broken groups the unhealthy pods by workload, the widest failure first.
+func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]Item, int, error) {
+	type group struct {
+		Item
+		worst   int // symptom rank of the pod to investigate
+		now     int // pods failing inside the window
+		old     int // pods that failed before it
+		healthy int
+	}
+	groups := map[string]*group{}
+	total := 0
+	for next := ""; ; {
+		list, err := client.CoreV1().Pods(opt.Namespace).List(ctx, metav1.ListOptions{Limit: pageSize, Continue: next})
+		if err != nil {
+			return nil, 0, fmt.Errorf("list pods: %w", err)
+		}
+		for i := range list.Items {
+			p := &list.Items[i]
+			total++
+			if p.DeletionTimestamp != nil {
+				continue // on its way out: neither a failure nor a sign of health
+			}
+			w := workload(p)
+			g := groups[w.String()]
+			if g == nil {
+				g = &group{Item: Item{Target: w}}
+				groups[w.String()] = g
+			}
+			if p.Status.Phase == corev1.PodSucceeded {
+				g.healthy++
+				continue
+			}
+			reason, old := problem(p, opt)
+			rank := 3
+			switch {
+			case reason == "":
+				g.healthy++
+				g.PodsTotal++
+				continue
+			case old:
+				g.old++
+				rank = 1
+			default:
+				g.now++
+				g.PodsTotal++
+				if strings.HasPrefix(reason, restarted) {
+					rank = 2
+				}
+			}
+			// Investigate a pod that is down rather than one that is up again,
+			// and either rather than an old failure.
+			if rank > g.worst {
+				g.worst, g.Symptom = rank, reason
+				g.pod = model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name}
+			}
+		}
+		if next = list.Continue; next == "" {
+			break
+		}
+	}
+	out := []Item{} // never null in JSON
+	for _, g := range groups {
+		// Evicted and failed pods stay in the API long after their workload
+		// recovered. That is litter, not an incident, and it does not make a
+		// current failure wider.
+		switch {
+		case g.now > 0:
+			g.Pods = g.now
+		case g.old > 0 && g.healthy == 0:
+			g.Pods, g.PodsTotal = g.old, g.old
+		default:
+			continue
+		}
+		out = append(out, g.Item)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Pods != out[j].Pods {
+			return out[i].Pods > out[j].Pods
+		}
+		return out[i].Target.String() < out[j].Target.String()
+	})
+	return out, total, nil
+}
+
+// restarted starts the symptom of a pod that is up again after a crash.
+const restarted = "restarted: "
+
+// problem names what is wrong with a pod. old is set when it failed before the
+// scan window.
+func problem(p *corev1.Pod, opt Options) (reason string, old bool) {
+	start := opt.Now.Add(-opt.Since)
+	reason = k8scollect.PodProblem(p)
+	if p.Status.Phase == corev1.PodFailed {
+		return reason, failedAt(p).Before(start)
+	}
+	if (reason == "Pending" || reason == "NotReady") && opt.Now.Sub(since(p)) < analyze.StartupGrace*time.Second {
+		reason = "" // still starting
+	}
+	if reason != "" {
+		return reason, false
+	}
+	// Up or starting again, after a crash inside the window.
+	for _, s := range p.Status.ContainerStatuses {
+		if t := s.LastTerminationState.Terminated; t != nil && t.Reason != "Completed" && t.FinishedAt.After(start) {
+			if t.Reason == "" {
+				return fmt.Sprintf("%sexit code %d", restarted, t.ExitCode), false
+			}
+			return restarted + t.Reason, false
+		}
+	}
+	return "", false
+}
+
+// since is when the pod started to be not ready.
+func since(p *corev1.Pod) time.Time {
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodReady && !c.LastTransitionTime.IsZero() {
+			return c.LastTransitionTime.Time
+		}
+	}
+	return p.CreationTimestamp.Time
+}
+
+// failedAt is when a failed pod stopped. An evicted pod may have no container
+// statuses left, but its conditions changed when it was evicted.
+func failedAt(p *corev1.Pod) time.Time {
+	at := p.CreationTimestamp.Time
+	for _, c := range p.Status.Conditions {
+		if c.LastTransitionTime.After(at) {
+			at = c.LastTransitionTime.Time
+		}
+	}
+	for _, s := range p.Status.ContainerStatuses {
+		if t := s.State.Terminated; t != nil && t.FinishedAt.After(at) {
+			at = t.FinishedAt.Time
+		}
+	}
+	return at
+}
+
+// cronJobRE matches the Jobs of a CronJob, which end in the scheduled minute.
+var cronJobRE = regexp.MustCompile(`^(.+)-\d{8,}$`)
+
+// workload is the controller a user would name: the Deployment, not its
+// ReplicaSet, and the CronJob, not one of its Jobs. A failed Job is kept until
+// the next one fails, so only the CronJob shows that later runs succeeded.
+func workload(p *corev1.Pod) model.ResourceRef {
+	ref := model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name}
+	// Static pods are owned by their node, which is not a workload.
+	if len(p.OwnerReferences) == 0 || p.OwnerReferences[0].Kind == "Node" {
+		return ref
+	}
+	o := p.OwnerReferences[0]
+	ref.Kind, ref.Name = strings.ToLower(o.Kind), k8scollect.WorkloadName(p)
+	if o.Kind == "ReplicaSet" && ref.Name != o.Name {
+		ref.Kind = "deployment"
+	}
+	if m := cronJobRE.FindStringSubmatch(o.Name); o.Kind == "Job" && m != nil {
+		ref.Kind, ref.Name = "cronjob", m[1]
+	}
+	return ref
+}
+
+func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) {
+	it.Severity, it.Status = model.SevHigh, model.StatusUnknown
+	it.Cause = "unknown (" + it.Symptom + ")"
+	res, err := inv.Investigate(ctx, &api.InvestigationRequest{
+		Target: it.pod,
+		Window: api.Window{Start: opt.Now.Add(-opt.Since), End: opt.Now},
+	})
+	if err != nil {
+		it.Error = err.Error()
+		return
+	}
+	it.Dependents = len(res.Dependents)
+	if top := score.Top(res.Hypotheses); top != nil {
+		it.Status, it.Severity = res.Incident.Status, res.Incident.Severity
+		it.Confidence, it.Category = top.Score.Score, top.Category
+		it.Cause = redact.Scrub(top.Claim)
+	}
+}
+
+var severityRank = map[model.Severity]int{model.SevCritical: 3, model.SevHigh: 2, model.SevWarning: 1}
+
+// rank puts first what to fix first. A workload that fails because of another
+// one goes below it: fixing the other one fixes both.
+func rank(items []Item) {
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if x, y := a.Category == model.CatUpstream, b.Category == model.CatUpstream; x != y {
+			return y
+		}
+		if x, y := severityRank[a.Severity], severityRank[b.Severity]; x != y {
+			return x > y
+		}
+		if x, y := a.Pods+a.Dependents, b.Pods+b.Dependents; x != y {
+			return x > y
+		}
+		if a.Confidence != b.Confidence {
+			return a.Confidence > b.Confidence
+		}
+		return a.Target.String() < b.Target.String()
+	})
+}
+
+// Text writes the ranking for a terminal.
+func (r *Result) Text(w io.Writer) {
+	if len(r.Items) == 0 {
+		fmt.Fprintf(w, "nothing is broken (%d pods checked)\n", r.PodsScanned)
+		return
+	}
+	fmt.Fprintf(w, "%d broken workload(s), %d pods checked\n", len(r.Items)+r.Skipped, r.PodsScanned)
+	for i, it := range r.Items {
+		fmt.Fprintf(w, "\n%2d. %-8s %s  (%d/%d pods failing)\n", i+1, it.Severity, it.Target, it.Pods, it.PodsTotal)
+		fmt.Fprintf(w, "    %s\n", it.line())
+		if it.Dependents > 0 {
+			fmt.Fprintf(w, "    %d workload(s) call it\n", it.Dependents)
+		}
+		fmt.Fprintf(w, "    details: %s\n", it.command())
+	}
+	if r.Skipped > 0 {
+		fmt.Fprintf(w, "\n%d more not investigated (raise --max)\n", r.Skipped)
+	}
+}
+
+func (it Item) line() string {
+	if it.Error != "" {
+		return "could not be investigated: " + it.Error
+	}
+	if it.Confidence > 0 {
+		return fmt.Sprintf("%s (%.0f%%)", it.Cause, it.Confidence*100)
+	}
+	return it.Cause
+}
+
+func (it Item) command() string {
+	t := it.Target
+	switch t.Kind {
+	case "pod", "deployment", "statefulset", "daemonset":
+	default: // jobs and custom controllers are investigated through a pod
+		t = it.pod
+	}
+	return fmt.Sprintf("kubetective investigate %s/%s -n %s", t.Kind, t.Name, t.Namespace)
+}
+
+// Markdown writes the ranking as a table. esc must make a string safe for a
+// table cell.
+func (r *Result) Markdown(w io.Writer, esc func(string) string) {
+	if len(r.Items) == 0 {
+		fmt.Fprintf(w, "Nothing is broken (%d pods checked).\n", r.PodsScanned)
+		return
+	}
+	fmt.Fprintf(w, "## %d broken workload(s)\n\n| # | Workload | Severity | Pods failing | Cause |\n|---|---|---|---|---|\n", len(r.Items)+r.Skipped)
+	for i, it := range r.Items {
+		fmt.Fprintf(w, "| %d | %s | %s | %d/%d | %s |\n", i+1, esc(it.Target.String()), it.Severity, it.Pods, it.PodsTotal, esc(it.line()))
+	}
+	if r.Skipped > 0 {
+		fmt.Fprintf(w, "\n%d more not investigated.\n", r.Skipped)
+	}
+}

@@ -1,0 +1,22 @@
+name: upstream-dependency
+description: >-
+  The backend cannot pull its image. The frontend's readiness probe calls the
+  backend and fails. The frontend is healthy and must not be blamed. Same
+  incident as live-upstream-dependency, with the dependency recorded.
+  Recorded from the fake cluster in internal/cli/diagnose_test.go, not from a
+  live one.
+ground_truth:
+  root_cause: >-
+    The backend cannot pull its image, so its Service has no endpoints and the
+    frontend's readiness probe fails.
+  top_hypothesis_category: upstream-dependency
+  min_score: 0.8
+  expected_finding_analyzers: [upstream]
+  expected_status: UPSTREAMDOWN
+mutations:
+  - name: without-the-dependency
+    reason: >-
+      The dependency record is the only fact that connects this workload to the
+      one that broke. Without it the engine must not blame another service.
+    remove_kinds: [dependency.state]
+    expect_category_not: upstream-dependency

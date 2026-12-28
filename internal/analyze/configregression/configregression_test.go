@@ -75,32 +75,23 @@ func TestConfigRegressionSilentWithoutSymptom(t *testing.T) {
 	}
 }
 
-func TestConfigRegressionWithoutGitIsWeaker(t *testing.T) {
+// "The deployment exists and a pod is failing" is true of every investigation.
+// Until 1.1 it scored 65 to 79% as a configuration regression with no commit.
+func TestConfigRegressionNeedsACommitOrGitOpsTrouble(t *testing.T) {
 	base := time.Date(2026, 8, 7, 14, 0, 0, 0, time.UTC)
 	pod := model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "api-abc"}
 	in := &analyze.AnalysisInput{Observations: []model.Observation{
 		mk("pod.state", pod, base, map[string]any{"phase": "Running"}),
 		mk("container.waiting", pod, base.Add(5*time.Minute), map[string]any{"reason": "CrashLoopBackOff"}),
 		mk("deployment.state", model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "api"}, base.Add(-10*time.Minute), map[string]any{}),
+		mk("gitops.state", model.ResourceRef{Kind: "application", Namespace: "prod", Name: "api"}, base, map[string]any{"health": "Healthy", "sync": "Synced"}),
 	}}
-	_, hypotheses, _, err := New().Analyze(context.Background(), in)
+	findings, hypotheses, _, err := New().Analyze(context.Background(), in)
 	if err != nil {
 		t.Fatalf("Analyze: %v", err)
 	}
-	if len(hypotheses) != 1 {
-		t.Fatalf("hypotheses = %d, want 1", len(hypotheses))
-	}
-	h := hypotheses[0]
-	if len(h.Missing) != 1 {
-		t.Errorf("missing = %v, want the git-commit gap recorded", h.Missing)
-	}
-	// change 10 + symptom 30 = 40, minus the git gap penalty (6) → honest but
-	// clearly weaker than the git-backed case (85).
-	if h.Score.Score >= 0.85 {
-		t.Errorf("score = %.3f, want < 0.85 without git evidence", h.Score.Score)
-	}
-	if h.Score.Score < 0.6 {
-		t.Errorf("score = %.3f, want ≥ 0.6 (symptom mechanism is still real evidence)", h.Score.Score)
+	if len(findings) != 0 || len(hypotheses) != 0 {
+		t.Fatalf("claimed a regression with nothing to point at: %v", hypotheses)
 	}
 }
 
@@ -131,5 +122,37 @@ func TestConfigRegressionGitOpsTrouble(t *testing.T) {
 	}
 	if !hasGitOps {
 		t.Error("missing gitops evidence for a Degraded application")
+	}
+}
+
+// Until 1.1 a commit made after the kill still scored 70 points as "preceded
+// the failure".
+func TestCommitAfterTheFailureIsNotTheCause(t *testing.T) {
+	base := time.Date(2026, 8, 7, 14, 0, 0, 0, time.UTC)
+	pod := model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "api-abc"}
+	dep := model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "api"}
+	crash := func(at time.Time) model.Observation {
+		return mk("container.terminated", pod, at, map[string]any{"reason": "Error", "exit_code": 1})
+	}
+	run := func(obs ...model.Observation) []model.Hypothesis {
+		obs = append(obs, mk("git.commit", dep, base, map[string]any{"sha": "abc", "message": "x"}),
+			mk("deployment.state", dep, base, map[string]any{}))
+		_, hs, _, err := New().Analyze(context.Background(), &analyze.AnalysisInput{Observations: obs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hs
+	}
+	if hs := run(crash(base.Add(-10 * time.Minute))); len(hs) != 0 {
+		t.Errorf("a commit after the only crash was blamed: %q", hs[0].Claim)
+	}
+	both := run(crash(base.Add(-10*time.Minute)), crash(base.Add(10*time.Minute)))
+	after := run(crash(base.Add(10 * time.Minute)))
+	if len(both) != 1 || len(after) != 1 || both[0].Score.Score > 0.75 || after[0].Score.Score < 0.9 {
+		t.Errorf("crashes on both sides = %+v, crash after = %+v", both, after)
+	}
+	// A node clock a few seconds behind does not clear the commit.
+	if hs := run(crash(base.Add(-20 * time.Second))); len(hs) != 1 {
+		t.Error("clock skew cleared the commit")
 	}
 }

@@ -10,6 +10,8 @@
 #   server.json                 MCP Registry entry (release versions only)
 #   site/index.html             JSON-LD softwareVersion, .deb/.rpm names and the
 #                               "verify a release" commands (release versions only)
+#   action.yml, docs/github-action.md  the CLI version the action installs
+#                               (release versions only)
 #   SECURITY.md                 VERSION= in the verify steps (release versions only)
 #
 # A -dev version leaves server.json and the site alone: they describe what
@@ -38,6 +40,9 @@ if [[ "$V" != *-* ]]; then
   sed -i.bak -E "s|\"version\": \"[^\"]*\"|\"version\": \"${N}\"|; s|(ghcr.io/gledilami/kubetective:)[^\"]*|\1${N}|" server.json
   sed -i.bak -E "s|\"softwareVersion\": \"[^\"]*\"|\"softwareVersion\": \"${N}\"|; s#kubetective_[0-9][0-9.]*_(linux|checksums)#kubetective_${N}_\1#g; s|VERSION=v[0-9][0-9.]*|VERSION=v${N}|" site/index.html
   sed -i.bak -E "s|^VERSION=v[0-9][0-9.]*|VERSION=v${N}|" SECURITY.md
+  sed -i.bak -E "s|^(    default: )v[0-9][0-9.]*$|\1v${N}|" action.yml
+  sed -i.bak -E "s#(GlediLami/kubetective@)v[0-9][0-9.]*#\1v${N}#; s#^(\| \`version\` \| \`)v[0-9][0-9.]*#\1v${N}#" docs/github-action.md
+  rm -f action.yml.bak docs/github-action.md.bak
   rm -f server.json.bak site/index.html.bak SECURITY.md.bak
 fi
 

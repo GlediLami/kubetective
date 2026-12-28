@@ -1,6 +1,6 @@
 name: live-missing-secret-mount
 description: >-
-  HARD SET, RECORDED LIVE. A deployment mounts a Secret that was never created.
+  RECORDED LIVE. A deployment mounts a Secret that was never created.
   The pod schedules fine, the node is fine, the image is fine — and the pod sits
   in ContainerCreating indefinitely while the kubelet records FailedMount. One
   `kubectl get secret` settles it; the answer is written in plain text in the
@@ -16,10 +16,21 @@ description: >-
   names a cause ("a change") that it has not identified, cannot point to, and
   which is not what happened. No mutations, for the same reason as the
   ephemeral-storage case — there is no evidence the verdict depends on.
+
+  FIXED IN 1.1. The text above describes the engine up to 1.0. The missingref
+  analyzer reads the FailedMount event, so this scenario now gates.
 ground_truth:
   root_cause: >-
     The pod mounts a Secret that does not exist in the namespace, so the kubelet
     cannot start the container and the pod never leaves ContainerCreating.
   top_hypothesis_category: missing-secret
-  advisory: true
-  max_score: 0.60
+  min_score: 0.8
+  expected_finding_analyzers: [missingref]
+  expected_status: MISSINGCONFIG
+mutations:
+  - name: without-the-events
+    reason: >-
+      The FailedMount event names the Secret. Without it the pod is stuck and
+      the record does not say why, so the engine must not name a cause.
+    remove_kinds: [event.recorded]
+    expect_category: "-"

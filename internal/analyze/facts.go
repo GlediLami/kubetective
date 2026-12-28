@@ -1,0 +1,277 @@
+package analyze
+
+import (
+	"fmt"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/api/resource"
+
+	"github.com/GlediLami/kubetective/internal/model"
+)
+
+// Facts that more than one analyzer reads. They live here so two analyzers
+// that argue about the same pod (a failing probe and the CPU limit behind it)
+// cannot disagree about what was observed.
+
+// StartupGrace is how long a pod may stay not-ready before that counts as a
+// symptom. Every healthy rollout passes through these states.
+const StartupGrace = 60
+
+// str reads a string payload field.
+func str(p map[string]any, key string) string {
+	s, _ := p[key].(string)
+	return s
+}
+
+// Symptom is something visibly wrong, with no claim about the cause.
+type Symptom struct {
+	Resource model.ResourceRef
+	Text     string
+}
+
+// Symptoms lists what is visibly broken. The engine uses it to tell "healthy"
+// from "broken, and no analyzer knows why". Order follows the observations.
+func Symptoms(obs []model.Observation) []Symptom {
+	young := map[string]bool{}
+	for _, o := range obs {
+		if o.Kind == "pod.state" {
+			if age, ok := PayloadInt64(o.Payload, "age_seconds"); ok && age < StartupGrace {
+				young[o.Resource.String()] = true
+			}
+		}
+	}
+	var out []Symptom
+	seen := map[string]bool{}
+	add := func(r model.ResourceRef, format string, args ...any) {
+		s := Symptom{Resource: r, Text: fmt.Sprintf(format, args...)}
+		if k := r.String() + "|" + s.Text; !seen[k] {
+			seen[k] = true
+			out = append(out, s)
+		}
+	}
+	for _, o := range obs {
+		switch o.Kind {
+		case "pod.state":
+			switch str(o.Payload, "phase") {
+			case "Failed":
+				add(o.Resource, "%s failed %s", o.Resource, paren(str(o.Payload, "reason")))
+			case "Pending":
+				if !young[o.Resource.String()] {
+					add(o.Resource, "%s is stuck in Pending", o.Resource)
+				}
+			}
+		case "container.waiting":
+			switch r := str(o.Payload, "reason"); r {
+			case "", "Pending", "ContainerCreating", "PodInitializing":
+				// Normal on the way up. A pod that stays here is Pending,
+				// which the case above reports.
+			default:
+				add(o.Resource, "%s: container %s is waiting (%s)", o.Resource, str(o.Payload, "container"), r)
+			}
+		case "container.terminated":
+			if r := str(o.Payload, "reason"); r != "Completed" {
+				code, _ := PayloadInt64(o.Payload, "exit_code")
+				add(o.Resource, "%s: container %s stopped (%s, exit code %d)", o.Resource, str(o.Payload, "container"), r, code)
+			}
+		case "container.running":
+			up, timed := PayloadInt64(o.Payload, "running_seconds")
+			if ready, ok := o.Payload["ready"].(bool); ok && !ready && !(timed && up < StartupGrace) && o.Payload["init"] != true && !young[o.Resource.String()] {
+				add(o.Resource, "%s: container %s runs but is not ready", o.Resource, str(o.Payload, "container"))
+			}
+		case "service.state":
+			if ready, ok := PayloadInt64(o.Payload, "ready_endpoints"); ok && ready == 0 {
+				add(o.Resource, "%s has no ready endpoints", o.Resource)
+			}
+		}
+	}
+	return out
+}
+
+func paren(s string) string {
+	if s == "" {
+		return "(no reason given)"
+	}
+	return "(" + s + ")"
+}
+
+// Failing reports whether a resource shows any symptom, or has failing probes.
+func Failing(obs []model.Observation) map[string]bool {
+	out := map[string]bool{}
+	for _, s := range Symptoms(obs) {
+		out[s.Resource.String()] = true
+	}
+	for _, o := range obs {
+		if o.Kind == "event.recorded" && str(o.Payload, "reason") == "Unhealthy" {
+			out[o.Resource.String()] = true
+		}
+	}
+	return out
+}
+
+// OOMKilled returns the resources with an OOM kill.
+func OOMKilled(obs []model.Observation) map[string]bool {
+	out := map[string]bool{}
+	for _, o := range obs {
+		if (o.Kind == "container.terminated" && str(o.Payload, "reason") == "OOMKilled") ||
+			(o.Kind == "container.waiting" && str(o.Payload, "last_reason") == "OOMKilled") {
+			out[o.Resource.String()] = true
+		}
+	}
+	return out
+}
+
+// Dependency is a Service a pod calls, as found by the Kubernetes collector.
+type Dependency struct {
+	Pod     model.ResourceRef
+	Service string
+	// ViaKind says where the reference was found: probe, init, env or args.
+	ViaKind string
+	Via     string
+	Exists  bool
+	Ready   int64
+	Total   int64
+	// FailingPod is a broken pod behind the service.
+	FailingPod    string
+	FailingReason string
+	// RootService is set when the pods behind Service are themselves waiting
+	// for another service that is down.
+	RootService string
+	Observation model.Observation
+}
+
+// DeadDependencies returns, per pod, the services it calls that have no ready
+// endpoint.
+func DeadDependencies(obs []model.Observation) map[string][]Dependency {
+	out := map[string][]Dependency{}
+	for _, o := range obs {
+		if o.Kind != "dependency.state" {
+			continue
+		}
+		ready, _ := PayloadInt64(o.Payload, "ready_endpoints")
+		if ready > 0 {
+			continue
+		}
+		total, _ := PayloadInt64(o.Payload, "total_endpoints")
+		exists, _ := o.Payload["exists"].(bool)
+		key := o.Resource.String()
+		out[key] = append(out[key], Dependency{
+			Pod:           o.Resource,
+			Service:       str(o.Payload, "service"),
+			ViaKind:       str(o.Payload, "via_kind"),
+			Via:           str(o.Payload, "via"),
+			Exists:        exists,
+			Ready:         ready,
+			Total:         total,
+			FailingPod:    str(o.Payload, "failing_pod"),
+			FailingReason: str(o.Payload, "failing_reason"),
+			RootService:   str(o.Payload, "root_service"),
+			Observation:   o,
+		})
+	}
+	return out
+}
+
+const (
+	// throttledRatio is the share of CPU periods with throttling above which
+	// a container is starved.
+	throttledRatio = 0.25
+	// tinyCPUMillis is a CPU limit low enough to suspect starvation without a
+	// metric to prove it.
+	tinyCPUMillis = 50
+)
+
+// Starvation is a container that does not get enough CPU to answer in time.
+type Starvation struct {
+	Container string
+	Limit     string
+	// Ratio is the measured share of throttled periods, or -1 when no metric
+	// was collected.
+	Ratio float64
+	// Timeouts is how many probe timeout events point the same way.
+	Timeouts int
+	Last     model.Observation
+}
+
+// CPUStarved finds pods whose probes time out while a CPU limit holds the
+// container back. A measured throttling ratio decides when there is one. If
+// there is none, only a very small limit counts.
+func CPUStarved(obs []model.Observation) map[string]Starvation {
+	type podFacts struct {
+		timeouts  int
+		last      model.Observation
+		limits    map[string]string
+		order     []string
+		throttled map[string]float64
+		periods   map[string]float64
+	}
+	pods := map[string]*podFacts{}
+	get := func(k string) *podFacts {
+		if pods[k] == nil {
+			pods[k] = &podFacts{limits: map[string]string{}, throttled: map[string]float64{}, periods: map[string]float64{}}
+		}
+		return pods[k]
+	}
+	for _, o := range obs {
+		key := o.Resource.String()
+		switch o.Kind {
+		case "event.recorded":
+			if str(o.Payload, "reason") == "Unhealthy" && timedOut(str(o.Payload, "message")) {
+				p := get(key)
+				n, ok := PayloadInt64(o.Payload, "count")
+				if !ok || n < 1 {
+					n = 1
+				}
+				p.timeouts += int(n)
+				p.last = o
+			}
+		case "container.spec":
+			if l, ok := PayloadStringMap(o.Payload, "limits"); ok && l["cpu"] != "" && o.Payload["init"] != true {
+				p, c := get(key), str(o.Payload, "container")
+				if _, dup := p.limits[c]; !dup {
+					p.order = append(p.order, c)
+				}
+				p.limits[c] = l["cpu"]
+			}
+		case "metric.series":
+			first, ok1 := PayloadFloat(o.Payload, "first")
+			last, ok2 := PayloadFloat(o.Payload, "last")
+			if !ok1 || !ok2 || last < first {
+				continue // a counter reset carries no usable delta
+			}
+			switch str(o.Payload, "metric") {
+			case "container_cpu_cfs_throttled_periods_total":
+				get(key).throttled[str(o.Payload, "container")] = last - first
+			case "container_cpu_cfs_periods_total":
+				get(key).periods[str(o.Payload, "container")] = last - first
+			}
+		}
+	}
+	out := map[string]Starvation{}
+	for key, p := range pods {
+		if p.timeouts == 0 {
+			continue
+		}
+		for _, c := range p.order {
+			s := Starvation{Container: c, Limit: p.limits[c], Ratio: -1, Timeouts: p.timeouts, Last: p.last}
+			if t, ok := p.throttled[c]; ok && p.periods[c] > 0 {
+				s.Ratio = t / p.periods[c]
+				if s.Ratio < throttledRatio {
+					continue // measured, and not starved
+				}
+			} else {
+				q, err := resource.ParseQuantity(s.Limit)
+				if err != nil || q.MilliValue() > tinyCPUMillis {
+					continue
+				}
+			}
+			out[key] = s
+			break
+		}
+	}
+	return out
+}
+
+func timedOut(msg string) bool {
+	m := strings.ToLower(msg)
+	return strings.Contains(m, "timed out") || strings.Contains(m, "timeout") || strings.Contains(m, "deadline exceeded")
+}

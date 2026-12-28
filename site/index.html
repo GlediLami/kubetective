@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>KubeTective: find out why a Kubernetes workload broke</title>
-  <meta name="description" content="KubeTective investigates Kubernetes incidents. It collects the facts, ranks the possible causes and shows the evidence behind each one.">
+  <title>Kubernetes incident investigation from the CLI | KubeTective</title>
+  <meta name="description" content="Find out why a pod is crashing: OOMKilled, CrashLoopBackOff, Pending and more. KubeTective ranks root causes with evidence. CLI, kubectl plugin, MCP server.">
   <link rel="canonical" href="https://gledilami.github.io/kubetective/">
   <link rel="alternate" type="text/plain" title="llms.txt" href="https://gledilami.github.io/kubetective/llms.txt">
   <meta property="og:type" content="website">
@@ -12,7 +12,11 @@
   <meta property="og:title" content="KubeTective: find out why a Kubernetes workload broke">
   <meta property="og:description" content="Deterministic Kubernetes incident investigation. Evidence-scored root causes, linked to the Git or GitOps change that came right before.">
   <meta property="og:url" content="https://gledilami.github.io/kubetective/">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content="https://gledilami.github.io/kubetective/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="KubeTective report that names a commit as the cause of an OOMKilled deployment">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="KubeTective: find out why a Kubernetes workload broke">
   <meta name="twitter:description" content="Deterministic Kubernetes incident investigation. Evidence-scored root causes, linked to the Git or GitOps change that came right before.">
   <script type="application/ld+json">
@@ -24,7 +28,7 @@
         "@id": "https://gledilami.github.io/kubetective/#software",
         "name": "KubeTective",
         "alternateName": ["kubetective", "kubectl-investigate"],
-        "description": "Deterministic Kubernetes incident investigation. It collects facts from the cluster, Prometheus, Loki, Git, Flux and Argo CD, ranks possible root causes with a rule engine and prints the evidence behind every score. Runs as a CLI, kubectl plugin, REST server and MCP server.",
+        "description": "Deterministic Kubernetes incident investigation. It collects facts from the cluster, Prometheus, Loki, Git, Flux and Argo CD, ranks possible root causes with a rule engine and prints the evidence behind every score. The verdict needs no AI model. Runs as a CLI, kubectl plugin, REST server, MCP server and GitHub Action.",
         "applicationCategory": "DeveloperApplication",
         "applicationSubCategory": "Kubernetes troubleshooting",
         "operatingSystem": "Linux, macOS",
@@ -37,7 +41,8 @@
         "installUrl": "https://gledilami.github.io/kubetective/#install",
         "codeRepository": "https://github.com/GlediLami/kubetective",
         "programmingLanguage": "Go",
-        "keywords": "kubernetes, troubleshooting, root cause analysis, incident investigation, CrashLoopBackOff, OOMKilled, kubectl plugin, MCP server, SRE, GitOps",
+        "image": "https://gledilami.github.io/kubetective/og.png",
+        "keywords": "kubernetes, troubleshooting, root cause analysis, incident investigation, CrashLoopBackOff, OOMKilled, CreateContainerConfigError, kubectl plugin, MCP server, SRE, GitOps",
         "author": { "@id": "https://github.com/GlediLami#person" },
         "sameAs": [
           "https://github.com/GlediLami/kubetective",
@@ -49,6 +54,60 @@
         "@id": "https://github.com/GlediLami#person",
         "name": "Gledis Lami",
         "url": "https://github.com/GlediLami"
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://gledilami.github.io/kubetective/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Why is my Kubernetes pod crashing?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Start with kubectl describe pod and read Last State and the events. OOMKilled means that the container hit its memory limit. Error with an exit code means that the application stopped by itself or was killed. Then read the log of the previous run with kubectl logs --previous. KubeTective collects the same facts and ranks the possible causes."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do I find the root cause of a CrashLoopBackOff?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "CrashLoopBackOff only means that the container keeps ending and Kubernetes waits before the next restart. The cause is in the exit code, in the log of the previous run, or in something the app needs at start, such as a config value or a database. Check those, and then check what changed before the first crash."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does KubeTective need an AI model or an API key?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. The verdict comes from fixed rules. A language model is optional and can only reword the result."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does it change anything in my cluster?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Investigating only reads. A rollback or a restart runs only when you ask for it with --apply and --yes."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can an AI assistant use it?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. kubetective mcp is a local MCP server for Kubernetes investigation. All of its tools are read-only, and it works with Claude Code and other MCP clients."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How sure is it about the commit it names?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "It is a match in time and by file name, not proof. The report shows how many minutes are between the commit and the failure. Read the diff before you revert."
+            }
+          }
+        ]
       }
     ]
   }
@@ -77,6 +136,8 @@
     <a href="#alerts">Alerts</a>
     <a href="#servers">REST and MCP</a>
     <a href="#cluster">Run in a cluster</a>
+    <a href="#guides">Guides</a>
+    <a href="#faq">FAQ</a>
     <a href="#limits">Limits</a>
     <a href="#verify">Verify a release</a>
   </nav>
@@ -162,16 +223,17 @@ sudo dnf install ./kubetective_1.0.3_linux_amd64.rpm</code></pre>
 
     <section id="try">
       <h2>Try it without a cluster</h2>
-      <p>The repository ships recorded incidents. Replay one to see real output in a minute:</p>
+      <p>Since version 1.1.0 the binary has a demo. It runs the real engine on an incident that
+      ships inside it:</p>
+      <pre><code>kubetective demo             # an OOM kill and the commit behind it
+kubetective demo config      # a missing key in a ConfigMap
+kubetective demo upstream    # a frontend that fails because of a database</code></pre>
+      <p>The repository has more recorded incidents to replay:</p>
       <pre><code>git clone https://github.com/GlediLami/kubetective.git
 cd kubetective
 make build
-bin/kubetective replay scenarios/config-regression/record.jsonl</code></pre>
-      <p>Other recordings to try:</p>
-      <pre><code>bin/kubetective replay scenarios/crashloop/record.jsonl
-bin/kubetective replay scenarios/imagepull/record.jsonl
-bin/kubetective replay scenarios/pending-unschedulable/record.jsonl
-bin/kubetective replay scenarios/dns-failure/record.jsonl</code></pre>
+bin/kubetective replay scenarios/crashloop/record.jsonl
+bin/kubetective replay scenarios/imagepull/record.jsonl</code></pre>
       <p>Then check that your own setup works:</p>
       <pre><code>kubetective doctor</code></pre>
       <p><code>doctor</code> checks your kubeconfig, cluster access, the incident store and
@@ -181,7 +243,8 @@ bin/kubetective replay scenarios/dns-failure/record.jsonl</code></pre>
     <section id="usage">
       <h2>Everyday use</h2>
       <p>KubeTective uses your current kubeconfig, like <code>kubectl</code>. Targets can be a
-      <code>deployment</code>, a <code>pod</code> or a <code>namespace</code>. Without
+      <code>deployment</code>, <code>statefulset</code>, <code>daemonset</code>, <code>pod</code>,
+      <code>service</code> or <code>namespace</code>. Without
       <code>-n</code>, the namespace of your current context is used.</p>
 
       <h3>Investigate something that is broken</h3>
@@ -190,6 +253,9 @@ kubectl investigate deployment/checkout -n prod
 
 # one pod
 kubectl investigate pod/checkout-7f84c9 -n prod
+
+# a service and the pods behind it
+kubectl investigate service/checkout -n prod
 
 # the worst problem in a whole namespace
 kubectl investigate namespace/prod
@@ -200,11 +266,19 @@ kubectl investigate deployment/checkout -n prod --since=2h
 # another cluster
 kubectl investigate deployment/checkout -n prod --context=staging</code></pre>
 
+      <h3>Find everything that is broken</h3>
+      <pre><code>kubetective scan             # all namespaces
+kubetective scan -n prod</code></pre>
+      <p>It investigates one pod per broken workload and ranks the results. A workload that fails
+      because of another one is ranked below it.</p>
+
       <h3>Link the failure to a commit</h3>
       <p>Point it at the Git checkout of your manifests. Then it can name the commit that came
       right before the failure:</p>
       <pre><code>kubectl investigate deployment/checkout -n prod --git-repo ~/code/manifests</code></pre>
-      <p>Flux and Argo CD are read from the cluster automatically.</p>
+      <p>Flux and Argo CD are read from the cluster automatically. The article
+      <a href="articles/oomkill-to-commit/">Linking an OOMKill to the commit that caused it</a>
+      explains the score and where it goes wrong.</p>
 
       <h3>Add metrics and logs</h3>
       <pre><code># reach Prometheus and Loki from your laptop first
@@ -223,6 +297,15 @@ kubectl investigate deployment/checkout -n prod \
   "status": "OOMKILLED",
   "cause": "Memory exhaustion: container terminated with OOMKilled 1 time(s) (memory limit 32Mi) - 3 restart(s)"
 }</code></pre>
+
+      <p><code>--format=markdown</code> prints a report for a pull request or a postmortem.
+      <code>--exit-code</code> returns 2 when the severity is high or critical, so a script can
+      stop.</p>
+
+      <h3>Check a rollout in GitHub Actions</h3>
+      <p>The <a href="https://github.com/GlediLami/kubetective/blob/main/docs/github-action.md">GitHub
+      Action</a> waits for a rollout after your deploy step. If it fails, it comments the cause and
+      the commit on the pull request.</p>
 
       <h3>Look at past investigations</h3>
       <pre><code># newest first
@@ -297,6 +380,11 @@ kubectl investigate deployment/checkout -n prod --llm \
         <li>OOM kills</li>
         <li>Crash loops</li>
         <li>Image pull failures</li>
+        <li>Missing Secrets and ConfigMaps</li>
+        <li>Blocked init containers</li>
+        <li>Evicted pods</li>
+        <li>CPU throttling</li>
+        <li>A broken service the workload depends on</li>
         <li>Unschedulable pods</li>
         <li>Node pressure</li>
         <li>Failing liveness and readiness probes</li>
@@ -306,6 +394,8 @@ kubectl investigate deployment/checkout -n prod --llm \
         <li>DNS failures</li>
         <li>Changes linked to a Git or GitOps commit</li>
       </ul>
+      <p>If nothing matches, the verdict is <strong>Unknown</strong>, with a list of what is
+      visibly broken.</p>
     </section>
 
     <section id="config">
@@ -333,10 +423,11 @@ clusters:
       <p>Give it the webhook body of an alert, and it investigates the workload the alert names.
       No API keys are needed: the payload is read locally.</p>
 
-      <h3>Grafana</h3>
+      <h3>Alertmanager and Grafana</h3>
       <pre><code>cat alert.json
 {"alerts":[{"labels":{"namespace":"prod","deployment":"checkout"}}]}
 
+kubetective alert alertmanager --file alert.json
 kubetective alert grafana --file alert.json</code></pre>
 
       <h3>Slack slash command</h3>
@@ -347,6 +438,13 @@ kubetective alert grafana --file alert.json</code></pre>
       <h3>PagerDuty</h3>
       <pre><code>echo '{"event":"incident.triggered","data":{"incident":{"title":"OOMKilled deployment/prod/checkout"}}}' \
   | kubetective alert pagerduty</code></pre>
+
+      <h3>Answer in the Slack thread</h3>
+      <p>With <code>--reply</code>, the verdict is posted in the Slack thread of the alert, or as a
+      note on the PagerDuty incident. <code>kubetective serve</code> can also receive the webhooks
+      directly. The tokens and the setup are in the
+      <a href="https://github.com/GlediLami/kubetective/blob/main/docs/alerts.md">alert
+      docs</a>.</p>
 
       <h3>Get notified when it is done</h3>
       <pre><code># kubetective.yaml
@@ -378,7 +476,7 @@ open http://localhost:8080/                  # read-only web view</code></pre>
 
       <h3>MCP server (for AI assistants)</h3>
       <p>Lets an assistant such as Claude call KubeTective. The tools are
-      <code>investigate</code>, <code>replay</code>, <code>list_incidents</code>,
+      <code>investigate</code>, <code>scan</code>, <code>replay</code>, <code>list_incidents</code>,
       <code>read_incident</code> and <code>action_preview</code>. None of them changes the
       cluster.</p>
       <pre><code># Claude Code
@@ -412,19 +510,62 @@ kubectl -n kubetective port-forward deployment/kubetective 8080:8080</code></pre
       <p>For a local kind or minikube cluster, add <code>--network host</code>.</p>
     </section>
 
+    <section id="guides">
+      <h2>Guides</h2>
+      <p>Each guide starts with plain <code>kubectl</code> steps. They work without KubeTective.</p>
+      <ul>
+        <li><a href="guides/oomkilled/">OOMKilled (exit code 137): how to find the root cause</a></li>
+        <li><a href="guides/createcontainerconfigerror/">CreateContainerConfigError: find the
+        missing Secret or ConfigMap</a></li>
+        <li><a href="guides/pod-stuck-init/">Pod stuck in Init or PodInitializing: find what it
+        waits for</a></li>
+        <li><a href="articles/oomkill-to-commit/">Linking an OOMKill to the commit that caused
+        it</a></li>
+      </ul>
+    </section>
+
+    <section id="faq">
+      <h2>Questions</h2>
+      <h3>Why is my Kubernetes pod crashing?</h3>
+      <p>Start with <code>kubectl describe pod</code> and read Last State and the events.
+      OOMKilled means that the container hit its memory limit. Error with an exit code means
+      that the application stopped by itself or was killed. Then read the log of the previous
+      run with <code>kubectl logs --previous</code>. KubeTective collects the same facts and
+      ranks the possible causes.</p>
+      <h3>How do I find the root cause of a CrashLoopBackOff?</h3>
+      <p>CrashLoopBackOff only means that the container keeps ending and Kubernetes waits before
+      the next restart. The cause is in the exit code, in the log of the previous run, or in
+      something the app needs at start, such as a config value or a database. Check those, and
+      then check what changed before the first crash.</p>
+      <h3>Does KubeTective need an AI model or an API key?</h3>
+      <p>No. The verdict comes from fixed rules. A language model is optional and can only reword
+      the result.</p>
+      <h3>Does it change anything in my cluster?</h3>
+      <p>Investigating only reads. A rollback or a restart runs only when you ask for it with
+      <code>--apply</code> and <code>--yes</code>.</p>
+      <h3>Can an AI assistant use it?</h3>
+      <p>Yes. <code>kubetective mcp</code> is a local MCP server for Kubernetes investigation.
+      All of its tools are read-only, and it works with Claude Code and other MCP clients.</p>
+      <h3>How sure is it about the commit it names?</h3>
+      <p>It is a match in time and by file name, not proof. The report shows how many minutes are
+      between the commit and the failure. Read the diff before you revert.</p>
+    </section>
+
     <section id="limits">
       <h2>Known limits</h2>
       <ul>
-        <li>When no analyzer matches, the engine can fall back to "Configuration regression: a
-        change preceded the incident" at about 65 to 79%, without naming a commit. A missing
-        Secret mount is one such case. Read that verdict as "unknown".</li>
-        <li><code>namespace/...</code> shows only the strongest problem. Investigate a
-        deployment or pod to see the others.</li>
-        <li><code>service/...</code> targets are not supported yet. Investigate the deployment
-        behind the service.</li>
+        <li>A link to a commit is a match in time. The tool does not read the diff.</li>
+        <li><code>namespace/...</code> shows only the strongest problem. Use
+        <code>kubetective scan -n &lt;namespace&gt;</code> to see all of them.</li>
+        <li>Services are found by name in the pod's own configuration. A service that is named only
+        in a ConfigMap, a Secret or the application code is not seen.</li>
+        <li>Without Prometheus, CPU throttling is a guess from a very small CPU limit and probe
+        timeouts. The score stays below 80% then.</li>
       </ul>
-      <p>The engine is tested on 25 recorded incidents on every commit. It gets 17 right. The
-      8 misses stay in the suite on purpose, so the confidence numbers stay honest. See the
+      <p>The engine is tested on 31 incidents on every commit. Six were recorded on a real cluster,
+      the others are written by hand. Version 1.1 gets 27 right. The 4 misses stay in the suite on
+      purpose. The new rules were written with the failing cases in view, so this number does not
+      predict how it does on your cluster. See the
       <a href="https://github.com/GlediLami/kubetective/blob/main/reports/evaluation/latest.md">evaluation
       report</a>.</p>
     </section>
@@ -466,22 +607,6 @@ sha256sum --ignore-missing -c kubetective_1.0.3_checksums.txt</code></pre>
     <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a></p>
   </footer>
 
-  <script>
-    // Copy button on every code block.
-    document.querySelectorAll('pre').forEach(function (pre) {
-      var btn = document.createElement('button');
-      btn.className = 'copy';
-      btn.type = 'button';
-      btn.textContent = 'Copy';
-      btn.addEventListener('click', function () {
-        var code = pre.querySelector('code');
-        navigator.clipboard.writeText((code ? code.innerText : pre.innerText).trim()).then(function () {
-          btn.textContent = 'Copied';
-          setTimeout(function () { btn.textContent = 'Copy'; }, 1500);
-        });
-      });
-      pre.appendChild(btn);
-    });
-  </script>
+  <script src="copy.js"></script>
 </body>
 </html>

@@ -1,0 +1,19 @@
+name: missing-configmap-key
+description: >-
+  The ConfigMap exists. The key the pod reads from it does not.
+  Recorded from the fake cluster in internal/cli/diagnose_test.go, not from a
+  live one.
+ground_truth:
+  root_cause: >-
+    The container reads a key that is not in the ConfigMap.
+  top_hypothesis_category: missing-config
+  min_score: 0.8
+  expected_finding_analyzers: [missingref]
+  expected_status: MISSINGCONFIG
+mutations:
+  - name: without-waiting-state
+    reason: >-
+      The kubelet names the missing key in the container's waiting message.
+      Without it nothing in the record explains the Pending pod.
+    remove_kinds: [container.waiting]
+    expect_category: "-"

@@ -19,6 +19,8 @@ SOURCES=(
   docs/comparison.md
   docs/api.md
   docs/alerts.md
+  docs/github-action.md
+  docs/articles/oomkill-to-commit.md
   skills/kubernetes-incident-investigation/SKILL.md
   scenarios/README.md
   SECURITY.md

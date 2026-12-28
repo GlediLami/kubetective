@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CreateContainerConfigError: missing Secret or ConfigMap</title>
+  <meta name="description" content="Fix CreateContainerConfigError and FailedMount in Kubernetes. Find out which Secret, ConfigMap or key is missing, why, and how to fix it.">
+  <link rel="canonical" href="https://gledilami.github.io/kubetective/guides/createcontainerconfigerror/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="KubeTective">
+  <meta property="og:title" content="CreateContainerConfigError: missing Secret or ConfigMap">
+  <meta property="og:description" content="Fix CreateContainerConfigError and FailedMount in Kubernetes. Find out which Secret, ConfigMap or key is missing, why, and how to fix it.">
+  <meta property="og:url" content="https://gledilami.github.io/kubetective/guides/createcontainerconfigerror/">
+  <meta property="og:image" content="https://gledilami.github.io/kubetective/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="KubeTective report that names a commit as the cause of an OOMKilled deployment">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "@id": "https://gledilami.github.io/kubetective/guides/createcontainerconfigerror/#article",
+        "headline": "CreateContainerConfigError: find the missing Secret or ConfigMap",
+        "description": "Fix CreateContainerConfigError and FailedMount in Kubernetes. Find out which Secret, ConfigMap or key is missing, why, and how to fix it.",
+        "url": "https://gledilami.github.io/kubetective/guides/createcontainerconfigerror/",
+        "mainEntityOfPage": "https://gledilami.github.io/kubetective/guides/createcontainerconfigerror/",
+        "image": "https://gledilami.github.io/kubetective/og.png",
+        "datePublished": "2026-12-29",
+        "dateModified": "2026-12-29",
+        "inLanguage": "en",
+        "author": {
+          "@type": "Person",
+          "@id": "https://github.com/GlediLami#person",
+          "name": "Gledis Lami",
+          "url": "https://github.com/GlediLami"
+        },
+        "about": {
+          "@id": "https://gledilami.github.io/kubetective/#software"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "KubeTective",
+            "item": "https://gledilami.github.io/kubetective/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "CreateContainerConfigError: find the missing Secret or ConfigMap",
+            "item": "https://gledilami.github.io/kubetective/guides/createcontainerconfigerror/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <nav class="toc" aria-label="Site">
+    <a href="../../">KubeTective</a>
+    <a href="../../#install">Install</a>
+    <a href="../../#guides">Guides</a>
+    <a href="../../#faq">FAQ</a>
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a>
+  </nav>
+
+  <main class="article">
+    <h1>CreateContainerConfigError: find the missing Secret or ConfigMap</h1>
+    <p class="byline">Gledis Lami, <time datetime="2026-12-29">29 December 2026</time></p>
+<p>A pod that uses a Secret or ConfigMap that does not exist cannot start. Nothing crashes and there are no logs. How it looks depends on how the pod uses the object:</p>
+<ul>
+<li><strong>As an environment variable:</strong> the status is <code>CreateContainerConfigError</code>.</li>
+<li><strong>As a volume:</strong> the status stays <code>ContainerCreating</code>, with <code>FailedMount</code> events.</li>
+</ul>
+<h2 id="1-read-the-message">1. Read the message</h2>
+<p>The kubelet writes down what is missing.</p>
+<pre><code>kubectl -n prod describe pod &lt;pod&gt;
+</code></pre>
+<p>Look at the events at the bottom. Typical messages are:</p>
+<pre><code>secret &quot;stripe-credentials&quot; not found
+MountVolume.SetUp failed for volume &quot;creds&quot; : secret &quot;stripe-credentials&quot; not found
+couldn't find key LOG_LEVEL in ConfigMap prod/pay-config
+</code></pre>
+<p>The first two say that the object is missing. The third says that the object exists but has no such key.</p>
+<h2 id="2-check-the-object">2. Check the object</h2>
+<pre><code>kubectl -n prod get secret stripe-credentials
+kubectl -n prod get configmap pay-config
+
+# the keys of each, without the values of the Secret
+kubectl -n prod describe secret stripe-credentials
+kubectl -n prod get configmap pay-config -o yaml
+</code></pre>
+<p>Use <code>describe</code> for a Secret. It prints the key names and sizes. <code>get -o yaml</code> prints the values in base64, which is not encryption.</p>
+<h2 id="3-check-where-else-it-could-be">3. Check where else it could be</h2>
+<pre><code>kubectl get secrets,configmaps -A | grep -i stripe
+</code></pre>
+<p>The usual reasons are:</p>
+<ul>
+<li><strong>Wrong namespace.</strong> A pod can only use Secrets and ConfigMaps from its own namespace.</li>
+<li><strong>A typo or a renamed key.</strong> Compare the reference in the pod with the output of step 2.</li>
+<li><strong>A generated name.</strong> Kustomize adds a hash to the names it generates. A reference it does not know about keeps the old name.</li>
+<li><strong>The object comes from an operator.</strong> With External Secrets or Sealed Secrets, look at the status of that resource. The sync may have failed.</li>
+<li><strong>It was never applied.</strong> It is in Git, or on a laptop, but not in the cluster.</li>
+</ul>
+<h2 id="4-fix-it">4. Fix it</h2>
+<p>Create the object or the key in the namespace of the pod. The kubelet keeps trying, so the pod starts on its own after a short wait.</p>
+<p>If the reference is wrong, fix it in the manifest and apply it. That starts a new rollout.</p>
+<p>If the app can run without the value, set <code>optional: true</code> on the reference.</p>
+<h2 id="the-same-with-kubetective">The same with KubeTective</h2>
+<p>Since version 1.1.0, <a href="../../">KubeTective</a> names the missing object. It reads the message of the kubelet, so it needs no permission to read Secrets.</p>
+<pre><code>kubetective investigate deployment/&lt;name&gt; -n prod
+</code></pre>
+<p>This is the output for an incident recorded on a real cluster, where a deployment mounts a Secret that was never created. Workload names are anonymised.</p>
+<pre><code>╭──────────────────────────────────────────────────╮
+│ INCIDENT: deployment/ns-1/workload-1             │
+│ Status: MISSINGCONFIG                            │
+│ Severity: HIGH                                   │
+│ Confidence: 91%                                  │
+╰──────────────────────────────────────────────────╯
+
+ROOT CAUSE
+  Missing Secret &quot;stripe-credentials&quot;: the pod references it and cannot start without it
+
+EVIDENCE
+  ✓ kubelet: Secret &quot;stripe-credentials&quot; not found (+30)
+  ✓ container has not started (+20)
+  ✓ still failing after 9 attempts (+10)
+</code></pre>
+<p>You can see the ConfigMap case without a cluster:</p>
+<pre><code>kubetective demo config
+</code></pre>
+<p>It tells you which object is missing. It does not tell you why it is missing, so step 3 is still yours. Version 1.0 got this incident wrong and blamed "a change". That is why it is now a test case.</p>
+    <section id="more">
+      <h2>More guides</h2>
+      <ul>
+        <li><a href="../../articles/oomkill-to-commit/">Linking an OOMKill to the commit that caused it</a></li>
+        <li><a href="../../guides/oomkilled/">OOMKilled: find the root cause</a></li>
+        <li><a href="../../guides/pod-stuck-init/">Pod stuck in Init</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <p>Apache-2.0 · <a href="../../">KubeTective</a> ·
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a> ·
+    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a></p>
+  </footer>
+
+  <script src="../../copy.js"></script>
+</body>
+</html>
