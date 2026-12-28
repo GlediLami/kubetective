@@ -14,7 +14,9 @@
 #                                              release (engine version unless
 #                                              it is a -dev version)
 #   site     site/index.html                 -- JSON-LD softwareVersion and the
-#                                              .deb/.rpm file names, same rule
+#                                              .deb/.rpm/checksum file names and
+#                                              verify steps, same rule
+#   security SECURITY.md                     -- VERSION= in the verify steps, same rule
 #   docs     CONTRIBUTING.md                 -- no literal "git tag v<num>"
 #                                              release example (script-driven)
 #
@@ -126,12 +128,20 @@ else
   else
     bad "site/index.html JSON-LD softwareVersion must be ${WANT}"
   fi
-  STALE_PKG="$(grep -oE 'kubetective_[0-9][0-9.]*_linux' site/index.html | grep -v "kubetective_${WANT}_linux" || true)"
+  STALE_PKG="$(grep -oE 'kubetective_[0-9][0-9.]*_(linux|checksums)' site/index.html | grep -vF "kubetective_${WANT}_" | sort -u || true)"
   if [ -z "$STALE_PKG" ]; then
-    ok "site .deb/.rpm names use ${WANT}"
+    ok "site package and checksum names use ${WANT}"
   else
-    bad "site/index.html package names are stale: $(echo $STALE_PKG)"
+    bad "site/index.html file names are stale: $(echo $STALE_PKG)"
   fi
+  for f in site/index.html SECURITY.md; do
+    PINNED="$(grep -oE 'VERSION=v[0-9][0-9.]*' "$f" | head -n1 || true)"
+    if [ "$PINNED" = "VERSION=v${WANT}" ]; then
+      ok "${f} verify steps use v${WANT}"
+    else
+      bad "${f} verify steps must set VERSION=v${WANT} (found '${PINNED:-none}')"
+    fi
+  done
 fi
 
 # --- brew tap coordinates ---------------------------------------------------------------

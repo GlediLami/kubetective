@@ -56,8 +56,8 @@ go test ./...
 echo "== commit the bump"
 if [ "$DRY" = 1 ]; then
   echo "  [dry-run] would commit 'chore: bump version to ${TAG}'"
-elif [ -n "$(git status --porcelain internal/engine/engine.go Dockerfile server.json site/index.html)" ]; then
-  git add internal/engine/engine.go Dockerfile server.json site/index.html
+elif [ -n "$(git status --porcelain internal/engine/engine.go Dockerfile server.json site/index.html SECURITY.md)" ]; then
+  git add internal/engine/engine.go Dockerfile server.json site/index.html SECURITY.md
   git commit -m "chore: bump version to ${TAG}"
 fi
 

@@ -435,17 +435,17 @@ kubectl -n kubetective port-forward deployment/kubetective 8080:8080</code></pre
       without a long-lived key. The signature proves the files were built by the release
       workflow of this repository. Each archive also comes with an SBOM, a list of every
       library inside it.</p>
-      <pre><code>VERSION=v1.0.2
+      <pre><code>VERSION=v1.0.3
 gh release download "$VERSION" --repo GlediLami/kubetective --pattern '*checksums.txt*'
 
-cosign verify-blob kubetective_1.0.2_checksums.txt \
-  --signature kubetective_1.0.2_checksums.txt.sig \
-  --certificate kubetective_1.0.2_checksums.txt.pem \
+cosign verify-blob kubetective_1.0.3_checksums.txt \
+  --signature kubetective_1.0.3_checksums.txt.sig \
+  --certificate kubetective_1.0.3_checksums.txt.pem \
   --certificate-identity-regexp '^https://github\.com/GlediLami/kubetective/\.github/workflows/release\.yml@refs/tags/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # then check a downloaded file against the list
-sha256sum --ignore-missing -c kubetective_1.0.2_checksums.txt</code></pre>
+sha256sum --ignore-missing -c kubetective_1.0.3_checksums.txt</code></pre>
       <p>More in <a href="https://github.com/GlediLami/kubetective/blob/main/SECURITY.md">SECURITY.md</a>.</p>
     </section>
 

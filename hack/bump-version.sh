@@ -8,7 +8,9 @@
 #   internal/engine/engine.go   canonical Version var
 #   Dockerfile                  ldflags stamp
 #   server.json                 MCP Registry entry (release versions only)
-#   site/index.html             JSON-LD softwareVersion + .deb/.rpm names (release versions only)
+#   site/index.html             JSON-LD softwareVersion, .deb/.rpm names and the
+#                               "verify a release" commands (release versions only)
+#   SECURITY.md                 VERSION= in the verify steps (release versions only)
 #
 # A -dev version leaves server.json and the site alone: they describe what
 # users can install, which is the last release.
@@ -34,8 +36,9 @@ rm -f internal/engine/engine.go.bak Dockerfile.bak
 if [[ "$V" != *-* ]]; then
   N="${V#v}"
   sed -i.bak -E "s|\"version\": \"[^\"]*\"|\"version\": \"${N}\"|; s|(ghcr.io/gledilami/kubetective:)[^\"]*|\1${N}|" server.json
-  sed -i.bak -E "s|\"softwareVersion\": \"[^\"]*\"|\"softwareVersion\": \"${N}\"|; s|kubetective_[0-9][0-9.]*_linux|kubetective_${N}_linux|g" site/index.html
-  rm -f server.json.bak site/index.html.bak
+  sed -i.bak -E "s|\"softwareVersion\": \"[^\"]*\"|\"softwareVersion\": \"${N}\"|; s#kubetective_[0-9][0-9.]*_(linux|checksums)#kubetective_${N}_\1#g; s|VERSION=v[0-9][0-9.]*|VERSION=v${N}|" site/index.html
+  sed -i.bak -E "s|^VERSION=v[0-9][0-9.]*|VERSION=v${N}|" SECURITY.md
+  rm -f server.json.bak site/index.html.bak SECURITY.md.bak
 fi
 
 # A no-op sed is the failure mode that matters here: it leaves the canonical
