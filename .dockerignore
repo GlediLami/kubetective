@@ -3,7 +3,6 @@ bin
 dist
 docs
 Formula
-scenarios
 hack
 .github
 *.md
