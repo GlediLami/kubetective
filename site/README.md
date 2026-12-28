@@ -33,3 +33,6 @@ look at it locally:
 ```sh
 python3 -m http.server -d site 8080   # then open http://localhost:8080
 ```
+
+`googleaf5f5a589796916d.html` proves to Google Search Console that we own the
+site. Do not remove it.
