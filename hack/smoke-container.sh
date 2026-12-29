@@ -110,6 +110,7 @@ kind: ConfigMap
 metadata: {name: held, namespace: leaving, finalizers: [example.com/cleanup]}
 EOF
 kubectl delete namespace leaving --wait=false >/dev/null
+BROKEN_SINCE=$SECONDS
 
 echo "== crash-looping workload under investigation"
 kubectl create deployment crashy --image=busybox:1.36 --namespace "$WORK_NS" >/dev/null
@@ -237,6 +238,9 @@ done
 [ -n "$ACT_ID" ] || { echo "SMOKE FAIL: preview planned no restart-pod action (5 tries)" >&2; exit 1; }
 
 echo "== job: scan ranks the broken workload (cluster-wide read under rbac.yaml)"
+# The load balancer and the namespace count as stuck after 120 seconds.
+early=$((BROKEN_SINCE + 130 - SECONDS))
+if [ "$early" -gt 0 ]; then sleep "$early"; fi
 run_job kt-scan scan
 kubectl wait --for=condition=complete job/kt-scan --namespace "$NS" --timeout=180s
 kubectl logs job/kt-scan --namespace "$NS" > /tmp/kt-scan.out
