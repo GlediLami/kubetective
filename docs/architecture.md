@@ -54,8 +54,8 @@ mechanism, direction, and exclusivity) keep the output honest by construction.
   (`kubectl rollout undo ... --dry-run=client` equivalents). Applying requires
   `--apply <id> --yes`, an explicit human approval, and appends an audit record
   with user, timestamp, evidence, risk, and result to the incident file.
-- **LLM is optional and constrained.** The model receives only a redacted digest
-  (no logs, no payload values, no kubeconfig). Its output is validated strict JSON,
+- **LLM is optional and constrained.** The model receives only a digest
+  (no log lines, no kubeconfig). Quoted cluster messages are filtered first. Its output is validated strict JSON,
   and it cannot change scores or propose actions. Unreachable models degrade
   gracefully; the deterministic verdict always stands.
 - **No secrets leave the machine.** The digest boundary is regression-tested.

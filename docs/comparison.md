@@ -1,38 +1,41 @@
 # How KubeTective compares
 
-## vs. the status quo
+I write KubeTective, so read this with that in mind. The facts about other tools come
+from their documentation and source code on 29 December 2026. I did not run them side
+by side. If something is wrong or old, please open an issue.
 
-| | `kubectl` + grep + docs | LLM chat | KubeTective |
+A longer comparison with k8sgpt is on the
+[docs site](https://gledilami.github.io/kubetective/compare/k8sgpt/).
+
+| | How it works | Good at | Different from KubeTective |
 |---|---|---|---|
-| Collects and correlates the facts | ✗ you dig | ✗ you paste | ✓ automatic (k8s, Prometheus, Loki, Git/GitOps) |
-| Ranked hypotheses with confidence | ✗ | ~ vibes | ✓ evidence-scored, calibration gated (see below) |
-| Every verdict shows its evidence | ✗ | rarely | ✓ line-by-line score breakdown |
-| Verifiable with a recorded replay | ✗ | ✗ | ✓ JSONL records, re-run deterministically |
-| Change detection (what changed right before) | ✗ | ✗ | ✓ git commits, GitOps drift, pod changes |
-| Regression-tested on a scenario suite | ✗ | ✗ | ✓ 4 gates in CI, incl. mutation + noise |
-| Safe remediation with approval | ✗ | ✗ | ✓ read-only preview → explicit `--yes` |
-| Shareable without leaking the cluster | ✗ | ✗ | ✓ `kubetective sanitize`, verdict-preserving |
-| Works offline, no API key, no telemetry | ✓ | ✗ | ✓ |
+| `kubectl` and grep | You read the state, events and logs | Everything, if you have the time | You connect the facts yourself |
+| LLM chat or a coding agent | A model reads what you paste, or what it gets over MCP | Explaining, and questions nobody planned for | The answer can differ each time |
+| [k8sgpt](https://github.com/k8sgpt-ai/k8sgpt) | Analyzers in Go. A model explains the findings with `--explain` | A wide check of the cluster, many resource kinds, an operator | Lists errors per resource. No ranking with visible points |
+| [HolmesGPT](https://github.com/HolmesGPT/holmesgpt) | An agent. A model decides what to look at next | Problems no rule covers, many data sources, can read GitHub and Argo CD | Needs a model |
+| [kwatch](https://github.com/abahmed/kwatch) | Runs in the cluster and sends messages | Alerts all the time, follows a failure to its cause and shows what changed | Runs as a service in the cluster. Not under an open source licence since 2.0 |
+| [Radar](https://github.com/skyhook-io/radar) | A visual interface for the cluster, with an MCP server | Looking around: topology, timeline, Helm, GitOps, audits | An interface first, not a verdict with a score |
 
-## An honest note on AI triage tools (k8sgpt etc.)
+## What KubeTective does that I did not find in the others
 
-There is a popular class of "AI kubectl" tools that scan the cluster and
-explain failures with an LLM. They are genuinely useful for triage — but
-the core difference is what kind of artifact they produce:
+- Every point of the score is printed, and each one leads to the raw facts behind it.
+- An investigation is a file. Replaying it gives the same verdict.
+- The tests remove the deciding evidence and check that the verdict changes. They also
+  add 500 unrelated facts and check that it does not.
+- `kubetective sanitize` removes names and secrets from a recording and checks that the
+  verdict stays the same.
 
-| | AI triage (e.g. k8sgpt) | KubeTective |
-|---|---|---|
-| Question it answers | "what might be wrong here?" | "what is wrong — how sure, and which commit did it?" |
-| Verdict source | LLM interpretation | evidence-scored rule engine |
-| Same incident twice | different prose | identical verdict (CI-reproducible) |
-| Confidence you can audit | ✗ | ✓ every point traceable to an evidence term |
-| Shows the reasoning | prose summary | every score as a readable evidence term |
-| Points at a git change | ✗ scans current state | ✓ git/GitOps commit correlation |
-| Needs an AI backend | `--explain` does; scan output stays unranked prose | **no** — verdicts require no AI; the explainer is optional |
-| What leaves your machine | anonymized payloads; event messages currently unmasked | only a redacted digest — never raw logs, events, or secrets |
-| Regression-tested against real incidents | ✗ | ✓ `kubetective benchmark` is the merge gate |
-| Can undo / plan the fix with a trail | ✗ (text suggestions) | ✓ read-only preview → approved apply → audit record |
+## What the others do better
 
-Where they shine and we don't (yet): a bigger analyzer catalog, LLM backend
-breadth, and an operator for continuous monitoring. `kubetective scan` covers the
-whole cluster once, when you run it.
+- **k8sgpt** covers more resource kinds, for example Gateway API, network policies and
+  webhooks. It has external analyzers, and an operator that can repair some image errors
+  (alpha, off by default).
+- **HolmesGPT** reads many more systems than Kubernetes.
+- **kwatch** reacts at once. A scheduled `kubetective scan` finds out minutes later.
+- **Radar** shows the whole cluster. The KubeTective console shows one incident.
+
+## What leaves your machine
+
+KubeTective needs no model and no account, and it sends no telemetry. If you turn on the
+optional model, it gets the causes, the score lines and the changes. That text is
+filtered for secrets and addresses first, and log lines are left out.

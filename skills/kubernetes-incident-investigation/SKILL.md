@@ -60,8 +60,9 @@ kubetective scan --format=json          # add -n <namespace> to narrow it
 ```
 
 Supported targets are `pod/<name>`, `deployment/<name>`, `statefulset/<name>`,
-`daemonset/<name>`, `service/<name>` and `namespace/<name>`. Prefer a deployment
-or a service.
+`daemonset/<name>`, `job/<name>`, `cronjob/<name>`, `service/<name>` and
+`namespace/<name>`. Prefer a deployment or a service. Job and CronJob need version
+1.3.0.
 
 ```sh
 kubetective investigate deployment/<name> -n <namespace> --since=30m --format=json

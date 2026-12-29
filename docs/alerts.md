@@ -76,8 +76,25 @@ workloads, images and services are not. Post only to channels that may see them.
 
 | Provider | Read from |
 |---|---|
-| Alertmanager, Grafana | Labels of the first firing alert: `exported_pod`, `pod`, `deployment`, `statefulset`, `daemonset` and the `kubernetes_*` forms, then `namespace` |
+| Alertmanager, Grafana | Labels of the first firing alert: `exported_pod`, `pod`, `deployment`, `statefulset`, `daemonset`, `job_name`, `cronjob` and the `kubernetes_*` forms, then `namespace` |
 | PagerDuty | The incident title, for example `deployment/checkout in namespace prod`, then the service name |
 | Slack | The command text: `deployment/checkout ns=prod since=2h` |
 
 A payload that names no Kubernetes target is refused with a message.
+
+## Without alerts: a scheduled scan
+
+[deploy/scheduled-scan.yaml](../deploy/scheduled-scan.yaml) scans the cluster every
+ten minutes and posts new problems to a Slack channel. Each problem is posted once.
+If it was gone for an hour and comes back, it is posted again.
+
+```sh
+kubectl apply -f deploy/rbac.yaml
+kubectl -n kubetective create secret generic kubetective-slack \
+  --from-literal=token=xoxb-... --from-literal=channel=C0123456789
+kubectl apply -f deploy/scheduled-scan.yaml
+```
+
+The token needs the scope `chat:write`, and the app must be in the channel. If Slack
+does not answer, the scan fails and the next one posts the same problems. The volume
+keeps the list of reported problems, with names of workloads and causes.

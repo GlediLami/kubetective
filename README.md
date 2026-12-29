@@ -70,6 +70,7 @@ Building from source needs Go 1.26 or newer.
 kubetective investigate deployment/checkout -n prod --since=30m
 kubetective investigate pod/checkout-7f84c9 -n prod
 kubetective investigate service/checkout -n prod
+kubetective investigate cronjob/backup -n prod
 kubetective scan                       # rank everything that is broken
 kubetective incidents                  # list recorded investigations
 kubetective replay <incident-id>       # run one again
@@ -78,8 +79,8 @@ kubetective action <incident-id>       # preview a fix (read-only)
 kubetective doctor                     # check kubeconfig, store and sources
 ```
 
-Supported targets are `pod`, `deployment`, `statefulset`, `daemonset`,
-`service` and `namespace`.
+Supported targets are `pod`, `deployment`, `statefulset`, `daemonset`, `job`,
+`cronjob`, `service` and `namespace`.
 
 `--format=markdown` prints a report for a pull request or a postmortem.
 `--format=json` prints everything.
@@ -110,6 +111,12 @@ resolve`, or from an action applied with `kubetective action --apply`.
 - [Alert integrations](docs/alerts.md) take Alertmanager, Grafana, PagerDuty and
   Slack webhooks and answer in the alert's thread.
 
+### On a schedule
+
+`kubetective scan --state seen.json --slack` posts only the problems that an
+earlier scan did not report. [scheduled-scan.yaml](deploy/scheduled-scan.yaml) runs
+it every ten minutes in the cluster.
+
 More evidence sources are optional. If a source is missing, the report lists
 it under EVIDENCE GAPS.
 
@@ -120,16 +127,24 @@ kubetective investigate deployment/checkout -n prod \
   --git-repo ~/code/manifests
 ```
 
-`--git-repo` is what links a failure to a commit. Without it, the engine can
-only see that the workload changed.
+`--git-repo` is what links a failure to a commit. Without it, the report still
+lists what the last rollout of a Deployment changed: images, limits, probes and the
+names of env variables, never their values.
 
 ## What it detects
 
-There are 16 analyzers: OOM kills, crash loops, image pull failures, missing
-Secrets and ConfigMaps, blocked init containers, evictions, CPU throttling,
-unschedulable pods, node pressure, liveness and readiness probes, PVC binding,
-service selector mismatches, broken upstream services, HPA limits, DNS failures,
-and configuration regressions linked to a Git or GitOps commit.
+There are 24 analyzers:
+
+- **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
+  readiness probes, CPU throttling, failed Jobs and CronJobs.
+- **Pods that do not start:** image pulls, missing Secrets and ConfigMaps, blocked
+  init containers, scheduling, PVC binding, volumes that cannot be attached,
+  network setup (CNI), and pods refused by a quota, a policy or a webhook.
+- **Nodes:** pressure, evictions, and nodes that stopped answering.
+- **Services:** selectors and ports that match nothing, load balancers without an
+  address, broken upstream services, HPA limits and DNS.
+- **Changes:** a configuration regression linked to a Git or GitOps commit.
+- **Deletions:** pods and namespaces stuck in Terminating.
 
 A workload that fails because of another one is reported that way. The engine
 finds the services a pod calls in its probes, init containers, env values and
@@ -179,15 +194,15 @@ everything in one file.
 The scenario suite runs on every commit:
 
 ```
-27/31 scenarios passed (4 hard scenarios are advisory: they calibrate, they do not gate)
-mutation gate: 25/25 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    31/31 verdicts held under 500 irrelevant observations
-calibration:   29 ground-truth points (3 incorrect), accuracy 90%
+35/39 scenarios passed (4 hard scenarios are advisory: they calibrate, they do not gate)
+mutation gate: 33/33 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    39/39 verdicts held under 500 irrelevant observations
+calibration:   37 ground-truth points (3 incorrect), accuracy 92%
 ```
 
 Six scenarios were recorded from a live cluster. Version 1.0 got five of them
-wrong, and 1.1 gets one wrong. The new analyzers were written with those
-recordings in view, so the 90% says that known bugs are fixed. It is not a
+wrong, and 1.1 gets one wrong. The eight scenarios added in 1.3 come from a fake
+cluster. The analyzers were written with the scenarios in view, so the 92% says that known bugs are fixed. It is not a
 measure of incidents nobody has recorded. The
 [scenario notes](scenarios/README.md) list every case and its limits.
 
@@ -198,6 +213,10 @@ config is not touched.
 
 ## Known limits
 
+- The score is not a probability measured on real clusters. It adds up fixed
+  weights.
+- A Service that sends traffic to a port number no container declares is only
+  listed as a hint, because declaring a port is optional.
 - A link to a commit is a correlation in time. The report shows how many minutes
   lie between the two, and you decide.
 - Without Prometheus, CPU throttling is inferred from a very small CPU limit and
