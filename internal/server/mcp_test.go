@@ -155,3 +155,38 @@ func TestMCPReadAndPreviewIncident(t *testing.T) {
 		t.Errorf("preview = %q", text)
 	}
 }
+
+// An agent picks a tool by its definition alone.
+func TestMCPToolDefinitions(t *testing.T) {
+	m := mcpTestServer(t)
+	specs := m.tools()
+	for _, s := range specs {
+		if !s.Annotations.ReadOnly || s.Annotations.Destructive {
+			t.Errorf("%s: every MCP tool is read-only", s.Name)
+		}
+		if len(s.Description) < 150 || len(s.Description) > 700 {
+			t.Errorf("%s: description has %d characters", s.Name, len(s.Description))
+		}
+		sibling := false
+		for _, o := range specs {
+			sibling = sibling || (o.Name != s.Name && strings.Contains(s.Description, o.Name))
+		}
+		if !sibling {
+			t.Errorf("%s: say when to use another tool instead", s.Name)
+		}
+		for name, p := range s.InputSchema["properties"].(map[string]any) {
+			if len(p.(map[string]any)["description"].(string)) < 40 {
+				t.Errorf("%s: parameter %s needs a real description", s.Name, name)
+			}
+		}
+	}
+	r := call(t, m, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	if r["result"].(map[string]any)["instructions"] == "" {
+		t.Error("no instructions for the client")
+	}
+	r = call(t, m, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_incidents"}}`)
+	text := r["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"]
+	if text != `{"incidents":[]}` {
+		t.Errorf("empty store = %v", text)
+	}
+}
