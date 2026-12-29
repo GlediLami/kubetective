@@ -1,7 +1,7 @@
 # KubeTective Evaluation Report
 
 - engine: `v1.5.0-dev`
-- date: 2026-12-29 17:31:23 UTC
+- date: 2026-12-29 19:47:02 UTC
 - suite: 65 scenarios
 
 ## Scenario results
@@ -30,13 +30,13 @@
 | live-configmap-key-missing | PASS | missing-config | missing-config | 91% | 0s | - |
 | live-cpu-throttle-probe | PASS | cpu-throttling | cpu-throttling | 79% | 0s | - |
 | live-crash-missing-env | PASS | crashloop | crashloop | 92% | 0s | - |
-| live-cronjob-bad-flag | PASS | job-failure | job-failure | 95% | 1ms | - |
+| live-cronjob-bad-flag | PASS | job-failure | job-failure | 95% | 0s | - |
 | live-db-in-configmap | PASS | upstream-dependency | upstream-dependency | 92% | 0s | - |
 | live-egress-policy-no-dns | PASS | network-policy | network-policy | 89% | 0s | - |
-| live-ephemeral-storage-evict | PASS | storage-exhaustion | storage-exhaustion | 91% | 1ms | - |
+| live-ephemeral-storage-evict | PASS | storage-exhaustion | storage-exhaustion | 91% | 0s | - |
 | live-gateway-route-no-service | PASS | routing | routing | 82% | 0s | - |
 | live-image-tag-typo | PASS | image | image | 89% | 0s | - |
-| live-ingress-wrong-service | PASS | routing | routing | 89% | 0s | - |
+| live-ingress-wrong-service | PASS | routing | routing | 89% | 1ms | - |
 | live-init-blocked | PASS | init-dependency | init-dependency | 59% | 0s | - |
 | live-lb-pending | PASS | load-balancer | load-balancer | 72% | 0s | - |
 | live-migration-job-no-db | PASS | job-failure | job-failure | 95% | 0s | - |
