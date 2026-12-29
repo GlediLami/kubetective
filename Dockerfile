@@ -3,7 +3,7 @@
 # container reads the cluster via kubeconfig/in-cluster config.
 #
 #   docker build -t ghcr.io/gledilami/kubetective:latest .
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
