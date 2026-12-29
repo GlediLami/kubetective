@@ -97,6 +97,9 @@ func Execute() {
 			root.SetArgs(args)
 		}
 	}
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "kubectl-kubetective") { // installed with Krew
+		root.Annotations = map[string]string{cobra.CommandDisplayNameAnnotation: "kubectl kubetective"}
+	}
 	if err := root.Execute(); err != nil {
 		var ex *exitError
 		if errors.As(err, &ex) {
