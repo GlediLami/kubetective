@@ -3,6 +3,7 @@ package record
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -369,5 +370,21 @@ func TestResolutionFromAuditAndNote(t *testing.T) {
 	}
 	if err := s.Resolve("../x", model.Resolution{}); err == nil {
 		t.Error("a path was accepted as an id")
+	}
+}
+
+func TestSaveRejectsPaths(t *testing.T) {
+	root := t.TempDir()
+	st := NewStore(filepath.Join(root, "store"))
+	for _, id := range []string{"", ".", "..", "../escape", "a/b", `a\b`, "/tmp/escape"} {
+		if _, err := st.Save(&model.Incident{ID: id}); !errors.Is(err, ErrInvalidID) {
+			t.Errorf("Save(%q) = %v, want ErrInvalidID", id, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "escape.jsonl")); err == nil {
+		t.Error("a file was written outside the store")
+	}
+	if _, err := st.Save(&model.Incident{ID: "incident-1-checkout.sanitized"}); err != nil {
+		t.Errorf("a normal id was refused: %v", err)
 	}
 }
