@@ -18,6 +18,19 @@ Tests run without a cluster: collectors use fake clientsets, and the scenario
 suite replays recorded incidents. A live kind cluster is only needed for
 manual end-to-end checks (`kubectl investigate <resource>`).
 
+## Send an incident
+
+A real incident is the most useful contribution, above all one that KubeTective gets wrong.
+
+```sh
+kubetective scenario new <incident-id> --name <short-name>
+```
+
+This replaces names, scrubs free text and writes a draft to `scenarios/<short-name>/`. Read
+`record.jsonl` before you share it. Then put the real cause in `scenario.yaml`, because the
+draft only holds what the engine thinks. Run `kubetective benchmark` and open a pull request.
+A scenario that fails is welcome.
+
 ## The analyzer contribution rule
 
 Every new analyzer ships with a **scenario** that proves it:
@@ -32,7 +45,7 @@ Every new analyzer ships with a **scenario** that proves it:
    - `scenario.yaml` - ground truth: `root_cause`, `top_hypothesis_category`,
      `min_score`, `expected_finding_analyzers`, `expected_status`
      (or `expect_no_findings: true` for a negative control).
-4. `kubetective benchmark` must pass 15/15 - this is the regression gate.
+4. `kubetective benchmark` must pass. Only scenarios marked as advisory may fail.
 
 Weight discipline: evidence weights follow the shared scale in
 `internal/score` (mechanism ≈20–30, temporal ≈25–30, corroboration ≈10–15).

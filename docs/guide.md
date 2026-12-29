@@ -1,0 +1,158 @@
+# Using KubeTective
+
+Everything the [README](../README.md) leaves out. [cli.md](cli.md) lists every command.
+
+## Usage
+
+```sh
+kubetective investigate deployment/checkout -n prod --since=30m
+kubetective investigate pod/checkout-7f84c9 -n prod
+kubetective investigate service/checkout -n prod
+kubetective investigate cronjob/backup -n prod
+kubetective scan                       # rank everything that is broken
+kubetective incidents                  # list recorded investigations
+kubetective replay <incident-id>       # run one again
+kubetective incidents resolve <incident-id> "rolled back 9f2c1a7"
+kubetective action <incident-id>       # preview a fix (read-only)
+kubetective doctor                     # check kubeconfig, store and sources
+```
+
+Supported targets are `pod`, `deployment`, `statefulset`, `daemonset`, `job`,
+`cronjob`, `service`, `ingress`, `httproute`, `gateway` and `namespace`.
+
+`--format=markdown` prints a report for a pull request or a postmortem.
+`--format=json` prints everything.
+
+### Exit codes for scripts
+
+`--exit-code` works with `investigate`, `replay` and `alert`.
+
+| Code | Meaning |
+|---|---|
+| 0 | No incident, or one below the threshold |
+| 1 | Wrong usage |
+| 2 | The verdict has at least the given severity (default `high`, or for example `--exit-code=critical`) |
+| 3 | No verdict: the cluster or the target could not be read |
+
+A failure without a known cause counts as `high`.
+
+### Seen before
+
+When the same workload fails for the same reason again, the report says so and
+shows what fixed it last time. The fix comes from `kubetective incidents
+resolve`, or from an action applied with `kubetective action --apply`.
+
+### In CI and in alerts
+
+- The [GitHub Action](github-action.md) waits for a rollout. When it fails,
+  it comments the cause and the commit on the pull request.
+- [Alert integrations](alerts.md) take Alertmanager, Grafana, PagerDuty and
+  Slack webhooks and answer in the alert's thread.
+
+### On a schedule
+
+`kubetective scan --state seen.json --slack` posts only the problems that an
+earlier scan did not report. [scheduled-scan.yaml](../deploy/scheduled-scan.yaml) runs
+it every ten minutes in the cluster.
+
+More evidence sources are optional. If a source is missing, the report lists
+it under EVIDENCE GAPS.
+
+```sh
+kubetective investigate deployment/checkout -n prod \
+  --prometheus-url http://localhost:9090 \
+  --loki-url http://localhost:3100 \
+  --git-repo ~/code/manifests
+```
+
+`--git-repo` is what links a failure to a commit. The commit is read, not only its
+date: a memory limit that went from `1Gi` to `256Mi` right before an OOM kill counts for
+the commit, and a commit that changed only a comment is not blamed. Manifests, Kustomize
+files and Helm values work, Helm templates do not. Without `--git-repo`, the report still
+lists what the last rollout of a Deployment changed: images, limits, probes and the
+names of env variables, never their values.
+
+## What it detects
+
+There are 27 analyzers:
+
+- **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
+  readiness probes, CPU throttling, failed Jobs and CronJobs.
+- **Pods that do not start:** image pulls, missing Secrets and ConfigMaps, blocked
+  init containers, scheduling, PVC binding, volumes that cannot be attached,
+  network setup (CNI), and pods refused by a quota, a policy or a webhook.
+- **Nodes:** pressure, evictions, and nodes that stopped answering.
+- **Services:** selectors and ports that match nothing, load balancers without an
+  address, broken upstream services, HPA limits and DNS.
+- **Traffic from outside:** an Ingress, HTTPRoute or Gateway that points at a missing
+  service, port or class, or that no controller accepts, and cert-manager certificates
+  that expired or were never issued.
+- **Network policies:** a policy that blocks a call between two services, or DNS.
+- **Changes:** a configuration regression linked to a Git or GitOps commit.
+- **Deletions:** pods and namespaces stuck in Terminating.
+
+A workload that fails because of another one is reported that way. The engine
+finds the services a pod calls in its probes, init containers, env values,
+arguments and ConfigMaps, and follows them two steps. It keeps the name of the service,
+never the value. The report also lists who calls the broken workload.
+
+[Your own rules](rules.md) in YAML add causes that only exist in your clusters.
+
+If nothing matches, the verdict is "Unknown" and the report lists what is
+visibly broken.
+
+Evidence comes from Kubernetes, Prometheus, Loki, Git, Flux and Argo CD.
+
+KubeTective runs as a CLI, a `kubectl` plugin, a web console with a REST API (`serve`) or an MCP
+server (`mcp`). Every investigation is saved as a JSONL record under
+`~/.kubetective/incidents`, so it can be replayed or turned into a test case.
+
+## How the score works
+
+Each analyzer adds evidence terms with fixed weights. The score is their sum on
+a [six-band scale](../internal/score/scale.go), and every term is printed. An
+optional LLM can rewrite the explanation in plainer words. It cannot change the
+score, the cause or the action.
+
+Remediation is read-only by default. `kubetective action <incident-id>` shows
+the change. It runs only with `--apply <action-id> --yes`.
+
+## Known limits
+
+- The score is not a probability measured on real clusters. It adds up fixed
+  weights.
+- A Service that sends traffic to a port number no container declares is only
+  listed as a hint, because declaring a port is optional.
+- A commit is linked by time and by what it changed. That is strong evidence, not proof.
+  The report shows both, and you decide.
+- A NetworkPolicy is read, not tested. Some network plugins do not enforce policies.
+- The expiry of a TLS certificate is known only when cert-manager manages it. Secrets are
+  never read.
+- Without Prometheus, CPU throttling is inferred from a very small CPU limit and
+  probe timeouts. The score stays below 80% then.
+- Dependencies are found by the name of a Service in the same namespace. A
+  service named only in a Secret or in application code is not seen.
+- `namespace/...` reports only the strongest problem in the namespace. Use
+  `kubetective scan -n <namespace>` to see all of them.
+
+## Benchmark
+
+The scenario suite runs on every commit:
+
+```
+61/65 scenarios passed (4 hard scenarios are advisory: they calibrate, they do not gate)
+mutation gate: 44/44 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    65/65 verdicts held under 500 irrelevant observations
+calibration:   63 ground-truth points (3 incorrect), accuracy 95%
+```
+
+32 scenarios were recorded on a real cluster, with faults put there on purpose. The
+analyzers were written with the scenarios in view, so the 95% says that known bugs are
+fixed. It is not a measure of new incidents. For that there is one number: version 1.3 ran
+on 23 of the recordings before anybody wrote a rule for them, and got 18 right (78%). The
+[scenario notes](../scenarios/README.md) list every case and its limits.
+
+`kubetective benchmark --adopt` writes the fitted calibration to
+`~/.kubetective/config.json`. After that, displayed confidence values change
+(a 97% can become 85%). Without `--adopt` the
+config is not touched.

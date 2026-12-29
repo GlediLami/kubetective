@@ -25,6 +25,7 @@ Reads what a commit changed, and follows traffic from outside into the cluster.
 - NetworkPolicies that block a call between two services, or DNS.
 - Services named in the ConfigMaps of the workload count as dependencies. Values are not
   recorded.
+- The console shows what a commit changed as readable lines.
 - Your own rules in YAML: `--rules`, `KUBETECTIVE_RULES`, `rules:` in `kubetective.yaml`,
   and `kubetective rules check`. See [docs/rules.md](docs/rules.md).
 - `kubetective scan` checks ingresses, HTTPRoutes, Gateways and certificates.

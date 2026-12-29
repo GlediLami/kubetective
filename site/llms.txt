@@ -47,6 +47,7 @@ OOM kills, crash loops, containers that cannot start, failed Jobs and CronJobs, 
 
 - [Docs site](https://gledilami.github.io/kubetective/): install, usage, reading the output, config, alerts, REST and MCP, limits
 - [README](https://github.com/GlediLami/kubetective/blob/main/README.md): overview, example output, benchmark numbers
+- [Guide](https://github.com/GlediLami/kubetective/blob/main/docs/guide.md): usage, exit codes, what it detects, scoring, limits
 - [CLI reference](https://github.com/GlediLami/kubetective/blob/main/docs/cli.md)
 - [Configuration](https://github.com/GlediLami/kubetective/blob/main/docs/configuration.md)
 - [Your own rules](https://github.com/GlediLami/kubetective/blob/main/docs/rules.md): YAML format, facts, examples

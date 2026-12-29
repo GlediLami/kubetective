@@ -13,7 +13,7 @@ import (
 type demo struct{ name, dir, about string }
 
 var demos = []demo{
-	{"commit", "config-regression", "a pod is OOMKilled, and a commit is the reason"},
+	{"commit", "live-commit-lowers-memory", "a pod is OOMKilled, and a commit is the reason"},
 	{"config", "missing-configmap-key", "a pod never starts, because a key is missing in its ConfigMap"},
 	{"upstream", "upstream-two-hops", "a frontend fails, and the cause is two services away"},
 }

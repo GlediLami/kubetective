@@ -13,7 +13,7 @@ echo '{"text":"deployment/checkout since=2h"}' | kubetective alert slack
 ```
 
 `--reply` posts the verdict (see below). `--exit-code` sets the exit code from
-the verdict, see the [README](../README.md#exit-codes-for-scripts).
+the verdict, see the [guide](guide.md#exit-codes-for-scripts).
 
 The window is taken from `--since`, then the payload, then `kubetective.yaml`,
 then 30 minutes.

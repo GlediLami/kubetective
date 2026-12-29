@@ -4,5 +4,5 @@ package scenarios
 
 import "embed"
 
-//go:embed config-regression/record.jsonl missing-configmap-key/record.jsonl upstream-two-hops/record.jsonl
+//go:embed live-commit-lowers-memory/record.jsonl missing-configmap-key/record.jsonl upstream-two-hops/record.jsonl
 var Demo embed.FS

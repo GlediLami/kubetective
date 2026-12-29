@@ -272,7 +272,7 @@ function drawCase() {
     because = [h("b", {}, `${m} points from ${count(top.entries.length, "piece")} of evidence. `),
       same.length ? `${count(same.length, "more pod")} with the same cause. ` : "",
       second ? `The next explanation, "${second.claim.split(":")[0]}", has ${Math.round(second.score.margin)}.` : causes.length > 1 + same.length ? "The other explanations were ruled out." : "No other explanation matched.",
-      top.category === "config-regression" && /commit/i.test(top.claim) ? " The commit is matched by time and file name. Read its diff before you roll back." : ""];
+      top.category === "config-regression" && /commit/i.test(top.claim) ? " A commit is matched by time and by what it changed, which is not proof. Read its diff before you roll back." : ""];
   } else if (inc.status === "UNKNOWN") {
     verdict = "Something is broken, and no rule explains it";
     because = (inc.unexplained || []).join(". ") + ".";
@@ -594,8 +594,13 @@ function show(v) {
   if (Array.isArray(v)) return v.every((x) => typeof x !== "object") ? v.join("\n") : JSON.stringify(v, null, 1);
   return v !== null && typeof v === "object" ? JSON.stringify(v, null, 1).replace(/^\{\n|\n\}$|"/g, "").replace(/^ /gm, "") || "none" : String(v);
 }
+// changeLines writes a diff as "memory limit of app: 1Gi to 256Mi", one per line.
+const changeLines = (list) => list.map((c) => {
+  const from = c.from ?? c.image_from, to = c.to ?? c.image_to, of = c.container ? ` of ${c.container}` : c.path ? ` (${c.path})` : c.configmap ? ` ${c.key} of ${c.configmap}` : "";
+  return `${c.field}${c.env ? ` ${c.env}` : ""}${of}${from !== undefined || to !== undefined ? `: ${from} to ${to}` : ""}`;
+}).join("\n") || "nothing in this workload";
 function factCard(o) {
-  const pairs = Object.entries(o.payload || {}).filter(([, v]) => v !== "" && v !== null);
+  const pairs = Object.entries(o.payload || {}).filter(([k, v]) => v !== "" && v !== null && k !== "diff_read").map(([k, v]) => [k, k === "changes" && Array.isArray(v) ? changeLines(v) : v]);
   return h("article", { class: "fact" },
     h("header", {}, h("h3", {}, h("i", { class: "dot", "data-role": roleOf(o) || null }), say(o)), h("p", {}, `${o.resource.kind} ${o.resource.name}, ${zero(o.timestamp) ? "no time" : clock.format(new Date(o.timestamp))}`)),
     h("dl", { class: "pairs" }, pairs.map(([k, v]) => [h("dt", {}, k.replaceAll("_", " ")), h("dd", {}, show(v))])),
