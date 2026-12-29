@@ -115,35 +115,21 @@ Rules: [submitting](https://krew.sigs.k8s.io/docs/developer-guide/release/new-pl
 
 ### The name
 
-`investigate` is free. No plugin has that name today. But the naming guide says
-that names should not be generic verbs, and that a name should say what it acts
-on. A maintainer has held a pull request for this reason
-([example](https://github.com/kubernetes-sigs/krew-index/pull/4555)). On the
-other side, `triage` was accepted in
-[November 2025](https://github.com/kubernetes-sigs/krew-index/pull/5010), and it
-is just as broad.
-
-Recommendation: submit `investigate`, because users already type it with the
-Homebrew install. If a reviewer objects, do not argue. Switch to `kubetective`.
-It is unique, and `kubescape`, `kubetail` and `kubesplaining` show that a
-product name that starts with "kube" is accepted. The guide only rules out
-the prefixes `kube-` and `kubernetes-`.
-
-To switch, rename the file to `kubetective.yaml`, set `metadata.name` to
-`kubetective`, and use `kubetective` in `files.from` and `bin`. Users then run
-`kubectl kubetective investigate deployment/checkout`. No new release is needed,
-because both binaries are in every archive.
+The plugin is `kubetective`. The first submission said `investigate`, and the
+review found that too generic. Krew users run
+`kubectl kubetective investigate deployment/checkout`. The Homebrew install still
+has `kubectl investigate`.
 
 ### Prepare the manifest
 
-The template is [hack/krew/investigate.yaml](../hack/krew/investigate.yaml). The
+The template is [hack/krew/kubetective.yaml](../hack/krew/kubetective.yaml). The
 script fills in the version and the four sha256 values from the release
 checksums. It stops if a value is missing.
 
 ```sh
 mkdir -p ~/krew-submit && cd ~/krew-submit
 gh release download v1.1.0 -R GlediLami/kubetective -p '*_checksums.txt'
-~/projects/kubetective/hack/krew/fill-sha256.sh v1.1.0 kubetective_1.1.0_checksums.txt > investigate.yaml
+~/projects/kubetective/hack/krew/fill-sha256.sh v1.1.0 kubetective_1.1.0_checksums.txt > kubetective.yaml
 ```
 
 ### Test it
@@ -152,17 +138,17 @@ Install Krew first
 ([steps](https://krew.sigs.k8s.io/docs/user-guide/setup/install/)).
 
 ```sh
-kubectl krew install --manifest=investigate.yaml
-kubectl investigate --help
-kubectl krew uninstall investigate
+kubectl krew install --manifest=kubetective.yaml
+kubectl kubetective --help
+kubectl krew uninstall kubetective
 
 # the check that krew-index runs in CI. It installs all four platforms.
 go install sigs.k8s.io/krew/cmd/validate-krew-manifest@latest
-validate-krew-manifest -manifest investigate.yaml
+validate-krew-manifest -manifest kubetective.yaml
 ```
 
 This was run with the v1.0.3 release and Krew v0.5.0. All four platforms
-installed and `kubectl investigate --help` worked. v1.1.0 does not exist yet, so
+installed and `kubectl kubetective --help` worked. v1.1.0 does not exist yet, so
 run it again after the release.
 
 ### Checklist
@@ -175,8 +161,8 @@ run it again after the release.
 - [ ] The pull request changes exactly one file.
 - [ ] The Kubernetes CLA is signed. A bot posts the link on your first pull
       request. The email of the commit must belong to your GitHub account.
-- [ ] `kubectl investigate --help` shows `kubectl investigate` and not
-      `kubetective investigate`. This is a
+- [ ] `kubectl kubetective --help` shows `kubectl kubetective` and not
+      `kubetective`. This is a
       [best practice](https://krew.sigs.k8s.io/docs/developer-guide/develop/best-practices/#help-messages),
       and a maintainer asked for it in
       [a similar review](https://github.com/kubernetes-sigs/krew-index/pull/4892).
@@ -186,19 +172,19 @@ run it again after the release.
 ```sh
 gh repo fork kubernetes-sigs/krew-index --clone
 cd krew-index
-git checkout -b add-investigate
-cp ~/krew-submit/investigate.yaml plugins/
-git add plugins/investigate.yaml
-git commit -m "Add new plugin: investigate"
-git push -u origin add-investigate
-gh pr create --repo kubernetes-sigs/krew-index --title "Add new plugin: investigate" --body-file pr.md
+git checkout -b add-kubetective
+cp ~/krew-submit/kubetective.yaml plugins/
+git add plugins/kubetective.yaml
+git commit -m "Add new plugin: kubetective"
+git push -u origin add-kubetective
+gh pr create --repo kubernetes-sigs/krew-index --title "Add new plugin: kubetective" --body-file pr.md
 ```
 
 Text for `pr.md`. Try the other plugins yourself before you send it, because
 the comparison below is based on their descriptions:
 
 ```markdown
-Adds `investigate` from https://github.com/GlediLami/kubetective (Apache-2.0). I am the author.
+Adds `kubetective` from https://github.com/GlediLami/kubetective (Apache-2.0). I am the author.
 
 It takes a pod, workload, service or namespace, ranks the possible causes of a
 failure, and prints the evidence and points behind each one. It is read-only and

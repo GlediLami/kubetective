@@ -6,6 +6,10 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+### Fixed
+
+- `kubectl kubetective --help` shows the command as typed, for the Krew install.
+
 ## [1.1.0] - 2026-12-29
 
 The verdicts that were wrong in 1.0 are fixed, and the engine says "unknown" when

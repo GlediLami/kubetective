@@ -1,22 +1,20 @@
-# Krew manifest for krew-index (plugins/investigate.yaml).
+# Krew manifest for krew-index (plugins/kubetective.yaml).
 # The sha256 values are placeholders. Fill them from the release checksums:
-#   hack/krew/fill-sha256.sh v1.1.0 kubetective_1.1.0_checksums.txt > investigate.yaml
+#   hack/krew/fill-sha256.sh v1.1.0 kubetective_1.1.0_checksums.txt > kubetective.yaml
 # Steps for the pull request: docs/listings.md
 apiVersion: krew.googlecontainertools.github.com/v1alpha2
 kind: Plugin
 metadata:
-  name: investigate
+  name: kubetective
 spec:
   version: v1.1.0
   homepage: https://github.com/GlediLami/kubetective
   shortDescription: Find why a workload broke and what changed
   description: |
-    Investigates a failing pod, deployment or namespace and ranks the possible
-    causes. It reads pod state, events, logs and owners, and optionally
-    Prometheus, Loki, Flux, Argo CD and a Git checkout of the manifests. Every
-    point of the score is printed next to the fact behind it, and a failure can
-    be linked to the commit that came right before it. The verdict comes from
-    fixed rules, not from an AI model. Investigating is read-only.
+    Ranks the possible causes of a failing pod, workload, service or namespace
+    with fixed rules, and prints the evidence behind each one. It can also read
+    Prometheus, Loki, Flux, Argo CD and a Git checkout, to name the commit that
+    came right before the failure.
   platforms:
   - selector:
       matchLabels:
@@ -25,11 +23,11 @@ spec:
     uri: https://github.com/GlediLami/kubetective/releases/download/v1.1.0/kubetective_1.1.0_darwin_amd64.tar.gz
     sha256: REPLACE_WITH_SHA256_darwin_amd64
     files:
-    - from: kubectl-investigate
+    - from: kubetective
       to: .
     - from: LICENSE
       to: .
-    bin: kubectl-investigate
+    bin: kubetective
   - selector:
       matchLabels:
         os: darwin
@@ -37,11 +35,11 @@ spec:
     uri: https://github.com/GlediLami/kubetective/releases/download/v1.1.0/kubetective_1.1.0_darwin_arm64.tar.gz
     sha256: REPLACE_WITH_SHA256_darwin_arm64
     files:
-    - from: kubectl-investigate
+    - from: kubetective
       to: .
     - from: LICENSE
       to: .
-    bin: kubectl-investigate
+    bin: kubetective
   - selector:
       matchLabels:
         os: linux
@@ -49,11 +47,11 @@ spec:
     uri: https://github.com/GlediLami/kubetective/releases/download/v1.1.0/kubetective_1.1.0_linux_amd64.tar.gz
     sha256: REPLACE_WITH_SHA256_linux_amd64
     files:
-    - from: kubectl-investigate
+    - from: kubetective
       to: .
     - from: LICENSE
       to: .
-    bin: kubectl-investigate
+    bin: kubetective
   - selector:
       matchLabels:
         os: linux
@@ -61,8 +59,8 @@ spec:
     uri: https://github.com/GlediLami/kubetective/releases/download/v1.1.0/kubetective_1.1.0_linux_arm64.tar.gz
     sha256: REPLACE_WITH_SHA256_linux_arm64
     files:
-    - from: kubectl-investigate
+    - from: kubetective
       to: .
     - from: LICENSE
       to: .
-    bin: kubectl-investigate
+    bin: kubetective
