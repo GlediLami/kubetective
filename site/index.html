@@ -32,7 +32,7 @@
         "applicationCategory": "DeveloperApplication",
         "applicationSubCategory": "Kubernetes troubleshooting",
         "operatingSystem": "Linux, macOS",
-        "softwareVersion": "1.5.0",
+        "softwareVersion": "1.5.1",
         "license": "https://www.apache.org/licenses/LICENSE-2.0",
         "isAccessibleForFree": true,
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
@@ -269,10 +269,10 @@ go install github.com/GlediLami/kubetective/cmd/kubectl-investigate@latest</code
       has archives for Linux and macOS (amd64 and arm64), and <code>.deb</code> and
       <code>.rpm</code> packages.</p>
       <pre><code># Debian or Ubuntu
-sudo apt install ./kubetective_1.5.0_linux_amd64.deb
+sudo apt install ./kubetective_1.5.1_linux_amd64.deb
 
 # Fedora, RHEL or SUSE
-sudo dnf install ./kubetective_1.5.0_linux_amd64.rpm</code></pre>
+sudo dnf install ./kubetective_1.5.1_linux_amd64.rpm</code></pre>
 
       <h3>Container image</h3>
       <pre><code>docker pull ghcr.io/gledilami/kubetective:latest</code></pre>
@@ -676,17 +676,17 @@ kubectl -n kubetective port-forward deployment/kubetective 8080:8080</code></pre
       without a long-lived key. The signature proves the files were built by the release
       workflow of this repository. Each archive also comes with an SBOM, a list of every
       library inside it.</p>
-      <pre><code>VERSION=v1.5.0
+      <pre><code>VERSION=v1.5.1
 gh release download "$VERSION" --repo GlediLami/kubetective --pattern '*checksums.txt*'
 
-cosign verify-blob kubetective_1.5.0_checksums.txt \
-  --signature kubetective_1.5.0_checksums.txt.sig \
-  --certificate kubetective_1.5.0_checksums.txt.pem \
+cosign verify-blob kubetective_1.5.1_checksums.txt \
+  --signature kubetective_1.5.1_checksums.txt.sig \
+  --certificate kubetective_1.5.1_checksums.txt.pem \
   --certificate-identity-regexp '^https://github\.com/GlediLami/kubetective/\.github/workflows/release\.yml@refs/tags/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # then check a downloaded file against the list
-sha256sum --ignore-missing -c kubetective_1.5.0_checksums.txt</code></pre>
+sha256sum --ignore-missing -c kubetective_1.5.1_checksums.txt</code></pre>
       <p>More in <a href="https://github.com/GlediLami/kubetective/blob/main/SECURITY.md">SECURITY.md</a>.</p>
     </section>
 
