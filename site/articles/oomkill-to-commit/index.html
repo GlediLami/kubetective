@@ -222,6 +222,7 @@ EVIDENCE
 </ul>
 <h2 id="where-it-is-wrong">Where it is wrong</h2>
 <p><strong>Time is not proof.</strong> The tool does not read the diff. I changed the commit message in the recording to "fix a typo in a comment" and replayed it. It still said 97%. Any commit to the right file in the right half hour gets the full score. You still have to do the fourth step.</p>
+<p><strong>Update for version 1.4.</strong> The tool now reads the diff. A commit that lowered the memory limit gets extra points for an OOM kill. A commit that changed only a comment is not blamed any more. Helm templates are still not read, so check those yourself.</p>
 <p><strong>Old commits can win.</strong> I moved the commits in the recording to 40 minutes before the kill. They lost the 25 points, and the memory explanation won with 72 against 70. That is close. For a plain crash loop it goes the wrong way. One test case has a harmless commit 52 minutes before the first crash. The crash loop gets 55 points and the commit gets 70. The tool blames the commit at 94%. That is a known failure and it is still open.</p>
 <p><strong>It needs the files.</strong> Without a Git checkout of the manifests there is no commit to name. If your change is in a shared <code>values-prod.yaml</code>, the name match does not find it. A shallow clone has no history to search.</p>
 <p><strong>Commit time is not deploy time.</strong> If a change is merged in the morning and synced in the evening, the 30 minute rule does not see it.</p>

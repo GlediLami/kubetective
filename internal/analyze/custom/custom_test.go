@@ -128,3 +128,24 @@ func TestMistakesAreErrors(t *testing.T) {
 		t.Error("an empty directory is a mistake")
 	}
 }
+
+// TestDocs: every example in docs/rules.md is a valid rule file.
+func TestDocs(t *testing.T) {
+	b, err := os.ReadFile("../../../docs/rules.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for i, part := range strings.Split(string(b), "```yaml\n") {
+		if i == 0 {
+			continue
+		}
+		n++
+		if _, err := Parse([]byte(strings.SplitN(part, "```", 2)[0])); err != nil {
+			t.Errorf("example %d: %v", n, err)
+		}
+	}
+	if n < 3 {
+		t.Errorf("found %d examples", n)
+	}
+}

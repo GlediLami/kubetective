@@ -27,8 +27,8 @@ A longer comparison with k8sgpt is on the
 
 ## What the others do better
 
-- **k8sgpt** covers more resource kinds, for example Gateway API, network policies and
-  webhooks. It has external analyzers, and an operator that can repair some image errors
+- **k8sgpt** covers more resource kinds, for example webhooks and Operator Lifecycle
+  Manager. It has external analyzers that can run any code, and an operator that can repair some image errors
   (alpha, off by default).
 - **HolmesGPT** reads many more systems than Kubernetes.
 - **kwatch** reacts at once. A scheduled `kubetective scan` finds out minutes later.

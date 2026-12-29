@@ -60,9 +60,9 @@ kubetective scan --format=json          # add -n <namespace> to narrow it
 ```
 
 Supported targets are `pod/<name>`, `deployment/<name>`, `statefulset/<name>`,
-`daemonset/<name>`, `job/<name>`, `cronjob/<name>`, `service/<name>` and
-`namespace/<name>`. Prefer a deployment or a service. Job and CronJob need version
-1.3.0.
+`daemonset/<name>`, `job/<name>`, `cronjob/<name>`, `service/<name>`,
+`ingress/<name>`, `httproute/<name>`, `gateway/<name>` and `namespace/<name>`. Prefer a
+deployment or a service. Job and CronJob need version 1.3.0, the three route kinds 1.4.0.
 
 ```sh
 kubetective investigate deployment/<name> -n <namespace> --since=30m --format=json
@@ -75,6 +75,7 @@ gaps:
   only sees that the workload changed. Ask for the manifests repo path when
   the user suspects a recent deploy.
 - `--prometheus-url <url>` for memory and CPU history.
+- `--rules <file>` for the team's own rules, if they have a rules file.
 - `--loki-url <url>` for logs beyond what the pod keeps.
 
 Without a cluster you can show how it works: `kubetective demo`.
@@ -110,9 +111,9 @@ From the JSON (or the text report) take:
 - "Upstream dependency" means the fault is in another service. Investigate that
   one next.
 - Mention the evidence gaps. A missing source can hide the real cause.
-- Known weak spots: a commit is linked by time and by the files it changed, which
-  is not proof. CPU throttling without Prometheus is inferred. A dependency that
-  is configured in a ConfigMap, a Secret or code is not seen.
+- Known weak spots: a commit is linked by time and by what it changed, which is not
+  proof. A NetworkPolicy is read, not tested. CPU throttling without Prometheus is
+  inferred. A dependency that is configured only in a Secret or in code is not seen.
 
 ## 6. Remediation
 

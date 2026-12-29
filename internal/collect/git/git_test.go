@@ -2,8 +2,11 @@ package git
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -181,5 +184,63 @@ func TestGitCollectorUnconfiguredAndMissingRepo(t *testing.T) {
 	// Missing repo → error (surfaced as a collector-down gap).
 	if _, _, err := New("/nonexistent/repo").Collect(context.Background(), &collect.ScopePlan{}); err == nil {
 		t.Fatal("missing repo must error")
+	}
+}
+
+// TestGitCollectorReadsTheDiff: the file name does not contain the workload, and
+// the diff says what changed in it.
+func TestGitCollectorReadsTheDiff(t *testing.T) {
+	dir := t.TempDir()
+	repo, err := gitgo.PlainInit(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := repo.Worktree()
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := func(limit, comment string) string {
+		return comment + `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api}
+spec: {template: {spec: {containers: [{name: app, image: "api:1", env: [{name: TOKEN, value: ` + limit + `-s3cret}], resources: {limits: {memory: ` + limit + `}}}]}}}
+`
+	}
+	at := time.Date(2026, 8, 7, 13, 0, 0, 0, time.UTC)
+	for _, c := range []struct{ msg, content string }{
+		{"first", manifest("1Gi", "")}, {"lower", manifest("256Mi", "")}, {"comment", manifest("256Mi", "# owner: a\n")}, {"template", "x: {{ .Values.y }}\n  z\n"},
+	} {
+		at = at.Add(10 * time.Minute)
+		if err := os.WriteFile(filepath.Join(dir, "all.yaml"), []byte(c.content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := work.Add("all.yaml"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := work.Commit(c.msg, &gitgo.CommitOptions{Author: &object.Signature{Name: "E", Email: "e@example.com", When: at}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api := model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "api"}
+	obs, _, err := New(dir).Collect(context.Background(), &collect.ScopePlan{Targets: []model.ResourceRef{api}, Window: incidentWindow, Now: incidentWindow.End})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, o := range obs {
+		b, _ := json.Marshal(o.Payload["changes"])
+		got[o.Payload["message"].(string)] = fmt.Sprint(o.Payload["diff_read"], " ", string(b))
+		if strings.Contains(string(b), "s3cret") {
+			t.Errorf("an env value is in the record: %s", b)
+		}
+	}
+	if s := got["lower"]; !strings.Contains(s, `"from":"1Gi"`) || !strings.Contains(s, `"to":"256Mi"`) {
+		t.Errorf("lower: %s", s)
+	}
+	if s := got["comment"]; !strings.HasPrefix(s, "true ") || strings.Contains(s, "field") {
+		t.Errorf("comment: %s", s)
+	}
+	if s := got["first"]; !strings.Contains(s, "workload added") {
+		t.Errorf("first: %s", s)
 	}
 }

@@ -127,13 +127,16 @@ kubetective investigate deployment/checkout -n prod \
   --git-repo ~/code/manifests
 ```
 
-`--git-repo` is what links a failure to a commit. Without it, the report still
+`--git-repo` is what links a failure to a commit. The commit is read, not only its
+date: a memory limit that went from `1Gi` to `256Mi` right before an OOM kill counts for
+the commit, and a commit that changed only a comment is not blamed. Manifests, Kustomize
+files and Helm values work, Helm templates do not. Without `--git-repo`, the report still
 lists what the last rollout of a Deployment changed: images, limits, probes and the
 names of env variables, never their values.
 
 ## What it detects
 
-There are 24 analyzers:
+There are 27 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
   readiness probes, CPU throttling, failed Jobs and CronJobs.
@@ -143,13 +146,19 @@ There are 24 analyzers:
 - **Nodes:** pressure, evictions, and nodes that stopped answering.
 - **Services:** selectors and ports that match nothing, load balancers without an
   address, broken upstream services, HPA limits and DNS.
+- **Traffic from outside:** an Ingress, HTTPRoute or Gateway that points at a missing
+  service, port or class, or that no controller accepts, and cert-manager certificates
+  that expired or were never issued.
+- **Network policies:** a policy that blocks a call between two services, or DNS.
 - **Changes:** a configuration regression linked to a Git or GitOps commit.
 - **Deletions:** pods and namespaces stuck in Terminating.
 
 A workload that fails because of another one is reported that way. The engine
-finds the services a pod calls in its probes, init containers, env values and
-arguments, and follows them two steps. It keeps the name of the service, never
-the env value. The report also lists who calls the broken workload.
+finds the services a pod calls in its probes, init containers, env values,
+arguments and ConfigMaps, and follows them two steps. It keeps the name of the service,
+never the value. The report also lists who calls the broken workload.
+
+[Your own rules](docs/rules.md) in YAML add causes that only exist in your clusters.
 
 If nothing matches, the verdict is "Unknown" and the report lists what is
 visibly broken.
@@ -217,12 +226,15 @@ config is not touched.
   weights.
 - A Service that sends traffic to a port number no container declares is only
   listed as a hint, because declaring a port is optional.
-- A link to a commit is a correlation in time. The report shows how many minutes
-  lie between the two, and you decide.
+- A commit is linked by time and by what it changed. That is strong evidence, not proof.
+  The report shows both, and you decide.
+- A NetworkPolicy is read, not tested. Some network plugins do not enforce policies.
+- The expiry of a TLS certificate is known only when cert-manager manages it. Secrets are
+  never read.
 - Without Prometheus, CPU throttling is inferred from a very small CPU limit and
   probe timeouts. The score stays below 80% then.
 - Dependencies are found by the name of a Service in the same namespace. A
-  service named in a ConfigMap, a Secret or application code is not seen.
+  service named only in a Secret or in application code is not seen.
 - `namespace/...` reports only the strongest problem in the namespace. Use
   `kubetective scan -n <namespace>` to see all of them.
 
@@ -232,6 +244,7 @@ config is not touched.
 |---|---|
 | [CLI reference](docs/cli.md) | Every command and flag |
 | [Configuration](docs/configuration.md) | Config file, env vars, per-context profiles |
+| [Your own rules](docs/rules.md) | Add causes in YAML |
 | [API reference](docs/api.md) · [OpenAPI spec](docs/openapi.yaml) | REST and MCP servers |
 | [Architecture](docs/architecture.md) | Pipeline and safety model |
 | [Alert integrations](docs/alerts.md) | Alertmanager, Grafana, PagerDuty and Slack webhooks, replies in the thread |

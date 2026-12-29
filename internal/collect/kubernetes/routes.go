@@ -95,7 +95,7 @@ type backend struct{ namespace, service, port string }
 
 // backendFacts says for each backend whether it exists. only keeps the ones that
 // point at one service, for an investigation that is not about the route.
-func (c *run) backendFacts(ctx context.Context, list []backend, only string) []map[string]any {
+func (c *run) backendFacts(ctx context.Context, home string, list []backend, only string) []map[string]any {
 	out := []map[string]any{}
 	seen := map[backend]bool{}
 	for _, b := range list {
@@ -107,6 +107,9 @@ func (c *run) backendFacts(ctx context.Context, list []backend, only string) []m
 			continue // not allowed to look, so nothing is known
 		}
 		f := map[string]any{"service": b.service, "port": b.port, "exists": false}
+		if home != b.namespace { // an HTTPRoute can cross namespaces
+			f["namespace"] = b.namespace
+		}
 		if svc := c.service(ctx, b.namespace, b.service); svc != nil {
 			f["exists"], f["port_exists"] = true, svc.Spec.Type == corev1.ServiceTypeExternalName || b.port == "" || hasPort(svc, b.port)
 		}
@@ -150,7 +153,7 @@ func ingressBackends(ing *netv1.Ingress) []backend {
 
 func (c *run) ingressState(ctx context.Context, ing *netv1.Ingress, only string) model.Observation {
 	payload := map[string]any{
-		"backends":    c.backendFacts(ctx, ingressBackends(ing), only),
+		"backends":    c.backendFacts(ctx, ing.Namespace, ingressBackends(ing), only),
 		"has_address": len(ing.Status.LoadBalancer.Ingress) > 0,
 		"age_seconds": secondsSince(ing.CreationTimestamp.Time, c.now),
 	}
@@ -276,7 +279,7 @@ func (c *run) httpRouteState(ctx context.Context, u *unstructured.Unstructured, 
 	}
 	o := collect.NewObservation("route.state", model.SourceRef{System: "k8s", Query: fmt.Sprintf("GET /apis/gateway.networking.k8s.io/v1/namespaces/%s/httproutes/%s", u.GetNamespace(), u.GetName())},
 		u.GetCreationTimestamp().Time, model.ResourceRef{Kind: "httproute", Namespace: u.GetNamespace(), Name: u.GetName()}, map[string]any{
-			"backends":         c.backendFacts(ctx, routeBackends(u), only),
+			"backends":         c.backendFacts(ctx, u.GetNamespace(), routeBackends(u), only),
 			"conditions":       bad,
 			"seen":             len(parents) > 0, // a controller has looked at it
 			"missing_gateways": missing,

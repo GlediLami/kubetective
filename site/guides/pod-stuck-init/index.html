@@ -157,7 +157,7 @@ EVIDENCE
   ✓ pod db-abc12-x1 behind it is failing (ImagePullBackOff) (+20)
 </code></pre>
 <p>If it cannot tell what the init container waits for, it says that the init container has not finished and shows its last log line. It waits two minutes before it calls an init container blocked, because a slow start is normal.</p>
-<p>It finds the service from the pod's own configuration. If the address comes from a ConfigMap, a Secret or a script inside the image, it cannot see it.</p>
+<p>It finds the service from the pod's own configuration. If the address comes from a Secret or a script inside the image, it cannot see it.</p>
     <section id="more">
       <h2>More guides</h2>
       <ul class="links">

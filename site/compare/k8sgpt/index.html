@@ -103,7 +103,7 @@
 <p>I write KubeTective, so read this with that in mind. The facts about k8sgpt come from its documentation and source code on 29 December 2026, at version 0.4.41. I did not run a benchmark of the two.</p>
 <h2 id="which-one-to-use">Which one to use</h2>
 <ul>
-<li><strong>Use k8sgpt</strong> if you want a wide check of the cluster, a tool that explains errors in full sentences, or an operator that checks all the time. It also covers Gateway API, network policies, webhooks and Operator Lifecycle Manager.</li>
+<li><strong>Use k8sgpt</strong> if you want a wide check of the cluster, a tool that explains errors in full sentences, or an operator that checks all the time. It also covers webhooks and Operator Lifecycle Manager.</li>
 <li><strong>Use KubeTective</strong> if you have a failure and want to know why it happened, how sure that is, and what changed right before. It also fits when no data may go to a language model.</li>
 <li><strong>Use both</strong> if you like. Both only read the cluster by default.</li>
 </ul>
@@ -122,7 +122,7 @@
 <tr><th scope="row">Fixes</th><td>Its operator can repair some image errors, if you turn this on (alpha)</td><td>Preview of a fix, applied only after you confirm it</td></tr>
 <tr><th scope="row">Replay of a past incident</th><td>Not in its docs</td><td>Yes, every investigation is a file</td></tr>
 <tr><th scope="row">MCP server</th><td>Yes</td><td>Yes, local over stdio, read-only</td></tr>
-<tr><th scope="row">Custom rules</th><td>Yes, as external analyzers</td><td>No, only by a change to the code</td></tr>
+<tr><th scope="row">Custom rules</th><td>Yes, as external analyzers</td><td>Yes, in YAML. A rule can only use facts that were collected</td></tr>
 <tr><th scope="row">Community</th><td>About 8,400 GitHub stars, a CNCF sandbox project</td><td>New and small</td></tr>
 </tbody></table></div>
 <h2 id="what-leaves-your-machine">What leaves your machine</h2>

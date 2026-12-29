@@ -104,7 +104,7 @@
             "name": "How sure is it about the commit it names?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "It is a match in time and by file name, not proof. The report shows how many minutes are between the commit and the failure. Read the diff before you revert."
+              "text": "It is a match in time and in what the commit changed, not proof. The report shows how many minutes are between the commit and the failure, and which settings changed. Read the diff before you revert."
             }
           }
         ]
@@ -312,7 +312,8 @@ bin/kubetective replay scenarios/imagepull/record.jsonl</code></pre>
       <p>KubeTective uses your current kubeconfig, like <code>kubectl</code>. Targets can be a
       <code>deployment</code>, <code>statefulset</code>, <code>daemonset</code>, <code>pod</code>,
       <code>job</code>, <code>cronjob</code>,
-      <code>service</code> or <code>namespace</code>. Without
+      <code>service</code>, <code>ingress</code>, <code>httproute</code>, <code>gateway</code> or
+      <code>namespace</code>. Without
       <code>-n</code>, the namespace of your current context is used.</p>
 
       <h3>Investigate something that is broken</h3>
@@ -464,12 +465,17 @@ kubectl investigate deployment/checkout -n prod --llm \
         <li>Failing liveness and readiness probes</li>
         <li>Unbound PVCs</li>
         <li>Service selector mismatches</li>
+        <li>Ingress, HTTPRoute and Gateway that lead nowhere</li>
+        <li>Expired or missing TLS certificates (cert-manager)</li>
+        <li>Network policies that block a call or DNS</li>
         <li>HPA at its maximum</li>
         <li>DNS failures</li>
         <li>Changes linked to a Git or GitOps commit</li>
       </ul>
       <p>If nothing matches, the verdict is <strong>Unknown</strong>, with a list of what is
       visibly broken.</p>
+      <p>You can add causes of your own in YAML. See
+      <a href="https://github.com/GlediLami/kubetective/blob/main/docs/rules.md">your own rules</a>.</p>
     </section>
 
     <section id="console">
@@ -638,18 +644,20 @@ kubectl -n kubetective port-forward deployment/kubetective 8080:8080</code></pre
       <p>Yes. <code>kubetective mcp</code> is a local MCP server for Kubernetes investigation.
       All of its tools are read-only, and it works with Claude Code and other MCP clients.</p>
       <h3>How sure is it about the commit it names?</h3>
-      <p>It is a match in time and by file name, not proof. The report shows how many minutes are
-      between the commit and the failure. Read the diff before you revert.</p>
+      <p>It is a match in time and in what the commit changed, not proof. The report shows how many
+      minutes are between the commit and the failure, and which settings changed. Read the diff before
+      you revert.</p>
     </section>
 
     <section id="limits">
       <h2>Known limits</h2>
       <ul>
-        <li>A link to a commit is a match in time. The tool does not read the diff.</li>
+        <li>A link to a commit is not proof. The tool reads what a commit changed in manifests,
+        Kustomize files and Helm values, but not in Helm templates.</li>
         <li><code>namespace/...</code> shows only the strongest problem. Use
         <code>kubetective scan -n &lt;namespace&gt;</code> to see all of them.</li>
         <li>Services are found by name in the pod's own configuration. A service that is named only
-        in a ConfigMap, a Secret or the application code is not seen.</li>
+        in a Secret or in the application code is not seen.</li>
         <li>Without Prometheus, CPU throttling is a guess from a very small CPU limit and probe
         timeouts. The score stays below 80% then.</li>
       </ul>
