@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>KubeTective</title>
+<link rel="icon" href="/ui/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/ui/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/ui/app.css">
+</head>
+<body>
+<a class="skip" href="#case">Skip to the incident</a>
+<header class="bar">
+  <a class="mark" href="/" data-nav><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14v14H3z"/><path class="cut" d="M7 6v8M7 10l5-4M7 10l5 4"/></svg>KubeTective</a>
+  <nav class="views" aria-label="Views">
+    <a href="/" data-nav data-view="incidents">Incidents</a>
+    <a href="/scan" data-nav data-view="scan">Live scan</a>
+  </nav>
+  <button class="finder" type="button" id="open-finder"><span>Find an incident or investigate a workload</span><kbd>Ctrl K</kbd></button>
+  <p class="server" id="server"></p>
+</header>
+<div class="desk" id="desk">
+  <aside class="queue" id="queue" aria-label="Recorded incidents"></aside>
+  <main class="case" id="case" tabindex="-1"></main>
+  <aside class="lens" id="lens" aria-label="Selected evidence" aria-live="polite"></aside>
+</div>
+<dialog class="finder-box" id="finder" aria-label="Find or investigate"></dialog>
+<dialog class="keys-box" id="keys" aria-label="Keyboard shortcuts"></dialog>
+<noscript><p class="note">The console needs JavaScript. The same data is available with <code>kubetective replay</code> and under <code>/v1/incidents</code>.</p></noscript>
+<script type="module" src="/ui/app.js"></script>
+</body>
+</html>

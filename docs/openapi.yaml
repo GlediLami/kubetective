@@ -98,6 +98,13 @@ paths:
       summary: List recorded incident ids
       description: Newest first. Incident ids embed a unix timestamp.
       operationId: listIncidents
+      parameters:
+        - name: view
+          in: query
+          description: >-
+            `summary` adds `items` (the newest 200 records, analyzed by the running
+            version) and `total`.
+          schema: { type: string, enum: [summary] }
       responses:
         '200':
           description: Incident ids.
@@ -110,6 +117,13 @@ paths:
                   incidents:
                     type: array
                     items: { type: string }
+                  items:
+                    type: array
+                    description: Only with `view=summary`.
+                    items: { $ref: '#/components/schemas/IncidentRow' }
+                  total:
+                    type: integer
+                    description: Only with `view=summary`. All records, also those not listed.
               example:
                 incidents:
                   - incident-1754575200-checkout
@@ -147,6 +161,95 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+
+  /v1/incidents/{id}/report:
+    get:
+      tags: [incidents]
+      summary: A record, analyzed by the running version
+      description: >-
+        Replays the stored observations. The timeline, the graph and the status are not
+        stored in a record, so this is how to read them. Nothing is collected.
+      operationId: getIncidentReport
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, result]
+                properties:
+                  id: { type: string }
+                  created: { type: string, format: date-time }
+                  cluster_id: { type: string }
+                  recorded_engine: { type: string, description: Version that made the record. }
+                  recorded_cause: { type: string, description: What that version named as the cause. }
+                  resolution: { type: object, additionalProperties: true }
+                  actions: { type: array, items: { type: object, additionalProperties: true } }
+                  result: { $ref: '#/components/schemas/InvestigationResult' }
+        '404':
+          description: Unknown incident, or no store configured.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /v1/scan:
+    post:
+      tags: [investigate]
+      summary: Rank everything that is broken right now
+      operationId: scan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                namespace: { type: string, description: Empty means all namespaces. }
+      responses:
+        '200':
+          description: Broken workloads, worst first.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '415':
+          description: The content type is not `application/json`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '501':
+          description: This server has no cluster.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: The cluster could not be read.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /v1/server:
+    get:
+      tags: [ops]
+      summary: What this server is connected to
+      operationId: serverInfo
+      responses:
+        '200':
+          description: Version and mode.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: { type: string }
+                  cluster_id: { type: string }
+                  demo: { type: boolean }
+                  live: { type: boolean }
 
   /v1/alerts/{provider}:
     post:
@@ -205,7 +308,7 @@ paths:
   /:
     get:
       tags: [ops]
-      summary: Read-only web UI (incident list)
+      summary: Web console
       operationId: ui
       responses:
         '200':
@@ -217,7 +320,7 @@ paths:
   /incidents/{id}:
     get:
       tags: [ops]
-      summary: Read-only web page for one incident
+      summary: Web console, opened on one incident
       operationId: incidentUI
       parameters:
         - name: id
@@ -237,6 +340,22 @@ components:
   securitySchemes:
     alertToken: { type: http, scheme: bearer }
   schemas:
+    IncidentRow:
+      type: object
+      required: [id, target, status, severity, confidence, cause, resolved]
+      properties:
+        id: { type: string }
+        created: { type: string, format: date-time }
+        target: { type: string }
+        cluster_id: { type: string }
+        status: { type: string }
+        severity: { type: string }
+        confidence: { type: number }
+        category: { type: string }
+        cause: { type: string }
+        resolved: { type: boolean }
+        error: { type: string, description: Set when the record cannot be read. }
+
 
     Error:
       type: object
@@ -311,7 +430,8 @@ components:
       required: [id, observation, claim, weight, strength]
       properties:
         id: { type: string }
-        observation: { type: string, description: Observation.id }
+        observation: { type: string, description: Observation.id of the first fact }
+        facts: { type: array, items: { type: string }, description: Observation.id of every fact behind this evidence }
         claim: { type: string }
         supports: { type: array, items: { type: string }, description: Hypothesis ids }
         contradicts: { type: array, items: { type: string }, description: Hypothesis ids }

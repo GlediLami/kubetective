@@ -21,21 +21,6 @@ const (
 	weightOOM         = score.WeightCorroborating // contradiction: an OOMKill explains the crash without DNS
 )
 
-// dnsMarkers are kubelet/event strings that indicate a DNS-resolution
-// problem rather than an application bug.
-var dnsMarkers = []string{
-	"failedtocreatepodsandbox",
-	"network is not ready",
-	"no such host",
-	"nameserver",
-	"coredns",
-	"kube-dns",
-	"dns lookup",
-	"dns resolution",
-	"dnsconfig",
-	"resolv.conf",
-}
-
 type Analyzer struct{}
 
 func New() *Analyzer { return &Analyzer{} }
@@ -58,7 +43,7 @@ func (a *Analyzer) Explain(f model.Finding) string {
 
 func (a *Analyzer) Supports(o model.Observation) bool {
 	if o.Kind == "event.recorded" {
-		if isDNSFlavored(o) {
+		if analyze.DNSFlavored(o) {
 			return true
 		}
 	}
@@ -85,16 +70,6 @@ func isCoreDNS(o model.Observation) bool {
 	return n == "coredns" || n == "kube-dns" || strings.Contains(n, "coredns")
 }
 
-func isDNSFlavored(o model.Observation) bool {
-	hay := strings.ToLower(o.Kind + " " + reasonOf(o) + " " + messageOf(o))
-	for _, m := range dnsMarkers {
-		if strings.Contains(hay, m) {
-			return true
-		}
-	}
-	return false
-}
-
 func reasonOf(o model.Observation) string {
 	s, _ := o.Payload["reason"].(string)
 	return s
@@ -113,7 +88,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	)
 	for _, o := range in.Observations {
 		switch {
-		case o.Kind == "event.recorded" && isDNSFlavored(o):
+		case o.Kind == "event.recorded" && analyze.DNSFlavored(o):
 			dnsEvents = append(dnsEvents, o)
 		case isCoreDNS(o) && o.Kind == "deployment.state":
 			coredns = append(coredns, o)

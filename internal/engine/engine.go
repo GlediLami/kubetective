@@ -256,6 +256,7 @@ func (e *Engine) analyzeAll(ctx context.Context, observations []model.Observatio
 		hypotheses = append(hypotheses, hs...)
 		evidence = append(evidence, evs...)
 	}
+	analyze.Trace(evidence, hypotheses, observations)
 	return findings, hypotheses, evidence, gaps
 }
 

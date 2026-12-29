@@ -118,3 +118,16 @@ func abs(f float64) float64 {
 	}
 	return f
 }
+
+func TestDetectCommitsButNotSymptoms(t *testing.T) {
+	at := time.Date(2026, 8, 7, 14, 0, 0, 0, time.UTC)
+	pod := model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "checkout-1"}
+	got := Detect([]model.Observation{
+		mk("git.commit", pod, at, map[string]any{"sha": "9f2c1a7d", "message": "bump cache\n\nlong body"}),
+		mk("event.recorded", pod, at, map[string]any{"reason": "Unhealthy", "message": "probe failed"}),
+		mk("event.recorded", pod, at, map[string]any{"reason": "BackOff", "message": "restarting"}),
+	}, at.Add(-time.Hour))
+	if len(got) != 1 || got[0].Description != "commit 9f2c1a7d: bump cache" {
+		t.Fatalf("changes = %+v, want only the commit", got)
+	}
+}

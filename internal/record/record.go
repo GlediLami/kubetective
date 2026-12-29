@@ -285,6 +285,15 @@ func (s *Store) Resolve(id string, r model.Resolution) error {
 // that do not carry one.
 func Created(id string) time.Time { return idTimestamp(id) }
 
+// Stamp changes when a record changes. It is empty when the record is missing.
+func (s *Store) Stamp(id string) string {
+	fi, err := os.Stat(filepath.Join(s.dir, filepath.Base(id)+".jsonl"))
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%d-%d", fi.ModTime().UnixNano(), fi.Size())
+}
+
 // List returns incident IDs, newest first.
 func (s *Store) List() ([]string, error) {
 	entries, err := os.ReadDir(s.dir)

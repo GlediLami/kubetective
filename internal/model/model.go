@@ -49,7 +49,8 @@ type Observation struct {
 // strength so every conclusion is traceable and every score explainable.
 type Evidence struct {
 	ID          string   `json:"id"`
-	Observation string   `json:"observation"`           // Observation.ID
+	Observation string   `json:"observation"`           // the first of Facts
+	Facts       []string `json:"facts,omitempty"`       // Observation.IDs this was read from
 	Claim       string   `json:"claim"`                 // human-readable claim this evidence supports
 	Supports    []string `json:"supports,omitempty"`    // hypothesis IDs
 	Contradicts []string `json:"contradicts,omitempty"` // hypothesis IDs
