@@ -6,6 +6,12 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+### Fixed
+
+- `kubetective mcp` starts without a cluster. It stopped with an error before, so an AI app
+  only saw a dead server. `investigate` and `scan` now say what is missing, and connect
+  as soon as the kubeconfig is there.
+
 ## [1.5.0] - 2026-12-29
 
 ### Added

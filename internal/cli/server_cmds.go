@@ -21,6 +21,7 @@ import (
 
 	"github.com/GlediLami/kubetective/internal/action"
 	"github.com/GlediLami/kubetective/internal/alert"
+	"github.com/GlediLami/kubetective/internal/collect"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/config"
 	"github.com/GlediLami/kubetective/internal/memory"
@@ -212,29 +213,12 @@ func newMCPCmd() *cobra.Command {
 		Long: `Runs a minimal MCP server (JSON-RPC 2.0 over stdio) exposing
 read-only tools: investigate, scan, replay, list_incidents, read_incident,
 action_preview. Remediation stays human-gated in the CLI - there is
-deliberately no apply tool.`,
+deliberately no apply tool.
+
+It starts without a cluster too. investigate and scan connect when they are
+called and say what is missing if they cannot.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			collectors, client, clusterID, err := buildLiveCollectors(kubeconfig, kubeCtx, "", "", "")
-			if err != nil {
-				return err
-			}
-			live := newEngine(collectors...)
-			store := record.NewDefaultStore()
-			mcp := &server.MCPServer{
-				Inv:       live,
-				Store:     store,
-				ClusterID: clusterID,
-				Scan: func(ctx contextPkg.Context, namespace string) (any, error) {
-					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Since: 30 * time.Minute})
-				},
-				Replay: func(ctx contextPkg.Context, incidentID string, target model.ResourceRef) (*api.InvestigationResult, error) {
-					inc, err := store.Load(incidentID)
-					if err != nil {
-						return nil, err
-					}
-					return newEngine(record.NewReplayCollector(inc.Observations)).Investigate(ctx, &api.InvestigationRequest{Target: target})
-				},
-			}
+			mcp := newMCPServer(kubeconfig, kubeCtx)
 			sc := bufio.NewScanner(os.Stdin)
 			sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 			w := bufio.NewWriter(os.Stdout)
@@ -254,6 +238,62 @@ deliberately no apply tool.`,
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "kubeconfig path")
 	cmd.Flags().StringVar(&kubeCtx, "context", "", "kubeconfig context")
 	return cmd
+}
+
+// investigatorFunc lets a function serve as an api.Investigator.
+type investigatorFunc func(ctx contextPkg.Context, req *api.InvestigationRequest) (*api.InvestigationResult, error)
+
+func (f investigatorFunc) Investigate(ctx contextPkg.Context, req *api.InvestigationRequest) (*api.InvestigationResult, error) {
+	return f(ctx, req)
+}
+
+// newMCPServer wires the MCP tools. An MCP client starts the server before
+// anyone knows whether a cluster is configured, so the connection is made by
+// the first tool that needs it. A failed attempt is not kept: the next call
+// tries again and picks up a fixed kubeconfig. Messages are handled one at a
+// time, so this needs no lock.
+func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
+	store := record.NewDefaultStore()
+	mcp := &server.MCPServer{
+		Store: store,
+		Replay: func(ctx contextPkg.Context, incidentID string, target model.ResourceRef) (*api.InvestigationResult, error) {
+			inc, err := store.Load(incidentID)
+			if err != nil {
+				return nil, err
+			}
+			return newEngine(record.NewReplayCollector(inc.Observations)).Investigate(ctx, &api.InvestigationRequest{Target: target})
+		},
+	}
+	var (
+		live       api.Investigator
+		client     kubernetes.Interface
+		collectors []collect.Collector
+	)
+	connect := func() error {
+		if live != nil {
+			return nil
+		}
+		cs, c, clusterID, err := buildLiveCollectors(kubeconfig, kubeCtx, "", "", "")
+		if err != nil {
+			return fmt.Errorf("no cluster connection: set KUBECONFIG or start the server with --kubeconfig (recorded incidents work without one): %w", err)
+		}
+		collectors, client, mcp.ClusterID = cs, c, clusterID
+		live = newEngine(cs...)
+		return nil
+	}
+	mcp.Inv = investigatorFunc(func(ctx contextPkg.Context, req *api.InvestigationRequest) (*api.InvestigationResult, error) {
+		if err := connect(); err != nil {
+			return nil, err
+		}
+		return live.Investigate(ctx, req)
+	})
+	mcp.Scan = func(ctx contextPkg.Context, namespace string) (any, error) {
+		if err := connect(); err != nil {
+			return nil, err
+		}
+		return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Since: 30 * time.Minute})
+	}
+	return mcp
 }
 
 // newIncidentsCmd lists recorded incident ids (bare) and finds similar past
