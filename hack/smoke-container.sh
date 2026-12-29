@@ -312,7 +312,7 @@ grep -qF 'fatal: no database' /tmp/kt-investigate-job.out \
 
 echo "== a rule of your own"
 printf 'rules:\n  - {id: smoke, cause: "{name} matched", when: [{kind: container.waiting, field: reason, equals: CrashLoopBackOff}]}\n' > /tmp/kt-rules.yaml
-docker run --rm -v /tmp/kt-rules.yaml:/rules.yaml:ro "$IMG" rules check /rules.yaml | grep -qF 'ok  smoke' \
+grep -qF 'ok  smoke' <<<"$(docker run --rm -v /tmp/kt-rules.yaml:/rules.yaml:ro "$IMG" rules check /rules.yaml)" \
   || { echo "SMOKE FAIL: rules check refused a good file" >&2; exit 1; }
 
 echo "== rollout diff without git"

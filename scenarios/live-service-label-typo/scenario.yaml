@@ -1,0 +1,10 @@
+name: live-service-label-typo
+description: >-
+  RECORDED LIVE. The selector of a Service has a typo. All pods are healthy.
+ground_truth:
+  root_cause: >-
+    The Service selector says app=profiles, and the pods have app=profile.
+  top_hypothesis_category: service
+  min_score: 0.90
+  expected_finding_analyzers: [service]
+  expected_status: NOENDPOINTS

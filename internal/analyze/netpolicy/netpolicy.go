@@ -37,7 +37,6 @@ var (
 	// A dropped packet shows as a timeout. "Connection refused" comes from the
 	// other side, so it speaks against a policy.
 	timeoutRE = regexp.MustCompile(`(?i)time[d ]?-?out|deadline exceeded|unreachable|not responding`)
-	lookupRE  = regexp.MustCompile(`(?i)bad address|no such host|name resolution|name or service not known|could not resolve|getaddrinfo|lookup .* (timeout|timed out|i/o)|resolv`)
 )
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
@@ -57,11 +56,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		done[pod] = true
 		c := analyze.NewCase("netpolicy", o.Resource.Name)
 		var claim string
-		if dns := dnsPolicies(in.Observations, o.Resource); len(dns) > 0 && (len(blocked[pod]) == 0 || said(in.Observations, o.Resource, lookupRE) != "") {
+		if dns := dnsPolicies(in.Observations, o.Resource); len(dns) > 0 && (len(blocked[pod]) == 0 || said(in.Observations, o.Resource, analyze.LookupRE) != "") {
 			p := strings.Join(dns, ", ")
 			claim = fmt.Sprintf("NetworkPolicy %s keeps this pod from the cluster DNS (port 53), so it cannot resolve names", p)
 			c.For("dns", fmt.Sprintf("policy %s selects the pod and has no egress rule for DNS", p), score.WeightPrimary)
-			if line := said(in.Observations, o.Resource, lookupRE); line != "" {
+			if line := said(in.Observations, o.Resource, analyze.LookupRE); line != "" {
 				c.For("log", "log: "+line, score.WeightStrong)
 			}
 		} else {

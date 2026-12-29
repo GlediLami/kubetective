@@ -1,0 +1,13 @@
+name: live-ingress-wrong-service
+description: >-
+  RECORDED LIVE. An Ingress sends traffic to a port the Service does not have, and
+  names an ingress class that does not exist. The pods are healthy, so an
+  investigation of the Service found nothing before.
+ground_truth:
+  root_cause: >-
+    The Ingress names port 8080 of a Service that has port 80, and a class that does
+    not exist.
+  top_hypothesis_category: routing
+  min_score: 0.85
+  expected_finding_analyzers: [route]
+  expected_status: ROUTEBROKEN

@@ -67,10 +67,10 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (39)
+## Current suite (65)
 
-**From a live cluster (6).** Recorded on real kind clusters with real kubelet
-events and container logs, then sanitised.
+**From a live cluster (32).** Recorded on real kind clusters with real kubelet
+events and container logs, then sanitised. The first six:
 
 | Scenario | What it is | Engine 1.0 | Engine 1.1 |
 |---|---|---|---|
@@ -88,6 +88,46 @@ well the analyzers do on incidents nobody has recorded yet.
 `live-upstream-dependency` stays a miss. The recording was made before the engine
 collected dependencies, so the fact that decides it is not in the file.
 `upstream-dependency` is the same incident with that fact recorded.
+
+The other 26 come from [hack/live](../hack/live), which breaks one thing after the
+other in a throwaway cluster. The faults are injected and the applications are small.
+The states, events, exit codes and times are real. Version 1.3 ran on 23 of them before
+any rule for 1.4 was written, and named the right cause for 18. That is the only number here
+that says something about incidents the engine had not seen, and it is 78%. Four of the five misses were
+put in because 1.3 was known not to cover them, so a random set would look different. The other three
+need facts that 1.3 did not collect.
+
+| Scenario | What is wrong | Engine 1.3, unseen |
+|---|---|---|
+| `live-migration-job-no-db` | The migration Job cannot resolve its database, because the Service it calls does not exist. | right |
+| `live-cronjob-bad-flag` | The command of the CronJob has an invalid flag, so every run fails. | right |
+| `live-over-quota` | The pods need 512Mi and the namespace quota is lower, so the API server refuses them. | right |
+| `live-image-tag-typo` | The image tag does not exist in the registry. | right |
+| `live-readonly-rootfs` | The application cannot write its cache to a read-only root file system. | right, but only as a crash loop |
+| `live-root-not-allowed` | The kubelet refuses to start a container that would run as root. | right |
+| `live-slow-start-liveness` | The liveness probe starts too early and kills the application before it listens. | wrong, `crashloop` |
+| `live-readiness-wrong-port` | The readiness probe checks port 8080, and nginx listens on 80. | right |
+| `live-service-label-typo` | The Service selector says app=profiles, and the pods have app=profile. | right |
+| `live-service-port-name` | The targetPort of the Service is the name "web", which no container port has. | right |
+| `live-configmap-key-missing` | The ConfigMap has no key SMTP_PORT, so the kubelet cannot create the container. | right |
+| `live-no-storage-class` | The StorageClass fast-ssd does not exist, so the volume claim never binds. | right, with an empty reason |
+| `live-node-selector-nowhere` | No node has the label that the pod selects. | right |
+| `live-pod-finalizer` | Nobody removes the finalizer of the deleted pod. | right |
+| `live-lb-pending` | No load balancer controller runs in the cluster. | right |
+| `live-crash-missing-env` | A required env variable is not set. | right, but only as a crash loop |
+| `live-backend-down` | The api that the storefront calls is in a crash loop. | right |
+| `live-db-in-configmap` | The database that the ConfigMap names is down. | wrong, `crashloop` |
+| `live-netpol-blocks-db` | The NetworkPolicy of the database has no rule for this workload. | wrong, `crashloop` |
+| `live-ingress-wrong-service` | The Ingress names port 8080 of a Service that has port 80, and a class that does not exist. | no verdict |
+| `live-commit-lowers-memory` | The commit lowered the memory limit below what the application needs. | right, without the reason |
+| `live-commit-unrelated` | The queue was scaled to zero. The commit changed only a comment. | wrong, `config-regression` |
+| `live-egress-policy-no-dns` | The egress policy has no rule for DNS, so the pod cannot resolve the name of its database. | not recorded |
+| `live-gateway-route-no-service` | The HTTPRoute sends traffic to a Service that does not exist. | not supported |
+| `live-certificate-no-issuer` | The issuer of the certificate does not exist, so it was never issued. | not supported |
+| `live-node-stopped` | The kubelet of the node stopped answering, because the node is off. | right |
+
+Version 1.4 gets all 26 right, and its rules were written with these recordings in view.
+`live-egress-policy-no-dns` was wrong in its first run and was fixed afterwards.
 
 **From the fake cluster (14).** `upstream-dependency`, `upstream-two-hops`,
 `init-waits-for-dead-service`, `missing-configmap-key`,

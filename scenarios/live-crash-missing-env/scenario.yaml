@@ -1,0 +1,11 @@
+name: live-crash-missing-env
+description: >-
+  RECORDED LIVE. The application stops with exit code 2 because an env variable is
+  not set. The log says so.
+ground_truth:
+  root_cause: >-
+    A required env variable is not set.
+  top_hypothesis_category: crashloop
+  min_score: 0.90
+  expected_finding_analyzers: [crashloop]
+  expected_status: CRASHLOOPBACKOFF

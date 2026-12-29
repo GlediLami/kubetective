@@ -101,6 +101,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	}
 	dead := analyze.DeadDependencies(in.Observations)
 	kills := analyze.ProbeKills(in.Observations)
+	noDNS := analyze.DNSBlocked(in.Observations)
 	blocked := analyze.BlockedDependencies(in.Observations)
 	// Log snippets (adaptive collection): captured logs corroborate the crash
 	// and are kept for human inspection.
@@ -220,6 +221,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			}
 			evs = append(evs, eKill)
 			terms = append(terms, score.EvidenceTerm{ID: eKill.ID, Label: fmt.Sprintf("contradicting: the kubelet killed it after failed probes (×%d), it did not exit on its own", n), Weight: weightUpstream, Strength: 1.0, Polarity: -1})
+		}
+		if p := noDNS[key]; p != "" {
+			eDNS := model.Evidence{ID: fmt.Sprintf("crashloop.%s.dnspolicy", res.Name), Claim: "a NetworkPolicy blocks DNS and a lookup failed", Weight: weightUpstream, Strength: 1.0}
+			evs = append(evs, eDNS)
+			terms = append(terms, score.EvidenceTerm{ID: eDNS.ID, Label: "contradicting: NetworkPolicy " + p + " keeps this pod from DNS, and a lookup failed", Weight: weightUpstream, Strength: 1.0, Polarity: -1})
 		}
 		if b := blocked[key]; len(b) > 0 {
 			eNet := model.Evidence{

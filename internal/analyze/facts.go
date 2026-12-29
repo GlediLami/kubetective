@@ -219,6 +219,33 @@ func BlockedDependencies(obs []model.Observation) map[string][]Blocked {
 	return out
 }
 
+// LookupRE matches a log line about a name that could not be resolved.
+var LookupRE = regexp.MustCompile(`(?i)bad address|no such host|name resolution|name or service not known|could not resolve|getaddrinfo|lookup .* (timeout|timed out|i/o)|resolv`)
+
+// DNSBlocked returns the pods that a NetworkPolicy keeps from the cluster DNS and
+// that log a failed lookup.
+func DNSBlocked(obs []model.Observation) map[string]string {
+	policy := map[string]string{}
+	for _, o := range obs {
+		if names := PayloadStrings(o.Payload, "blocked_by"); o.Kind == "network.dns" && len(names) > 0 {
+			policy[o.Resource.String()] = names[0]
+		}
+	}
+	out := map[string]string{}
+	for _, o := range obs {
+		p := policy[o.Resource.String()]
+		if p == "" || o.Kind != "log.snippet" {
+			continue
+		}
+		for _, l := range PayloadStrings(o.Payload, "lines") {
+			if LookupRE.MatchString(l) {
+				out[o.Resource.String()] = p
+			}
+		}
+	}
+	return out
+}
+
 // Blocked is a service that a NetworkPolicy keeps a pod from.
 type Blocked struct {
 	Service, ViaKind, Via, Direction string

@@ -1,0 +1,18 @@
+name: live-commit-lowers-memory
+description: >-
+  RECORDED LIVE. A commit lowers the memory limit from 256Mi to 32Mi. The rollout
+  follows and the container is killed.
+ground_truth:
+  root_cause: >-
+    The commit lowered the memory limit below what the application needs.
+  top_hypothesis_category: config-regression
+  min_score: 0.95
+  expected_finding_analyzers: [configregression]
+  expected_status: OOMKILLED
+mutations:
+  - name: without-the-commit
+    reason: >-
+      The commit is what makes this a regression. Without it the verdict falls back
+      to the mechanism.
+    remove_kinds: [git.commit]
+    expect_category: memory

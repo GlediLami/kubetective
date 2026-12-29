@@ -138,7 +138,10 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			terms = append(terms, score.EvidenceTerm{ID: eRestart.ID, Label: fmt.Sprintf("restarted after probe failures (×%d)", g.restarts), Weight: weightRestart, Strength: 1.0, Polarity: +1})
 		}
 		claim := fmt.Sprintf("Probe failing: %s", msg)
-		if n := kills[key]; n > 0 {
+		// A probe that fails because of something else is only the messenger, and so
+		// is its kill.
+		_, slow := starved[key]
+		if n := kills[key]; n > 0 && !slow && len(dead[key]) == 0 && len(blocked[key]) == 0 {
 			claim = fmt.Sprintf("The kubelet keeps killing the container because its probe fails: %s", msg)
 			eKill := model.Evidence{ID: fmt.Sprintf("probe.%s.kill", res.Name), Claim: "the kubelet killed the container because of the probe", Weight: weightKill, Strength: 1.0}
 			evs = append(evs, eKill)

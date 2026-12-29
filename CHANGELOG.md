@@ -28,7 +28,8 @@ Reads what a commit changed, and follows traffic from outside into the cluster.
 - Your own rules in YAML: `--rules`, `KUBETECTIVE_RULES`, `rules:` in `kubetective.yaml`,
   and `kubetective rules check`. See [docs/rules.md](docs/rules.md).
 - `kubetective scan` checks ingresses, HTTPRoutes, Gateways and certificates.
-- `hack/live/` breaks 26 things in a throwaway cluster and records them.
+- 26 new scenarios, recorded on a real cluster with `hack/live/`. Version 1.3 ran on 23 of
+  them before any rule for them was written, and got 18 right.
 
 ### Changed
 

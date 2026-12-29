@@ -102,6 +102,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	}
 
 	dead := analyze.DeadDependencies(in.Observations)
+	noDNS := analyze.DNSBlocked(in.Observations)
 	blocked := analyze.BlockedDependencies(in.Observations)
 	var findings []model.Finding
 	var hypotheses []model.Hypothesis
@@ -134,6 +135,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if d := dead[key]; len(d) > 0 {
 			c.Against("upstream", fmt.Sprintf("service %s, which this pod waits for, is down", d[0].Service), score.WeightCorroborating)
+		}
+		if p := noDNS[key]; p != "" {
+			c.Against("dnspolicy", "NetworkPolicy "+p+" keeps this pod from DNS, and a lookup failed", score.WeightCorroborating)
 		}
 		if b := blocked[key]; len(b) > 0 {
 			c.Against("netpolicy", fmt.Sprintf("a NetworkPolicy keeps this pod from service %s", b[0].Service), score.WeightCorroborating)

@@ -1,0 +1,12 @@
+name: live-over-quota
+description: >-
+  RECORDED LIVE. A Deployment asks for more memory than the ResourceQuota of the
+  namespace allows. There is no pod to look at.
+ground_truth:
+  root_cause: >-
+    The pods need 512Mi and the namespace quota is lower, so the API server refuses
+    them.
+  top_hypothesis_category: pod-creation-blocked
+  min_score: 0.90
+  expected_finding_analyzers: [createblocked]
+  expected_status: CREATEBLOCKED

@@ -1,0 +1,18 @@
+name: live-node-stopped
+description: >-
+  RECORDED LIVE. The machine of a node stops. Its pods still show as running for a
+  while.
+ground_truth:
+  root_cause: >-
+    The kubelet of the node stopped answering, because the node is off.
+  top_hypothesis_category: node-not-ready
+  min_score: 0.90
+  expected_finding_analyzers: [nodenotready]
+  expected_status: NODENOTREADY
+mutations:
+  - name: without-the-node
+    reason: >-
+      The condition of the node is the cause. Without it only a pod that is not
+      ready is left.
+    remove_kinds: [node.condition]
+    expect_category: probe

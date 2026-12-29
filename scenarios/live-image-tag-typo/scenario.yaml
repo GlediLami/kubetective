@@ -1,0 +1,10 @@
+name: live-image-tag-typo
+description: >-
+  RECORDED LIVE. The image tag has a typo.
+ground_truth:
+  root_cause: >-
+    The image tag does not exist in the registry.
+  top_hypothesis_category: image
+  min_score: 0.85
+  expected_finding_analyzers: [imagepull]
+  expected_status: IMAGEPULLBACKOFF

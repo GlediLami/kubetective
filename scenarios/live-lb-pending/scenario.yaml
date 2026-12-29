@@ -1,0 +1,11 @@
+name: live-lb-pending
+description: >-
+  RECORDED LIVE. A Service of type LoadBalancer in a cluster without a load balancer
+  controller.
+ground_truth:
+  root_cause: >-
+    No load balancer controller runs in the cluster.
+  top_hypothesis_category: load-balancer
+  min_score: 0.70
+  expected_finding_analyzers: [loadbalancer]
+  expected_status: LBPENDING

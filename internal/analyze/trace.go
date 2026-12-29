@@ -150,6 +150,8 @@ var traceRules = map[string]traceRule{
 	"crashloop.oom":       {onSelf, oomKill},
 	"crashloop.upstream":  {onSelf, dependencyNamed},
 
+	"crashloop.dnspolicy":   {onSelf, kind("network.dns")},
+	"initblocked.dnspolicy": {onSelf, kind("network.dns")},
 	"crashloop.netpolicy":   {onSelf, dependencyNamed},
 	"initblocked.netpolicy": {onSelf, dependencyNamed},
 	"probe.netpolicy":       {onSelf, dependencyNamed},

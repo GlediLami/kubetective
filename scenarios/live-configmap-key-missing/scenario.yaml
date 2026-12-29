@@ -1,0 +1,10 @@
+name: live-configmap-key-missing
+description: >-
+  RECORDED LIVE. A pod reads a key that the ConfigMap does not have.
+ground_truth:
+  root_cause: >-
+    The ConfigMap has no key SMTP_PORT, so the kubelet cannot create the container.
+  top_hypothesis_category: missing-config
+  min_score: 0.90
+  expected_finding_analyzers: [missingref]
+  expected_status: MISSINGCONFIG
