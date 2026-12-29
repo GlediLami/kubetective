@@ -175,6 +175,9 @@ table { border-collapse: collapse; width: 100%; max-width: 640px; }
 th, td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); color: var(--soft); }
 th { font-weight: 500; color: var(--dim); font-stretch: var(--narrow); word-spacing: .12em; }
 th:last-child, td:last-child { text-align: right; padding-right: 0; }
+.words table { min-width: 560px; max-width: 780px; table-layout: fixed; }
+.words th, .words td, .words td:last-child, .words th:last-child { text-align: left; vertical-align: top; word-spacing: normal; }
+.words th:first-child { width: 26%; }
 
 /* ---- guides and articles ---- */
 .article { padding-top: 32px; }

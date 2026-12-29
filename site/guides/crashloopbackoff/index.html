@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CrashLoopBackOff: how to find out why the container crashes</title>
+  <meta name="description" content="CrashLoopBackOff means the container keeps exiting. Read the exit code, the logs of the previous run and the last change to find the reason.">
+  <link rel="canonical" href="https://gledilami.github.io/kubetective/guides/crashloopbackoff/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="KubeTective">
+  <meta property="og:title" content="CrashLoopBackOff: how to find out why the container crashes">
+  <meta property="og:description" content="CrashLoopBackOff means the container keeps exiting. Read the exit code, the logs of the previous run and the last change to find the reason.">
+  <meta property="og:url" content="https://gledilami.github.io/kubetective/guides/crashloopbackoff/">
+  <meta property="og:image" content="https://gledilami.github.io/kubetective/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="KubeTective report that names a commit as the cause of an OOMKilled deployment">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "@id": "https://gledilami.github.io/kubetective/guides/crashloopbackoff/#article",
+        "headline": "CrashLoopBackOff: find out why the container crashes",
+        "description": "CrashLoopBackOff means the container keeps exiting. Read the exit code, the logs of the previous run and the last change to find the reason.",
+        "url": "https://gledilami.github.io/kubetective/guides/crashloopbackoff/",
+        "mainEntityOfPage": "https://gledilami.github.io/kubetective/guides/crashloopbackoff/",
+        "image": "https://gledilami.github.io/kubetective/og.png",
+        "datePublished": "2026-12-29",
+        "dateModified": "2026-12-29",
+        "inLanguage": "en",
+        "author": {
+          "@type": "Person",
+          "@id": "https://github.com/GlediLami#person",
+          "name": "Gledis Lami",
+          "url": "https://github.com/GlediLami"
+        },
+        "about": {
+          "@id": "https://gledilami.github.io/kubetective/#software"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "KubeTective",
+            "item": "https://gledilami.github.io/kubetective/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "CrashLoopBackOff: find out why the container crashes",
+            "item": "https://gledilami.github.io/kubetective/guides/crashloopbackoff/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="icon" href="../../icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="bar">
+    <a class="mark" href="../../"><img src="../../icon.svg" alt="" width="18" height="18">KubeTective</a>
+    <nav aria-label="Site">
+      <a href="../../">Docs</a>
+      <a href="../../#guides" aria-current="page">Guides</a>
+    </nav>
+    <a class="out" href="https://github.com/GlediLami/kubetective">GitHub</a>
+  </header>
+  <div class="desk">
+  <nav class="toc" aria-label="Contents">
+    <p>On this page</p>
+    <a href="#1-read-the-exit-code">1. Read the exit code</a>
+    <a href="#2-read-the-logs-of-the-run-that-crashed">2. Read the logs of the run that crashed</a>
+    <a href="#3-read-the-events">3. Read the events</a>
+    <a href="#4-check-what-changed">4. Check what changed</a>
+    <a href="#5-if-there-are-no-logs">5. If there are no logs</a>
+    <a href="#the-same-with-kubetective">The same with KubeTective</a>
+    <p>Guides</p>
+    <a href="../../guides/crashloopbackoff/" aria-current="page">CrashLoopBackOff</a>
+    <a href="../../guides/imagepullbackoff/">ImagePullBackOff</a>
+    <a href="../../guides/pod-pending/">Pod stuck in Pending</a>
+    <a href="../../guides/liveness-readiness-probe-failed/">Failing probes</a>
+    <a href="../../guides/exit-code-137/">Exit code 137</a>
+    <a href="../../guides/oomkilled/">OOMKilled</a>
+    <a href="../../guides/createcontainerconfigerror/">CreateContainerConfigError</a>
+    <a href="../../guides/pod-stuck-init/">Pod stuck in Init</a>
+    <a href="../../articles/oomkill-to-commit/">Linking an OOMKill to a commit</a>
+    <a href="../../compare/k8sgpt/">KubeTective and k8sgpt</a>
+  </nav>
+
+  <main class="article" id="content">
+    <h1>CrashLoopBackOff: find out why the container crashes</h1>
+    <p class="byline">Gledis Lami, <time datetime="2026-12-29">29 December 2026</time></p>
+<p>CrashLoopBackOff is not an error of its own. It means that a container starts, exits, and is started again, and that Kubernetes now waits before the next try. The reason is in the exit code and in the logs of the run that ended.</p>
+<h2 id="1-read-the-exit-code">1. Read the exit code</h2>
+<pre><code>kubectl -n prod get pod &lt;pod&gt; \
+  -o jsonpath='{range .status.containerStatuses[*]}{.name}{"\t"}{.lastState.terminated.exitCode}{"\t"}{.lastState.terminated.reason}{"\n"}{end}'
+</code></pre>
+<ul>
+<li><strong>0</strong>: the process finished without an error. A Deployment expects a process that keeps running. Use a Job if it should end.</li>
+<li><strong>1</strong> or <strong>2</strong>: the application reported an error. Read its logs.</li>
+<li><strong>126</strong>: the command exists but cannot be run. Often the file is not executable.</li>
+<li><strong>127</strong>: a shell did not find the command.</li>
+<li><strong>128</strong> with the reason <code>StartError</code>: the runtime could not start the process at all. There are no logs.</li>
+<li><strong>137</strong>: the process was killed. See <a href="../../guides/exit-code-137/">exit code 137</a>.</li>
+<li><strong>139</strong>: segmentation fault. The program or a native library crashed.</li>
+<li><strong>143</strong>: the process was asked to stop. Look for a failing liveness probe.</li>
+</ul>
+<h2 id="2-read-the-logs-of-the-run-that-crashed">2. Read the logs of the run that crashed</h2>
+<pre><code>kubectl -n prod logs &lt;pod&gt; -c &lt;container&gt; --previous
+</code></pre>
+<p>Without <code>--previous</code> you may get the logs of a new run that has not failed yet. Look for the first error, not the last line. The last line is often only the end of a stack trace.</p>
+<h2 id="3-read-the-events">3. Read the events</h2>
+<pre><code>kubectl -n prod describe pod &lt;pod&gt;
+</code></pre>
+<ul>
+<li><strong><code>Liveness probe failed</code></strong>: Kubernetes restarts the container. The application may be fine but slow. See <a href="../../guides/liveness-readiness-probe-failed/">failing probes</a>.</li>
+<li><strong><code>OOMKilled</code></strong> as the reason of the last state: the container used more memory than its limit.</li>
+<li><strong><code>Error: failed to create containerd task</code></strong>: the command, a mount or the user is wrong.</li>
+</ul>
+<h2 id="4-check-what-changed">4. Check what changed</h2>
+<pre><code>kubectl -n prod rollout history deployment/&lt;name&gt;
+kubectl -n prod get replicasets --sort-by=.metadata.creationTimestamp
+</code></pre>
+<p>Compare the image, the env variables and the limits of the last two revisions. If the crash started with the new one, go back first and search later:</p>
+<pre><code>kubectl -n prod rollout undo deployment/&lt;name&gt;
+</code></pre>
+<h2 id="5-if-there-are-no-logs">5. If there are no logs</h2>
+<p>Start the same image with a shell and run the command by hand. This works when the image has a shell:</p>
+<pre><code>kubectl -n prod debug &lt;pod&gt; -it --copy-to=debug --container=&lt;container&gt; -- sh
+</code></pre>
+<p>Delete the copy when you are done with <code>kubectl -n prod delete pod debug</code>.</p>
+<h2 id="the-same-with-kubetective">The same with KubeTective</h2>
+<p><a href="../../">KubeTective</a> reads the exit codes, the events, the previous logs and the last rollout in one step.</p>
+<pre><code>kubetective investigate deployment/api -n prod
+</code></pre>
+<p>This is the output for a sample incident in the repository. The command in the pod does not exist in the image:</p>
+<pre><code>╭──────────────────────────────────────────────────╮
+│ INCIDENT: deployment/prod/api                    │
+│ Status: STARTERROR                               │
+│ Severity: HIGH                                   │
+│ Confidence: 95%                                  │
+╰──────────────────────────────────────────────────╯
+
+ROOT CAUSE
+  Container app cannot start: the command "serve" does not exist in the image
+
+EVIDENCE
+  ✓ container state: StartError (+40)
+  ✓ runtime: failed to create containerd task: exec: "serve": executable file not found in $PATH: unknown (+25)
+  ✓ the same after 4 restarts (+10)
+</code></pre>
+<p>Since version 1.3.0 the report quotes the error line of a crash and lists what the last rollout changed. If only the exit code is known, the cause it names is "application crash loop". The error line is then what helps you.</p>
+    <section id="more">
+      <h2>More guides</h2>
+      <ul class="links">
+        <li><a href="../../guides/liveness-readiness-probe-failed/">Liveness and readiness probe failed</a></li>
+        <li><a href="../../guides/exit-code-137/">Exit code 137: memory or something else</a></li>
+        <li><a href="../../guides/createcontainerconfigerror/">Missing Secret or ConfigMap</a></li>
+      </ul>
+    </section>
+  </main>
+  </div>
+
+  <footer>
+    <span>Apache-2.0</span>
+    <a href="../../">KubeTective</a>
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a>
+    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a>
+  </footer>
+
+  <script src="../../site.js"></script>
+</body>
+</html>

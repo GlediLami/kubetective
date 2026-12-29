@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ImagePullBackOff and ErrImagePull: how to find the cause</title>
+  <meta name="description" content="ImagePullBackOff means the node cannot pull the image. Read the message, then check the tag, the registry login, the platform and the network.">
+  <link rel="canonical" href="https://gledilami.github.io/kubetective/guides/imagepullbackoff/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="KubeTective">
+  <meta property="og:title" content="ImagePullBackOff and ErrImagePull: how to find the cause">
+  <meta property="og:description" content="ImagePullBackOff means the node cannot pull the image. Read the message, then check the tag, the registry login, the platform and the network.">
+  <meta property="og:url" content="https://gledilami.github.io/kubetective/guides/imagepullbackoff/">
+  <meta property="og:image" content="https://gledilami.github.io/kubetective/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="KubeTective report that names a commit as the cause of an OOMKilled deployment">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "@id": "https://gledilami.github.io/kubetective/guides/imagepullbackoff/#article",
+        "headline": "ImagePullBackOff and ErrImagePull: find out why the pull fails",
+        "description": "ImagePullBackOff means the node cannot pull the image. Read the message, then check the tag, the registry login, the platform and the network.",
+        "url": "https://gledilami.github.io/kubetective/guides/imagepullbackoff/",
+        "mainEntityOfPage": "https://gledilami.github.io/kubetective/guides/imagepullbackoff/",
+        "image": "https://gledilami.github.io/kubetective/og.png",
+        "datePublished": "2026-12-29",
+        "dateModified": "2026-12-29",
+        "inLanguage": "en",
+        "author": {
+          "@type": "Person",
+          "@id": "https://github.com/GlediLami#person",
+          "name": "Gledis Lami",
+          "url": "https://github.com/GlediLami"
+        },
+        "about": {
+          "@id": "https://gledilami.github.io/kubetective/#software"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "KubeTective",
+            "item": "https://gledilami.github.io/kubetective/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "ImagePullBackOff and ErrImagePull: find out why the pull fails",
+            "item": "https://gledilami.github.io/kubetective/guides/imagepullbackoff/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="icon" href="../../icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="bar">
+    <a class="mark" href="../../"><img src="../../icon.svg" alt="" width="18" height="18">KubeTective</a>
+    <nav aria-label="Site">
+      <a href="../../">Docs</a>
+      <a href="../../#guides" aria-current="page">Guides</a>
+    </nav>
+    <a class="out" href="https://github.com/GlediLami/kubetective">GitHub</a>
+  </header>
+  <div class="desk">
+  <nav class="toc" aria-label="Contents">
+    <p>On this page</p>
+    <a href="#1-read-the-message">1. Read the message</a>
+    <a href="#2-check-the-image-name">2. Check the image name</a>
+    <a href="#3-check-the-login">3. Check the login</a>
+    <a href="#4-check-the-node">4. Check the node</a>
+    <a href="#5-fix-it">5. Fix it</a>
+    <a href="#the-same-with-kubetective">The same with KubeTective</a>
+    <p>Guides</p>
+    <a href="../../guides/crashloopbackoff/">CrashLoopBackOff</a>
+    <a href="../../guides/imagepullbackoff/" aria-current="page">ImagePullBackOff</a>
+    <a href="../../guides/pod-pending/">Pod stuck in Pending</a>
+    <a href="../../guides/liveness-readiness-probe-failed/">Failing probes</a>
+    <a href="../../guides/exit-code-137/">Exit code 137</a>
+    <a href="../../guides/oomkilled/">OOMKilled</a>
+    <a href="../../guides/createcontainerconfigerror/">CreateContainerConfigError</a>
+    <a href="../../guides/pod-stuck-init/">Pod stuck in Init</a>
+    <a href="../../articles/oomkill-to-commit/">Linking an OOMKill to a commit</a>
+    <a href="../../compare/k8sgpt/">KubeTective and k8sgpt</a>
+  </nav>
+
+  <main class="article" id="content">
+    <h1>ImagePullBackOff and ErrImagePull: find out why the pull fails</h1>
+    <p class="byline">Gledis Lami, <time datetime="2026-12-29">29 December 2026</time></p>
+<p><code>ErrImagePull</code> means that a pull failed. <code>ImagePullBackOff</code> means that Kubernetes waits before it tries again. Both have the same causes, and the message of the event names the right one.</p>
+<h2 id="1-read-the-message">1. Read the message</h2>
+<pre><code>kubectl -n prod describe pod &lt;pod&gt;
+kubectl -n prod get events --field-selector involvedObject.name=&lt;pod&gt;
+</code></pre>
+<ul>
+<li><strong><code>manifest unknown</code></strong> or <strong><code>not found</code></strong>: the tag or the repository does not exist.</li>
+<li><strong><code>unauthorized</code></strong>, <strong><code>denied</code></strong> or <strong><code>pull access denied</code></strong>: the login is missing or wrong. Many registries also answer this way when a private repository does not exist.</li>
+<li><strong><code>no match for platform</code></strong>: the image exists, but not for the CPU of this node.</li>
+<li><strong><code>toomanyrequests</code></strong>: the registry limits the number of pulls.</li>
+<li><strong><code>no such host</code></strong>, <strong><code>i/o timeout</code></strong> or <strong><code>connection refused</code></strong>: the node cannot reach the registry.</li>
+<li><strong><code>x509</code></strong>: the node does not trust the certificate of the registry.</li>
+</ul>
+<h2 id="2-check-the-image-name">2. Check the image name</h2>
+<pre><code>kubectl -n prod get pod &lt;pod&gt; -o jsonpath='{range .spec.containers[*]}{.image}{"\n"}{end}'
+docker manifest inspect &lt;image&gt;
+</code></pre>
+<p>A name without a registry goes to Docker Hub. The status <code>InvalidImageName</code> means that the name itself is wrong, for example because it has capital letters.</p>
+<h2 id="3-check-the-login">3. Check the login</h2>
+<pre><code>kubectl -n prod get pod &lt;pod&gt; -o jsonpath='{.spec.imagePullSecrets}{"\n"}{.spec.serviceAccountName}{"\n"}'
+kubectl -n prod get secrets --field-selector type=kubernetes.io/dockerconfigjson
+</code></pre>
+<p>The Secret must be in the same namespace as the pod. It must be named in the pod or in its service account. The host in the Secret must match the host in the image name.</p>
+<h2 id="4-check-the-node">4. Check the node</h2>
+<p>If the same image works on other nodes, the problem is this node. Look at its network, its proxy and its disk:</p>
+<pre><code>kubectl -n prod get pod &lt;pod&gt; -o wide
+kubectl describe node &lt;node&gt;
+</code></pre>
+<h2 id="5-fix-it">5. Fix it</h2>
+<p>Correct the tag, the Secret or the network. Kubernetes tries again on its own, at most five minutes later. To try at once, delete the pod and let its controller create a new one.</p>
+<p>Old pods keep running during a rolling update, so a wrong tag often causes no outage. It does stop the rollout.</p>
+<h2 id="the-same-with-kubetective">The same with KubeTective</h2>
+<pre><code>kubetective investigate deployment/worker -n prod
+</code></pre>
+<p>This is the output of <a href="../../">KubeTective</a> for a sample incident in the repository:</p>
+<pre><code>╭──────────────────────────────────────────────────╮
+│ INCIDENT: deployment/prod/worker                 │
+│ Status: IMAGEPULLBACKOFF                         │
+│ Severity: HIGH                                   │
+│ Confidence: 89%                                  │
+╰──────────────────────────────────────────────────╯
+
+ROOT CAUSE
+  Image pull failure: ImagePullBackOff (Back-off pulling image registry.example/worker:v9: manifest unknown)
+
+EVIDENCE
+  ✓ image pull failure (ImagePullBackOff) (+30)
+  ✓ error: Back-off pulling image registry.example/worker:v9: manifest unknown (+15)
+  ✓ image: registry.example/worker:v9 (+10)
+</code></pre>
+<p>It does not contact the registry. It repeats what the node reported.</p>
+    <section id="more">
+      <h2>More guides</h2>
+      <ul class="links">
+        <li><a href="../../guides/crashloopbackoff/">CrashLoopBackOff: find out why it crashes</a></li>
+        <li><a href="../../guides/pod-pending/">Pod stuck in Pending</a></li>
+        <li><a href="../../guides/createcontainerconfigerror/">Missing Secret or ConfigMap</a></li>
+      </ul>
+    </section>
+  </main>
+  </div>
+
+  <footer>
+    <span>Apache-2.0</span>
+    <a href="../../">KubeTective</a>
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a>
+    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a>
+  </footer>
+
+  <script src="../../site.js"></script>
+</body>
+</html>

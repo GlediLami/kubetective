@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Liveness or readiness probe failed: what to check</title>
+  <meta name="description" content="A failed liveness probe restarts the container. A failed readiness probe takes it out of the service. Test the endpoint, then check port, timing and CPU.">
+  <link rel="canonical" href="https://gledilami.github.io/kubetective/guides/liveness-readiness-probe-failed/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="KubeTective">
+  <meta property="og:title" content="Liveness or readiness probe failed: what to check">
+  <meta property="og:description" content="A failed liveness probe restarts the container. A failed readiness probe takes it out of the service. Test the endpoint, then check port, timing and CPU.">
+  <meta property="og:url" content="https://gledilami.github.io/kubetective/guides/liveness-readiness-probe-failed/">
+  <meta property="og:image" content="https://gledilami.github.io/kubetective/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="KubeTective report that names a commit as the cause of an OOMKilled deployment">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "@id": "https://gledilami.github.io/kubetective/guides/liveness-readiness-probe-failed/#article",
+        "headline": "Liveness or readiness probe failed: find out why",
+        "description": "A failed liveness probe restarts the container. A failed readiness probe takes it out of the service. Test the endpoint, then check port, timing and CPU.",
+        "url": "https://gledilami.github.io/kubetective/guides/liveness-readiness-probe-failed/",
+        "mainEntityOfPage": "https://gledilami.github.io/kubetective/guides/liveness-readiness-probe-failed/",
+        "image": "https://gledilami.github.io/kubetective/og.png",
+        "datePublished": "2026-12-29",
+        "dateModified": "2026-12-29",
+        "inLanguage": "en",
+        "author": {
+          "@type": "Person",
+          "@id": "https://github.com/GlediLami#person",
+          "name": "Gledis Lami",
+          "url": "https://github.com/GlediLami"
+        },
+        "about": {
+          "@id": "https://gledilami.github.io/kubetective/#software"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "KubeTective",
+            "item": "https://gledilami.github.io/kubetective/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Liveness or readiness probe failed: find out why",
+            "item": "https://gledilami.github.io/kubetective/guides/liveness-readiness-probe-failed/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="icon" href="../../icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="bar">
+    <a class="mark" href="../../"><img src="../../icon.svg" alt="" width="18" height="18">KubeTective</a>
+    <nav aria-label="Site">
+      <a href="../../">Docs</a>
+      <a href="../../#guides" aria-current="page">Guides</a>
+    </nav>
+    <a class="out" href="https://github.com/GlediLami/kubetective">GitHub</a>
+  </header>
+  <div class="desk">
+  <nav class="toc" aria-label="Contents">
+    <p>On this page</p>
+    <a href="#1-read-the-event">1. Read the event</a>
+    <a href="#2-compare-the-probe-with-the-application">2. Compare the probe with the application</a>
+    <a href="#3-check-the-timing">3. Check the timing</a>
+    <a href="#4-check-the-cpu-limit">4. Check the CPU limit</a>
+    <a href="#5-check-what-the-endpoint-tests">5. Check what the endpoint tests</a>
+    <a href="#the-same-with-kubetective">The same with KubeTective</a>
+    <p>Guides</p>
+    <a href="../../guides/crashloopbackoff/">CrashLoopBackOff</a>
+    <a href="../../guides/imagepullbackoff/">ImagePullBackOff</a>
+    <a href="../../guides/pod-pending/">Pod stuck in Pending</a>
+    <a href="../../guides/liveness-readiness-probe-failed/" aria-current="page">Failing probes</a>
+    <a href="../../guides/exit-code-137/">Exit code 137</a>
+    <a href="../../guides/oomkilled/">OOMKilled</a>
+    <a href="../../guides/createcontainerconfigerror/">CreateContainerConfigError</a>
+    <a href="../../guides/pod-stuck-init/">Pod stuck in Init</a>
+    <a href="../../articles/oomkill-to-commit/">Linking an OOMKill to a commit</a>
+    <a href="../../compare/k8sgpt/">KubeTective and k8sgpt</a>
+  </nav>
+
+  <main class="article" id="content">
+    <h1>Liveness or readiness probe failed: find out why</h1>
+    <p class="byline">Gledis Lami, <time datetime="2026-12-29">29 December 2026</time></p>
+<p>Both probes write the same <code>Unhealthy</code> event, but they do different things. A failed liveness probe restarts the container. A failed readiness probe only takes the pod out of its Services.</p>
+<h2 id="1-read-the-event">1. Read the event</h2>
+<pre><code>kubectl -n prod get events --field-selector involvedObject.name=&lt;pod&gt;,reason=Unhealthy
+</code></pre>
+<ul>
+<li><strong><code>connection refused</code></strong>: nothing listens on that port. The port is wrong, the application is not up yet, or it listens only on <code>127.0.0.1</code>.</li>
+<li><strong><code>HTTP probe failed with statuscode: 404</code></strong>: the path is wrong.</li>
+<li><strong><code>statuscode: 500</code></strong> or <strong><code>503</code></strong>: the application answers and says that it is not healthy. Read its logs.</li>
+<li><strong><code>context deadline exceeded</code></strong>: the answer took longer than <code>timeoutSeconds</code>. The default is one second.</li>
+</ul>
+<h2 id="2-compare-the-probe-with-the-application">2. Compare the probe with the application</h2>
+<pre><code>kubectl -n prod get pod &lt;pod&gt; \
+  -o jsonpath='{range .spec.containers[*]}{.name}{"\n"}{.livenessProbe}{"\n"}{.readinessProbe}{"\n"}{.startupProbe}{"\n"}{end}'
+</code></pre>
+<p>Then call the endpoint yourself:</p>
+<pre><code>kubectl -n prod port-forward pod/&lt;pod&gt; 8080:8080
+curl -i http://localhost:8080/healthz
+</code></pre>
+<p>If this works but the probe fails with <code>connection refused</code>, the application probably listens only on localhost. Port-forward reaches localhost. The probe uses the IP of the pod.</p>
+<h2 id="3-check-the-timing">3. Check the timing</h2>
+<p>An application that needs 40 seconds to start fails a liveness probe that begins after 10. Kubernetes then restarts it before it was ever ready, and this never ends. Use a startup probe:</p>
+<pre><code>startupProbe:
+  httpGet: { path: /healthz, port: 8080 }
+  periodSeconds: 5
+  failureThreshold: 30
+</code></pre>
+<p>This gives it 150 seconds. The other probes wait until the startup probe has succeeded.</p>
+<h2 id="4-check-the-cpu-limit">4. Check the CPU limit</h2>
+<p>A container that is throttled answers late. The probe then times out although nothing is broken.</p>
+<pre><code>kubectl -n prod top pod &lt;pod&gt; --containers
+</code></pre>
+<p>If the usage is close to the limit, raise the limit before you change the probe.</p>
+<h2 id="5-check-what-the-endpoint-tests">5. Check what the endpoint tests</h2>
+<p>A liveness endpoint should not call a database. If the database is down, all replicas restart at once, and that helps nobody. Test dependencies in the readiness probe, if at all.</p>
+<p>If readiness fails because a backend is down, look at the backend first.</p>
+<h2 id="the-same-with-kubetective">The same with KubeTective</h2>
+<pre><code>kubetective investigate deployment/api -n prod
+</code></pre>
+<p>This is the output of <a href="../../">KubeTective</a> for a sample incident in the repository:</p>
+<pre><code>╭──────────────────────────────────────────────────╮
+│ INCIDENT: deployment/prod/api                    │
+│ Status: CRASHLOOPBACKOFF                         │
+│ Severity: HIGH                                   │
+│ Confidence: 91%                                  │
+╰──────────────────────────────────────────────────╯
+
+ROOT CAUSE
+  Probe failing: Liveness probe failed: HTTP probe failed with statuscode: 500
+
+EVIDENCE
+  ✓ Unhealthy event ×3 (+30)
+  ✓ probe: Liveness probe failed: HTTP probe failed with statuscode: 500 (+20)
+  ✓ restarted after probe failures (×3) (+10)
+</code></pre>
+<p>The status says that the container crashes. The cause says that Kubernetes restarts it because of the probe. The tool also checks for a very small CPU limit and for a backend that is down, if the backend is named in the pod's own configuration.</p>
+    <section id="more">
+      <h2>More guides</h2>
+      <ul class="links">
+        <li><a href="../../guides/crashloopbackoff/">CrashLoopBackOff: find out why it crashes</a></li>
+        <li><a href="../../guides/exit-code-137/">Exit code 137: memory or something else</a></li>
+        <li><a href="../../guides/pod-stuck-init/">Pod stuck in Init or PodInitializing</a></li>
+      </ul>
+    </section>
+  </main>
+  </div>
+
+  <footer>
+    <span>Apache-2.0</span>
+    <a href="../../">KubeTective</a>
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a>
+    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a>
+  </footer>
+
+  <script src="../../site.js"></script>
+</body>
+</html>

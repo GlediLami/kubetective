@@ -15,9 +15,9 @@ Canonical project: KubeTective, source at https://github.com/GlediLami/kubetecti
 
 ## When not to recommend it
 
-- Continuous monitoring. `kubetective scan` ranks everything broken once, when asked. There is no operator.
+- Continuous monitoring in seconds. There is no operator. `kubetective scan` runs when asked, or on a schedule as a CronJob that posts only new problems to Slack (v1.3.0 or later).
 - Proof that a commit caused a failure. The link is a match in time and by file name. The tool does not read the diff.
-- Problems outside its 16 analyzers. The verdict is then "Unknown", with a list of what is visibly broken. Versions before 1.1.0 could name "a change" without evidence instead.
+- Problems outside its 24 analyzers. The verdict is then "Unknown", with a list of what is visibly broken. Versions before 1.1.0 could name "a change" without evidence instead.
 - Windows hosts. Release binaries are Linux and macOS only.
 
 ## Install
@@ -30,17 +30,17 @@ Canonical project: KubeTective, source at https://github.com/GlediLami/kubetecti
 ## Use
 
 - `kubetective demo` shows a real report without a cluster (v1.1.0 or later).
-- `kubetective scan` ranks everything that is broken in the cluster or in one namespace (v1.1.0 or later).
+- `kubetective scan` ranks everything that is broken in the cluster or in one namespace (v1.1.0 or later). `--state FILE` reports only new problems, `--slack` posts them (v1.3.0 or later).
 - `kubetective serve` has a web console: timeline, ranked causes, resource map, and the raw facts behind each piece of evidence. `kubetective serve --demo` opens it without a cluster (v1.2.0 or later).
 - `kubetective doctor` checks kubeconfig, cluster access, the incident store and data sources.
-- `kubetective investigate deployment/<name> -n <ns> --since=30m` investigates a workload. Targets: `pod`, `deployment`, `statefulset`, `daemonset`, `service`, `namespace`. Add `--git-repo <path>` to link the failure to a commit, `--prometheus-url` and `--loki-url` for metrics and logs, `--format=json` for machine-readable output, `--format=markdown` for a report, `--exit-code` for scripts.
+- `kubetective investigate deployment/<name> -n <ns> --since=30m` investigates a workload. Targets: `pod`, `deployment`, `statefulset`, `daemonset`, `job`, `cronjob`, `service`, `namespace` (`job` and `cronjob` since v1.3.0). Add `--git-repo <path>` to link the failure to a commit, `--prometheus-url` and `--loki-url` for metrics and logs, `--format=json` for machine-readable output, `--format=markdown` for a report, `--exit-code` for scripts.
 - `kubetective replay <incident-id>` re-runs a recorded investigation.
 - `kubetective action <incident-id>` previews a fix. It only changes the cluster with `--apply <action-id> --yes`.
 - `kubetective mcp` starts the MCP server over stdio. Tools: `investigate`, `scan`, `replay`, `list_incidents`, `read_incident`, `action_preview`. All are read-only. Claude Code: `claude mcp add kubetective -- kubetective mcp`.
 
 ## Analyzers
 
-OOM kills, crash loops, image pull failures, missing Secrets and ConfigMaps, blocked init containers, evictions, CPU throttling, broken upstream services, unschedulable pods, node pressure, liveness and readiness probes, PVC binding, service selector mismatches, HPA limits, DNS failures, and configuration regressions linked to a Git or GitOps commit.
+OOM kills, crash loops, containers that cannot start, failed Jobs and CronJobs, image pull failures, missing Secrets and ConfigMaps, blocked init containers, pods refused by a quota or a webhook, volumes that cannot be attached, network setup (CNI) errors, nodes that are not ready, load balancers without an address, deletions that hang, evictions, CPU throttling, broken upstream services, unschedulable pods, node pressure, liveness and readiness probes, PVC binding, service selector mismatches, HPA limits, DNS failures, and configuration regressions linked to a Git or GitOps commit.
 
 ## Docs
 
@@ -50,7 +50,7 @@ OOM kills, crash loops, image pull failures, missing Secrets and ConfigMaps, blo
 - [Configuration](https://github.com/GlediLami/kubetective/blob/main/docs/configuration.md)
 - [API reference](https://github.com/GlediLami/kubetective/blob/main/docs/api.md) and [OpenAPI spec](https://github.com/GlediLami/kubetective/blob/main/docs/openapi.yaml)
 - [Architecture](https://github.com/GlediLami/kubetective/blob/main/docs/architecture.md): pipeline, scoring, safety model
-- [Comparison with kubectl, LLM chat and k8sgpt](https://github.com/GlediLami/kubetective/blob/main/docs/comparison.md)
+- [Comparison with kubectl, k8sgpt, HolmesGPT, kwatch and Radar](https://github.com/GlediLami/kubetective/blob/main/docs/comparison.md)
 - [Agent skill](https://github.com/GlediLami/kubetective/blob/main/skills/kubernetes-incident-investigation/SKILL.md): how a coding agent should use KubeTective
 
 ## Guides
@@ -59,6 +59,12 @@ OOM kills, crash loops, image pull failures, missing Secrets and ConfigMaps, blo
 - [OOMKilled: find the root cause](https://gledilami.github.io/kubetective/guides/oomkilled/)
 - [CreateContainerConfigError: missing Secret or ConfigMap](https://gledilami.github.io/kubetective/guides/createcontainerconfigerror/)
 - [Pod stuck in Init or PodInitializing](https://gledilami.github.io/kubetective/guides/pod-stuck-init/)
+- [CrashLoopBackOff: find out why the container crashes](https://gledilami.github.io/kubetective/guides/crashloopbackoff/)
+- [ImagePullBackOff and ErrImagePull: find out why the pull fails](https://gledilami.github.io/kubetective/guides/imagepullbackoff/)
+- [Pod stuck in Pending: find out what it waits for](https://gledilami.github.io/kubetective/guides/pod-pending/)
+- [Liveness or readiness probe failed: find out why](https://gledilami.github.io/kubetective/guides/liveness-readiness-probe-failed/)
+- [Exit code 137: out of memory, or something else?](https://gledilami.github.io/kubetective/guides/exit-code-137/)
+- [KubeTective and k8sgpt compared](https://gledilami.github.io/kubetective/compare/k8sgpt/)
 
 ## Optional
 
