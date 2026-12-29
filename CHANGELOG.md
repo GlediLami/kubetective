@@ -6,6 +6,45 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-29
+
+Reads what a commit changed, and follows traffic from outside into the cluster.
+
+### Added
+
+- `--git-repo` compares a commit with its parent. The report names the settings that
+  changed. A change that explains the failure adds points, for example a lower memory
+  limit before an OOM kill. A change that cannot explain it takes points away. A commit
+  that changes nothing in the workload is not blamed. Manifests, Kustomize files and Helm
+  values are read, Helm templates are not. Values other than limits, images, replicas,
+  ports and probe timings are never shown.
+- Targets `ingress/`, `httproute/` and `gateway/`. New causes: a route to a missing service
+  or port, a missing ingress class or Gateway, a route that a controller refused, and a
+  Gateway that no controller handles.
+- cert-manager certificates that expired or were never issued.
+- NetworkPolicies that block a call between two services, or DNS.
+- Services named in the ConfigMaps of the workload count as dependencies. Values are not
+  recorded.
+- Your own rules in YAML: `--rules`, `KUBETECTIVE_RULES`, `rules:` in `kubetective.yaml`,
+  and `kubetective rules check`. See [docs/rules.md](docs/rules.md).
+- `kubetective scan` checks ingresses, HTTPRoutes, Gateways and certificates.
+- `hack/live/` breaks 26 things in a throwaway cluster and records them.
+
+### Changed
+
+- A commit loses points when a service the workload calls is down and the diff does not
+  explain that.
+- A container that the kubelet kills after failed liveness probes is reported as a probe
+  problem, not as a crash of the application.
+- `deploy/rbac.yaml` reads network policies, ingress classes, Gateway API routes and
+  cert-manager certificates, and gets single ConfigMaps. Apply it again.
+
+### Fixed
+
+- An unbound PersistentVolumeClaim shows the reason from its events. It was always empty
+  on a real cluster.
+- Commit times in the timeline use the same time zone as the other lines.
+
 ## [1.3.0] - 2026-12-29
 
 Failures without a crash loop. Version 1.2 called some of them healthy.
