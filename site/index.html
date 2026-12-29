@@ -112,37 +112,104 @@
     ]
   }
   </script>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="hero">
-    <h1>KubeTective</h1>
-    <p class="tagline">Find out why a Kubernetes workload broke, and what changed right before.</p>
-    <pre class="hero-cmd"><code>kubectl investigate deployment/checkout -n prod</code></pre>
-    <p class="hero-links">
-      <a class="button" href="#install">Install</a>
-      <a class="button ghost" href="#try">Try it without a cluster</a>
-      <a class="button ghost" href="https://github.com/GlediLami/kubetective">GitHub</a>
-    </p>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="bar">
+    <a class="mark" href="./"><img src="icon.svg" alt="" width="18" height="18">KubeTective</a>
+    <nav aria-label="Site">
+      <a href="./" aria-current="page">Docs</a>
+      <a href="#guides">Guides</a>
+    </nav>
+    <a class="out" href="https://github.com/GlediLami/kubetective">GitHub</a>
   </header>
-
+  <div class="desk">
   <nav class="toc" aria-label="Contents">
+    <p>Start</p>
     <a href="#what">What it does</a>
     <a href="#install">Install</a>
-    <a href="#try">Try it</a>
+    <a href="#try">Try it without a cluster</a>
+    <p>Use</p>
     <a href="#usage">Everyday use</a>
     <a href="#output">Reading the output</a>
+    <a href="#console">Web console</a>
     <a href="#config">Config file</a>
-    <a href="#alerts">Alerts</a>
+    <a href="#alerts">Start from an alert</a>
     <a href="#servers">REST and MCP</a>
-    <a href="#cluster">Run in a cluster</a>
+    <a href="#cluster">Run it inside a cluster</a>
+    <p>Learn</p>
     <a href="#guides">Guides</a>
-    <a href="#faq">FAQ</a>
-    <a href="#limits">Limits</a>
+    <a href="#faq">Questions</a>
+    <a href="#limits">Known limits</a>
     <a href="#verify">Verify a release</a>
+    <a href="#more">More</a>
   </nav>
 
-  <main>
+  <main id="content">
+    <header class="hero">
+      <h1>Find out why a Kubernetes workload broke, and what changed right before</h1>
+      <p class="tagline">KubeTective reads the cluster, ranks the possible causes, and shows the facts
+      behind every point of the score.</p>
+      <div class="start">
+        <pre><code>brew install gledilami/kubetective/kubetective</code></pre>
+        <a class="button" href="#try">Try it without a cluster</a>
+      </div>
+
+      <form class="specimen" aria-label="Sample incident. Select a piece of evidence to see the fact behind it.">
+        <div class="sp-head">
+          <p class="state"><b>Out of memory</b> &nbsp;deployment checkout in prod</p>
+          <p class="claim">Commit 9f2c1a7d (checkout: bump CACHE_SIZE 5000 -&gt; 50000) preceded the failure</p>
+          <p class="score"><b>95</b> points, 97%</p>
+        </div>
+        <input type="radio" name="e" id="e1" aria-label="Evidence 1.1: commit 9f2c1a7d, 30 points" checked>
+        <input type="radio" name="e" id="e2" aria-label="Evidence 1.2: commit 6 minutes before onset, 25 points">
+        <input type="radio" name="e" id="e3" aria-label="Evidence 1.3: workload changed in the window, 10 points">
+        <input type="radio" name="e" id="e4" aria-label="Evidence 1.4: failure follows the change, 30 points">
+        <div class="axis" aria-hidden="true">
+          <div class="scale"><span class="tick at-10">−10m</span><span class="tick at-5">−5m</span><span class="tick onset at0">Onset</span></div>
+          <div class="lane"><span>Commits</span><div class="track"><label class="pt p1 at-6" for="e1"><span>1.1 +1</span></label></div></div>
+          <div class="lane"><span>checkout</span><div class="track"><label class="pt p3 at-14" for="e3"><span>1.3</span></label></div></div>
+          <div class="lane"><span>checkout-7f84c9</span><div class="track"><label class="pt p4 broke at0" for="e4"><span>1.4</span></label></div></div>
+        </div>
+        <div class="sp-body">
+          <div class="ledger">
+            <div class="tally" aria-hidden="true"><label class="w30" for="e1"></label><label class="w25" for="e2"></label><label class="w10" for="e3"></label><label class="w30" for="e4"></label></div>
+            <label class="entry" for="e1"><span class="cite">1.1</span><span>commit 9f2c1a7d: checkout: bump CACHE_SIZE 5000 -&gt; 50000</span><b>+30</b></label>
+            <label class="entry" for="e2"><span class="cite">1.2</span><span>commit 6 min before onset</span><b>+25</b></label>
+            <label class="entry" for="e3"><span class="cite">1.3</span><span>workload observed changed in window</span><b>+10</b></label>
+            <label class="entry" for="e4"><span class="cite">1.4</span><span>mechanism: failure follows the change</span><b>+30</b></label>
+            <p class="sp-note">Select a line to see the fact behind it. This is the sample incident of <code>kubetective serve --demo</code>.</p>
+          </div>
+          <div class="fact f1">
+            <h3><i class="dot"></i>Commit 9f2c1a7d touched this workload</h3>
+            <p>7 Aug, 13:54:00 UTC</p>
+            <dl><dt>sha</dt><dd>9f2c1a7d</dd><dt>message</dt><dd>checkout: bump CACHE_SIZE 5000 -&gt; 50000</dd><dt>files</dt><dd>apps/checkout/deployment.yaml</dd><dt>author</dt><dd>PlatformEng</dd></dl>
+            <p>Read with <code>git log --name-only</code></p>
+          </div>
+          <div class="fact f2">
+            <h3><i class="dot"></i>Commit 9f2c1a7d, 6 minutes before the first kill</h3>
+            <p>7 Aug, 13:54:00 UTC. The first kill was at 14:00:00.</p>
+            <dl><dt>sha</dt><dd>9f2c1a7d</dd><dt>message</dt><dd>checkout: bump CACHE_SIZE 5000 -&gt; 50000</dd><dt>files</dt><dd>apps/checkout/deployment.yaml</dd></dl>
+            <p>Read with <code>git log --name-only</code></p>
+          </div>
+          <div class="fact f3">
+            <h3><i class="dot"></i>0 of 3 replicas available</h3>
+            <p>deployment checkout, 7 Aug, 13:46:00 UTC</p>
+            <dl><dt>replicas</dt><dd>3</dd><dt>updated</dt><dd>3</dd><dt>available</dt><dd>0</dd></dl>
+            <p>Read with <code>GET deployments/checkout</code></p>
+          </div>
+          <div class="fact f4">
+            <h3><i class="dot broke"></i>checkout ended: OOMKilled, exit code 137</h3>
+            <p>pod checkout-7f84c9, 7 Aug, 14:00:00 UTC</p>
+            <dl><dt>container</dt><dd>checkout</dd><dt>reason</dt><dd>OOMKilled</dd><dt>exit code</dt><dd>137</dd><dt>restarts</dt><dd>4</dd></dl>
+            <p>Read with <code>GET pods/checkout-7f84c9</code></p>
+          </div>
+        </div>
+      </form>
+    </header>
+
     <section id="what">
       <h2>What it does</h2>
       <p>When a pod crashes, gets OOMKilled or stays Pending, <code>kubectl</code> tells you
@@ -174,12 +241,12 @@ RECOMMENDATION
       <p>The verdict comes from rules, not from a language model. The same recording always
       gives the same answer, and every point of the score is printed.</p>
 
-      <div class="cards">
-        <div class="card"><h3>Read-only by default</h3><p>Investigating never changes the
+      <div class="strip">
+        <div><h3>Read-only by default</h3><p>Investigating never changes the
         cluster. A fix runs only when you approve it with <code>--yes</code>.</p></div>
-        <div class="card"><h3>Every run is saved</h3><p>Each investigation is stored as a file.
+        <div><h3>Every run is saved</h3><p>Each investigation is stored as a file.
         You can replay it later, share it, or turn it into a test.</p></div>
-        <div class="card"><h3>Works offline</h3><p>No account, no API key, no telemetry. An
+        <div><h3>Works offline</h3><p>No account, no API key, no telemetry. An
         LLM is optional and can only reword the result.</p></div>
       </div>
     </section>
@@ -352,7 +419,7 @@ kubectl investigate deployment/checkout -n prod --llm \
 
     <section id="output">
       <h2>Reading the output</h2>
-      <dl>
+      <dl class="terms">
         <dt>Status, Severity, Confidence</dt>
         <dd>What state the workload is in, how bad it is, and how sure the engine is about the
         top cause.</dd>
@@ -396,6 +463,17 @@ kubectl investigate deployment/checkout -n prod --llm \
       </ul>
       <p>If nothing matches, the verdict is <strong>Unknown</strong>, with a list of what is
       visibly broken.</p>
+    </section>
+
+    <section id="console">
+      <h2>Web console</h2>
+      <p>The same report in the browser, for every incident on record. Each piece of evidence has a
+      number that leads to the raw facts behind it.</p>
+      <pre><code>kubetective serve --demo                       # sample incidents, no cluster
+kubetective serve --listen 127.0.0.1:8080      # your cluster</code></pre>
+      <img class="shot" src="console.png" width="1440" height="900" loading="lazy" alt="The console: an incident list, the timeline and ranked causes, and the raw fact behind the selected evidence">
+      <p>It can start an investigation or a scan. It cannot change the cluster. Press <code>?</code> for the
+      shortcuts. More in the <a href="https://github.com/GlediLami/kubetective/blob/main/docs/api.md#web-console">docs</a>.</p>
     </section>
 
     <section id="config">
@@ -469,9 +547,6 @@ curl -s localhost:8080/v1/investigate \
 curl -s localhost:8080/v1/incidents          # list records
 curl -s localhost:8080/v1/incidents/&lt;id&gt;     # one record
 open http://localhost:8080/                  # web console</code></pre>
-      <p>The web console shows the timeline, the ranked causes, a resource map, and the raw
-      facts behind each piece of evidence. To see it without a cluster, run
-      <code>kubetective serve --demo</code>.</p>
       <p>The server has no login. Keep it on localhost, or put it behind something that
       handles auth. Details: <a href="https://github.com/GlediLami/kubetective/blob/main/docs/api.md">API
       reference</a> and the <a href="https://github.com/GlediLami/kubetective/blob/main/docs/openapi.yaml">OpenAPI
@@ -516,7 +591,7 @@ kubectl -n kubetective port-forward deployment/kubetective 8080:8080</code></pre
     <section id="guides">
       <h2>Guides</h2>
       <p>Each guide starts with plain <code>kubectl</code> steps. They work without KubeTective.</p>
-      <ul>
+      <ul class="links">
         <li><a href="guides/oomkilled/">OOMKilled (exit code 137): how to find the root cause</a></li>
         <li><a href="guides/createcontainerconfigerror/">CreateContainerConfigError: find the
         missing Secret or ConfigMap</a></li>
@@ -603,13 +678,15 @@ sha256sum --ignore-missing -c kubetective_1.2.0_checksums.txt</code></pre>
       </ul>
     </section>
   </main>
+  </div>
 
   <footer>
-    <p>Apache-2.0 · <a href="https://github.com/GlediLami/kubetective">GitHub</a> ·
-    <a href="https://github.com/GlediLami/kubetective/blob/main/CHANGELOG.md">Changelog</a> ·
-    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a></p>
+    <span>Apache-2.0</span>
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a>
+    <a href="https://github.com/GlediLami/kubetective/blob/main/CHANGELOG.md">Changelog</a>
+    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a>
   </footer>
 
-  <script src="copy.js"></script>
+  <script src="site.js"></script>
 </body>
 </html>

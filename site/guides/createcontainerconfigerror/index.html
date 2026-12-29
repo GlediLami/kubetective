@@ -61,18 +61,35 @@
     ]
   }
   </script>
+  <link rel="icon" href="../../icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../../style.css">
 </head>
 <body>
-  <nav class="toc" aria-label="Site">
-    <a href="../../">KubeTective</a>
-    <a href="../../#install">Install</a>
-    <a href="../../#guides">Guides</a>
-    <a href="../../#faq">FAQ</a>
-    <a href="https://github.com/GlediLami/kubetective">GitHub</a>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="bar">
+    <a class="mark" href="../../"><img src="../../icon.svg" alt="" width="18" height="18">KubeTective</a>
+    <nav aria-label="Site">
+      <a href="../../">Docs</a>
+      <a href="../../#guides" aria-current="page">Guides</a>
+    </nav>
+    <a class="out" href="https://github.com/GlediLami/kubetective">GitHub</a>
+  </header>
+  <div class="desk">
+  <nav class="toc" aria-label="Contents">
+    <p>On this page</p>
+    <a href="#1-read-the-message">1. Read the message</a>
+    <a href="#2-check-the-object">2. Check the object</a>
+    <a href="#3-check-where-else-it-could-be">3. Check where else it could be</a>
+    <a href="#4-fix-it">4. Fix it</a>
+    <a href="#the-same-with-kubetective">The same with KubeTective</a>
+    <p>Guides</p>
+    <a href="../../articles/oomkill-to-commit/">Linking an OOMKill to a commit</a>
+    <a href="../../guides/oomkilled/">OOMKilled</a>
+    <a href="../../guides/createcontainerconfigerror/" aria-current="page">CreateContainerConfigError</a>
+    <a href="../../guides/pod-stuck-init/">Pod stuck in Init</a>
   </nav>
 
-  <main class="article">
+  <main class="article" id="content">
     <h1>CreateContainerConfigError: find the missing Secret or ConfigMap</h1>
     <p class="byline">Gledis Lami, <time datetime="2026-12-29">29 December 2026</time></p>
 <p>A pod that uses a Secret or ConfigMap that does not exist cannot start. Nothing crashes and there are no logs. How it looks depends on how the pod uses the object:</p>
@@ -140,20 +157,22 @@ EVIDENCE
 <p>It tells you which object is missing. It does not tell you why it is missing, so step 3 is still yours. Version 1.0 got this incident wrong and blamed "a change". That is why it is now a test case.</p>
     <section id="more">
       <h2>More guides</h2>
-      <ul>
+      <ul class="links">
         <li><a href="../../articles/oomkill-to-commit/">Linking an OOMKill to the commit that caused it</a></li>
         <li><a href="../../guides/oomkilled/">OOMKilled: find the root cause</a></li>
         <li><a href="../../guides/pod-stuck-init/">Pod stuck in Init</a></li>
       </ul>
     </section>
   </main>
+  </div>
 
   <footer>
-    <p>Apache-2.0 · <a href="../../">KubeTective</a> ·
-    <a href="https://github.com/GlediLami/kubetective">GitHub</a> ·
-    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a></p>
+    <span>Apache-2.0</span>
+    <a href="../../">KubeTective</a>
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a>
+    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a>
   </footer>
 
-  <script src="../../copy.js"></script>
+  <script src="../../site.js"></script>
 </body>
 </html>

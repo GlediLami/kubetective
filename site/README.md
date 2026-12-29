@@ -7,7 +7,9 @@ Served at https://gledilami.github.io/kubetective/.
 |---|---|
 | `index.html` | the docs page. Its version numbers are set by `hack/bump-version.sh` |
 | `guides/`, `articles/` | one folder with an `index.html` per page |
-| `style.css`, `copy.js` | shared by all pages |
+| `style.css`, `site.js` | shared by all pages. The style is the one of the web console in `internal/server/ui/app.css` |
+| `archivo.woff2`, `icon.svg` | copies from `internal/server/ui/` |
+| `console.png` | copy of `docs/console.png` |
 | `og.png` | preview image for shared links, 1200x630 |
 | `sitemap.xml` | every page. Update `lastmod` when a page changes |
 | `llms.txt` | short index for AI assistants |
