@@ -27,6 +27,18 @@ kubetective demo             # an OOM kill and the commit behind it
 kubetective demo upstream    # a frontend that fails because of a database
 ```
 
+Or look around in the web console:
+
+```sh
+kubetective serve --demo     # then open http://127.0.0.1:8080
+```
+
+![The web console: incident list, timeline, ranked causes, and the raw fact behind the selected evidence](docs/console.png)
+
+Every piece of evidence has a number. Select it and the console shows the raw facts
+behind it, and marks them on the timeline and the resource map.
+[More about the console](docs/api.md#web-console).
+
 The demo runs the real engine over an incident that ships inside the binary. It
 needs no cluster and writes nothing. More recordings are in
 [`scenarios/`](scenarios/), and `kubetective replay` runs them.
@@ -129,7 +141,7 @@ visibly broken.
 
 Evidence comes from Kubernetes, Prometheus, Loki, Git, Flux and Argo CD.
 
-KubeTective runs as a CLI, a `kubectl` plugin, a REST server (`serve`) or an MCP
+KubeTective runs as a CLI, a `kubectl` plugin, a web console with a REST API (`serve`) or an MCP
 server (`mcp`). Every investigation is saved as a JSONL record under
 `~/.kubetective/incidents`, so it can be replayed or turned into a test case.
 

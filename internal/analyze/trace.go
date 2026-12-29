@@ -1,0 +1,312 @@
+package analyze
+
+import (
+	"strings"
+
+	"github.com/GlediLami/kubetective/internal/model"
+)
+
+// scope says where the facts of a piece of evidence live, seen from the
+// resource in its id.
+type scope int
+
+const (
+	onSelf     scope = iota // the resource itself
+	onWorkload              // names that overlap, as configregression matches them: api, api-7f84c9, api-app
+	anywhere                // cluster-wide facts, such as a node condition
+)
+
+type traceRule struct {
+	scope scope
+	match func(o model.Observation, label string) bool
+}
+
+func kind(kinds ...string) func(model.Observation, string) bool {
+	return func(o model.Observation, _ string) bool {
+		for _, k := range kinds {
+			if o.Kind == k {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func event(reasons ...string) func(model.Observation, string) bool {
+	return func(o model.Observation, _ string) bool {
+		return o.Kind == "event.recorded" && contains(reasons, str(o.Payload, "reason"))
+	}
+}
+
+func anyOf(fs ...func(model.Observation, string) bool) func(model.Observation, string) bool {
+	return func(o model.Observation, l string) bool {
+		for _, f := range fs {
+			if f(o, l) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// quoted matches facts whose message appears in the label. Labels cut long
+// messages and end them with an ellipsis.
+func quoted(f func(model.Observation, string) bool) func(model.Observation, string) bool {
+	return func(o model.Observation, label string) bool {
+		msg := str(o.Payload, "message")
+		if !f(o, label) || msg == "" {
+			return false
+		}
+		if cut, ok := strings.CutSuffix(label, "…"); ok {
+			_, cut, _ = strings.Cut(cut, ": ")
+			return cut != "" && strings.HasPrefix(msg, cut)
+		}
+		return strings.Contains(label, msg)
+	}
+}
+
+func condition(typ string) func(model.Observation, string) bool {
+	return func(o model.Observation, _ string) bool {
+		return o.Kind == "node.condition" && str(o.Payload, "status") == "True" && (typ == "" || strings.EqualFold(str(o.Payload, "type"), typ))
+	}
+}
+
+func oomKill(o model.Observation, _ string) bool {
+	return (o.Kind == "container.terminated" && str(o.Payload, "reason") == "OOMKilled") ||
+		(o.Kind == "container.waiting" && str(o.Payload, "last_reason") == "OOMKilled") ||
+		(o.Kind == "event.recorded" && str(o.Payload, "reason") == "OOMKilling")
+}
+
+func crash(o model.Observation, _ string) bool {
+	return (o.Kind == "container.terminated" && str(o.Payload, "reason") != "Completed") ||
+		(o.Kind == "container.waiting" && str(o.Payload, "reason") == "CrashLoopBackOff")
+}
+
+func waiting(o model.Observation, _ string) bool { return o.Kind == "container.waiting" }
+
+// failing is any fact that shows a workload is down.
+func failing(o model.Observation, l string) bool {
+	return crash(o, l) || waiting(o, l) || (o.Kind == "pod.state" && str(o.Payload, "phase") == "Pending")
+}
+
+func commitNamed(o model.Observation, label string) bool {
+	sha := str(o.Payload, "sha")
+	return o.Kind == "git.commit" && sha != "" && strings.Contains(label, sha)
+}
+
+func hasRestarts(o model.Observation, _ string) bool {
+	n, ok := PayloadInt64(o.Payload, "restarts")
+	return ok && n > 0 && strings.HasPrefix(o.Kind, "container.")
+}
+
+// dependencyNamed matches the dependency whose service the label names.
+func dependencyNamed(o model.Observation, label string) bool {
+	if o.Kind != "dependency.state" {
+		return false
+	}
+	for _, k := range []string{"service", "failing_pod", "via", "root_service"} {
+		if v := str(o.Payload, k); v != "" && strings.Contains(label, v) {
+			return true
+		}
+	}
+	return false
+}
+
+func metric(name string) func(model.Observation, string) bool {
+	return func(o model.Observation, _ string) bool {
+		return o.Kind == "metric.series" && strings.Contains(str(o.Payload, "metric"), name)
+	}
+}
+
+// traceRules names, for every kind of evidence, the facts it was read from. The
+// key is the evidence id without the resource. A new kind of evidence needs a
+// line here: TestEvidenceIsTraceable fails without one.
+var traceRules = map[string]traceRule{
+	"configregression.commit":       {onWorkload, commitNamed},
+	"configregression.recency":      {onWorkload, kind("git.commit")},
+	"configregression.change":       {onWorkload, anyOf(kind("deployment.state"), event("ScalingReplicaSet"))},
+	"configregression.gitops":       {onSelf, kind("gitops.state")},
+	"configregression.symptom":      {anywhere, failing}, // the analyzer asks for any failure in the record
+	"configregression.earlier":      {onWorkload, crash},
+	"configregression.nodepressure": {anywhere, condition("")},
+
+	"oom.terminated":    {onSelf, oomKill},
+	"oom.limit":         {onSelf, kind("container.spec")},
+	"oom.repro":         {onSelf, anyOf(oomKill, hasRestarts)},
+	"oom.temporal":      {onSelf, oomKill},
+	"oom.metric-breach": {onSelf, metric("memory")},
+	"oom.metric-growth": {onSelf, metric("memory")},
+	"oom.nodepressure":  {anywhere, condition("MemoryPressure")},
+
+	"crashloop.waiting":   {onSelf, crash},
+	"crashloop.exit":      {onSelf, crash},
+	"crashloop.restarts":  {onSelf, hasRestarts},
+	"crashloop.logs":      {onSelf, kind("log.snippet")},
+	"crashloop.exit-logs": {onSelf, kind("log.snippet")},
+	"crashloop.oom":       {onSelf, oomKill},
+	"crashloop.upstream":  {onSelf, dependencyNamed},
+
+	"probe.event":    {onSelf, event("Unhealthy")},
+	"probe.message":  {onSelf, quoted(event("Unhealthy"))},
+	"probe.restart":  {onSelf, hasRestarts},
+	"probe.oom":      {onSelf, oomKill},
+	"probe.cpu":      {onSelf, kind("container.spec")},
+	"probe.upstream": {onSelf, dependencyNamed},
+
+	"cputhrottle.timeouts":  {onSelf, event("Unhealthy")},
+	"cputhrottle.throttled": {onSelf, metric("cfs")},
+	"cputhrottle.limit":     {onSelf, kind("container.spec")},
+
+	"imagepull.waiting": {onSelf, waiting},
+	"imagepull.message": {onSelf, quoted(waiting)},
+	"imagepull.image":   {onSelf, kind("container.spec")},
+
+	"missingref.named":   {onSelf, anyOf(event("FailedMount", "Failed"), waiting)},
+	"missingref.waiting": {onSelf, waiting},
+	"missingref.repeats": {onSelf, event("FailedMount", "Failed")},
+
+	"initblocked.pending":  {onSelf, waiting},
+	"initblocked.running":  {onSelf, kind("container.running")},
+	"initblocked.log":      {onSelf, kind("log.snippet")},
+	"initblocked.upstream": {onSelf, dependencyNamed},
+
+	"eviction.evicted": {onSelf, evicted},
+	"eviction.limit":   {onSelf, evicted},
+	"eviction.repeats": {anywhere, evicted},
+
+	"upstream.endpoints": {onSelf, dependencyNamed},
+	"upstream.calls":     {onSelf, dependencyNamed},
+	"upstream.behind":    {onSelf, dependencyNamed},
+	"upstream.root":      {onSelf, dependencyNamed},
+	"upstream.oom":       {onSelf, oomKill},
+
+	"nodepressure.message":            {onSelf, condition("")},
+	"nodepressure.memorypressure":     {onSelf, condition("MemoryPressure")},
+	"nodepressure.diskpressure":       {onSelf, condition("DiskPressure")},
+	"nodepressure.pidpressure":        {onSelf, condition("PIDPressure")},
+	"nodepressure.networkunavailable": {onSelf, condition("NetworkUnavailable")},
+	"nodepressure.ready": {onSelf, func(o model.Observation, _ string) bool {
+		return o.Kind == "node.condition" && str(o.Payload, "type") == "Ready"
+	}},
+
+	"scheduling.pending":  {onSelf, kind("pod.state")},
+	"scheduling.message":  {onSelf, event("FailedScheduling")},
+	"scheduling.requests": {onSelf, kind("container.spec")},
+	"scheduling.pvc":      {anywhere, kind("pvc.state")},
+
+	"pvc.pending": {onSelf, kind("pvc.state")},
+	"pvc.request": {onSelf, kind("pvc.state")},
+	"pvc.event":   {onSelf, quoted(kind("event.recorded"))},
+
+	"service.noendpoints": {onSelf, kind("service.state")},
+	"service.selector":    {onSelf, kind("service.state")},
+	"service.mismatch":    {onSelf, kind("service.state")},
+	"service.nomatch":     {onSelf, kind("service.state")},
+
+	"hpa.atmax":   {onSelf, kind("hpa.state")},
+	"hpa.scaling": {onSelf, kind("hpa.state")},
+
+	"dns.events":  {anywhere, dnsEvent},
+	"dns.coredns": {anywhere, coreDNS},
+	"dns.symptom": {onSelf, anyOf(crash, waiting)},
+	"dns.oom":     {onSelf, oomKill},
+}
+
+func evicted(o model.Observation, _ string) bool {
+	return (o.Kind == "pod.state" || o.Kind == "event.recorded") && str(o.Payload, "reason") == "Evicted"
+}
+
+func coreDNS(o model.Observation, _ string) bool {
+	return o.Kind == "deployment.state" && (strings.Contains(o.Resource.Name, "coredns") || strings.Contains(o.Resource.Name, "kube-dns"))
+}
+
+func dnsEvent(o model.Observation, _ string) bool {
+	if o.Kind != "event.recorded" {
+		return false
+	}
+	return DNSFlavored(o)
+}
+
+// Trace fills in which facts each piece of evidence was read from, so a reader
+// can go from a line of the score to the raw data. Evidence without a match
+// keeps an empty list. Nothing is guessed.
+func Trace(evidence []model.Evidence, hypotheses []model.Hypothesis, obs []model.Observation) {
+	labels := map[string]string{}
+	for _, h := range hypotheses {
+		if h.Score == nil {
+			continue
+		}
+		for _, l := range h.Score.Lines {
+			labels[l.EvidenceID] = l.Label
+		}
+	}
+	for i := range evidence {
+		e := &evidence[i]
+		first, last := strings.Index(e.ID, "."), strings.LastIndex(e.ID, ".")
+		if first < 0 || first == last {
+			continue
+		}
+		rule, ok := traceRules[e.ID[:first]+e.ID[last:]]
+		if !ok {
+			continue
+		}
+		name, label := e.ID[first+1:last], labels[e.ID]
+		if label == "" {
+			label = e.Claim
+		}
+		e.Facts = nil
+		for _, o := range obs {
+			if rule.scope.covers(name, o.Resource.Name) && rule.match(o, label) {
+				e.Facts = append(e.Facts, o.ID)
+			}
+		}
+		if len(e.Facts) > 0 && e.Observation == "" {
+			e.Observation = e.Facts[0]
+		}
+	}
+}
+
+func (s scope) covers(name, resource string) bool {
+	switch s {
+	case anywhere:
+		return true
+	case onWorkload:
+		return strings.Contains(resource, name) || strings.Contains(name, resource)
+	}
+	return name == resource
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// dnsMarkers are kubelet/event strings that indicate a DNS-resolution
+// problem rather than an application bug.
+var dnsMarkers = []string{
+	"failedtocreatepodsandbox",
+	"network is not ready",
+	"no such host",
+	"nameserver",
+	"coredns",
+	"kube-dns",
+	"dns lookup",
+	"dns resolution",
+	"dnsconfig",
+	"resolv.conf",
+}
+
+// DNSFlavored reports whether a fact is about name resolution.
+func DNSFlavored(o model.Observation) bool {
+	hay := strings.ToLower(o.Kind + " " + str(o.Payload, "reason") + " " + str(o.Payload, "message"))
+	for _, m := range dnsMarkers {
+		if strings.Contains(hay, m) {
+			return true
+		}
+	}
+	return false
+}

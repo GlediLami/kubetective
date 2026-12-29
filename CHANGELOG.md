@@ -6,8 +6,35 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+### Added
+
+- A web console, served by `kubetective serve`. It shows the incident list, the
+  timeline, ranked causes, a resource map, changes, and every fact. Each piece of
+  evidence has a number that leads to the raw facts behind it. It replaces the
+  old incident pages.
+- `kubetective serve --demo` opens the console with sample incidents. No cluster
+  needed.
+- `evidence[].facts` in the JSON result: the ids of the observations behind each
+  piece of evidence. `observation` was always empty and now holds the first one.
+- REST: `GET /v1/incidents/{id}/report`, `GET /v1/incidents?view=summary`,
+  `POST /v1/scan` and `GET /v1/server`.
+- Commits are listed under WHAT CHANGED.
+
+### Changed
+
+- WHAT CHANGED no longer lists failures such as `Unhealthy` or `BackOff`. They are
+  symptoms, not changes.
+
+### Security
+
+- The server refuses POST requests that another website starts in a browser.
+
 ### Fixed
 
+- The timeline starts counting at the first failure. It used the pod's start, so a
+  commit between the start and the crash was shown and ranked as if it came after the
+  failure. Causes and scores did not use this time and stay the same.
+- The GitOps evidence line names the state when the controller gives no message.
 - `kubectl kubetective --help` shows the command as typed, for the Krew install.
 
 ## [1.1.0] - 2026-12-29

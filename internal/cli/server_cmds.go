@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/scan"
 	"github.com/GlediLami/kubetective/internal/server"
 	"github.com/GlediLami/kubetective/pkg/api"
+	"github.com/GlediLami/kubetective/scenarios"
 )
 
 // newServeCmd runs the REST API (v0.6: server mode). Operational maturity
@@ -40,15 +42,20 @@ func newServeCmd() *cobra.Command {
 		kubeconfig  string
 		kubeCtx     string
 		enablePprof bool
+		demoData    bool
 	)
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "Run the REST API server",
-		Long: `Runs the REST API:
+		Short: "Run the web console and the REST API",
+		Long: `Runs the web console on / and the REST API. The console reads recorded
+incidents and never changes the cluster. There is no login, so keep the port
+private. Try it without a cluster: kubetective serve --demo
 
   POST /v1/investigate   run an investigation
   GET  /v1/incidents     list recorded incidents
   GET  /v1/incidents/{id} read a full incident record
+  GET  /v1/incidents/{id}/report  the record, analyzed by this version
+  POST /v1/scan          rank everything that is broken right now
   GET  /healthz          liveness
   POST /v1/alerts/{alertmanager|grafana|pagerduty|slack}
                          investigate an alert and answer it in its thread.
@@ -59,14 +66,34 @@ Gracefully drains on SIGINT/SIGTERM. With --pprof, runtime profiling
 endpoints are exposed under /debug/pprof/ (cpu/mem dumps for on-call
 debugging - only enable when you need a profile).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			collectors, _, clusterID, err := buildLiveCollectors(kubeconfig, kubeCtx, "", "", "")
-			if err != nil {
-				return err
-			}
-			rest := &server.REST{Inv: newEngine(collectors...), Store: record.NewDefaultStore(), ClusterID: clusterID}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			rest.Alerts = alertEndpoint(ctx, kubeconfig, kubeCtx)
+			var rest *server.REST
+			if demoData {
+				dir, err := os.MkdirTemp("", "kubetective-demo-")
+				if err != nil {
+					return err
+				}
+				defer os.RemoveAll(dir)
+				if rest, err = demoServer(dir, time.Now()); err != nil {
+					return err
+				}
+				if !cmd.Flags().Changed("listen") {
+					listen = "127.0.0.1:8080"
+				}
+				fmt.Printf("Sample incidents, no cluster. Open http://%s\n", listen)
+			} else {
+				collectors, client, clusterID, err := buildLiveCollectors(kubeconfig, kubeCtx, "", "", "")
+				if err != nil {
+					return err
+				}
+				live := newEngine(collectors...)
+				rest = &server.REST{Inv: live, Store: record.NewDefaultStore(), ClusterID: clusterID, Replay: replay}
+				rest.Scan = func(ctx contextPkg.Context, namespace string) (any, error) {
+					return scan.Run(ctx, client, live, scan.Options{Namespace: namespace, Since: 30 * time.Minute})
+				}
+				rest.Alerts = alertEndpoint(ctx, kubeconfig, kubeCtx)
+			}
 			var handler http.Handler = rest.Handler()
 			if enablePprof {
 				mux := http.NewServeMux()
@@ -104,8 +131,26 @@ debugging - only enable when you need a profile).`,
 	cmd.Flags().StringVar(&listen, "listen", ":8080", "listen address")
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "kubeconfig path")
 	cmd.Flags().StringVar(&kubeCtx, "context", "", "kubeconfig context")
+	cmd.Flags().BoolVar(&demoData, "demo", false, "show sample incidents without a cluster, on 127.0.0.1")
 	cmd.Flags().BoolVar(&enablePprof, "pprof", false, "expose pprof profiling endpoints on /debug/pprof/")
 	return cmd
+}
+
+// demoServer serves the recordings of the demo command from dir.
+func demoServer(dir string, now time.Time) (*server.REST, error) {
+	for i, d := range demos {
+		data, err := scenarios.Demo.ReadFile(d.dir + "/record.jsonl")
+		if err != nil {
+			return nil, err
+		}
+		id := fmt.Sprintf("incident-%d-demo-%s", now.Add(-time.Duration(i*47+3)*time.Minute).Unix(), d.name)
+		if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), data, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	// A replay engine without records answers investigations with an error,
+	// which the console never asks for in demo mode.
+	return &server.REST{Inv: newEngine(), Store: record.NewStore(dir), Replay: replay, Demo: true}, nil
 }
 
 // alertEndpoint wires the alert webhooks to the live pipeline and the reply

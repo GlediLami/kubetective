@@ -18,7 +18,8 @@ Run `kubetective <command> --help` for every flag.
 | `kubetective action <incident-id>` | Preview remediation actions (read-only; `--apply <id> --yes` to execute with approval) |
 | `kubetective benchmark [suite]` | Run the scenario suite gate. Exits 1 on any regression |
 | `kubetective evaluate [suite]` | Markdown evaluation report (per-category accuracy, calibration, FP check) |
-| `kubetective serve --listen :8080` | REST API server, and alert webhooks when a token is set (see [alerts](alerts.md)) |
+| `kubetective serve --listen 127.0.0.1:8080` | Web console and REST API server, and alert webhooks when a token is set (see [alerts](alerts.md)) |
+| `kubetective serve --demo` | The web console with three sample incidents, no cluster needed |
 | `kubetective mcp` | MCP server over stdio (read-only tools) |
 | `kubetective version` | Print the engine version |
 

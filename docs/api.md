@@ -28,12 +28,41 @@ docker run -p 8081:8080 -e SWAGGER_JSON=/spec/openapi.yaml \
 |---|---|---|
 | `POST` | `/v1/investigate` | Run an investigation, return the full result |
 | `GET` | `/v1/incidents` | List recorded incident ids, newest first |
+| `GET` | `/v1/incidents?view=summary` | The newest 200 with status, severity and cause, analyzed by the running version |
 | `GET` | `/v1/incidents/{id}` | Read a full incident record |
+| `GET` | `/v1/incidents/{id}/report` | The record analyzed by the running version: timeline, graph, evidence with its facts, next steps |
+| `POST` | `/v1/scan` | Rank everything that is broken right now. Body: `{"namespace": ""}` |
+| `GET` | `/v1/server` | Version, cluster id, and whether a live cluster is connected |
 | `POST` | `/v1/alerts/{provider}` | Investigate an alert and answer in its thread. Only with a token, see [alerts](alerts.md) |
 | `GET` | `/healthz` | Liveness |
 | `GET` | `/metrics` | Self-telemetry (expvar counters) |
-| `GET` | `/` | Read-only web UI (incident list) |
-| `GET` | `/incidents/{id}` | Read-only web page for one incident |
+| `GET` | `/`, `/scan`, `/incidents/{id}` | [Web console](#web-console) |
+
+### Web console
+
+![The console: an incident list, the timeline and ranked causes, and the raw fact behind the selected evidence](console.png)
+
+Open the server's address in a browser. To look around without a cluster:
+
+```sh
+kubetective serve --demo
+```
+
+Every piece of evidence has a number. `1.3` is the third line of the first
+explanation. The same number marks it in the score, on the timeline, and in the
+table of facts. Select it and the panel on the right shows the facts behind it, as they were
+read, with the query that read them. A link such as `/incidents/<id>#1.3` opens
+the incident on that evidence.
+
+Warm colors mean broken and blue means changed. `Ctrl K` finds an incident or
+investigates a target, `J` and `K` move through incidents, `N` and `P` through
+the evidence, and `?` lists the shortcuts.
+
+The console is part of the binary and loads nothing from other hosts. It can start
+an investigation or a scan, which only read. It cannot change the cluster: it
+shows the dry-run command and you run it. The server has no login, so keep it on
+localhost or behind something that checks who is asking. Requests that another
+website starts in your browser are refused.
 
 ### Example
 
