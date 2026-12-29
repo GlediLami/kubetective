@@ -6,6 +6,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-30
+
 ### Fixed
 
 - `kubetective mcp` starts without a cluster. It stopped with an error before, so an AI app
