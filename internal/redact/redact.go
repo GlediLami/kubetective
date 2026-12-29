@@ -107,10 +107,28 @@ var scrubbers = []struct {
 // free text. It keeps names. Use it for text that leaves the terminal.
 func Scrub(s string) string {
 	for _, sc := range scrubbers {
-		s = sc.re.ReplaceAllString(s, sc.replace)
+		s = scrubWith(sc.name, sc.re, sc.replace, s)
 	}
 	return s
 }
+
+// A URL of the machine itself identifies nobody, and it tells a probe of the
+// own process from a probe of another service. Only the host is kept.
+var loopbackURL = regexp.MustCompile(`^(https?)://localhost(?:[:/?#]|$)`)
+
+func scrubWith(name string, re *regexp.Regexp, replace, s string) string {
+	if name != "url" {
+		return re.ReplaceAllString(s, replace)
+	}
+	return re.ReplaceAllStringFunc(s, func(u string) string {
+		if m := loopbackURL.FindStringSubmatch(localIP.ReplaceAllString(u, "${1}localhost")); m != nil {
+			return m[1] + "://localhost"
+		}
+		return replace
+	})
+}
+
+var localIP = regexp.MustCompile(`^(https?://)(?:127\.0\.0\.1|\[::1\])`)
 
 // Well-known Kubernetes names are not organisational identifiers — every
 // cluster has a kube-system namespace and a coredns deployment. Pseudonymising
@@ -514,7 +532,7 @@ func (r *Redactor) text(s string) string {
 			continue
 		}
 		r.report.Scrubbed[sc.name] += len(sc.re.FindAllString(s, -1))
-		s = sc.re.ReplaceAllString(s, sc.replace)
+		s = scrubWith(sc.name, sc.re, sc.replace, s)
 	}
 	s = r.replaceKnownNames(s)
 	if s != before {

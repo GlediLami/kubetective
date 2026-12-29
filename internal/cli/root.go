@@ -197,6 +197,7 @@ Install as a kubectl plugin (binary named kubectl-investigate) and run:
 	root.AddCommand(newActionCmd())
 	root.AddCommand(newAlertCmd())
 	root.AddCommand(newSanitizeCmd())
+	root.AddCommand(newReportCmd())
 	root.AddCommand(newScenarioCmd())
 	root.AddCommand(newRulesCmd())
 	root.PersistentFlags().StringVar(&logFormat, "log-format", "", "structured logging: json | text (off unless set; KUBETECTIVE_LOG_FORMAT)")

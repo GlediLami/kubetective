@@ -32,6 +32,7 @@ const (
 	weightDiff         = score.WeightSupporting    // the commit changes the setting that failed
 	weightRollout      = score.WeightContextual    // the last rollout made the same change
 	weightUnrelated    = score.WeightCorroborating // contradiction: the change does not explain the failure
+	weightOld          = score.WeightContextual    // contradiction: the workload ran for a while after the commit
 )
 
 // maxRegressionAge is how far before the onset a commit still counts as a
@@ -274,7 +275,18 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, e)
 			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "contradicting: service " + down + ", which this workload calls, is down, and the commit does not explain that", Weight: weightUnrelated, Strength: 1.0, Polarity: -1})
 		}
-		if !failedBefore && verdicts[key] != unrelated && down == "" {
+		// Time is the only link of a commit whose diff says nothing. A workload
+		// that ran on for longer than the window has cut that link, unless the
+		// commit was rolled out later.
+		old := commit != nil && !failedBefore && !onset.IsZero() && verdicts[key] != explains &&
+			onset.Sub(commit.Timestamp) > maxRegressionAge && !rolledOutNear(in.Observations, res.Name, onset)
+		if old {
+			label := fmt.Sprintf("contradicting: the commit is %s older than the failure, and no rollout came in between", age(onset.Sub(commit.Timestamp)))
+			e := model.Evidence{ID: fmt.Sprintf("configregression.%s.old", resName(res)), Claim: "the commit is too old to be linked by time", Weight: weightOld, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: label, Weight: weightOld, Strength: 1.0, Polarity: -1})
+		}
+		if !failedBefore && verdicts[key] != unrelated && down == "" && !old {
 			eSymptom := model.Evidence{
 				ID:     fmt.Sprintf("configregression.%s.symptom", resName(res)),
 				Claim:  "failure observed after the change",
@@ -390,6 +402,30 @@ func terminations(obs []model.Observation, workload model.ResourceRef) (first, l
 		}
 	}
 	return first, last
+}
+
+// rolledOutNear reports whether the workload got a new revision shortly before
+// the failure. A commit can wait for hours until somebody deploys it.
+func rolledOutNear(obs []model.Observation, workload string, onset time.Time) bool {
+	for _, o := range obs {
+		if o.Kind != "rollout.changed" || (o.Resource.Name != workload && !strings.HasPrefix(workload, o.Resource.Name+"-")) {
+			continue
+		}
+		if d := onset.Sub(o.Timestamp); d >= -clockSkew && d <= maxRegressionAge {
+			return true
+		}
+	}
+	return false
+}
+
+func age(d time.Duration) string {
+	if d < 2*time.Hour {
+		return fmt.Sprintf("%d minutes", int(d.Minutes()))
+	}
+	if d < 48*time.Hour {
+		return fmt.Sprintf("%d hours", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days", int(d.Hours()/24))
 }
 
 func sortedKeys(m map[string]bool) []string {

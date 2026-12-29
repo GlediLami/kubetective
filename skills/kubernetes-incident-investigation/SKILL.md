@@ -143,3 +143,7 @@ identifiers and free text but keeps the verdict:
 ```sh
 kubetective sanitize <incident-id>
 ```
+
+If the verdict was wrong, offer `kubetective report <incident-id> --cause "<real cause>"`.
+It writes a copy without names and prints a link to a public GitHub issue. The user reads
+the file and submits it. Never submit it for them.

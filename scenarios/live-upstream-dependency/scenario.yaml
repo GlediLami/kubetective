@@ -6,22 +6,20 @@ description: >-
   and goes NotReady — twice over, on both replicas.
 
   Investigating the frontend, every visible fact is a probe failure, and the
-  engine reports exactly that at 87%. The blameless workload gets named as the
+  engine up to 1.4 reported exactly that at 87%. The blameless workload got named as the
   problem while the workload that actually broke — a namespace-mate, one
-  Service hop away, sitting in ImagePullBackOff the whole time — is never
+  Service hop away, sitting in ImagePullBackOff the whole time — was never
   mentioned.
 
-  This is the failure mode that most justifies an evidence graph, and the
-  clearest thing the suite has to say about its limits: the engine builds a
-  graph of OWNS and RUNS_ON, but nothing crosses a Service to whatever is
-  behind it, so causation cannot travel the one edge that matters here.
+  The recording predates the collection of dependencies, so the backend itself is not in it.
+  What it does show: the probe runs a command against another address and gets no answer.
+  The engine has to blame that, and has to stay unsure about what is behind it.
 ground_truth:
   root_cause: >-
     The backend deployment cannot pull its image, so its Service has no
     endpoints and the frontend's readiness probe fails against it. The frontend
     itself is healthy.
   top_hypothesis_category: upstream-dependency
-  advisory: true
   # The engine reports the symptom of a healthy workload with high confidence.
   # Hedging is the correct behaviour when the cause is outside what was
   # collected.

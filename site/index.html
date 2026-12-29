@@ -663,7 +663,7 @@ kubectl -n kubetective port-forward deployment/kubetective 8080:8080</code></pre
       </ul>
       <p>The engine is tested on 65 incidents on every commit. 32 were recorded on a real cluster
       with faults put there on purpose. The others are written by hand or recorded from a fake one.
-      Version 1.4 gets 61 right. The 4 misses stay in the suite on purpose. The rules were written
+      Version 1.4 got 61 right, and the 4 misses are fixed since then. The rules were written
       with the failing cases in view, so this number does not predict how it does on your cluster.
       On 23 incidents it had never seen, version 1.3 got 18 right. See the
       <a href="https://github.com/GlediLami/kubetective/blob/main/reports/evaluation/latest.md">evaluation

@@ -132,6 +132,7 @@ var traceRules = map[string]traceRule{
 	"configregression.upstream":     {anywhere, dependencyNamed},
 	"configregression.rollout":      {onWorkload, kind("rollout.changed")},
 	"configregression.earlier":      {onWorkload, crash},
+	"configregression.old":          {onWorkload, kind("git.commit")},
 	"configregression.nodepressure": {anywhere, condition("")},
 
 	"oom.terminated":    {onSelf, oomKill},
@@ -165,6 +166,8 @@ var traceRules = map[string]traceRule{
 	"probe.oom":      {onSelf, oomKill},
 	"probe.cpu":      {onSelf, kind("container.spec")},
 	"probe.upstream": {onSelf, dependencyNamed},
+	"probe.exit":     {onSelf, crash},
+	"probe.callsout": {onSelf, event("Unhealthy")},
 
 	"cputhrottle.timeouts":  {onSelf, event("Unhealthy")},
 	"cputhrottle.throttled": {onSelf, metric("cfs")},
@@ -191,6 +194,7 @@ var traceRules = map[string]traceRule{
 	"upstream.calls":     {onSelf, dependencyNamed},
 	"upstream.behind":    {onSelf, dependencyNamed},
 	"upstream.root":      {onSelf, dependencyNamed},
+	"upstream.noanswer":  {onSelf, event("Unhealthy")},
 	"upstream.oom":       {onSelf, oomKill},
 
 	"nodepressure.message":            {onSelf, condition("")},

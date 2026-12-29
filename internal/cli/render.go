@@ -164,6 +164,9 @@ func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 		len(res.Observations), len(res.Meta.SourcesHit), res.Meta.Duration.Round(time.Millisecond))
 	if res.Meta.RecordID != "" {
 		fmt.Fprintf(w, "\nrecord: %s (replay with: kubetective replay <incident-id>)", res.Meta.RecordID)
+		if res.Incident != nil && len(res.Hypotheses) > 0 {
+			fmt.Fprint(w, "\nwrong answer? kubetective report <incident-id>")
+		}
 	}
 	fmt.Fprintln(w)
 	return nil

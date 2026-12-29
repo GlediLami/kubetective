@@ -11,6 +11,5 @@ description: >-
 ground_truth:
   root_cause: "Container exceeded its own memory limit; node pressure followed as a consequence"
   top_hypothesis_category: memory
-  advisory: true
   max_score: 0.95
   expect_competing: true

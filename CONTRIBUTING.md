@@ -22,6 +22,11 @@ manual end-to-end checks (`kubectl investigate <resource>`).
 
 A real incident is the most useful contribution, above all one that KubeTective gets wrong.
 
+The short way is `kubetective report <incident-id> --cause "what it really was"`. It writes a
+copy without names and prints a link to a filled-in issue.
+
+To send it as a test in a pull request:
+
 ```sh
 kubetective scenario new <incident-id> --name <short-name>
 ```

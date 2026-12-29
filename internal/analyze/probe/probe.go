@@ -23,6 +23,8 @@ const (
 	// contradiction: the probe reports a problem that is explained elsewhere,
 	// by a starved CPU or a dead dependency. The probe did its job.
 	weightExplained = score.WeightPrimary
+	// contradiction: the process ended by itself, so the probe is a witness.
+	weightExit = score.WeightCorroborating
 )
 
 type Analyzer struct{}
@@ -79,6 +81,8 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	dead := analyze.DeadDependencies(in.Observations)
 	kills := analyze.ProbeKills(in.Observations)
 	blocked := analyze.BlockedDependencies(in.Observations)
+	alone := analyze.ExitedAlone(in.Observations)
+	calls := analyze.UnansweredProbeCalls(in.Observations)
 	for _, o := range in.Observations {
 		g := groups[o.Resource.String()]
 		if g == nil {
@@ -168,6 +172,12 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if d := dead[key]; len(d) > 0 {
 			against("upstream", fmt.Sprintf("service %s, which this pod calls, is down", d[0].Service), weightExplained)
+		}
+		if code, ok := alone[key]; ok {
+			against("exit", fmt.Sprintf("the process ended by itself (exit code %d), the kubelet did not kill it", code), weightExit)
+		}
+		if _, ok := calls[key]; ok {
+			against("callsout", "the probe asks another address, and that one does not answer", weightExplained)
 		}
 		if b := blocked[key]; len(b) > 0 && (b[0].ViaKind == "probe" || kills[key] == 0) {
 			against("netpolicy", fmt.Sprintf("a NetworkPolicy keeps this pod from service %s", b[0].Service), weightExplained)
