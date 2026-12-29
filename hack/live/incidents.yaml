@@ -381,3 +381,107 @@ spec:
       nodeSelector: {kubernetes.io/hostname: kt-live-worker}
       containers:
         - {name: agent, image: "nginx:1.27-alpine", readinessProbe: {httpGet: {path: /, port: 80}}}
+---
+# The first egress policy of a namespace allows the database and forgets DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: tickets-egress, namespace: tickets}
+spec:
+  podSelector: {matchLabels: {app: tickets}}
+  policyTypes: [Egress]
+  egress: [{to: [{podSelector: {matchLabels: {app: tickets-db}}}], ports: [{port: 6379}]}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tickets-db, namespace: tickets}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: tickets-db}}
+  template:
+    metadata: {labels: {app: tickets-db}}
+    spec:
+      containers:
+        - {name: db, image: "redis:7-alpine", ports: [{containerPort: 6379}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tickets-db, namespace: tickets}
+spec: {selector: {app: tickets-db}, ports: [{port: 6379}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tickets, namespace: tickets}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: tickets}}
+  template:
+    metadata: {labels: {app: tickets}}
+    spec:
+      containers:
+        - name: tickets
+          image: busybox:1.36
+          command: [sh, -c, "timeout 15 nc -w 5 -z tickets-db 6379 || { nc -w 2 -z tickets-db 6379; exit 1; }; sleep 3600"]
+---
+# The route points at the old name of the service.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: public, namespace: web}
+spec: {gatewayClassName: shared, listeners: [{name: http, port: 80, protocol: HTTP}]}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: web, namespace: web}
+spec: {parentRefs: [{name: public}], rules: [{backendRefs: [{name: web-v1, port: 80}]}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: web}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      containers:
+        - {name: web, image: "nginx:1.27-alpine", ports: [{containerPort: 80}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web, namespace: web}
+spec: {selector: {app: web}, ports: [{port: 80}]}
+---
+# The certificate asks for an issuer that nobody created.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: portal, namespace: portal}
+spec: {secretName: portal-tls, dnsNames: [portal.example.com], issuerRef: {name: letsencrypt, kind: Issuer}}
+---
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata: {name: internal}
+spec: {controller: example.com/ingress}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: portal, namespace: portal}
+spec:
+  ingressClassName: internal
+  tls: [{hosts: [portal.example.com], secretName: portal-tls}]
+  rules: [{host: portal.example.com, http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: portal, port: {number: 80}}}}]}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: portal, namespace: portal}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: portal}}
+  template:
+    metadata: {labels: {app: portal}}
+    spec:
+      containers:
+        - {name: portal, image: "nginx:1.27-alpine", ports: [{containerPort: 80}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: portal, namespace: portal}
+spec: {selector: {app: portal}, ports: [{port: 80}]}

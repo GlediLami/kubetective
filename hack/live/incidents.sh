@@ -6,7 +6,7 @@
 #   hack/live/incidents.sh record <out-dir> # investigate each one, keep the record
 #
 # The cluster is whatever KUBECONFIG points at. Use a throwaway one: this creates
-# about 20 namespaces, and one incident stops a node. Set KT to the kubetective
+# about 25 namespaces, and one incident stops a node. Set KT to the kubetective
 # binary and DOCKER to the docker command that runs the kind node.
 #
 # The faults are injected, and the applications are small. Everything the engine
@@ -16,6 +16,8 @@ set -euo pipefail
 KT="${KT:-kubetective}"
 DOCKER="${DOCKER:-docker}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+GATEWAY_API=v1.7.1
+CERT_MANAGER=v1.22.0
 REPO="${REPO:-/tmp/kt-live-manifests}" # Git history for the incidents that follow a commit
 
 # name | namespace | target | since
@@ -42,6 +44,9 @@ netpol-blocks-db|ledger|deployment/ledger
 ingress-wrong-service|blog|service/blog
 commit-lowers-memory|checkout|deployment/checkout
 commit-unrelated|shipping|deployment/shipping
+egress-policy-no-dns|tickets|deployment/tickets
+gateway-route-no-service|web|httproute/web
+certificate-no-issuer|portal|ingress/portal
 "
 
 each() {
@@ -70,7 +75,16 @@ case "${1:-}" in
 apply)
   each mkns
   mkns - agents
-  kubectl apply -f "$HERE/incidents.yaml" >/dev/null
+  # Only the types. No gateway controller runs, as in a cluster where somebody
+  # installed the CRDs and forgot the rest.
+  kubectl apply --server-side -f "https://github.com/kubernetes-sigs/gateway-api/releases/download/$GATEWAY_API/standard-install.yaml" >/dev/null
+  kubectl apply -f "https://github.com/cert-manager/cert-manager/releases/download/$CERT_MANAGER/cert-manager.yaml" >/dev/null
+  kubectl -n cert-manager wait --for=condition=Available deployment --all --timeout=180s >/dev/null
+  # The webhook accepts requests a moment after its pod is ready.
+  for _ in $(seq 20); do
+    if kubectl apply -f "$HERE/incidents.yaml" >/dev/null; then break; fi
+    sleep 3
+  done
   mkdir -p "$REPO"
   git -C "$REPO" init -q
   cp "$HERE/repo-before/"*.yaml "$REPO/"

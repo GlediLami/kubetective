@@ -1,6 +1,7 @@
 package configregression
 
 import (
+	"sort"
 	"strings"
 	"time"
 
@@ -212,4 +213,26 @@ func key(c map[string]any) string {
 		b.WriteString(s + "|")
 	}
 	return b.String()
+}
+
+// calledServiceDown names a service that a pod of the workload calls and that is
+// down or blocked. The failure then has a cause of its own.
+func calledServiceDown(obs []model.Observation, workload model.ResourceRef) string {
+	prefix := "pod/" + workload.Namespace + "/" + workload.Name
+	names := []string{}
+	for pod, d := range analyze.DeadDependencies(obs) {
+		if pod == prefix || strings.HasPrefix(pod, prefix+"-") {
+			names = append(names, d[0].Service)
+		}
+	}
+	for pod, b := range analyze.BlockedDependencies(obs) {
+		if pod == prefix || strings.HasPrefix(pod, prefix+"-") {
+			names = append(names, b[0].Service)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	sort.Strings(names)
+	return names[0]
 }

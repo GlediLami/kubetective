@@ -265,7 +265,16 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		// A change that cannot cause the failure is not its mechanism, even when
 		// the failure came after it.
-		if !failedBefore && verdicts[key] != unrelated {
+		down := ""
+		if commit != nil && !failedBefore && verdicts[key] != explains {
+			down = calledServiceDown(in.Observations, res)
+		}
+		if down != "" {
+			e := model.Evidence{ID: fmt.Sprintf("configregression.%s.upstream", resName(res)), Claim: "a service this workload calls is down", Weight: weightUnrelated, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "contradicting: service " + down + ", which this workload calls, is down, and the commit does not explain that", Weight: weightUnrelated, Strength: 1.0, Polarity: -1})
+		}
+		if !failedBefore && verdicts[key] != unrelated && down == "" {
 			eSymptom := model.Evidence{
 				ID:     fmt.Sprintf("configregression.%s.symptom", resName(res)),
 				Claim:  "failure observed after the change",

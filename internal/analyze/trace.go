@@ -129,6 +129,7 @@ var traceRules = map[string]traceRule{
 	"configregression.symptom":      {anywhere, failing}, // the analyzer asks for any failure in the record
 	"configregression.diff":         {onWorkload, kind("git.commit")},
 	"configregression.unrelated":    {onWorkload, kind("git.commit")},
+	"configregression.upstream":     {anywhere, dependencyNamed},
 	"configregression.rollout":      {onWorkload, kind("rollout.changed")},
 	"configregression.earlier":      {onWorkload, crash},
 	"configregression.nodepressure": {anywhere, condition("")},

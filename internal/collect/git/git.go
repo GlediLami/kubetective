@@ -165,9 +165,12 @@ const (
 // unreadable file, "nothing changed" would be a guess.
 func diffsOf(commit *object.Commit, files []string, scope *collect.ScopePlan) map[model.ResourceRef]manifest.Diff {
 	out := map[model.ResourceRef]manifest.Diff{}
-	parent, err := commit.Parent(0)
-	if err != nil {
-		return out // the first commit has nothing to compare with
+	var parent *object.Commit // nil for the first commit, where every file is new
+	if commit.NumParents() > 0 {
+		var err error
+		if parent, err = commit.Parent(0); err != nil {
+			return out // a shallow clone ends here
+		}
 	}
 	names := map[string]bool{}
 	for _, n := range workloadNames(scope) {
@@ -209,6 +212,9 @@ func diffsOf(commit *object.Commit, files []string, scope *collect.ScopePlan) ma
 
 // content reads a file of a commit. A file that does not exist is empty.
 func content(c *object.Commit, name string) ([]byte, bool) {
+	if c == nil {
+		return nil, true
+	}
 	f, err := c.File(name)
 	if err != nil {
 		return nil, errors.Is(err, object.ErrFileNotFound)
