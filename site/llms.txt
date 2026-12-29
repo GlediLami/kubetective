@@ -31,6 +31,7 @@ Canonical project: KubeTective, source at https://github.com/GlediLami/kubetecti
 
 - `kubetective demo` shows a real report without a cluster (v1.1.0 or later).
 - `kubetective scan` ranks everything that is broken in the cluster or in one namespace (v1.1.0 or later).
+- `kubetective serve` has a web console: timeline, ranked causes, resource map, and the raw facts behind each piece of evidence. `kubetective serve --demo` opens it without a cluster (v1.2.0 or later).
 - `kubetective doctor` checks kubeconfig, cluster access, the incident store and data sources.
 - `kubetective investigate deployment/<name> -n <ns> --since=30m` investigates a workload. Targets: `pod`, `deployment`, `statefulset`, `daemonset`, `service`, `namespace`. Add `--git-repo <path>` to link the failure to a commit, `--prometheus-url` and `--loki-url` for metrics and logs, `--format=json` for machine-readable output, `--format=markdown` for a report, `--exit-code` for scripts.
 - `kubetective replay <incident-id>` re-runs a recorded investigation.

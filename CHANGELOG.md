@@ -6,6 +6,11 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-29
+
+A web console in which every score leads to the raw facts behind it, and a timeline
+that starts at the first failure.
+
 ### Added
 
 - A web console, served by `kubetective serve`. It shows the incident list, the

@@ -468,7 +468,10 @@ curl -s localhost:8080/v1/investigate \
 
 curl -s localhost:8080/v1/incidents          # list records
 curl -s localhost:8080/v1/incidents/&lt;id&gt;     # one record
-open http://localhost:8080/                  # read-only web view</code></pre>
+open http://localhost:8080/                  # web console</code></pre>
+      <p>The web console shows the timeline, the ranked causes, a resource map, and the raw
+      facts behind each piece of evidence. To see it without a cluster, run
+      <code>kubetective serve --demo</code>.</p>
       <p>The server has no login. Keep it on localhost, or put it behind something that
       handles auth. Details: <a href="https://github.com/GlediLami/kubetective/blob/main/docs/api.md">API
       reference</a> and the <a href="https://github.com/GlediLami/kubetective/blob/main/docs/openapi.yaml">OpenAPI
