@@ -6,6 +6,23 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+### Added
+
+- `kubetective report <incident-id> --cause "..."` for a wrong answer. It writes a copy of
+  the recording without names and prints a link to a filled-in GitHub issue. Nothing is sent.
+
+### Changed
+
+- A commit from more than 30 minutes before the failure is not blamed for its time alone.
+  Its diff has to explain the failure, or a rollout has to lie in between.
+- A process that ends by itself while its probe fails is a crash. The probe is the symptom.
+- A probe that runs a command against another address and gets no answer is reported as an
+  upstream problem, with a low score. Services in the same namespace were found before.
+- `sanitize` keeps `http://localhost` in messages, without port and path.
+- The benchmark counts a cause on the node as a competitor of the causes on its pods. All 65
+  scenarios pass and gate the build. A suite without a miss cannot calibrate confidence, so
+  `--adopt` refuses to.
+
 ## [1.4.0] - 2026-12-29
 
 Reads what a commit changed, and follows traffic from outside into the cluster.

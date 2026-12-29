@@ -44,9 +44,8 @@ must *not* move — documenting where the engine's redundancy actually lies.
 
 ## The hard set
 
-Three scenarios are marked `advisory: true`. They are genuinely
-under-determined incidents where the evidence does not settle the question, and
-the engine is **not required to get them right**:
+Three scenarios leave room for doubt. Up to version 1.4 the engine got them wrong and
+they were marked `advisory: true`. They pass now and gate the build:
 
 | Scenario | The ambiguity |
 |---|---|
@@ -60,7 +59,10 @@ fails cannot calibrate confidence.** Expected calibration error is
 answer 100% every time — and a fit against such a suite learns exactly that.
 Confidence can only be calibrated against predictions that were wrong.
 
-The hard set supplies those. It reports, it calibrates, and it never breaks CI.
+The hard set supplied those until it was solved. Since then no scenario fails, and
+`benchmark --adopt` refuses to fit. That is the right answer until somebody sends an
+incident that the engine gets wrong. Such a case is marked `advisory: true`: it reports,
+it calibrates, and it never breaks CI.
 
 It took until the suite was 71% accurate for a calibrated temperature to be
 adoptable at all. At 89% — the number before the live coverage-gap scenarios
@@ -81,12 +83,14 @@ events and container logs, then sanitised. The first six:
 | `live-init-blocked` | An init container waits for a Service nobody deployed | wrong, `config-regression` 79% | correct, 59% |
 | `live-upstream-dependency` | Frontend readiness fails because its backend never started | wrong, `probe` 87% | wrong, `probe` 87% |
 
-The four fixed ones gate the build now. The new analyzers were written with these
+All of them gate the build now. The new analyzers were written with these
 recordings in view, so passing them shows the bug is gone. It does not show how
 well the analyzers do on incidents nobody has recorded yet.
 
-`live-upstream-dependency` stays a miss. The recording was made before the engine
-collected dependencies, so the fact that decides it is not in the file.
+`live-upstream-dependency` was a miss up to version 1.4. The recording was made before the
+engine collected dependencies, so the broken backend is not in the file. The engine now sees
+that the probe asks another address and gets no answer. It says that, at 76%, and does not
+claim to know more.
 `upstream-dependency` is the same incident with that fact recorded.
 
 The other 26 come from [hack/live](../hack/live), which breaks one thing after the
@@ -145,10 +149,10 @@ quota, load balancer, command, Job and namespace cases happen in a real kind clu
 `unexplained-not-ready` checks that the engine says `UNKNOWN` when nothing in the
 record names a cause.
 
-**Hard set (4, advisory).** The three ambiguous scenarios above, and
+**Hard set (4).** The three ambiguous scenarios above, and
 `live-upstream-dependency`.
 
-All others gate the build. In several of them the right verdict has to beat a
+All scenarios gate the build. In several of them the right verdict has to beat a
 plausible competitor: `config-regression` must beat plain memory, `dns-failure`
 must beat crashloop, `node-pressure` must beat per-pod memory, and
 `upstream-dependency` must beat the failing probe.

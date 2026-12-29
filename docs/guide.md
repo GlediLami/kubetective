@@ -140,17 +140,20 @@ the change. It runs only with `--apply <action-id> --yes`.
 The scenario suite runs on every commit:
 
 ```
-61/65 scenarios passed (4 hard scenarios are advisory: they calibrate, they do not gate)
+65/65 scenarios passed
 mutation gate: 44/44 causal claims held (the verdict changes when its evidence is removed)
 noise gate:    65/65 verdicts held under 500 irrelevant observations
-calibration:   63 ground-truth points (3 incorrect), accuracy 95%
+calibration:   63 ground-truth points (0 incorrect), accuracy 100%
 ```
 
 32 scenarios were recorded on a real cluster, with faults put there on purpose. The
-analyzers were written with the scenarios in view, so the 95% says that known bugs are
+analyzers were written with the scenarios in view, so the 100% says that known bugs are
 fixed. It is not a measure of new incidents. For that there is one number: version 1.3 ran
 on 23 of the recordings before anybody wrote a rule for them, and got 18 right (78%). The
 [scenario notes](../scenarios/README.md) list every case and its limits.
+
+A suite without a miss cannot show how sure the engine should be, so `--adopt` refuses to
+fit a new calibration to it. New incidents that it gets wrong would change that.
 
 `kubetective benchmark --adopt` writes the fitted calibration to
 `~/.kubetective/config.json`. After that, displayed confidence values change

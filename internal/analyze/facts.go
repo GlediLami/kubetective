@@ -171,6 +171,75 @@ func probeKill(o model.Observation) bool {
 	return o.Kind == "event.recorded" && str(o.Payload, "reason") == "Killing" && probeKillRE.MatchString(str(o.Payload, "message"))
 }
 
+// ExitedAlone returns, per pod, the exit code of a process that ended by itself:
+// not with success, not by a signal, and with no probe kill on record.
+func ExitedAlone(obs []model.Observation) map[string]int64 {
+	kills := ProbeKills(obs)
+	out := map[string]int64{}
+	for _, o := range obs {
+		if o.Kind != "container.terminated" || str(o.Payload, "reason") == "OOMKilled" {
+			continue
+		}
+		// 128 and above means that a signal ended the process, 143 is the
+		// SIGTERM of a normal stop.
+		code, ok := PayloadInt64(o.Payload, "exit_code")
+		if key := o.Resource.String(); ok && code > 0 && code < 128 && kills[key] == 0 {
+			out[key] = code
+		}
+	}
+	return out
+}
+
+var (
+	probeCommandRE = regexp.MustCompile(`(?i)probe failed: command timed out: "(.*)" timed out`)
+	probeAddressRE = regexp.MustCompile(`https?://(?:[^\s"'/@]*@)?(\[[^\]]*\]|[^\s"'/:]+)|(<url>)`)
+	loopbackRE     = regexp.MustCompile(`^(?i:localhost|127\.[0-9.]+|0\.0\.0\.0|\[::1?\])$`)
+)
+
+// ProbeCall is a probe that asks another address, and that address stays silent.
+type ProbeCall struct {
+	Host   string // empty when the recording was redacted
+	Events int64
+	Last   model.Observation
+}
+
+// UnansweredProbeCalls finds pods whose probe runs a command against another
+// address and times out. The pod then waits for something else. Pods with a
+// recorded dependency or too little CPU are left out, because the reason is
+// known there.
+func UnansweredProbeCalls(obs []model.Observation) map[string]ProbeCall {
+	known := map[string]bool{}
+	for _, o := range obs {
+		if o.Kind == "dependency.state" {
+			known[o.Resource.String()] = true
+		}
+	}
+	for k := range CPUStarved(obs) {
+		known[k] = true
+	}
+	out := map[string]ProbeCall{}
+	for _, o := range obs {
+		key := o.Resource.String()
+		if o.Kind != "event.recorded" || known[key] || str(o.Payload, "reason") != "Unhealthy" {
+			continue
+		}
+		cmd := probeCommandRE.FindStringSubmatch(str(o.Payload, "message"))
+		if cmd == nil {
+			continue
+		}
+		m := probeAddressRE.FindStringSubmatch(cmd[1])
+		if m == nil || loopbackRE.MatchString(m[1]) {
+			continue
+		}
+		n, _ := PayloadInt64(o.Payload, "count")
+		c := out[key]
+		c.Host, c.Last = m[1], o
+		c.Events += max(n, 1)
+		out[key] = c
+	}
+	return out
+}
+
 // OOMKilled returns the resources with an OOM kill.
 func OOMKilled(obs []model.Observation) map[string]bool {
 	out := map[string]bool{}

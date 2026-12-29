@@ -23,7 +23,9 @@ func (a *Analyzer) StatusLabel() string { return "UPSTREAMDOWN" }
 // explains, and level with failures that name their own cause.
 func (a *Analyzer) Precedence() int { return 5 }
 
-func (a *Analyzer) Supports(o model.Observation) bool { return o.Kind == "dependency.state" }
+func (a *Analyzer) Supports(o model.Observation) bool {
+	return o.Kind == "dependency.state" || (o.Kind == "event.recorded" && o.Payload["reason"] == "Unhealthy")
+}
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
 	dead := analyze.DeadDependencies(in.Observations)
@@ -34,9 +36,26 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	var hypotheses []model.Hypothesis
 	var evidence []model.Evidence
 	done := map[string]bool{}
+	calls := analyze.UnansweredProbeCalls(in.Observations)
 	for _, o := range in.Observations {
+		// A probe can ask an address that is no Service in this namespace.
+		// What is behind it is unknown, so the score stays low.
+		if call, ok := calls[o.Resource.String()]; ok && call.Last.ID == o.ID && !oom[o.Resource.String()] {
+			host := call.Host
+			if host == "" {
+				host = "another address"
+			}
+			claim := fmt.Sprintf("Upstream dependency: the probe asks %s and gets no answer. What is behind it was not recorded", host)
+			c := analyze.NewCase("upstream", o.Resource.Name)
+			c.For("noanswer", fmt.Sprintf("the probe command asks %s and times out (×%d)", host, call.Events), score.WeightPrimary)
+			hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatUpstream))
+			evidence = append(evidence, c.Evidence()...)
+			findings = append(findings, model.Finding{ID: "upstream." + o.Resource.Name, Analyzer: a.ID(), Severity: model.SevHigh,
+				Title: "The probe waits for something else", Description: claim, Timestamp: o.Timestamp})
+			continue
+		}
 		key := o.Resource.String()
-		if !a.Supports(o) || done[key] || !failing[key] || len(dead[key]) == 0 {
+		if o.Kind != "dependency.state" || done[key] || !failing[key] || len(dead[key]) == 0 {
 			continue
 		}
 		done[key] = true

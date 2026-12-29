@@ -10,6 +10,5 @@ description: >-
 ground_truth:
   root_cause: "Application crash loop (exit 1); probe failures are the symptom, not the cause"
   top_hypothesis_category: crashloop
-  advisory: true
   max_score: 0.95
   expect_competing: true

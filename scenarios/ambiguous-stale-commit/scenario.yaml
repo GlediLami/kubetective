@@ -9,5 +9,4 @@ description: >-
 ground_truth:
   root_cause: "Application crash loop (exit 1); the 52-minute-old commit is unrelated"
   top_hypothesis_category: crashloop
-  advisory: true
   max_score: 0.95

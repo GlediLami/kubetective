@@ -74,16 +74,23 @@ or a binary, package or container image from the
 
 ## How good is it
 
-65 recorded incidents run on every commit, 32 of them from a real cluster. It gets 61 right.
-The rules were written with these incidents in view, so that number says that known bugs stay
-fixed. On 23 incidents it had never seen, version 1.3 got 18 right. The
+On 23 incidents it had never seen, version 1.3 got 18 right. That is the number to go by.
+65 recorded incidents, 32 of them from a real cluster, also run on every commit. All pass, but
+the rules were written with them in view, so they only show that known bugs stay fixed. The
 [scenario notes](scenarios/README.md) list each one, and the [guide](docs/guide.md#known-limits)
 lists the limits.
 
 ## Contributing
 
 The most useful contribution is a real incident, above all one it gets wrong.
-[CONTRIBUTING.md](CONTRIBUTING.md) shows how to turn it into a test.
+
+```sh
+kubetective report <incident-id> --cause "what it really was"
+```
+
+This writes a copy without names and prints a link to a filled-in issue. Nothing is sent
+before you submit it. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to turn an incident into a
+test.
 
 [![KubeTective MCP server](https://glama.ai/mcp/servers/GlediLami/kubetective/badges/score.svg)](https://glama.ai/mcp/servers/GlediLami/kubetective)
 

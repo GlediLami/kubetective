@@ -222,7 +222,8 @@ func findingTitles(fs []model.Finding) []string {
 
 // countCompeting counts hypotheses that stayed live on the top hypothesis's
 // resource: ruled-out ones do not count, so this measures how much genuine
-// ambiguity the engine is still reporting.
+// ambiguity the engine is still reporting. A cause on the node counts too: it
+// competes with every cause on the pods, although it carries another name.
 func countCompeting(out *api.InvestigationResult, top *model.Hypothesis) int {
 	if top == nil {
 		return 0
@@ -233,7 +234,7 @@ func countCompeting(out *api.InvestigationResult, top *model.Hypothesis) int {
 		if h.Status == model.StatusRuledOut {
 			continue
 		}
-		if sameResourceID(h.ID, top.ID) {
+		if sameResourceID(h.ID, top.ID) || h.Category == model.CatNode {
 			n++
 		}
 	}

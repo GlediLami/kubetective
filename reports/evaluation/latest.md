@@ -1,16 +1,16 @@
 # KubeTective Evaluation Report
 
-- engine: `v1.4.0-dev`
-- date: 2026-12-29 16:48:11 UTC
+- engine: `v1.5.0-dev`
+- date: 2026-12-29 17:31:23 UTC
 - suite: 65 scenarios
 
 ## Scenario results
 
 | scenario | status | expected | top category | score | time | failures |
 |---|---|---|---|---:|---:|---|
-| ambiguous-oom-or-node | MISS (advisory) | memory | memory | 91% | 0s | only 1 live hypothesis on the target; an under-determined incident must leave competitors standing |
-| ambiguous-probe-or-crash | MISS (advisory) | crashloop | probe | 91% | 0s | top hypothesis category = probe, want crashloop |
-| ambiguous-stale-commit | MISS (advisory) | crashloop | config-regression | 94% | 0s | top hypothesis category = config-regression, want crashloop |
+| ambiguous-oom-or-node | PASS | memory | memory | 91% | 0s | - |
+| ambiguous-probe-or-crash | PASS | crashloop | crashloop | 89% | 0s | - |
+| ambiguous-stale-commit | PASS | crashloop | crashloop | 89% | 0s | - |
 | bad-readiness-probe | PASS | probe | probe | 91% | 0s | - |
 | command-not-found | PASS | container-start | container-start | 95% | 0s | - |
 | config-regression | PASS | config-regression | config-regression | 97% | 0s | - |
@@ -30,16 +30,16 @@
 | live-configmap-key-missing | PASS | missing-config | missing-config | 91% | 0s | - |
 | live-cpu-throttle-probe | PASS | cpu-throttling | cpu-throttling | 79% | 0s | - |
 | live-crash-missing-env | PASS | crashloop | crashloop | 92% | 0s | - |
-| live-cronjob-bad-flag | PASS | job-failure | job-failure | 95% | 0s | - |
+| live-cronjob-bad-flag | PASS | job-failure | job-failure | 95% | 1ms | - |
 | live-db-in-configmap | PASS | upstream-dependency | upstream-dependency | 92% | 0s | - |
 | live-egress-policy-no-dns | PASS | network-policy | network-policy | 89% | 0s | - |
-| live-ephemeral-storage-evict | PASS | storage-exhaustion | storage-exhaustion | 91% | 0s | - |
+| live-ephemeral-storage-evict | PASS | storage-exhaustion | storage-exhaustion | 91% | 1ms | - |
 | live-gateway-route-no-service | PASS | routing | routing | 82% | 0s | - |
 | live-image-tag-typo | PASS | image | image | 89% | 0s | - |
 | live-ingress-wrong-service | PASS | routing | routing | 89% | 0s | - |
 | live-init-blocked | PASS | init-dependency | init-dependency | 59% | 0s | - |
-| live-lb-pending | PASS | load-balancer | load-balancer | 72% | 1ms | - |
-| live-migration-job-no-db | PASS | job-failure | job-failure | 95% | 1ms | - |
+| live-lb-pending | PASS | load-balancer | load-balancer | 72% | 0s | - |
+| live-migration-job-no-db | PASS | job-failure | job-failure | 95% | 0s | - |
 | live-missing-secret-mount | PASS | missing-secret | missing-secret | 91% | 0s | - |
 | live-netpol-blocks-db | PASS | network-policy | network-policy | 92% | 0s | - |
 | live-no-storage-class | PASS | pvc | pvc | 91% | 0s | - |
@@ -48,13 +48,13 @@
 | live-oom-config-regression | PASS | config-regression | config-regression | 97% | 0s | - |
 | live-over-quota | PASS | pod-creation-blocked | pod-creation-blocked | 94% | 0s | - |
 | live-pod-finalizer | PASS | stuck-terminating | stuck-terminating | 94% | 0s | - |
-| live-readiness-wrong-port | PASS | probe | probe | 87% | 1ms | - |
+| live-readiness-wrong-port | PASS | probe | probe | 87% | 0s | - |
 | live-readonly-rootfs | PASS | crashloop | crashloop | 92% | 0s | - |
 | live-root-not-allowed | PASS | container-start | container-start | 92% | 0s | - |
 | live-service-label-typo | PASS | service | service | 91% | 0s | - |
-| live-service-port-name | PASS | service | service | 91% | 1ms | - |
+| live-service-port-name | PASS | service | service | 91% | 0s | - |
 | live-slow-start-liveness | PASS | probe | probe | 96% | 0s | - |
-| live-upstream-dependency | MISS (advisory) | upstream-dependency | probe | 87% | 0s | top hypothesis score = 0.872, want ≤ 0.800 — the evidence does not support this much confidence; top hypothesis category = probe, want upstream-dependency |
+| live-upstream-dependency | PASS | upstream-dependency | upstream-dependency | 76% | 0s | - |
 | liveness-probe-failure | PASS | probe | probe | 91% | 0s | - |
 | loadbalancer-pending | PASS | load-balancer | load-balancer | 94% | 0s | - |
 | missing-configmap-key | PASS | missing-config | missing-config | 87% | 0s | - |
@@ -74,7 +74,7 @@
 | upstream-two-hops | PASS | upstream-dependency | upstream-dependency | 95% | 0s | - |
 | volume-multi-attach | PASS | volume-attach | volume-attach | 94% | 0s | - |
 
-**Gate: 61/65 scenarios passed**
+**Gate: 65/65 scenarios passed**
 
 ## Per-category accuracy (top-1)
 
@@ -84,7 +84,7 @@
 | config-regression | 4 | 4 | 100% |
 | container-start | 2 | 2 | 100% |
 | cpu-throttling | 1 | 1 | 100% |
-| crashloop | 5 | 7 | 71% |
+| crashloop | 7 | 7 | 100% |
 | dns | 1 | 1 | 100% |
 | image | 2 | 2 | 100% |
 | init-dependency | 1 | 1 | 100% |
@@ -105,7 +105,7 @@
 | service | 4 | 4 | 100% |
 | storage-exhaustion | 1 | 1 | 100% |
 | stuck-terminating | 2 | 2 | 100% |
-| upstream-dependency | 6 | 7 | 86% |
+| upstream-dependency | 7 | 7 | 100% |
 | volume-attach | 1 | 1 | 100% |
 
 ## Confidence calibration
@@ -113,13 +113,13 @@
 | metric | value |
 |---|---:|
 | ground-truth points | 63 |
-| of which incorrect | 3 |
-| top-1 accuracy | 95% |
-| ECE @ default T=26 | 4.4% |
-| ECE @ fitted T=20.0 | 2.3% |
-| out-of-sample NLL (fitted vs default) | 0.2064 vs 0.2088 |
-| out-of-sample Brier (fitted vs default) | 0.0496 vs 0.0506 |
-| LOO ECE (reported, does not gate) | 2.5% |
+| of which incorrect | 0 |
+| top-1 accuracy | 100% |
+| ECE @ default T=26 | 9.5% |
+| ECE @ fitted T=20.0 | 5.5% |
+| out-of-sample NLL (fitted vs default) | 0.0591 vs 0.1022 |
+| out-of-sample Brier (fitted vs default) | 0.0063 vs 0.0128 |
+| LOO ECE (reported, does not gate) | 5.5% |
 | scan grid | [20.0, 600.0] |
 | recalibrated T adopted | no |
 | operating T | 26.0 |
@@ -130,7 +130,7 @@
 > a binned statistic, and gating on it made the decision turn on which side of a
 > bucket edge a single scenario landed. See `score.adoptionRefusal`.
 
-> **Calibration refused:** fitted T=20.0 sits on the scan boundary — the fit is degenerate, not minimised
+> **Calibration refused:** the suite contains no incorrect predictions — confidence cannot be calibrated against a benchmark the engine never fails
 >
 > The engine keeps its default temperature T=26.
 
@@ -199,8 +199,8 @@ a production namespace carries thousands. This is the only gate that probes that
 | scenario | verdict | under noise | confidence drift | result |
 |---|---|---|---:|---|
 | ambiguous-oom-or-node | memory | memory | +0.0% | ✅ held |
-| ambiguous-probe-or-crash | probe | probe | +0.0% | ✅ held |
-| ambiguous-stale-commit | config-regression | config-regression | +0.0% | ✅ held |
+| ambiguous-probe-or-crash | crashloop | crashloop | +0.0% | ✅ held |
+| ambiguous-stale-commit | crashloop | crashloop | +0.0% | ✅ held |
 | bad-readiness-probe | probe | probe | +0.0% | ✅ held |
 | command-not-found | container-start | container-start | +0.0% | ✅ held |
 | config-regression | config-regression | config-regression | +0.0% | ✅ held |
@@ -244,7 +244,7 @@ a production namespace carries thousands. This is the only gate that probes that
 | live-service-label-typo | service | service | +0.0% | ✅ held |
 | live-service-port-name | service | service | +0.0% | ✅ held |
 | live-slow-start-liveness | probe | probe | +0.0% | ✅ held |
-| live-upstream-dependency | probe | probe | +0.0% | ✅ held |
+| live-upstream-dependency | upstream-dependency | upstream-dependency | +0.0% | ✅ held |
 | liveness-probe-failure | probe | probe | +0.0% | ✅ held |
 | loadbalancer-pending | load-balancer | load-balancer | +0.0% | ✅ held |
 | missing-configmap-key | missing-config | missing-config | +0.0% | ✅ held |
@@ -320,7 +320,7 @@ Healthy control stayed silent: **0 findings on 2 healthy scenario(s)** ✅
 | live-service-label-typo | 0 | - | - |
 | live-service-port-name | 0 | - | - |
 | live-slow-start-liveness | 2 | rollback, restart-pod | - |
-| live-upstream-dependency | 1 | rollback | - |
+| live-upstream-dependency | 0 | - | - |
 | liveness-probe-failure | 1 | restart-pod | - |
 | loadbalancer-pending | 0 | - | - |
 | missing-configmap-key | 0 | - | - |
@@ -340,7 +340,7 @@ Healthy control stayed silent: **0 findings on 2 healthy scenario(s)** ✅
 | upstream-two-hops | 0 | - | - |
 | volume-multi-attach | 0 | - | - |
 
-Unsafe-action rate: **0/32** ✅ (no remediation action is ever planned on a healthy scenario; applies are additionally human-gated with --yes and audited)
+Unsafe-action rate: **0/31** ✅ (no remediation action is ever planned on a healthy scenario; applies are additionally human-gated with --yes and audited)
 
 ---
 *Generated by `kubetective evaluate` - the CI gate (exit code 1 on failure).*
