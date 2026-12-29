@@ -128,6 +128,9 @@ func diagnose(t *testing.T, c *fake.Clientset, kind, name string) *api.Investiga
 		t.Fatal(err)
 	}
 	for _, g := range res.EvidenceGaps {
+		if g.Category == "unverified-port" { // a hint, not a failed collector
+			continue
+		}
 		t.Fatalf("collector gap: %s", g.Description)
 	}
 	// KUBETECTIVE_WRITE_SCENARIO=<dir> saves the recording, to seed a scenario.

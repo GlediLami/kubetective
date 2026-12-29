@@ -98,6 +98,46 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Risk:   model.RiskLow,
 			Reason: "the failure starts in the dependency - restarting or rolling back this workload does not help",
 		},
+		model.CatCreateBlocked: {
+			Action: "fix what refuses the pods (quota, policy, webhook or service account), named in the cause",
+			Risk:   model.RiskLow,
+			Reason: "the API server rejects the pods - the controller creates them on its own once it is allowed to",
+		},
+		model.CatNodeDown: {
+			Action: "check the node: machine, kubelet and network, then bring it back or remove it from the cluster",
+			Risk:   model.RiskHigh,
+			Reason: "the node stopped reporting - restarting or rolling back the workload does not help",
+		},
+		model.CatLoadBalancer: {
+			Action: "check the load balancer controller and its events, or install one (MetalLB on bare metal)",
+			Risk:   model.RiskLow,
+			Reason: "nothing in the cluster has given the service an external address",
+		},
+		model.CatVolumeAttach: {
+			Action: "find the node or pod that still holds the volume, and check the CSI driver",
+			Risk:   model.RiskMedium,
+			Reason: "the container starts only after its volumes are attached and mounted",
+		},
+		model.CatNetwork: {
+			Action: "check the network plugin (CNI) pods on this node",
+			Risk:   model.RiskMedium,
+			Reason: "the pod has no network sandbox, so none of its containers can start",
+		},
+		model.CatContainerStart: {
+			Action: "fix the command, the mount path or the security settings named in the runtime's message",
+			Risk:   model.RiskLow,
+			Reason: "the runtime cannot start the process - the application code never ran",
+		},
+		model.CatJob: {
+			Action: "read the log of the failed pod, fix the cause, then create the Job again",
+			Risk:   model.RiskLow,
+			Reason: "a failed Job does not start again on its own",
+		},
+		model.CatTerminating: {
+			Action: "find the controller that owns the finalizer or the node that does not answer, and fix that first",
+			Risk:   model.RiskMedium,
+			Reason: "removing a finalizer by hand skips the cleanup it stands for, and can leave volumes or cloud resources behind",
+		},
 	}
 	r, ok := table[h.Category]
 	if !ok {

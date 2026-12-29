@@ -382,7 +382,7 @@ var structuralKeys = map[string]bool{
 	"reason": true, "phase": true, "status": true, "type": true,
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
 	"health": true, "sync": true, "controller": true,
-	"via_kind": true, "failing_reason": true,
+	"via_kind": true, "failing_reason": true, "field": true,
 }
 
 func (r *Redactor) payload(p map[string]any) map[string]any {
@@ -471,7 +471,7 @@ func (r *Redactor) payloadString(key, val string) string {
 		return val
 	}
 	switch key {
-	case "image":
+	case "image", "image_from", "image_to":
 		if r.opts.KeepImages {
 			return val
 		}

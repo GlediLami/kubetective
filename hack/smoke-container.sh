@@ -60,6 +60,59 @@ spec:
       storage: 1Mi
 EOF
 
+# Failures that no crash loop shows. They are created first, because a load
+# balancer and a deletion count as stuck only after two minutes.
+echo "== broken workloads without a crash loop"
+kubectl create namespace broken >/dev/null
+kubectl create namespace leaving >/dev/null
+kubectl apply -f - <<'EOF' >/dev/null
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: no-more-pods, namespace: broken}
+spec: {hard: {count/replicasets.apps: "50", limits.memory: 64Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: over-quota, namespace: broken}
+spec:
+  selector: {matchLabels: {app: over-quota}}
+  template:
+    metadata: {labels: {app: over-quota}}
+    spec:
+      containers:
+        - {name: app, image: "busybox:1.36", command: [sleep, "3600"], resources: {limits: {memory: 128Mi}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: no-address, namespace: broken}
+# No selector: a service without pods behind it has a more important problem.
+spec: {type: LoadBalancer, ports: [{port: 80}]}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: migrate, namespace: broken}
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - {name: app, image: "busybox:1.36", command: [sh, -c, "echo starting; echo 'fatal: no database'; exit 3"], resources: {limits: {memory: 16Mi}}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: no-command, namespace: broken}
+spec:
+  containers:
+    - {name: app, image: "busybox:1.36", command: [does-not-exist], resources: {limits: {memory: 16Mi}}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: held, namespace: leaving, finalizers: [example.com/cleanup]}
+EOF
+kubectl delete namespace leaving --wait=false >/dev/null
+BROKEN_SINCE=$SECONDS
+
 echo "== crash-looping workload under investigation"
 kubectl create deployment crashy --image=busybox:1.36 --namespace "$WORK_NS" >/dev/null
 kubectl patch deployment crashy --namespace "$WORK_NS" -p \
@@ -186,11 +239,51 @@ done
 [ -n "$ACT_ID" ] || { echo "SMOKE FAIL: preview planned no restart-pod action (5 tries)" >&2; exit 1; }
 
 echo "== job: scan ranks the broken workload (cluster-wide read under rbac.yaml)"
+# The load balancer and the namespace count as stuck after 120 seconds.
+early=$((BROKEN_SINCE + 130 - SECONDS))
+if [ "$early" -gt 0 ]; then sleep "$early"; fi
 run_job kt-scan scan
 kubectl wait --for=condition=complete job/kt-scan --namespace "$NS" --timeout=180s
 kubectl logs job/kt-scan --namespace "$NS" > /tmp/kt-scan.out
 grep -q 'deployment/.*/crashy' /tmp/kt-scan.out \
   || { cat /tmp/kt-scan.out >&2; echo "SMOKE FAIL: scan did not list crashy" >&2; exit 1; }
+
+for want in \
+  'deployment/broken/over-quota' 'the quota no-more-pods is used up' \
+  'service/broken/no-address' 'has no external address' \
+  'job/broken/migrate' 'Job migrate failed: its container exits with code 3' \
+  'pod/broken/no-command' 'the command "does-not-exist" does not exist in the image' \
+  'namespace/leaving' 'objects in it wait for a finalizer'; do
+  grep -qF "$want" /tmp/kt-scan.out \
+    || { cat /tmp/kt-scan.out >&2; echo "SMOKE FAIL: scan misses: $want" >&2; exit 1; }
+done
+if grep -q 'could not be listed' /tmp/kt-scan.out; then
+  cat /tmp/kt-scan.out >&2; echo "SMOKE FAIL: rbac.yaml does not cover the scan" >&2; exit 1
+fi
+
+echo "== job: a failed Job shows the line it died with"
+run_job kt-investigate-job investigate job/migrate --namespace broken
+kubectl wait --for=condition=complete job/kt-investigate-job --namespace "$NS" --timeout=180s
+kubectl logs job/kt-investigate-job --namespace "$NS" > /tmp/kt-investigate-job.out
+grep -qF 'fatal: no database' /tmp/kt-investigate-job.out \
+  || { cat /tmp/kt-investigate-job.out >&2; echo "SMOKE FAIL: no error line from the Job" >&2; exit 1; }
+
+echo "== rollout diff without git"
+grep -qF 'rollout of revision 2 changed' /tmp/kt-investigate.out \
+  || { echo "SMOKE FAIL: deployment investigation shows no rollout diff" >&2; exit 1; }
+
+echo "== job: a scan with --state reports a problem once"
+for n in 1 2; do
+  run_job "kt-scan-state-$n" scan -n broken --state /data/seen.json
+  kubectl wait --for=condition=complete "job/kt-scan-state-$n" --namespace "$NS" --timeout=180s
+  kubectl logs "job/kt-scan-state-$n" --namespace "$NS" > "/tmp/kt-scan-state-$n.out"
+done
+if ! grep -qF 'over-quota' /tmp/kt-scan-state-1.out || ! grep -qF 'nothing new' /tmp/kt-scan-state-2.out; then
+  cat /tmp/kt-scan-state-*.out >&2; echo "SMOKE FAIL: --state did not report exactly once" >&2; exit 1
+fi
+
+echo "== the scheduled scan manifest is valid"
+kubectl apply --dry-run=server -f deploy/scheduled-scan.yaml >/dev/null
 
 echo "== job: apply without --yes must be rejected (gate)"
 run_job kt-actions-gate action "$POD_INCIDENT_ID" --apply "$ACT_ID"

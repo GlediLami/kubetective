@@ -103,10 +103,14 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	// Log snippets (adaptive collection): captured logs corroborate the crash
 	// and are kept for human inspection.
 	logLines := map[string]int{}
+	errorLine := map[string]string{}
 	for _, o := range in.Observations {
 		if o.Kind == "log.snippet" {
 			if n, ok := analyze.PayloadInt64(o.Payload, "line_count"); ok {
 				logLines[o.Resource.String()] = int(n)
+			}
+			if l, ok := analyze.ErrorLine(o); ok {
+				errorLine[o.Resource.String()] = l
 			}
 		}
 	}
@@ -213,7 +217,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 				Weight: weightLogs, Strength: 1.0,
 			}
 			evs = append(evs, eLogs)
-			terms = append(terms, score.EvidenceTerm{ID: eLogs.ID, Label: fmt.Sprintf("container logs captured (%d lines)", n), Weight: weightLogs, Strength: 1.0, Polarity: +1})
+			label := fmt.Sprintf("container logs captured (%d lines)", n)
+			if l := errorLine[key]; l != "" {
+				label = fmt.Sprintf("log: %q", l)
+			}
+			terms = append(terms, score.EvidenceTerm{ID: eLogs.ID, Label: label, Weight: weightLogs, Strength: 1.0, Polarity: +1})
 		}
 
 		h := model.Hypothesis{

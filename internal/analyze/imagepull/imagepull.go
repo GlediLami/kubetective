@@ -35,7 +35,11 @@ func (a *Analyzer) Supports(o model.Observation) bool {
 		return false
 	}
 	r, _ := o.Payload["reason"].(string)
-	return r == "ErrImagePull" || r == "ImagePullBackOff"
+	switch r {
+	case "ErrImagePull", "ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull", "ImageInspectError", "RegistryUnavailable", "SignatureValidationFailed":
+		return true
+	}
+	return false
 }
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {

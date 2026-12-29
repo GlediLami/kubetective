@@ -34,7 +34,7 @@ var ErrNoCollectors = errors.New("engine: no collectors registered")
 // Build metadata is stamped at release time with -ldflags. Empty values
 // identify a local development build.
 var (
-	Version   = "v1.2.0"
+	Version   = "v1.2.1-dev"
 	Commit    string
 	BuildDate string
 )
@@ -135,6 +135,16 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			Duration:      time.Since(started),
 			SourcesHit:    sources,
 		},
+	}
+	// Declaring a container port is optional, so an undeclared one is a hint and
+	// not a fault.
+	for _, o := range observations {
+		if ports := analyze.PayloadStrings(o.Payload, "undeclared_ports"); o.Kind == "service.state" && req.Target.Kind == "service" && o.Resource.Name == req.Target.Name && len(ports) > 0 {
+			res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{
+				Category:    "unverified-port",
+				Description: fmt.Sprintf("service %s sends traffic to port %s, which no container declares. That can still work, so check that the application listens there", o.Resource.Name, strings.Join(ports, ", ")),
+			})
+		}
 	}
 	if top := score.Top(hypotheses); top == nil {
 		// Nothing matched. If something is visibly broken, say that the cause

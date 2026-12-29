@@ -1,0 +1,154 @@
+package analyze
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/redact"
+)
+
+// StuckAfter is how many seconds a load balancer may take to get an address.
+const StuckAfter = 120
+
+// PayloadMaps reads a list of objects, live or decoded from JSON.
+func PayloadMaps(p map[string]any, key string) []map[string]any {
+	switch l := p[key].(type) {
+	case []map[string]any:
+		return l
+	case []any:
+		var out []map[string]any
+		for _, x := range l {
+			if m, ok := x.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// PayloadStrings reads a list of strings, live or decoded from JSON.
+func PayloadStrings(p map[string]any, key string) []string {
+	switch l := p[key].(type) {
+	case []string:
+		return l
+	case []any:
+		var out []string
+		for _, x := range l {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// ReplicaFailure returns the condition of a Deployment that cannot create
+// pods, or nil.
+func ReplicaFailure(o model.Observation) map[string]any {
+	if o.Payload["context"] == true {
+		return nil
+	}
+	for _, c := range PayloadMaps(o.Payload, "conditions") {
+		if str(c, "type") == "ReplicaFailure" && str(c, "status") == "True" {
+			return c
+		}
+	}
+	return nil
+}
+
+// NodeDown reports a node that does not say it is ready.
+func NodeDown(o model.Observation) bool {
+	s := str(o.Payload, "status")
+	return o.Kind == "node.condition" && str(o.Payload, "type") == "Ready" && s != "" && s != "True"
+}
+
+// LoadBalancerPending reports a load balancer that should have an address by now.
+func LoadBalancerPending(o model.Observation) bool {
+	age, _ := PayloadInt64(o.Payload, "age_seconds")
+	return o.Kind == "loadbalancer.state" && o.Payload["assigned"] == false && age >= StuckAfter
+}
+
+// NotStarted lists the pods that have no started container yet. An event such
+// as FailedMount stays in the window after the pod came up, so only these pods
+// are still broken because of it.
+func NotStarted(obs []model.Observation) map[string]bool {
+	out := map[string]bool{}
+	for _, o := range obs {
+		if o.Kind == "pod.state" && str(o.Payload, "phase") == "Pending" {
+			out[o.Resource.String()] = true
+		}
+	}
+	return out
+}
+
+var (
+	errorRE = regexp.MustCompile(`(?i)error|exception|fatal|panic|fail|refused|denied|cannot|can't|unable|not found|no such|missing|invalid|undefined`)
+	// noErrorRE matches lines that name errors to say there were none.
+	noErrorRE = regexp.MustCompile(`(?i)\b(0|no) (errors?|failures?)\b|\berr(or)?=(nil|null|none|"")|"?level"?[=:] ?"?(info|debug|trace)`)
+)
+
+// ErrorLine picks the line of a log snippet that most likely says why the
+// process ended: a Go panic, or else the last line that reads like an error.
+// ok is false when no line does.
+func ErrorLine(o model.Observation) (line string, ok bool) {
+	for _, l := range PayloadStrings(o.Payload, "lines") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "panic:") {
+			return cleanLine(l), true
+		}
+		if errorRE.MatchString(l) && !noErrorRE.MatchString(l) {
+			line, ok = l, true
+		}
+	}
+	return cleanLine(line), ok
+}
+
+// LastLine returns the last line of a log snippet that is not empty.
+func LastLine(o model.Observation) string {
+	lines := PayloadStrings(o.Payload, "lines")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if s := strings.TrimSpace(lines[i]); s != "" {
+			return cleanLine(s)
+		}
+	}
+	return ""
+}
+
+// cleanLine removes secrets and addresses from a log line and shortens it.
+func cleanLine(s string) string { return Short(redact.Scrub(s), 160) }
+
+// Short cuts a text to n characters.
+func Short(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+// RolloutText says in words what a rollout changed.
+func RolloutText(o model.Observation) string {
+	var parts []string
+	for _, c := range PayloadMaps(o.Payload, "changes") {
+		field, of := str(c, "field"), ""
+		if name := str(c, "container"); name != "" {
+			of = " of " + name
+		}
+		from, to := str(c, "from"), str(c, "to")
+		switch {
+		case field == "image":
+			parts = append(parts, fmt.Sprintf("image%s: %s to %s", of, str(c, "image_from"), str(c, "image_to")))
+		case field == "env":
+			parts = append(parts, fmt.Sprintf("env %s%s", str(c, "env"), of))
+		case from != "" || to != "":
+			parts = append(parts, fmt.Sprintf("%s%s: %s to %s", field, of, from, to))
+		default:
+			parts = append(parts, field+of)
+		}
+	}
+	rev, _ := PayloadInt64(o.Payload, "revision")
+	return fmt.Sprintf("rollout of revision %d changed %s", rev, strings.Join(parts, ", "))
+}

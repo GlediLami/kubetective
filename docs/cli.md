@@ -5,8 +5,8 @@ Run `kubetective <command> --help` for every flag.
 | Command | Description |
 |---|---|
 | `kubetective demo [commit\|config\|upstream]` | A real report without a cluster (`--format`) |
-| `kubetective scan` | Rank everything that is broken right now (`-n`, `--since`, `--max`, `--format`). Read-only, writes no records |
-| `kubetective investigate <resource>` | Run an investigation. Targets: `pod`, `deployment`, `statefulset`, `daemonset`, `service`, `namespace` (flags: `--since`, `--namespace`, `--no-logs`, `--format=text\|json\|markdown`, `--exit-code[=severity]`, `--prometheus-url`, `--loki-url`, `--git-repo`, `--llm*`) |
+| `kubetective scan` | Rank everything that is broken right now (`-n`, `--since`, `--max`, `--format`). `--state FILE` reports only problems that are not in the file yet, and updates it. `--slack` posts the result to a channel. Read-only, writes no records |
+| `kubetective investigate <resource>` | Run an investigation. Targets: `pod`, `deployment`, `statefulset`, `daemonset`, `job`, `cronjob`, `service`, `namespace` (flags: `--since`, `--namespace`, `--no-logs`, `--format=text\|json\|markdown`, `--exit-code[=severity]`, `--prometheus-url`, `--loki-url`, `--git-repo`, `--llm*`) |
 | `kubetective replay <incident-id>` | Re-run a recorded investigation through the current engine (deterministic; `--format`, `--exit-code`) |
 | `kubetective sanitize <incident-id>` | Redact a record for sharing: pseudonymised identifiers, scrubbed free text, verdict preserved |
 | `kubetective scenario new <incident-id>` | Draft a benchmark scenario from a recording: sanitises it, replays it, sweeps the evidence, and proposes mutations (`--name`, `--dir`, `--force`) |

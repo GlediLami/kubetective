@@ -5,6 +5,12 @@
   <url><loc>https://gledilami.github.io/kubetective/guides/oomkilled/</loc><lastmod>2026-12-29</lastmod></url>
   <url><loc>https://gledilami.github.io/kubetective/guides/createcontainerconfigerror/</loc><lastmod>2026-12-29</lastmod></url>
   <url><loc>https://gledilami.github.io/kubetective/guides/pod-stuck-init/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://gledilami.github.io/kubetective/guides/crashloopbackoff/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://gledilami.github.io/kubetective/guides/imagepullbackoff/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://gledilami.github.io/kubetective/guides/pod-pending/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://gledilami.github.io/kubetective/guides/liveness-readiness-probe-failed/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://gledilami.github.io/kubetective/guides/exit-code-137/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://gledilami.github.io/kubetective/compare/k8sgpt/</loc><lastmod>2026-12-29</lastmod></url>
   <url><loc>https://gledilami.github.io/kubetective/llms.txt</loc></url>
   <url><loc>https://gledilami.github.io/kubetective/llms-full.txt</loc></url>
 </urlset>

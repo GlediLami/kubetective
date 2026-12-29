@@ -216,7 +216,22 @@ paths:
           description: Broken workloads, worst first.
           content:
             application/json:
-              schema: { type: object, additionalProperties: true }
+              schema:
+                type: object
+                required: [items, pods_scanned]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                      description: One broken workload. `pods_total` is 0 when it has no pods.
+                  pods_scanned: { type: integer }
+                  skipped: { type: integer, description: Broken workloads over the limit. They were not investigated. }
+                  unchecked:
+                    type: array
+                    items: { type: string }
+                    description: Resource kinds that could not be listed, for example because of missing rights.
         '415':
           description: The content type is not `application/json`.
           content:

@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Exit code 137 in Kubernetes: OOMKilled or something else?</title>
+  <meta name="description" content="Exit code 137 means the process got SIGKILL. That is not always memory. Tell an OOM kill from a failed liveness probe, a slow shutdown and an eviction.">
+  <link rel="canonical" href="https://gledilami.github.io/kubetective/guides/exit-code-137/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="KubeTective">
+  <meta property="og:title" content="Exit code 137 in Kubernetes: OOMKilled or something else?">
+  <meta property="og:description" content="Exit code 137 means the process got SIGKILL. That is not always memory. Tell an OOM kill from a failed liveness probe, a slow shutdown and an eviction.">
+  <meta property="og:url" content="https://gledilami.github.io/kubetective/guides/exit-code-137/">
+  <meta property="og:image" content="https://gledilami.github.io/kubetective/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="KubeTective report that names a commit as the cause of an OOMKilled deployment">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "@id": "https://gledilami.github.io/kubetective/guides/exit-code-137/#article",
+        "headline": "Exit code 137: out of memory, or something else?",
+        "description": "Exit code 137 means the process got SIGKILL. That is not always memory. Tell an OOM kill from a failed liveness probe, a slow shutdown and an eviction.",
+        "url": "https://gledilami.github.io/kubetective/guides/exit-code-137/",
+        "mainEntityOfPage": "https://gledilami.github.io/kubetective/guides/exit-code-137/",
+        "image": "https://gledilami.github.io/kubetective/og.png",
+        "datePublished": "2026-12-29",
+        "dateModified": "2026-12-29",
+        "inLanguage": "en",
+        "author": {
+          "@type": "Person",
+          "@id": "https://github.com/GlediLami#person",
+          "name": "Gledis Lami",
+          "url": "https://github.com/GlediLami"
+        },
+        "about": {
+          "@id": "https://gledilami.github.io/kubetective/#software"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "KubeTective",
+            "item": "https://gledilami.github.io/kubetective/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Exit code 137: out of memory, or something else?",
+            "item": "https://gledilami.github.io/kubetective/guides/exit-code-137/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="icon" href="../../icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="bar">
+    <a class="mark" href="../../"><img src="../../icon.svg" alt="" width="18" height="18">KubeTective</a>
+    <nav aria-label="Site">
+      <a href="../../">Docs</a>
+      <a href="../../#guides" aria-current="page">Guides</a>
+    </nav>
+    <a class="out" href="https://github.com/GlediLami/kubetective">GitHub</a>
+  </header>
+  <div class="desk">
+  <nav class="toc" aria-label="Contents">
+    <p>On this page</p>
+    <a href="#1-read-the-reason">1. Read the reason</a>
+    <a href="#2-oomkilled">2. OOMKilled</a>
+    <a href="#3-a-failed-liveness-probe-or-a-slow-shutdown">3. A failed liveness probe or a slow shutdown</a>
+    <a href="#4-an-eviction">4. An eviction</a>
+    <a href="#5-something-on-the-node">5. Something on the node</a>
+    <a href="#the-same-with-kubetective">The same with KubeTective</a>
+    <p>Guides</p>
+    <a href="../../guides/crashloopbackoff/">CrashLoopBackOff</a>
+    <a href="../../guides/imagepullbackoff/">ImagePullBackOff</a>
+    <a href="../../guides/pod-pending/">Pod stuck in Pending</a>
+    <a href="../../guides/liveness-readiness-probe-failed/">Failing probes</a>
+    <a href="../../guides/exit-code-137/" aria-current="page">Exit code 137</a>
+    <a href="../../guides/oomkilled/">OOMKilled</a>
+    <a href="../../guides/createcontainerconfigerror/">CreateContainerConfigError</a>
+    <a href="../../guides/pod-stuck-init/">Pod stuck in Init</a>
+    <a href="../../articles/oomkill-to-commit/">Linking an OOMKill to a commit</a>
+    <a href="../../compare/k8sgpt/">KubeTective and k8sgpt</a>
+  </nav>
+
+  <main class="article" id="content">
+    <h1>Exit code 137: out of memory, or something else?</h1>
+    <p class="byline">Gledis Lami, <time datetime="2026-12-29">29 December 2026</time></p>
+<p>Exit code 137 is 128 + 9. The process was ended by signal 9, SIGKILL. Running out of memory is the most common reason, but not the only one. The reason next to the exit code tells them apart.</p>
+<h2 id="1-read-the-reason">1. Read the reason</h2>
+<pre><code>kubectl -n prod get pod &lt;pod&gt; \
+  -o jsonpath='{range .status.containerStatuses[*]}{.name}{"\t"}{.lastState.terminated.exitCode}{"\t"}{.lastState.terminated.reason}{"\t"}{.lastState.terminated.finishedAt}{"\n"}{end}'
+</code></pre>
+<ul>
+<li><strong><code>OOMKilled</code></strong>: memory. Go to step 2.</li>
+<li><strong><code>Error</code></strong>: something else sent the signal. Go to step 3.</li>
+</ul>
+<h2 id="2-oomkilled">2. OOMKilled</h2>
+<p>The container reached its own memory limit, or the node ran out of memory. The guide <a href="../../guides/oomkilled/">OOMKilled: find the root cause</a> shows how to tell a leak from a limit that is too low.</p>
+<p>A child process can be killed while the main process keeps running. Then the container does not restart, and only the application log or the kernel log of the node shows it.</p>
+<h2 id="3-a-failed-liveness-probe-or-a-slow-shutdown">3. A failed liveness probe or a slow shutdown</h2>
+<p>Kubernetes first sends SIGTERM and waits, 30 seconds by default. If the process is still there, it sends SIGKILL and the exit code is 137. So look for the reason of the stop:</p>
+<pre><code>kubectl -n prod get events --field-selector involvedObject.name=&lt;pod&gt;
+</code></pre>
+<ul>
+<li><strong><code>Unhealthy</code></strong> and then <strong><code>Killing</code></strong>: the liveness probe failed. See <a href="../../guides/liveness-readiness-probe-failed/">failing probes</a>.</li>
+<li><strong><code>Killing</code></strong> without <code>Unhealthy</code>: the pod was deleted, for example by a rollout. The process did not stop in time.</li>
+</ul>
+<p>A process that ignores SIGTERM often runs behind a shell. In <code>sh -c "my-app"</code> the shell can be process 1 and may not pass the signal on. Use <code>exec my-app</code>, or the list form of <code>command</code>.</p>
+<h2 id="4-an-eviction">4. An eviction</h2>
+<pre><code>kubectl -n prod get pod &lt;pod&gt; -o jsonpath='{.status.reason}{"\t"}{.status.message}{"\n"}'
+</code></pre>
+<p><code>Evicted</code> means that the node was short of memory or disk and removed the pod. The message says which one it was. Look at the node and at the requests of the pod.</p>
+<h2 id="5-something-on-the-node">5. Something on the node</h2>
+<p>If there is no event and the reason is <code>Error</code>, a process on the node or in the container may have sent the signal. Check the kernel log of the node:</p>
+<pre><code>kubectl debug node/&lt;node&gt; -it --image=busybox -- chroot /host dmesg -T
+</code></pre>
+<p>This needs strong rights on the cluster. Search the output for <code>Killed process</code>.</p>
+<h2 id="the-same-with-kubetective">The same with KubeTective</h2>
+<p><a href="../../">KubeTective</a> reads the exit code together with the reason, the events, the limits and the state of the node.</p>
+<pre><code>kubetective investigate deployment/checkout -n prod
+</code></pre>
+<p>It names memory only if the reason is <code>OOMKilled</code>. For exit code 137 with failed probes it names the probe. If it finds no reason, it reports a crash loop and shows the exit codes.</p>
+    <section id="more">
+      <h2>More guides</h2>
+      <ul class="links">
+        <li><a href="../../guides/crashloopbackoff/">CrashLoopBackOff: find out why it crashes</a></li>
+        <li><a href="../../guides/liveness-readiness-probe-failed/">Liveness and readiness probe failed</a></li>
+        <li><a href="../../guides/oomkilled/">OOMKilled: find the root cause</a></li>
+      </ul>
+    </section>
+  </main>
+  </div>
+
+  <footer>
+    <span>Apache-2.0</span>
+    <a href="../../">KubeTective</a>
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a>
+    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a>
+  </footer>
+
+  <script src="../../site.js"></script>
+</body>
+</html>

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/redact"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -72,7 +73,7 @@ func BuildDigest(res *api.InvestigationResult, maxHypotheses, maxTimeline, maxCh
 		if h.Score != nil {
 			hd.ScorePercent = int(h.Score.Score*100 + 0.5)
 			for _, line := range h.Score.Lines {
-				hd.Evidence = append(hd.Evidence, sanitize(line.Label, 140))
+				hd.Evidence = append(hd.Evidence, evidenceLabel(line))
 			}
 			hd.Missing = append(hd.Missing, h.Missing...)
 		}
@@ -115,6 +116,15 @@ func BuildDigest(res *api.InvestigationResult, maxHypotheses, maxTimeline, maxCh
 	return d
 }
 
+// evidenceLabel is a score line without log content. Some lines quote the log to
+// the user, and logs never leave the machine.
+func evidenceLabel(l model.ScoreLine) string {
+	if strings.HasSuffix(l.EvidenceID, ".log") || strings.HasSuffix(l.EvidenceID, ".logs") {
+		return "container logs captured (not shown here)"
+	}
+	return sanitize(l.Label, 140)
+}
+
 // reasonOf extracts a short, safe reason string from an observation payload
 // (phase/reason only - never arbitrary payload fields).
 func reasonOf(o model.Observation) string {
@@ -130,7 +140,11 @@ func reasonOf(o model.Observation) string {
 // sanitize makes strings digest-safe: valid UTF-8, no control characters
 // (newlines become spaces), capped length. This is the injection-hardening
 // boundary - everything the LLM sees passes through here.
+//
+// Claims and labels quote event messages, so secrets, addresses and URLs are
+// removed first, before a cut could leave half of one.
 func sanitize(s string, maxRunes int) string {
+	s = redact.Scrub(s)
 	s = strings.ToValidUTF8(s, "�")
 	var b strings.Builder
 	for _, r := range s {

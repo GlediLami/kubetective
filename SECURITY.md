@@ -28,8 +28,11 @@ KubeTective is designed to be safe to run in production clusters. The invariants
 - **The collector boundary.** Raw data (log lines, annotations, secrets)
   never crosses into the analysis layer; analyzers only see normalized
   observations.
-- **The LLM boundary.** The optional LLM receives only a redacted digest -
-  no logs, no payload values, no kubeconfig, no secrets. Its output is
+- **The LLM boundary.** The optional LLM receives only a short digest:
+  causes, score lines and changes. It gets no log lines and no kubeconfig. Causes
+  can quote a cluster message, so the text first goes through a filter that removes
+  secrets, addresses and hosts. A filter can miss things. Use a local model if that
+  matters. Its output is
   validated strict JSON and can never change scores, assert causation, or
   propose actions. This boundary is regression-tested.
 - **The replay boundary.** Incident records are treated as untrusted input:

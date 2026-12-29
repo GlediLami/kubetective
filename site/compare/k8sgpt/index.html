@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KubeTective vs k8sgpt: what each one does</title>
+  <meta name="description" content="k8sgpt scans a cluster with many analyzers and can explain findings with an LLM. KubeTective ranks causes for one incident and shows the evidence. When to use which.">
+  <link rel="canonical" href="https://gledilami.github.io/kubetective/compare/k8sgpt/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="KubeTective">
+  <meta property="og:title" content="KubeTective vs k8sgpt: what each one does">
+  <meta property="og:description" content="k8sgpt scans a cluster with many analyzers and can explain findings with an LLM. KubeTective ranks causes for one incident and shows the evidence. When to use which.">
+  <meta property="og:url" content="https://gledilami.github.io/kubetective/compare/k8sgpt/">
+  <meta property="og:image" content="https://gledilami.github.io/kubetective/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="KubeTective report that names a commit as the cause of an OOMKilled deployment">
+  <meta name="twitter:card" content="summary_large_image">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "@id": "https://gledilami.github.io/kubetective/compare/k8sgpt/#article",
+        "headline": "KubeTective and k8sgpt compared",
+        "description": "k8sgpt scans a cluster with many analyzers and can explain findings with an LLM. KubeTective ranks causes for one incident and shows the evidence. When to use which.",
+        "url": "https://gledilami.github.io/kubetective/compare/k8sgpt/",
+        "mainEntityOfPage": "https://gledilami.github.io/kubetective/compare/k8sgpt/",
+        "image": "https://gledilami.github.io/kubetective/og.png",
+        "datePublished": "2026-12-29",
+        "dateModified": "2026-12-29",
+        "inLanguage": "en",
+        "author": {
+          "@type": "Person",
+          "@id": "https://github.com/GlediLami#person",
+          "name": "Gledis Lami",
+          "url": "https://github.com/GlediLami"
+        },
+        "about": {
+          "@id": "https://gledilami.github.io/kubetective/#software"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "KubeTective",
+            "item": "https://gledilami.github.io/kubetective/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "KubeTective and k8sgpt compared",
+            "item": "https://gledilami.github.io/kubetective/compare/k8sgpt/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="icon" href="../../icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="bar">
+    <a class="mark" href="../../"><img src="../../icon.svg" alt="" width="18" height="18">KubeTective</a>
+    <nav aria-label="Site">
+      <a href="../../">Docs</a>
+      <a href="../../#guides" aria-current="page">Guides</a>
+    </nav>
+    <a class="out" href="https://github.com/GlediLami/kubetective">GitHub</a>
+  </header>
+  <div class="desk">
+  <nav class="toc" aria-label="Contents">
+    <p>On this page</p>
+    <a href="#which-one-to-use">Which one to use</a>
+    <a href="#side-by-side">Side by side</a>
+    <a href="#what-leaves-your-machine">What leaves your machine</a>
+    <a href="#where-the-score-helps-and-where-it-does-not">Where the score helps and where it does not</a>
+    <a href="#other-tools">Other tools</a>
+    <a href="#try-it">Try it</a>
+    <p>Guides</p>
+    <a href="../../guides/crashloopbackoff/">CrashLoopBackOff</a>
+    <a href="../../guides/imagepullbackoff/">ImagePullBackOff</a>
+    <a href="../../guides/pod-pending/">Pod stuck in Pending</a>
+    <a href="../../guides/liveness-readiness-probe-failed/">Failing probes</a>
+    <a href="../../guides/exit-code-137/">Exit code 137</a>
+    <a href="../../guides/oomkilled/">OOMKilled</a>
+    <a href="../../guides/createcontainerconfigerror/">CreateContainerConfigError</a>
+    <a href="../../guides/pod-stuck-init/">Pod stuck in Init</a>
+    <a href="../../articles/oomkill-to-commit/">Linking an OOMKill to a commit</a>
+    <a href="../../compare/k8sgpt/" aria-current="page">KubeTective and k8sgpt</a>
+  </nav>
+
+  <main class="article" id="content">
+    <h1>KubeTective and k8sgpt compared</h1>
+    <p class="byline">Gledis Lami, <time datetime="2026-12-29">29 December 2026</time></p>
+<p>Both tools are open source under Apache-2.0, and both find problems in a Kubernetes cluster. k8sgpt checks many kinds of resources and can ask a language model to explain what it found. KubeTective takes a failure, ranks the possible causes and shows the points behind each one.</p>
+<p>I write KubeTective, so read this with that in mind. The facts about k8sgpt come from its documentation and source code on 29 December 2026, at version 0.4.41. I did not run a benchmark of the two.</p>
+<h2 id="which-one-to-use">Which one to use</h2>
+<ul>
+<li><strong>Use k8sgpt</strong> if you want a wide check of the cluster, a tool that explains errors in full sentences, or an operator that checks all the time. It also covers Gateway API, network policies, webhooks and Operator Lifecycle Manager.</li>
+<li><strong>Use KubeTective</strong> if you have a failure and want to know why it happened, how sure that is, and what changed right before. It also fits when no data may go to a language model.</li>
+<li><strong>Use both</strong> if you like. Both only read the cluster by default.</li>
+</ul>
+<h2 id="side-by-side">Side by side</h2>
+<div class="table words" tabindex="0" role="region" aria-label="Comparison table"><table>
+<thead><tr><th scope="col"></th><th scope="col">k8sgpt</th><th scope="col">KubeTective</th></tr></thead>
+<tbody>
+<tr><th scope="row">Main question</th><td>What is wrong in this cluster?</td><td>Why did this fail, and what changed before?</td></tr>
+<tr><th scope="row">How it finds problems</th><td>Analyzers written in Go</td><td>Analyzers written in Go</td></tr>
+<tr><th scope="row">Language model</th><td>Optional, with <code>--explain</code></td><td>Optional, rewrites the explanation only</td></tr>
+<tr><th scope="row">Result</th><td>A list of errors per resource</td><td>Ranked causes with a score, and the points behind it</td></tr>
+<tr><th scope="row">Links to a Git commit</th><td>Not in its docs</td><td>Yes, with <code>--git-repo</code>, Flux or Argo CD</td></tr>
+<tr><th scope="row">Several facts in one cause</th><td>Mostly one resource at a time</td><td>Yes: events, limits, logs, nodes, rollouts, dependencies</td></tr>
+<tr><th scope="row">Resource kinds covered</th><td>More</td><td>Fewer, workloads first</td></tr>
+<tr><th scope="row">Runs all the time</th><td>Operator, with Slack and other sinks</td><td>No operator. A CronJob can post new problems to Slack</td></tr>
+<tr><th scope="row">Fixes</th><td>Its operator can repair some image errors, if you turn this on (alpha)</td><td>Preview of a fix, applied only after you confirm it</td></tr>
+<tr><th scope="row">Replay of a past incident</th><td>Not in its docs</td><td>Yes, every investigation is a file</td></tr>
+<tr><th scope="row">MCP server</th><td>Yes</td><td>Yes, local over stdio, read-only</td></tr>
+<tr><th scope="row">Custom rules</th><td>Yes, as external analyzers</td><td>No, only by a change to the code</td></tr>
+<tr><th scope="row">Community</th><td>About 8,400 GitHub stars, a CNCF sandbox project</td><td>New and small</td></tr>
+</tbody></table></div>
+<h2 id="what-leaves-your-machine">What leaves your machine</h2>
+<p>Both tools can run without a language model. Then nothing leaves your machine.</p>
+<p>With <code>--explain</code>, k8sgpt sends its findings to the model you configured. That can be a local model. <code>--anonymize</code> masks names and labels. It is off by default, and its README says that event messages are not masked yet.</p>
+<p>KubeTective sends a short summary if you turn the model on. It holds the causes, the score lines and the changes. Text from the cluster goes through a filter for secrets and addresses, and log lines are left out. A filter can miss things, so use a local model if that matters.</p>
+<h2 id="where-the-score-helps-and-where-it-does-not">Where the score helps and where it does not</h2>
+<p>KubeTective prints every point of a score, and the same recording gives the same answer each time. You can check it and disagree with it.</p>
+<p>The score is not a probability that was measured on real clusters. The test suite has 39 incidents. Six come from a real cluster, and the others are written by hand or recorded from a fake one. If no rule fits, the answer is "Unknown".</p>
+<h2 id="other-tools">Other tools</h2>
+<ul>
+<li><strong><a href="https://github.com/HolmesGPT/holmesgpt">HolmesGPT</a></strong> is an agent. A language model decides what to look at next, in Kubernetes and in many other systems. It can find things no rule covers. It needs a model.</li>
+<li><strong><a href="https://github.com/abahmed/kwatch">kwatch</a></strong> runs in the cluster, follows a failure to its cause and sends one message with what changed. Use it if you want alerts all the time. Check its licence, it is not Apache-2.0.</li>
+<li><strong><a href="https://github.com/skyhook-io/radar">Radar</a></strong> is a visual interface for the whole cluster, with a timeline, GitOps and an MCP server. Use it to look around.</li>
+</ul>
+<h2 id="try-it">Try it</h2>
+<p>This needs no cluster:</p>
+<pre><code>brew install gledilami/kubetective/kubetective
+kubetective demo
+</code></pre>
+<p>If something on this page is wrong or old, please <a href="https://github.com/GlediLami/kubetective/issues">open an issue</a>.</p>
+    <section id="more">
+      <h2>More guides</h2>
+      <ul class="links">
+        <li><a href="../../guides/crashloopbackoff/">CrashLoopBackOff: find out why it crashes</a></li>
+        <li><a href="../../guides/oomkilled/">OOMKilled: find the root cause</a></li>
+        <li><a href="../../articles/oomkill-to-commit/">Linking an OOMKill to the commit that caused it</a></li>
+      </ul>
+    </section>
+  </main>
+  </div>
+
+  <footer>
+    <span>Apache-2.0</span>
+    <a href="../../">KubeTective</a>
+    <a href="https://github.com/GlediLami/kubetective">GitHub</a>
+    <a href="https://github.com/GlediLami/kubetective/issues">Report a problem</a>
+  </footer>
+
+  <script src="../../site.js"></script>
+</body>
+</html>

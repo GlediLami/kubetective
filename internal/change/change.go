@@ -39,6 +39,12 @@ func Detect(observations []model.Observation, windowStart time.Time) []model.Cha
 				Description: "deployment state observed (created or updated)",
 				Timestamp:   o.Timestamp,
 			})
+		case "rollout.changed":
+			out = append(out, model.Change{
+				Resource:    o.Resource,
+				Description: truncate(analyze.RolloutText(o), 200),
+				Timestamp:   o.Timestamp,
+			})
 		case "git.commit":
 			sha, _ := o.Payload["sha"].(string)
 			msg, _ := o.Payload["message"].(string)

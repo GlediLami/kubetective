@@ -1,0 +1,21 @@
+name: quota-exceeded
+description: >-
+  A Deployment has no pods because the ResourceQuota of the namespace is
+  used up. There is no pod to look at, so version 1.2 and older called this
+  healthy.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_workloads_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The memory quota of the namespace is used up, so the API server
+    refuses the pods.
+  top_hypothesis_category: pod-creation-blocked
+  min_score: 0.8
+  expected_finding_analyzers: [createblocked]
+  expected_status: CREATEBLOCKED
+mutations:
+  - name: without-the-condition
+    reason: >-
+      The ReplicaFailure condition is the only trace of the refusal.
+    remove_kinds: [deployment.state]
+    expect_category: "-"

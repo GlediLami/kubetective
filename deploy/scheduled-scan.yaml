@@ -1,0 +1,76 @@
+# Scan the cluster every 10 minutes and post new problems to Slack.
+#
+#   kubectl apply -f deploy/rbac.yaml
+#   kubectl -n kubetective create secret generic kubetective-slack \
+#     --from-literal=token=xoxb-... --from-literal=channel=C0123456789
+#   kubectl apply -f deploy/scheduled-scan.yaml
+#
+# The volume remembers which problems were reported, so each one is posted once.
+# The scan only reads the cluster. The Slack token needs the scope chat:write.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kubetective-scan
+  namespace: kubetective
+  labels:
+    app.kubernetes.io/name: kubetective
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: kubetective-scan
+  namespace: kubetective
+  labels:
+    app.kubernetes.io/name: kubetective
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 540
+      template:
+        spec:
+          serviceAccountName: kubetective
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: scan
+              image: ghcr.io/gledilami/kubetective:1.2.0
+              command: ["kubetective"]
+              args: ["scan", "--state", "/state/seen.json", "--slack"]
+              env:
+                - name: KUBETECTIVE_SLACK_TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: kubetective-slack, key: token }
+                - name: KUBETECTIVE_SLACK_CHANNEL
+                  valueFrom:
+                    secretKeyRef: { name: kubetective-slack, key: channel }
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 256Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: state
+                  mountPath: /state
+          volumes:
+            - name: state
+              persistentVolumeClaim:
+                claimName: kubetective-scan

@@ -303,7 +303,7 @@ function drawCase() {
 
 // ---- time
 
-const LANE = { commit: 0, application: 1, deployment: 2, statefulset: 2, daemonset: 2, hpa: 3, replicaset: 4, pod: 5, service: 6, pvc: 7, node: 8 };
+const LANE = { commit: 0, application: 1, deployment: 2, statefulset: 2, daemonset: 2, cronjob: 2, job: 3, namespace: 0, hpa: 3, replicaset: 4, pod: 5, service: 6, pvc: 7, node: 8 };
 const laneOf = (o) => (o.kind === "git.commit" ? { key: "commit", kind: "commit", name: "Commits" } : { key: refText(o.resource), kind: o.resource.kind, name: o.resource.name });
 
 function niceStep(ms) {
@@ -418,7 +418,7 @@ function drawCauses() {
 
 // ---- resource map
 
-const COLUMN = { commit: 0, application: 0, deployment: 1, statefulset: 1, daemonset: 1, hpa: 0, replicaset: 2, pod: 3, service: 4, pvc: 4, node: 5 };
+const COLUMN = { commit: 0, application: 0, deployment: 1, statefulset: 1, daemonset: 1, cronjob: 1, job: 2, namespace: 0, hpa: 0, replicaset: 2, pod: 3, service: 4, pvc: 4, node: 5 };
 const columnOf = (n) => (COLUMN[n.kind] ?? 4) + (n.depth ? 0.5 : 0);
 const LINK = { OWNS: "owns", RUNS_ON: "runs on", DEPENDS_ON: "calls", SELECTS: "selects", MOUNTS: "mounts", CHANGED: "changed", WAITS: "waits for", ROUTES_TO: "routes to", CONFIGURED_BY: "configured by" };
 function drawMap() {
@@ -641,11 +641,12 @@ function drawScan() {
     btn.disabled = true; btn.textContent = "Scanning";
     try {
       const r = await ask("/v1/scan", { namespace: ns.value.trim() }), items = r.items || [];
+      const gap = r.unchecked?.length ? h("p", {}, `Not checked, because this server could not list them: ${r.unchecked.join(", ")}.`) : null;
       out.replaceChildren(items.length ? part(count(items.length, "broken workload"), `${r.pods_scanned} pods checked${r.skipped ? `, ${r.skipped} more not analyzed` : ""}`, h("div", { class: "scroll" }, h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, "Workload"), h("th", {}, "Cause"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
-        h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, `${x.target.kind} in ${x.target.namespace}`)), h("td", { class: "say" }, x.error || x.cause || x.symptom),
-          h("td", { class: "num" }, `${x.pods_failing} of ${x.pods_total}`), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
-        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)));
+        h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom),
+          h("td", { class: "num" }, x.pods_total ? `${x.pods_failing} of ${x.pods_total}` : "None"), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
+        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...(gap ? [gap] : []));
     } catch (e) { out.replaceChildren(note("The scan did not finish", h("p", {}, e.message))); }
     btn.disabled = false; btn.textContent = "Scan the cluster";
   };

@@ -6,6 +6,48 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-29
+
+Failures without a crash loop. Version 1.2 called some of them healthy.
+
+### Added
+
+- Eight analyzers: pods refused by a quota, a policy or a webhook, nodes that are not
+  ready, load balancers without an address, volumes that cannot be attached, network
+  setup (CNI) errors, containers that cannot start, failed Jobs, and deletions that do
+  not finish.
+- Targets `job/` and `cronjob/`.
+- The error line of a crash. The report quotes the first real error in the log of the
+  run that ended, with secrets removed.
+- What the last rollout of a Deployment changed, without Git: images, limits, probes
+  and the names of env variables. Env values, commands and arguments are not shown.
+- `kubetective scan` finds problems that have no pods: workloads that cannot create
+  any, load balancers, failed Jobs and stuck namespaces. It names the kinds it was not
+  allowed to list.
+- `kubetective scan --state FILE` reports only new problems. `--slack` posts them to a
+  channel. `deploy/scheduled-scan.yaml` runs both on a schedule.
+- Alerts with the labels `job_name` and `cronjob` find their Job.
+- Five guides and a comparison with k8sgpt on the docs site.
+
+### Changed
+
+- `deploy/rbac.yaml` allows reading Jobs and CronJobs. Apply it again. Without it, a
+  scan says that it could not list them.
+- A failed Job is listed in a scan as the Job, not as its pod.
+- The comparison with other tools is corrected. It said that k8sgpt needs a language
+  model for its findings, which is wrong.
+
+### Fixed
+
+- A Deployment whose pods are refused, a pod on a node that stopped answering, and a
+  Service with a port name that no pod has were reported as healthy.
+
+### Security
+
+- The digest for the optional language model could contain unfiltered text from cluster
+  messages, such as an address in an event, and quoted log lines. Text is now filtered
+  and log lines are left out.
+
 ## [1.2.0] - 2026-12-29
 
 A web console in which every score leads to the raw facts behind it, and a timeline

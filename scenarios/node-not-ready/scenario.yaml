@@ -1,0 +1,21 @@
+name: node-not-ready
+description: >-
+  The node of a pod stopped answering. The pod keeps its last known state,
+  so nothing in it says why it is not ready. Version 1.2 and older answered
+  with nothing.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_workloads_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The kubelet of the node stopped posting status.
+  top_hypothesis_category: node-not-ready
+  min_score: 0.8
+  expected_finding_analyzers: [nodenotready]
+  expected_status: NODENOTREADY
+mutations:
+  - name: without-the-node
+    reason: >-
+      Without the node there is only a pod that is not ready, and no
+      cause.
+    remove_kinds: [node.condition]
+    expect_category: "-"

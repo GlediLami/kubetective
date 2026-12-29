@@ -136,6 +136,14 @@ const (
 	CatStorage       HypothesisCategory = "storage-exhaustion"
 	CatCPU           HypothesisCategory = "cpu-throttling"
 	CatUpstream      HypothesisCategory = "upstream-dependency"
+
+	CatCreateBlocked  HypothesisCategory = "pod-creation-blocked"
+	CatNodeDown       HypothesisCategory = "node-not-ready"
+	CatLoadBalancer   HypothesisCategory = "load-balancer"
+	CatVolumeAttach   HypothesisCategory = "volume-attach"
+	CatContainerStart HypothesisCategory = "container-start"
+	CatJob            HypothesisCategory = "job-failure"
+	CatTerminating    HypothesisCategory = "stuck-terminating"
 )
 
 type HypothesisStatus string
@@ -337,6 +345,8 @@ var kindAliases = map[string]string{
 	"svc": "service", "services": "service",
 	"ns": "namespace", "namespaces": "namespace",
 	"no": "node", "nodes": "node",
+	"jobs": "job",
+	"cj":   "cronjob", "cronjobs": "cronjob",
 }
 
 // CanonicalKind turns a kind as typed into the form records use, so

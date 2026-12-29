@@ -1,0 +1,20 @@
+name: namespace-terminating
+description: >-
+  A namespace stays in Terminating because an object in it has a finalizer
+  that nobody removes.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_workloads_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    An object in the namespace waits for the finalizer
+    example.com/cleanup.
+  top_hypothesis_category: stuck-terminating
+  min_score: 0.8
+  expected_finding_analyzers: [terminating]
+  expected_status: TERMINATING
+mutations:
+  - name: without-the-deletion
+    reason: >-
+      The overdue deletion is the only fact.
+    remove_kinds: [resource.terminating]
+    expect_category: "-"

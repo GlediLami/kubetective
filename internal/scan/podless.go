@@ -1,0 +1,144 @@
+package scan
+
+import (
+	"context"
+	"sort"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/pager"
+
+	"github.com/GlediLami/kubetective/internal/analyze"
+	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
+	"github.com/GlediLami/kubetective/internal/model"
+)
+
+// withoutPods finds broken things that no pod shows: workloads that cannot
+// create pods, load balancers without an address, failed Jobs whose pods are
+// gone, and namespaces that do not finish deleting. A kind that cannot be
+// listed is named in the second result.
+func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, have []Item) ([]Item, []string, error) {
+	known := map[string]bool{}
+	for _, it := range have {
+		known[it.Target.String()] = true
+	}
+	var out []Item
+	add := func(target model.ResourceRef, symptom string, probe model.ResourceRef) {
+		if known[target.String()] {
+			return
+		}
+		known[target.String()] = true
+		out = append(out, Item{Target: target, Symptom: symptom, pod: probe})
+	}
+	old := func(t metav1.Time) bool { return opt.Now.Sub(t.Time) > analyze.StartupGrace*time.Second }
+
+	ns := opt.Namespace
+	jobs := map[string][]*batchv1.Job{} // finished Jobs by the workload that owns them
+	checks := []struct {
+		kind string
+		list func(context.Context, metav1.ListOptions) (runtime.Object, error)
+		see  func(runtime.Object)
+	}{
+		{"deployments", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return client.AppsV1().Deployments(ns).List(ctx, o)
+		}, func(obj runtime.Object) {
+			d := obj.(*appsv1.Deployment)
+			ref := model.ResourceRef{Kind: "deployment", Namespace: d.Namespace, Name: d.Name}
+			if k8scollect.PodsBlocked(d) {
+				add(ref, "pods cannot be created", ref)
+			} else if (d.Spec.Replicas == nil || *d.Spec.Replicas > 0) && d.Status.Replicas == 0 && old(d.CreationTimestamp) {
+				add(ref, "no pods", ref)
+			}
+		}},
+		{"statefulsets", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return client.AppsV1().StatefulSets(ns).List(ctx, o)
+		}, func(obj runtime.Object) {
+			s := obj.(*appsv1.StatefulSet)
+			if (s.Spec.Replicas == nil || *s.Spec.Replicas > 0) && s.Status.Replicas == 0 && old(s.CreationTimestamp) {
+				ref := model.ResourceRef{Kind: "statefulset", Namespace: s.Namespace, Name: s.Name}
+				add(ref, "no pods", ref)
+			}
+		}},
+		{"daemonsets", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return client.AppsV1().DaemonSets(ns).List(ctx, o)
+		}, func(obj runtime.Object) {
+			d := obj.(*appsv1.DaemonSet)
+			if d.Status.DesiredNumberScheduled > 0 && d.Status.CurrentNumberScheduled == 0 && old(d.CreationTimestamp) {
+				ref := model.ResourceRef{Kind: "daemonset", Namespace: d.Namespace, Name: d.Name}
+				add(ref, "no pods", ref)
+			}
+		}},
+		{"services", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return client.CoreV1().Services(ns).List(ctx, o)
+		}, func(obj runtime.Object) {
+			s := obj.(*corev1.Service)
+			if k8scollect.LoadBalancerPending(s, opt.Now) {
+				ref := model.ResourceRef{Kind: "service", Namespace: s.Namespace, Name: s.Name}
+				add(ref, "no external address", ref)
+			}
+		}},
+		{"jobs", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return client.BatchV1().Jobs(ns).List(ctx, o)
+		}, func(obj runtime.Object) {
+			j := obj.(*batchv1.Job)
+			if k8scollect.JobFailure(j) == nil && j.Status.Succeeded == 0 {
+				return
+			}
+			owner := model.ResourceRef{Kind: "job", Namespace: j.Namespace, Name: j.Name}
+			if len(j.OwnerReferences) > 0 && j.OwnerReferences[0].Kind == "CronJob" {
+				owner.Kind, owner.Name = "cronjob", j.OwnerReferences[0].Name
+			}
+			jobs[owner.String()] = append(jobs[owner.String()], j)
+		}},
+		{"namespaces", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			if ns == "" {
+				return client.CoreV1().Namespaces().List(ctx, o)
+			}
+			one, err := client.CoreV1().Namespaces().Get(ctx, ns, metav1.GetOptions{})
+			if err != nil {
+				return nil, err
+			}
+			return &corev1.NamespaceList{Items: []corev1.Namespace{*one}}, nil
+		}, func(obj runtime.Object) {
+			n := obj.(*corev1.Namespace)
+			if k8scollect.Overdue(n.DeletionTimestamp, opt.Now) {
+				ref := model.ResourceRef{Kind: "namespace", Name: n.Name}
+				add(ref, "Terminating", ref)
+			}
+		}},
+	}
+	var unchecked []string
+	for _, c := range checks {
+		p := pager.New(c.list)
+		p.PageSize = pageSize
+		err := p.EachListItem(ctx, metav1.ListOptions{}, func(obj runtime.Object) error { c.see(obj); return nil })
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		if err != nil {
+			unchecked = append(unchecked, c.kind)
+		}
+	}
+	for _, runs := range jobs {
+		// A failure before a success is over.
+		sort.Slice(runs, func(i, j int) bool { return runs[j].CreationTimestamp.Before(&runs[i].CreationTimestamp) })
+		last := runs[0]
+		cond := k8scollect.JobFailure(last)
+		if cond == nil || opt.Now.Sub(cond.LastTransitionTime.Time) > opt.Since {
+			continue
+		}
+		ref := model.ResourceRef{Kind: "job", Namespace: last.Namespace, Name: last.Name}
+		target := ref
+		if len(last.OwnerReferences) > 0 && last.OwnerReferences[0].Kind == "CronJob" {
+			target.Kind, target.Name = "cronjob", last.OwnerReferences[0].Name
+		}
+		add(target, "Job failed: "+cond.Reason, ref)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Target.String() < out[j].Target.String() })
+	return out, unchecked, nil
+}
