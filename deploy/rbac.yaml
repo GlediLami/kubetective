@@ -16,9 +16,10 @@
 # event, and kubetective never reads one. The expiry of a TLS certificate comes
 # from the status of the cert-manager Certificate.
 #
-# ConfigMaps are read one by one, only those a failing pod uses, to find the
-# services named in them. The values are not recorded. Remove that rule if your
-# ConfigMaps hold secrets. The rest works without it.
+# ConfigMaps are read one by one, only those of the workload under
+# investigation and of failing pods next to it, to find the services named in
+# them. The values are not recorded. Remove that rule if your ConfigMaps hold
+# secrets. The rest works without it.
 #
 # Write path (human-gated actions only, per namespace):
 #   deployments/update (rollback), pods/delete (restart).

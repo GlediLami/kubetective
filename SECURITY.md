@@ -28,8 +28,8 @@ KubeTective is designed to be safe to run in production clusters. The invariants
 - **The collector boundary.** Raw data (log lines, annotations, secrets)
   never crosses into the analysis layer; analyzers only see normalized
   observations.
-- **ConfigMaps and Secrets.** Secrets are never read. The ConfigMaps a failing pod
-  uses are read to find service names in them. The report keeps the name of the
+- **ConfigMaps and Secrets.** Secrets are never read. The ConfigMaps of the
+  workload under investigation, and of failing pods next to it, are read to find service names in them. The report keeps the name of the
   ConfigMap, the key and the service, never the value. The rule can be removed from
   [rbac.yaml](deploy/rbac.yaml). Nothing else needs it.
 - **Your own rules** are data. They cannot run commands or make requests.

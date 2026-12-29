@@ -11,6 +11,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/GlediLami/kubetective/internal/model"
 )
 
 func polPod(ns, name string) *corev1.Pod {
@@ -95,13 +97,30 @@ func TestConfigMapDependency(t *testing.T) {
 		pod := polPod("a", "web")
 		mount(&pod.Spec)
 		c := New(fake.NewSimpleClientset(cm, svc, pod)).newRun(time.Now())
-		refs := c.references(context.Background(), pod)
+		refs := c.references(context.Background(), pod, true)
 		if len(refs) != 1 || refs[0].viaKind != "config" {
 			t.Errorf("%s: %+v", name, refs)
 			continue
 		}
 		if s := refs[0].via; s != "key DB_HOST of ConfigMap cfg" && s != "key app.yaml of ConfigMap cfg" {
 			t.Errorf("%s: via %q", name, s)
+		}
+	}
+}
+
+// TestConfigMapsOfOthersStayUnread: looking for callers of a service must not
+// read the ConfigMaps of healthy pods.
+func TestConfigMapsOfOthersStayUnread(t *testing.T) {
+	db, caller := polPod("a", "db"), polPod("a", "caller")
+	for _, p := range []*corev1.Pod{db, caller} {
+		p.Status.Phase = corev1.PodRunning
+	}
+	caller.Spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "cfg"}}}}
+	client := fake.NewSimpleClientset(db, caller, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "a", Name: "db"}, Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "db"}}})
+	New(client).newRun(time.Now()).dependentObservations(context.Background(), "a", []*corev1.Pod{db}, model.SourceRef{})
+	for _, a := range client.Actions() {
+		if a.GetResource().Resource == "configmaps" || a.GetResource().Resource == "secrets" {
+			t.Errorf("%s %s", a.GetVerb(), a.GetResource().Resource)
 		}
 	}
 }

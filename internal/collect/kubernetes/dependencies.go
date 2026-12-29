@@ -92,7 +92,7 @@ func isNameChar(b byte) bool {
 
 // references lists the services a pod mentions, strongest place first and one
 // entry per service. Services that select the pod itself are left out.
-func (c *run) references(ctx context.Context, pod *corev1.Pod) []reference {
+func (c *run) references(ctx context.Context, pod *corev1.Pod, configMaps bool) []reference {
 	services, err := c.servicesInNamespace(ctx, pod.Namespace)
 	if err != nil {
 		return nil
@@ -165,7 +165,7 @@ func (c *run) references(ctx context.Context, pod *corev1.Pod) []reference {
 			scan(e.Value, envKind, "env "+e.Name, addressKeyRE.MatchString(e.Name) && isBareHost(e.Value))
 		}
 		for _, e := range ctr.Env {
-			if e.ValueFrom == nil || e.ValueFrom.ConfigMapKeyRef == nil {
+			if !configMaps || e.ValueFrom == nil || e.ValueFrom.ConfigMapKeyRef == nil {
 				continue
 			}
 			r := e.ValueFrom.ConfigMapKeyRef
@@ -174,7 +174,7 @@ func (c *run) references(ctx context.Context, pod *corev1.Pod) []reference {
 			}
 		}
 		for _, e := range ctr.EnvFrom {
-			if e.ConfigMapRef == nil {
+			if !configMaps || e.ConfigMapRef == nil {
 				continue
 			}
 			for k, v := range c.configMap(ctx, pod.Namespace, e.ConfigMapRef.Name) {
@@ -204,7 +204,7 @@ func (c *run) references(ctx context.Context, pod *corev1.Pod) []reference {
 	}
 	for i := range pod.Spec.Volumes {
 		cm := pod.Spec.Volumes[i].ConfigMap
-		if cm == nil || cm.Name == rootCAConfigMap {
+		if !configMaps || cm == nil || cm.Name == rootCAConfigMap {
 			continue
 		}
 		for k, v := range c.configMap(ctx, pod.Namespace, cm.Name) {
@@ -252,7 +252,7 @@ func isBareHost(v string) bool { return v != "" && !strings.ContainsAny(v, " \t\
 // their failures must not be read as failures of the target.
 func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res model.ResourceRef, ref model.SourceRef) []model.Observation {
 	var obs []model.Observation
-	for _, r := range c.references(ctx, pod) {
+	for _, r := range c.references(ctx, pod, true) {
 		payload := map[string]any{
 			"service":  r.service,
 			"via_kind": r.viaKind,
@@ -292,7 +292,7 @@ func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]
 	if depth <= 0 {
 		return ""
 	}
-	for _, r := range c.references(ctx, pod) {
+	for _, r := range c.references(ctx, pod, true) {
 		if seen[r.service] {
 			continue
 		}
@@ -371,7 +371,8 @@ func (c *run) dependentObservations(ctx context.Context, ns string, targets []*c
 	hits := map[string]*hit{}
 	for i := range pods {
 		p := &pods[i]
-		for _, r := range c.references(ctx, p) {
+		// The ConfigMaps of a healthy pod are nobody's business here.
+		for _, r := range c.references(ctx, p, PodProblem(p) != "") {
 			if !front[r.service] {
 				continue
 			}
