@@ -1,0 +1,11 @@
+name: live-gateway-route-no-service
+description: >-
+  RECORDED LIVE. An HTTPRoute points at the old name of a Service. No gateway
+  controller runs either.
+ground_truth:
+  root_cause: >-
+    The HTTPRoute sends traffic to a Service that does not exist.
+  top_hypothesis_category: routing
+  min_score: 0.80
+  expected_finding_analyzers: [route]
+  expected_status: ROUTEBROKEN

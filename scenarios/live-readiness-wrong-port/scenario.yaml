@@ -1,0 +1,10 @@
+name: live-readiness-wrong-port
+description: >-
+  RECORDED LIVE. The readiness probe asks a port on which nothing listens.
+ground_truth:
+  root_cause: >-
+    The readiness probe checks port 8080, and nginx listens on 80.
+  top_hypothesis_category: probe
+  min_score: 0.85
+  expected_finding_analyzers: [probe]
+  expected_status: UNHEALTHY

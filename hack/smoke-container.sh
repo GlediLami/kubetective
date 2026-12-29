@@ -106,6 +106,46 @@ spec:
   containers:
     - {name: app, image: "busybox:1.36", command: [does-not-exist], resources: {limits: {memory: 16Mi}}}
 ---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: shop, namespace: broken}
+spec: {defaultBackend: {service: {name: shop-v1, port: {number: 80}}}}
+---
+# The caller finds its database in a ConfigMap, and a policy keeps it out.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: caller, namespace: broken}
+data: {app.yaml: "log: info\ndatabase:\n  host: db\n"}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: db-locked, namespace: broken}
+spec: {podSelector: {matchLabels: {app: db}}, policyTypes: [Ingress]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: db, namespace: broken}
+spec: {selector: {app: db}, ports: [{port: 6379}]}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: db, namespace: broken, labels: {app: db}}
+spec:
+  containers:
+    - {name: app, image: "busybox:1.36", command: [sleep, "3600"], resources: {limits: {memory: 8Mi}}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: caller, namespace: broken}
+spec:
+  volumes: [{name: config, configMap: {name: caller}}]
+  containers:
+    - name: app
+      image: busybox:1.36
+      command: [sh, -c, "sleep 1; echo 'error: connect to db: i/o timeout'; exit 1"]
+      volumeMounts: [{name: config, mountPath: /etc/app}]
+      resources: {limits: {memory: 8Mi}}
+---
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: held, namespace: leaving, finalizers: [example.com/cleanup]}
@@ -253,6 +293,8 @@ for want in \
   'service/broken/no-address' 'has no external address' \
   'job/broken/migrate' 'Job migrate failed: its container exits with code 3' \
   'pod/broken/no-command' 'the command "does-not-exist" does not exist in the image' \
+  'ingress/broken/shop' 'Service shop-v1, which does not exist' \
+  'pod/broken/caller' 'NetworkPolicy db-locked blocks the connection to service db' \
   'namespace/leaving' 'objects in it wait for a finalizer'; do
   grep -qF "$want" /tmp/kt-scan.out \
     || { cat /tmp/kt-scan.out >&2; echo "SMOKE FAIL: scan misses: $want" >&2; exit 1; }
@@ -267,6 +309,11 @@ kubectl wait --for=condition=complete job/kt-investigate-job --namespace "$NS" -
 kubectl logs job/kt-investigate-job --namespace "$NS" > /tmp/kt-investigate-job.out
 grep -qF 'fatal: no database' /tmp/kt-investigate-job.out \
   || { cat /tmp/kt-investigate-job.out >&2; echo "SMOKE FAIL: no error line from the Job" >&2; exit 1; }
+
+echo "== a rule of your own"
+printf 'rules:\n  - {id: smoke, cause: "{name} matched", when: [{kind: container.waiting, field: reason, equals: CrashLoopBackOff}]}\n' > /tmp/kt-rules.yaml
+grep -qF 'ok  smoke' <<<"$(docker run --rm -v /tmp/kt-rules.yaml:/rules.yaml:ro "$IMG" rules check /rules.yaml)" \
+  || { echo "SMOKE FAIL: rules check refused a good file" >&2; exit 1; }
 
 echo "== rollout diff without git"
 grep -qF 'rollout of revision 2 changed' /tmp/kt-investigate.out \

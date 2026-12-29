@@ -20,8 +20,8 @@ import (
 //
 // Values are matched against the names of Services and then dropped. Only the
 // name of the Service and the place it was found are kept, because an env
-// value can hold a password. Values that come from a ConfigMap or a Secret are
-// not read at all.
+// value can hold a password. The same goes for the ConfigMaps a pod uses. A
+// Secret is never read.
 
 const (
 	// maxDependencyDepth: frontend -> backend -> database.
@@ -30,18 +30,22 @@ const (
 	maxDependents = 20
 	// podListCap bounds the pod list used to look behind a service.
 	podListCap = 1000
+	// maxConfigMaps bounds how many ConfigMaps one collection reads, and
+	// maxConfigValue how much of one value is searched.
+	maxConfigMaps  = 100
+	maxConfigValue = 64 << 10
 )
 
 // reference is one mention of a service in a pod spec.
 type reference struct {
 	service   string
 	namespace string
-	viaKind   string // probe | init | env | args
+	viaKind   string // probe | init | env | config | args
 	via       string
 	exists    bool
 }
 
-var viaRank = map[string]int{"probe": 0, "init": 1, "env": 2, "args": 3}
+var viaRank = map[string]int{"probe": 0, "init": 1, "env": 2, "config": 3, "args": 4}
 
 // addressKeyRE matches env names that hold the address of something. A value
 // like "backend" only counts as a host under such a name.
@@ -88,7 +92,7 @@ func isNameChar(b byte) bool {
 
 // references lists the services a pod mentions, strongest place first and one
 // entry per service. Services that select the pod itself are left out.
-func (c *run) references(ctx context.Context, pod *corev1.Pod) []reference {
+func (c *run) references(ctx context.Context, pod *corev1.Pod, configMaps bool) []reference {
 	services, err := c.servicesInNamespace(ctx, pod.Namespace)
 	if err != nil {
 		return nil
@@ -96,7 +100,9 @@ func (c *run) references(ctx context.Context, pod *corev1.Pod) []reference {
 	found := map[string]reference{}
 	note := func(r reference) {
 		key := r.namespace + "/" + r.service
-		if cur, ok := found[key]; !ok || viaRank[r.viaKind] < viaRank[cur.viaKind] {
+		cur, ok := found[key]
+		// The text breaks ties, because a map walk must not change the record.
+		if !ok || viaRank[r.viaKind] < viaRank[cur.viaKind] || (r.viaKind == cur.viaKind && r.via < cur.via) {
 			found[key] = r
 		}
 	}
@@ -128,6 +134,23 @@ func (c *run) references(ctx context.Context, pod *corev1.Pod) []reference {
 			}
 		}
 	}
+	// config searches one value of a ConfigMap. A file can hold several lines
+	// like "db_host: stock-db", where the bare word counts because of its key.
+	config := func(name, key, as, value string, init bool) {
+		if len(value) > maxConfigValue {
+			value = value[:maxConfigValue]
+		}
+		kind, via := "config", fmt.Sprintf("key %s of ConfigMap %s", key, name)
+		if init {
+			kind = "init"
+		}
+		scan(value, kind, via, addressKeyRE.MatchString(as) && isBareHost(value))
+		for _, m := range configLineRE.FindAllStringSubmatch(value, -1) {
+			if addressKeyRE.MatchString(m[1]) {
+				scan(m[2], kind, via, true)
+			}
+		}
+	}
 	container := func(ctr *corev1.Container, init bool) {
 		kind, where := "args", "arguments of container "+ctr.Name
 		if init {
@@ -140,6 +163,23 @@ func (c *run) references(ctx context.Context, pod *corev1.Pod) []reference {
 				envKind = "init"
 			}
 			scan(e.Value, envKind, "env "+e.Name, addressKeyRE.MatchString(e.Name) && isBareHost(e.Value))
+		}
+		for _, e := range ctr.Env {
+			if !configMaps || e.ValueFrom == nil || e.ValueFrom.ConfigMapKeyRef == nil {
+				continue
+			}
+			r := e.ValueFrom.ConfigMapKeyRef
+			if v, ok := c.configMap(ctx, pod.Namespace, r.Name)[r.Key]; ok {
+				config(r.Name, r.Key, e.Name, v, init)
+			}
+		}
+		for _, e := range ctr.EnvFrom {
+			if !configMaps || e.ConfigMapRef == nil {
+				continue
+			}
+			for k, v := range c.configMap(ctx, pod.Namespace, e.ConfigMapRef.Name) {
+				config(e.ConfigMapRef.Name, k, k, v, init)
+			}
 		}
 		for name, p := range map[string]*corev1.Probe{"liveness": ctr.LivenessProbe, "readiness": ctr.ReadinessProbe, "startup": ctr.StartupProbe} {
 			if p == nil {
@@ -162,12 +202,45 @@ func (c *run) references(ctx context.Context, pod *corev1.Pod) []reference {
 	for i := range pod.Spec.Containers {
 		container(&pod.Spec.Containers[i], false)
 	}
+	for i := range pod.Spec.Volumes {
+		cm := pod.Spec.Volumes[i].ConfigMap
+		if !configMaps || cm == nil || cm.Name == rootCAConfigMap {
+			continue
+		}
+		for k, v := range c.configMap(ctx, pod.Namespace, cm.Name) {
+			config(cm.Name, k, k, v, false)
+		}
+	}
 	out := make([]reference, 0, len(found))
 	for _, r := range found {
 		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].service < out[j].service })
 	return out
+}
+
+// rootCAConfigMap is mounted into every pod and only holds a certificate.
+const rootCAConfigMap = "kube-root-ca.crt"
+
+// configLineRE matches "key: word" and "key=word" in a config file.
+var configLineRE = regexp.MustCompile(`(?m)^[\s"'-]*([\w.-]+)["']?\s*[:=]\s*["']?([a-z0-9][-a-z0-9.]*(?::\d+)?)["']?,?\s*$`)
+
+// configMap returns the text values of a ConfigMap, read once per collection.
+// One that is missing or not readable is empty.
+func (c *run) configMap(ctx context.Context, ns, name string) map[string]string {
+	k := ns + "/" + name
+	if d, ok := c.configMaps[k]; ok {
+		return d
+	}
+	if len(c.configMaps) >= maxConfigMaps {
+		return nil
+	}
+	var data map[string]string
+	if cm, err := c.client.CoreV1().ConfigMaps(ns).Get(ctx, name, metav1.GetOptions{}); err == nil {
+		data = cm.Data
+	}
+	c.configMaps[k] = data
+	return data
 }
 
 // isBareHost reports whether an env value is one word, like "db".
@@ -179,7 +252,7 @@ func isBareHost(v string) bool { return v != "" && !strings.ContainsAny(v, " \t\
 // their failures must not be read as failures of the target.
 func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res model.ResourceRef, ref model.SourceRef) []model.Observation {
 	var obs []model.Observation
-	for _, r := range c.references(ctx, pod) {
+	for _, r := range c.references(ctx, pod, true) {
 		payload := map[string]any{
 			"service":  r.service,
 			"via_kind": r.viaKind,
@@ -194,6 +267,9 @@ func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res m
 			}
 			ready, total := c.endpointsCount(ctx, svc)
 			payload["ready_endpoints"], payload["total_endpoints"] = ready, total
+			if names, dir := c.serviceBlocked(ctx, pod, svc); len(names) > 0 {
+				payload["blocked_by"], payload["blocked_direction"] = names, dir
+			}
 			if ready == 0 {
 				bad, reason := c.failingPodBehind(ctx, svc)
 				if bad != nil {
@@ -216,7 +292,7 @@ func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]
 	if depth <= 0 {
 		return ""
 	}
-	for _, r := range c.references(ctx, pod) {
+	for _, r := range c.references(ctx, pod, true) {
 		if seen[r.service] {
 			continue
 		}
@@ -295,7 +371,8 @@ func (c *run) dependentObservations(ctx context.Context, ns string, targets []*c
 	hits := map[string]*hit{}
 	for i := range pods {
 		p := &pods[i]
-		for _, r := range c.references(ctx, p) {
+		// The ConfigMaps of a healthy pod are nobody's business here.
+		for _, r := range c.references(ctx, p, PodProblem(p) != "") {
 			if !front[r.service] {
 				continue
 			}

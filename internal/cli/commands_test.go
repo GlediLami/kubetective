@@ -83,7 +83,7 @@ func TestDemo(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("KUBETECTIVE_HOME", home)
 	t.Setenv("KUBECONFIG", filepath.Join(home, "none"))
-	want := map[string]string{"commit": "commit 9f2c1a7d", "config": "LOG_LEVEL", "upstream": "waits for service db"}
+	want := map[string]string{"commit": "memory limit of checkout: 256Mi to 32Mi", "config": "LOG_LEVEL", "upstream": "waits for service db"}
 	for _, d := range demos {
 		if out, _, code := run(t, "demo", d.name); code != 0 || !strings.Contains(out, want[d.name]) {
 			t.Errorf("demo %s (exit %d) lacks %q:\n%s", d.name, code, want[d.name], out)

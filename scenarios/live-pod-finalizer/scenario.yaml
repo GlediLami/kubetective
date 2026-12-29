@@ -1,0 +1,11 @@
+name: live-pod-finalizer
+description: >-
+  RECORDED LIVE. A pod is deleted and a finalizer holds it. No controller for that
+  finalizer runs.
+ground_truth:
+  root_cause: >-
+    Nobody removes the finalizer of the deleted pod.
+  top_hypothesis_category: stuck-terminating
+  min_score: 0.90
+  expected_finding_analyzers: [terminating]
+  expected_status: TERMINATING

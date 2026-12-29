@@ -6,12 +6,20 @@
 #                    actually run remediation in (human-gated actions).
 #
 # Read path (investigate):
-#   pods + logs, nodes, events, pvcs, services, endpoints, hpas, ingresses,
+#   pods + logs, nodes, events, pvcs, services, endpoints, hpas,
+#   ingresses, ingress classes and network policies, ConfigMaps,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
-#   plus gitops CRDs (Flux Kustomization/HelmRelease, ArgoCD Application).
+#   plus CRDs: Flux Kustomization/HelmRelease, ArgoCD Application, Gateway API
+#   Gateway/HTTPRoute, cert-manager Certificate.
 #
 # Secrets are not on the list. A missing Secret is found in the kubelet's own
-# event, and kubetective never reads one.
+# event, and kubetective never reads one. The expiry of a TLS certificate comes
+# from the status of the cert-manager Certificate.
+#
+# ConfigMaps are read one by one, only those of the workload under
+# investigation and of failing pods next to it, to find the services named in
+# them. The values are not recorded. Remove that rule if your ConfigMaps hold
+# secrets. The rest works without it.
 #
 # Write path (human-gated actions only, per namespace):
 #   deployments/update (rollback), pods/delete (restart).
@@ -45,7 +53,16 @@ rules:
     resources: ["horizontalpodautoscalers"]
     verbs: ["get", "list"]
   - apiGroups: ["networking.k8s.io"]
-    resources: ["ingresses"]
+    resources: ["ingresses", "ingressclasses", "networkpolicies"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["gateways", "httproutes"]
+    verbs: ["get", "list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates"]
     verbs: ["get", "list"]
   - apiGroups: ["kustomize.toolkit.fluxcd.io"]
     resources: ["kustomizations"]

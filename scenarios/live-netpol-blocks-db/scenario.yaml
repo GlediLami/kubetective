@@ -1,0 +1,18 @@
+name: live-netpol-blocks-db
+description: >-
+  RECORDED LIVE. A NetworkPolicy lets only the reports into the database. Both
+  workloads are healthy, and the connection times out.
+ground_truth:
+  root_cause: >-
+    The NetworkPolicy of the database has no rule for this workload.
+  top_hypothesis_category: network-policy
+  min_score: 0.90
+  expected_finding_analyzers: [netpolicy]
+  expected_status: NETPOLICY
+mutations:
+  - name: without-the-policy
+    reason: >-
+      The policy is recorded with the service it blocks. Without it the timeout has
+      no cause.
+    remove_kinds: [dependency.state]
+    expect_category: crashloop

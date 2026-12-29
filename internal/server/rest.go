@@ -158,6 +158,7 @@ var kinds = map[string]bool{
 	"pod": true, "po": true, "deployment": true, "deploy": true, "service": true, "svc": true,
 	"statefulset": true, "sts": true, "daemonset": true, "ds": true, "namespace": true, "ns": true,
 	"job": true, "cronjob": true, "cj": true,
+	"ingress": true, "ing": true, "httproute": true, "gateway": true, "gtw": true,
 }
 
 // parseRef accepts "kind/name", "kind/namespace/name" (the form incident

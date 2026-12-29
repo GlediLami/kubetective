@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,11 +20,13 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/analyze/certificate"
 	"github.com/GlediLami/kubetective/internal/analyze/configregression"
 	"github.com/GlediLami/kubetective/internal/analyze/containerstart"
 	"github.com/GlediLami/kubetective/internal/analyze/cputhrottle"
 	"github.com/GlediLami/kubetective/internal/analyze/crashloop"
 	"github.com/GlediLami/kubetective/internal/analyze/createblocked"
+	"github.com/GlediLami/kubetective/internal/analyze/custom"
 	"github.com/GlediLami/kubetective/internal/analyze/dns"
 	"github.com/GlediLami/kubetective/internal/analyze/eviction"
 	"github.com/GlediLami/kubetective/internal/analyze/hpa"
@@ -32,11 +35,13 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/job"
 	"github.com/GlediLami/kubetective/internal/analyze/loadbalancer"
 	"github.com/GlediLami/kubetective/internal/analyze/missingref"
+	"github.com/GlediLami/kubetective/internal/analyze/netpolicy"
 	"github.com/GlediLami/kubetective/internal/analyze/nodenotready"
 	"github.com/GlediLami/kubetective/internal/analyze/nodepressure"
 	"github.com/GlediLami/kubetective/internal/analyze/oom"
 	"github.com/GlediLami/kubetective/internal/analyze/probe"
 	"github.com/GlediLami/kubetective/internal/analyze/pvc"
+	"github.com/GlediLami/kubetective/internal/analyze/route"
 	"github.com/GlediLami/kubetective/internal/analyze/sandbox"
 	"github.com/GlediLami/kubetective/internal/analyze/scheduling"
 	"github.com/GlediLami/kubetective/internal/analyze/service"
@@ -142,15 +147,30 @@ func isKnownCommand(root *cobra.Command, arg string) bool {
 }
 
 func newRoot() *cobra.Command {
-	var logFormat, logLevel string
+	var logFormat, logLevel, rulesPath string
 	root := &cobra.Command{
 		Use:   "kubetective",
 		Short: "KubeTective - Kubernetes incident investigation engine",
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			// Structured logs (v1.0 ops): opt-in, env or flag; text default.
 			logFormat = firstNonEmptyFlag(cmd, "log-format", os.Getenv("KUBETECTIVE_LOG_FORMAT"))
 			logLevel = firstNonEmptyFlag(cmd, "log-level", os.Getenv("KUBETECTIVE_LOG_LEVEL"))
 			logging.Configure(logFormat, logLevel)
+			path := config.FirstNonEmpty(rulesPath, os.Getenv("KUBETECTIVE_RULES"), currentSettings.ForContext(config.FirstNonEmpty(os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context)).Rules)
+			parent := ""
+			if cmd.Parent() != nil {
+				parent = cmd.Parent().Name()
+			}
+			// The benchmark and the scenarios measure the built-in rules only.
+			if path == "" || slices.Contains([]string{"version", "doctor", "benchmark", "evaluate"}, cmd.Name()) || parent == "rules" || parent == "scenario" {
+				customRules = nil
+				return nil
+			}
+			// Broken rules stop the command. Without them a verdict could change
+			// and nobody would notice.
+			rules, err := custom.Load(path)
+			customRules = rules
+			return err
 		},
 		Long: `KubeTective investigates Kubernetes incidents: it collects facts, builds a
 timeline and evidence graph, generates hypotheses, and renders an
@@ -178,7 +198,9 @@ Install as a kubectl plugin (binary named kubectl-investigate) and run:
 	root.AddCommand(newAlertCmd())
 	root.AddCommand(newSanitizeCmd())
 	root.AddCommand(newScenarioCmd())
+	root.AddCommand(newRulesCmd())
 	root.PersistentFlags().StringVar(&logFormat, "log-format", "", "structured logging: json | text (off unless set; KUBETECTIVE_LOG_FORMAT)")
+	root.PersistentFlags().StringVar(&rulesPath, "rules", "", "file or directory with your own rules (KUBETECTIVE_RULES)")
 	root.PersistentFlags().StringVar(&logLevel, "log-level", "info", "log level: debug | info | warn (KUBETECTIVE_LOG_LEVEL)")
 	return root
 }
@@ -193,6 +215,9 @@ func firstNonEmptyFlag(cmd *cobra.Command, flag, env string) string {
 }
 
 // newEngine wires the v0.2 analyzer set with the given collectors.
+// customRules are the rules of the user, loaded before a command runs.
+var customRules []*custom.Rule
+
 func newEngine(collectors ...collect.Collector) *engine.Engine {
 	reg := collect.NewRegistry()
 	for _, c := range collectors {
@@ -222,7 +247,13 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(containerstart.New())
 	ar.Register(job.New())
 	ar.Register(terminating.New())
+	ar.Register(netpolicy.New())
+	ar.Register(route.New())
+	ar.Register(certificate.New())
 	ar.Register(configregression.New())
+	for _, r := range customRules {
+		ar.Register(r)
+	}
 	return engine.New(reg, ar)
 }
 
@@ -247,7 +278,12 @@ func buildLiveCollectors(kubeconfig, context, prometheusURL, gitRepo, lokiURL st
 		clusterID = k8scollect.ClusterID(cfg)
 	}
 
-	collectors := []collect.Collector{k8scollect.New(client)}
+	dyn, derr := dynamic.NewForConfig(cfg)
+	k8s := k8scollect.New(client)
+	if derr == nil {
+		k8s = k8s.WithDynamic(dyn)
+	}
+	collectors := []collect.Collector{k8s}
 	prometheusURL = config.FirstNonEmpty(prometheusURL, os.Getenv("KUBETECTIVE_PROMETHEUS"), effective.PrometheusURL)
 	if prometheusURL != "" {
 		collectors = append(collectors, promcollect.New(prometheusURL))
@@ -260,10 +296,20 @@ func buildLiveCollectors(kubeconfig, context, prometheusURL, gitRepo, lokiURL st
 	if gitRepo != "" {
 		collectors = append(collectors, gitcollect.New(gitRepo))
 	}
-	if dyn, derr := dynamic.NewForConfig(cfg); derr == nil {
+	if derr == nil {
 		collectors = append(collectors, gitopscollect.New(dyn))
 	}
 	return collectors, client, clusterID, nil
+}
+
+// dynamicOf returns the client for extension APIs that the collectors use.
+func dynamicOf(cs []collect.Collector) dynamic.Interface {
+	for _, c := range cs {
+		if k, ok := c.(*k8scollect.Collector); ok {
+			return k.Dynamic()
+		}
+	}
+	return nil
 }
 
 func newInvestigateCmd() *cobra.Command {

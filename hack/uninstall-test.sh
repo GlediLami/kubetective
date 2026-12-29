@@ -32,9 +32,11 @@ BIN="$CLONE/bin"
 echo "== version + help (the two binaries)"
 "$BIN/kubetective" version | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
   || { echo "FAIL: kubetective version not vX.Y.Z" >&2; exit 1; }
-"$BIN/kubetective" --help | grep -q investigate || { echo "FAIL: --help missing investigate" >&2; exit 1; }
+# No pipe into grep -q: it stops reading at the first match, and pipefail then
+# reports the writer's SIGPIPE as a failure.
+grep -q investigate <<<"$("$BIN/kubetective" --help)" || { echo "FAIL: --help missing investigate" >&2; exit 1; }
 "$BIN/kubectl-investigate" --help >/dev/null || { echo "FAIL: plugin binary --help" >&2; exit 1; }
-"$BIN/kubectl-investigate" --help | grep -q kubectl || { echo "FAIL: plugin binary --help unusable" >&2; exit 1; }
+grep -q kubectl <<<"$("$BIN/kubectl-investigate" --help)" || { echo "FAIL: plugin binary --help unusable" >&2; exit 1; }
 
 echo "== benchmark gate runs offline (no cluster)"
 "$BIN/kubetective" benchmark >/dev/null

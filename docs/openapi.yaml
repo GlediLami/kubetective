@@ -500,6 +500,7 @@ components:
         evidence: { type: array, items: { type: string } }
         contradictions: { type: array, items: { type: string } }
         missing: { type: array, items: { type: string }, description: Expected but absent evidence. }
+        action: { type: string, description: What to do, set by a rule of your own. }
         ai_generated:
           type: boolean
           description: Always labeled, and never permitted to assert causality.

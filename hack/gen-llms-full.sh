@@ -13,8 +13,10 @@ OUT="${1:-site/llms-full.txt}"
 SOURCES=(
   site/llms.txt
   README.md
+  docs/guide.md
   docs/cli.md
   docs/configuration.md
+  docs/rules.md
   docs/architecture.md
   docs/comparison.md
   docs/api.md

@@ -1,0 +1,11 @@
+name: live-readonly-rootfs
+description: >-
+  RECORDED LIVE. The security context makes the root file system read-only, and the
+  application writes to it. It exits with code 1 and says so in its log.
+ground_truth:
+  root_cause: >-
+    The application cannot write its cache to a read-only root file system.
+  top_hypothesis_category: crashloop
+  min_score: 0.90
+  expected_finding_analyzers: [crashloop]
+  expected_status: CRASHLOOPBACKOFF

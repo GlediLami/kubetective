@@ -15,6 +15,7 @@ kubeconfig: ~/.kube/config
 prometheus_url: http://localhost:9090
 loki_url: http://localhost:3100
 git_repo: ~/code/payments-manifests
+rules: ~/code/kubetective-rules # your own rules, a file or a directory, see rules.md
 cluster_id: prod-eu # optional: override the auto-derived cluster identity
 # webhook_url: https://ops.example.com/kubetective-hook   # opt-in completion notification
 # webhook_secret: s3cret                                # HMAC key for the notification signature
@@ -51,6 +52,7 @@ Precedence is CLI flag > environment variable > per-context profile
 | `KUBETECTIVE_PROMETHEUS` | Prometheus base URL for metric evidence (same as `--prometheus-url`) |
 | `KUBETECTIVE_LOKI_URL` | Grafana Loki base URL for log evidence (same as `--loki-url`) |
 | `KUBETECTIVE_GIT_REPO` | Path to the manifests git checkout (same as `--git-repo`) |
+| `KUBETECTIVE_RULES` | File or directory with [your own rules](rules.md) (same as `--rules`) |
 | `KUBETECTIVE_CONTEXT` | kubeconfig context to target (same as `--context`) |
 | `KUBETECTIVE_CLUSTER_ID` | Override the incident-memory cluster id (default: sha256 of the API server host) |
 | `KUBETECTIVE_LLM_MODEL` | LLM model name for the explainer |

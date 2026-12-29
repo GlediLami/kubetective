@@ -1,0 +1,17 @@
+name: live-backend-down
+description: >-
+  RECORDED LIVE. A frontend is not ready because the service behind it crashes.
+ground_truth:
+  root_cause: >-
+    The api that the storefront calls is in a crash loop.
+  top_hypothesis_category: upstream-dependency
+  min_score: 0.90
+  expected_finding_analyzers: [upstream]
+  expected_status: UPSTREAMDOWN
+mutations:
+  - name: without-the-dependency
+    reason: >-
+      The state of the called service is the only fact that points away from this
+      pod.
+    remove_kinds: [dependency.state]
+    expect_category: crashloop

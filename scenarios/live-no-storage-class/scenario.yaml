@@ -1,0 +1,19 @@
+name: live-no-storage-class
+description: >-
+  RECORDED LIVE. A StatefulSet asks for a StorageClass that the cluster does not
+  have. The reason is in an event on the claim, and version 1.3 lost it, because
+  events spell the kind in full.
+ground_truth:
+  root_cause: >-
+    The StorageClass fast-ssd does not exist, so the volume claim never binds.
+  top_hypothesis_category: pvc
+  min_score: 0.90
+  expected_finding_analyzers: [pvc]
+  expected_status: PVCUNBOUND
+mutations:
+  - name: without-the-claim
+    reason: >-
+      The claim is what cannot bind. Without it the scheduler message is the best
+      fact left.
+    remove_kinds: [pvc.state]
+    expect_category: scheduling

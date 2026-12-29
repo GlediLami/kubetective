@@ -2,6 +2,7 @@ package analyze
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -139,6 +140,37 @@ func Failing(obs []model.Observation) map[string]bool {
 	return out
 }
 
+// FailingPods returns the observations that show a failing pod.
+func FailingPods(obs []model.Observation) []string {
+	bad := Failing(obs)
+	var out []string
+	for _, o := range obs {
+		if (o.Resource.Kind == "pod") && bad[o.Resource.String()] && failing(o, "") {
+			out = append(out, o.ID)
+		}
+	}
+	return out
+}
+
+var probeKillRE = regexp.MustCompile(`failed (liveness|startup) probe`)
+
+// ProbeKills returns, per pod, how often the kubelet killed a container because
+// of a failed probe. The process did not crash then, whatever its exit code.
+func ProbeKills(obs []model.Observation) map[string]int64 {
+	out := map[string]int64{}
+	for _, o := range obs {
+		if probeKill(o) {
+			n, _ := PayloadInt64(o.Payload, "count")
+			out[o.Resource.String()] += max(n, 1)
+		}
+	}
+	return out
+}
+
+func probeKill(o model.Observation) bool {
+	return o.Kind == "event.recorded" && str(o.Payload, "reason") == "Killing" && probeKillRE.MatchString(str(o.Payload, "message"))
+}
+
 // OOMKilled returns the resources with an OOM kill.
 func OOMKilled(obs []model.Observation) map[string]bool {
 	out := map[string]bool{}
@@ -155,7 +187,7 @@ func OOMKilled(obs []model.Observation) map[string]bool {
 type Dependency struct {
 	Pod     model.ResourceRef
 	Service string
-	// ViaKind says where the reference was found: probe, init, env or args.
+	// ViaKind says where the reference was found: probe, init, env, config or args.
 	ViaKind string
 	Via     string
 	Exists  bool
@@ -168,6 +200,56 @@ type Dependency struct {
 	// for another service that is down.
 	RootService string
 	Observation model.Observation
+}
+
+// BlockedDependencies returns, per pod, the services it calls that a
+// NetworkPolicy keeps it from.
+func BlockedDependencies(obs []model.Observation) map[string][]Blocked {
+	out := map[string][]Blocked{}
+	for _, o := range obs {
+		if o.Kind != "dependency.state" {
+			continue
+		}
+		if names := PayloadStrings(o.Payload, "blocked_by"); len(names) > 0 {
+			key := o.Resource.String()
+			out[key] = append(out[key], Blocked{Service: str(o.Payload, "service"), ViaKind: str(o.Payload, "via_kind"),
+				Via: str(o.Payload, "via"), Policies: names, Direction: str(o.Payload, "blocked_direction")})
+		}
+	}
+	return out
+}
+
+// LookupRE matches a log line about a name that could not be resolved.
+var LookupRE = regexp.MustCompile(`(?i)bad address|no such host|name resolution|name or service not known|could not resolve|getaddrinfo|lookup .* (timeout|timed out|i/o)|resolv`)
+
+// DNSBlocked returns the pods that a NetworkPolicy keeps from the cluster DNS and
+// that log a failed lookup.
+func DNSBlocked(obs []model.Observation) map[string]string {
+	policy := map[string]string{}
+	for _, o := range obs {
+		if names := PayloadStrings(o.Payload, "blocked_by"); o.Kind == "network.dns" && len(names) > 0 {
+			policy[o.Resource.String()] = names[0]
+		}
+	}
+	out := map[string]string{}
+	for _, o := range obs {
+		p := policy[o.Resource.String()]
+		if p == "" || o.Kind != "log.snippet" {
+			continue
+		}
+		for _, l := range PayloadStrings(o.Payload, "lines") {
+			if LookupRE.MatchString(l) {
+				out[o.Resource.String()] = p
+			}
+		}
+	}
+	return out
+}
+
+// Blocked is a service that a NetworkPolicy keeps a pod from.
+type Blocked struct {
+	Service, ViaKind, Via, Direction string
+	Policies                         []string
 }
 
 // DeadDependencies returns, per pod, the services it calls that have no ready

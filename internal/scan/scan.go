@@ -14,6 +14,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
@@ -31,6 +32,8 @@ const (
 
 // Options bound a scan.
 type Options struct {
+	// Dynamic reads the Gateway API and cert-manager. Without it they are skipped.
+	Dynamic   dynamic.Interface
 	Namespace string        // empty means every namespace
 	Since     time.Duration // window for restarts, events and investigations
 	Max       int           // most workloads to investigate
@@ -403,7 +406,7 @@ func (it Item) line() string {
 func (it Item) command() string {
 	t := it.Target
 	switch t.Kind {
-	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service":
+	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway":
 	case "namespace":
 		return "kubetective investigate namespace/" + t.Name
 	default: // replica sets and custom controllers are investigated through a pod

@@ -6,7 +6,7 @@ kubectl investigate deployment/checkout
         ▼
 ┌─────────────┐   ┌────────────────┐   ┌──────────────────┐
 │  Collect    │──▶│  Build         │──▶│  Analyze         │
-│  (k8s, prom,│   │  timeline,     │   │  (16 rule-based  │
+│  (k8s, prom,│   │  timeline,     │   │  (27 rule-based  │
 │  git, gitops│   │  evidence      │   │  analyzers)      │
 │  (staged)   │   │  graph, changes│   │                  │
 └─────────────┘   └────────────────┘   └────────┬─────────┘
@@ -24,6 +24,9 @@ kubectl investigate deployment/checkout
 2. **Build.** The timeline anchors every observation in time. The evidence graph
    links resources (owns, runs-on, changed-before). The change detector answers
    "what changed?".
+   A commit is compared with its parent. The record keeps the setting and, for
+   limits, images, replicas, ports and probe timings, the old and new value. Env
+   values, commands and other values are never kept, only their names.
 3. **Analyze.** Each analyzer activates on its observations and emits evidence with
    explicit weights (e.g. `+30` for a CrashLoopBackOff state).
 4. **Score.** Margin = Σ weight·strength − gap penalties. Confidence = sigmoid
@@ -54,6 +57,8 @@ mechanism, direction, and exclusivity) keep the output honest by construction.
   (`kubectl rollout undo ... --dry-run=client` equivalents). Applying requires
   `--apply <id> --yes`, an explicit human approval, and appends an audit record
   with user, timestamp, evidence, risk, and result to the incident file.
+- **ConfigMaps are read, not recorded.** Only the ones a pod uses, to find the
+  services named in them. Secrets are never read.
 - **LLM is optional and constrained.** The model receives only a digest
   (no log lines, no kubeconfig). Quoted cluster messages are filtered first. Its output is validated strict JSON,
   and it cannot change scores or propose actions. Unreachable models degrade

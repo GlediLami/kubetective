@@ -51,7 +51,7 @@ func Detect(observations []model.Observation, windowStart time.Time) []model.Cha
 			msg, _, _ = strings.Cut(msg, "\n")
 			out = append(out, model.Change{
 				Resource:    o.Resource,
-				Description: truncate("commit "+sha+": "+msg, 100),
+				Description: commitText(sha, msg, o),
 				Timestamp:   o.Timestamp,
 			})
 		case "event.recorded":
@@ -80,6 +80,14 @@ func Detect(observations []model.Observation, windowStart time.Time) []model.Cha
 		}
 	}
 	return dedup(out)
+}
+
+func commitText(sha, msg string, o model.Observation) string {
+	s := truncate("commit "+sha+": "+msg, 100)
+	if what := analyze.ChangeText(o); what != "" {
+		s += truncate(" (changed "+what+")", 160)
+	}
+	return s
 }
 
 func dedup(changes []model.Change) []model.Change {

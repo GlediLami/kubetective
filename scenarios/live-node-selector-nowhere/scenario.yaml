@@ -1,0 +1,10 @@
+name: live-node-selector-nowhere
+description: >-
+  RECORDED LIVE. A pod asks for a node label that no node has.
+ground_truth:
+  root_cause: >-
+    No node has the label that the pod selects.
+  top_hypothesis_category: scheduling
+  min_score: 0.85
+  expected_finding_analyzers: [scheduling]
+  expected_status: PENDING

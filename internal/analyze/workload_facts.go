@@ -98,13 +98,13 @@ func ErrorLine(o model.Observation) (line string, ok bool) {
 	for _, l := range PayloadStrings(o.Payload, "lines") {
 		l = strings.TrimSpace(l)
 		if strings.HasPrefix(l, "panic:") {
-			return cleanLine(l), true
+			return CleanLine(l), true
 		}
 		if errorRE.MatchString(l) && !noErrorRE.MatchString(l) {
 			line, ok = l, true
 		}
 	}
-	return cleanLine(line), ok
+	return CleanLine(line), ok
 }
 
 // LastLine returns the last line of a log snippet that is not empty.
@@ -112,14 +112,14 @@ func LastLine(o model.Observation) string {
 	lines := PayloadStrings(o.Payload, "lines")
 	for i := len(lines) - 1; i >= 0; i-- {
 		if s := strings.TrimSpace(lines[i]); s != "" {
-			return cleanLine(s)
+			return CleanLine(s)
 		}
 	}
 	return ""
 }
 
-// cleanLine removes secrets and addresses from a log line and shortens it.
-func cleanLine(s string) string { return Short(redact.Scrub(s), 160) }
+// CleanLine removes secrets and addresses from a log line and shortens it.
+func CleanLine(s string) string { return Short(redact.Scrub(s), 160) }
 
 // Short cuts a text to n characters.
 func Short(s string, n int) string {
@@ -131,14 +131,24 @@ func Short(s string, n int) string {
 
 // RolloutText says in words what a rollout changed.
 func RolloutText(o model.Observation) string {
+	rev, _ := PayloadInt64(o.Payload, "revision")
+	return fmt.Sprintf("rollout of revision %d changed %s", rev, ChangeText(o))
+}
+
+// ChangeText lists the changes of a rollout or of a commit.
+func ChangeText(o model.Observation) string {
 	var parts []string
 	for _, c := range PayloadMaps(o.Payload, "changes") {
 		field, of := str(c, "field"), ""
 		if name := str(c, "container"); name != "" {
 			of = " of " + name
+		} else if p := str(c, "path"); p != "" {
+			of = " (" + p + ")"
 		}
 		from, to := str(c, "from"), str(c, "to")
 		switch {
+		case field == "config key":
+			parts = append(parts, fmt.Sprintf("key %s of ConfigMap %s", str(c, "key"), str(c, "configmap")))
 		case field == "image":
 			parts = append(parts, fmt.Sprintf("image%s: %s to %s", of, str(c, "image_from"), str(c, "image_to")))
 		case field == "env":
@@ -149,6 +159,5 @@ func RolloutText(o model.Observation) string {
 			parts = append(parts, field+of)
 		}
 	}
-	rev, _ := PayloadInt64(o.Payload, "revision")
-	return fmt.Sprintf("rollout of revision %d changed %s", rev, strings.Join(parts, ", "))
+	return strings.Join(parts, ", ")
 }

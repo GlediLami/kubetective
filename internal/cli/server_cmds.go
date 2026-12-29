@@ -90,7 +90,7 @@ debugging - only enable when you need a profile).`,
 				live := newEngine(collectors...)
 				rest = &server.REST{Inv: live, Store: record.NewDefaultStore(), ClusterID: clusterID, Replay: replay}
 				rest.Scan = func(ctx contextPkg.Context, namespace string) (any, error) {
-					return scan.Run(ctx, client, live, scan.Options{Namespace: namespace, Since: 30 * time.Minute})
+					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Since: 30 * time.Minute})
 				}
 				rest.Alerts = alertEndpoint(ctx, kubeconfig, kubeCtx)
 			}
@@ -225,7 +225,7 @@ deliberately no apply tool.`,
 				Store:     store,
 				ClusterID: clusterID,
 				Scan: func(ctx contextPkg.Context, namespace string) (any, error) {
-					return scan.Run(ctx, client, live, scan.Options{Namespace: namespace, Since: 30 * time.Minute})
+					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Since: 30 * time.Minute})
 				},
 				Replay: func(ctx contextPkg.Context, incidentID string, target model.ResourceRef) (*api.InvestigationResult, error) {
 					inc, err := store.Load(incidentID)

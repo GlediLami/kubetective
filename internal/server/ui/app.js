@@ -93,7 +93,14 @@ function say(o) {
     case "node.capacity": return `Node has ${p.cpu} CPU and ${p.memory} memory`;
     case "resource.owner": return `Owned by ${p.owner_kind} ${p.owner_name}`;
     case "service.state": return `${p.ready_endpoints} of ${p.total_endpoints} endpoints ready`;
-    case "dependency.state": return `Calls service ${p.service} (${p.via}): ${p.exists === false ? "it does not exist" : `${p.ready_endpoints} of ${p.total_endpoints} endpoints ready`}`;
+    case "dependency.state": return `Calls service ${p.service} (${p.via}): ${p.exists === false ? "it does not exist" : `${p.ready_endpoints} of ${p.total_endpoints} endpoints ready`}${(p.blocked_by || []).length ? `, blocked by policy ${p.blocked_by.join(", ")}` : ""}`;
+    case "network.dns": return `Policy ${(p.blocked_by || []).join(", ")} blocks DNS`;
+    case "route.state": {
+      const to = (p.backends || []).map((b) => `${b.service}${b.port ? `:${b.port}` : ""}${b.exists === false ? " (does not exist)" : b.port_exists === false ? " (no such port)" : ""}`).join(", ");
+      return `Leads to ${to || "nothing"}${p.class ? `, class ${p.class}${p.class_exists === false ? " (does not exist)" : ""}` : ""}`;
+    }
+    case "gateway.state": return `Gateway of class ${p.class}${(p.conditions || []).length ? `: ${p.conditions.map((c) => `${c.type} is ${c.status}`).join(", ")}` : " works"}`;
+    case "certificate.state": return `Certificate is ${p.ready ? "ready" : "not ready"}${p.not_after ? `, valid until ${p.not_after}` : ""}`;
     case "dependency.dependent": return `Called by ${p.dependent}`;
     case "pvc.state": return `Claim is ${p.phase}, asks for ${p.requested}`;
     case "hpa.state": return `${p.current_replicas} replicas, maximum ${p.max_replicas}`;
@@ -116,7 +123,11 @@ function roleOf(o) {
     case "event.recorded": return p.reason === "ScalingReplicaSet" ? "changed" : BAD_EVENTS.test(p.reason) || p.type === "Warning" ? "broke" : "";
     case "node.condition": return p.status === "True" && p.type !== "Ready" ? "broke" : "";
     case "pod.state": return p.phase === "Failed" ? "broke" : "";
-    case "service.state": case "dependency.state": return p.ready_endpoints === 0 || p.exists === false ? "broke" : "";
+    case "network.dns": return "broke";
+    case "route.state": return (p.backends || []).some((b) => b.exists === false || b.port_exists === false) || (p.class_exists === false && !p.has_address) ? "broke" : "";
+    case "gateway.state": return (p.conditions || []).length ? "broke" : "";
+    case "certificate.state": return p.ready ? "" : "broke";
+    case "service.state": case "dependency.state": return (p.blocked_by || []).length || p.ready_endpoints === 0 || p.exists === false ? "broke" : "";
     case "hpa.state": return p.at_max ? "broke" : "";
     case "pvc.state": return p.phase === "Pending" ? "broke" : "";
     default: return "";
@@ -261,7 +272,7 @@ function drawCase() {
     because = [h("b", {}, `${m} points from ${count(top.entries.length, "piece")} of evidence. `),
       same.length ? `${count(same.length, "more pod")} with the same cause. ` : "",
       second ? `The next explanation, "${second.claim.split(":")[0]}", has ${Math.round(second.score.margin)}.` : causes.length > 1 + same.length ? "The other explanations were ruled out." : "No other explanation matched.",
-      top.category === "config-regression" && /commit/i.test(top.claim) ? " The commit is matched by time and file name. Read its diff before you roll back." : ""];
+      top.category === "config-regression" && /commit/i.test(top.claim) ? " A commit is matched by time and by what it changed, which is not proof. Read its diff before you roll back." : ""];
   } else if (inc.status === "UNKNOWN") {
     verdict = "Something is broken, and no rule explains it";
     because = (inc.unexplained || []).join(". ") + ".";
@@ -303,7 +314,7 @@ function drawCase() {
 
 // ---- time
 
-const LANE = { commit: 0, application: 1, deployment: 2, statefulset: 2, daemonset: 2, cronjob: 2, job: 3, namespace: 0, hpa: 3, replicaset: 4, pod: 5, service: 6, pvc: 7, node: 8 };
+const LANE = { commit: 0, application: 1, deployment: 2, statefulset: 2, daemonset: 2, cronjob: 2, job: 3, namespace: 0, hpa: 3, replicaset: 4, pod: 5, service: 6, ingress: 6, httproute: 6, gateway: 6, certificate: 7, pvc: 7, node: 8 };
 const laneOf = (o) => (o.kind === "git.commit" ? { key: "commit", kind: "commit", name: "Commits" } : { key: refText(o.resource), kind: o.resource.kind, name: o.resource.name });
 
 function niceStep(ms) {
@@ -418,7 +429,7 @@ function drawCauses() {
 
 // ---- resource map
 
-const COLUMN = { commit: 0, application: 0, deployment: 1, statefulset: 1, daemonset: 1, cronjob: 1, job: 2, namespace: 0, hpa: 0, replicaset: 2, pod: 3, service: 4, pvc: 4, node: 5 };
+const COLUMN = { commit: 0, application: 0, deployment: 1, statefulset: 1, daemonset: 1, cronjob: 1, job: 2, namespace: 0, hpa: 0, replicaset: 2, pod: 3, service: 4, pvc: 4, ingress: 5, httproute: 5, gateway: 5, certificate: 5, node: 5 };
 const columnOf = (n) => (COLUMN[n.kind] ?? 4) + (n.depth ? 0.5 : 0);
 const LINK = { OWNS: "owns", RUNS_ON: "runs on", DEPENDS_ON: "calls", SELECTS: "selects", MOUNTS: "mounts", CHANGED: "changed", WAITS: "waits for", ROUTES_TO: "routes to", CONFIGURED_BY: "configured by" };
 function drawMap() {
@@ -583,8 +594,13 @@ function show(v) {
   if (Array.isArray(v)) return v.every((x) => typeof x !== "object") ? v.join("\n") : JSON.stringify(v, null, 1);
   return v !== null && typeof v === "object" ? JSON.stringify(v, null, 1).replace(/^\{\n|\n\}$|"/g, "").replace(/^ /gm, "") || "none" : String(v);
 }
+// changeLines writes a diff as "memory limit of app: 1Gi to 256Mi", one per line.
+const changeLines = (list) => list.map((c) => {
+  const from = c.from ?? c.image_from, to = c.to ?? c.image_to, of = c.container ? ` of ${c.container}` : c.path ? ` (${c.path})` : c.configmap ? ` ${c.key} of ${c.configmap}` : "";
+  return `${c.field}${c.env ? ` ${c.env}` : ""}${of}${from !== undefined || to !== undefined ? `: ${from} to ${to}` : ""}`;
+}).join("\n") || "nothing in this workload";
 function factCard(o) {
-  const pairs = Object.entries(o.payload || {}).filter(([, v]) => v !== "" && v !== null);
+  const pairs = Object.entries(o.payload || {}).filter(([k, v]) => v !== "" && v !== null && k !== "diff_read").map(([k, v]) => [k, k === "changes" && Array.isArray(v) ? changeLines(v) : v]);
   return h("article", { class: "fact" },
     h("header", {}, h("h3", {}, h("i", { class: "dot", "data-role": roleOf(o) || null }), say(o)), h("p", {}, `${o.resource.kind} ${o.resource.name}, ${zero(o.timestamp) ? "no time" : clock.format(new Date(o.timestamp))}`)),
     h("dl", { class: "pairs" }, pairs.map(([k, v]) => [h("dt", {}, k.replaceAll("_", " ")), h("dd", {}, show(v))])),

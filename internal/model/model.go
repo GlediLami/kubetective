@@ -137,6 +137,10 @@ const (
 	CatCPU           HypothesisCategory = "cpu-throttling"
 	CatUpstream      HypothesisCategory = "upstream-dependency"
 
+	CatNetPolicy      HypothesisCategory = "network-policy"
+	CatRouting        HypothesisCategory = "routing"
+	CatCertificate    HypothesisCategory = "certificate"
+	CatCustom         HypothesisCategory = "custom-rule"
 	CatCreateBlocked  HypothesisCategory = "pod-creation-blocked"
 	CatNodeDown       HypothesisCategory = "node-not-ready"
 	CatLoadBalancer   HypothesisCategory = "load-balancer"
@@ -165,6 +169,7 @@ type Hypothesis struct {
 	Evidence       []string           `json:"evidence,omitempty"`       // Evidence.IDs supporting
 	Contradictions []string           `json:"contradictions,omitempty"` // Evidence.IDs contradicting
 	Missing        []string           `json:"missing,omitempty"`        // Evidence.IDs expected but absent
+	Action         string             `json:"action,omitempty"`         // what to do, when the rule that made it says so
 	AIGenerated    bool               `json:"ai_generated,omitempty"`   // labeled, never CAUSED_BY-capable
 }
 
@@ -347,6 +352,8 @@ var kindAliases = map[string]string{
 	"no": "node", "nodes": "node",
 	"jobs": "job",
 	"cj":   "cronjob", "cronjobs": "cronjob",
+	"ing": "ingress", "ingresses": "ingress",
+	"httproutes": "httproute", "gtw": "gateway", "gateways": "gateway",
 }
 
 // CanonicalKind turns a kind as typed into the form records use, so

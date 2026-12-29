@@ -1,0 +1,19 @@
+name: live-migration-job-no-db
+description: >-
+  RECORDED LIVE. A database migration runs as a Job. The Service of the database
+  does not exist, so every attempt ends with exit code 1.
+ground_truth:
+  root_cause: >-
+    The migration Job cannot resolve its database, because the Service it calls does
+    not exist.
+  top_hypothesis_category: job-failure
+  min_score: 0.90
+  expected_finding_analyzers: [job]
+  expected_status: UPSTREAMDOWN
+mutations:
+  - name: without-the-job
+    reason: >-
+      The state of the Job says that its retries are used up. Without it only the
+      failed pod is left, and the dead dependency explains that.
+    remove_kinds: [job.state]
+    expect_category: upstream-dependency

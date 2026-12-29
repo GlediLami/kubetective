@@ -29,6 +29,9 @@ const (
 	weightNodePressure = score.WeightSupporting    // contradiction: infrastructure trouble competes with the change
 	weightEarlier      = score.WeightCorroborating // contradiction: it was broken before the commit
 	weightSymptom      = score.WeightPrimary       // mechanism: the failure follows the change
+	weightDiff         = score.WeightSupporting    // the commit changes the setting that failed
+	weightRollout      = score.WeightContextual    // the last rollout made the same change
+	weightUnrelated    = score.WeightCorroborating // contradiction: the change does not explain the failure
 )
 
 // maxRegressionAge is how far before the onset a commit still counts as a
@@ -66,22 +69,28 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	}
 
 	// Relevant changes: commits/GitOps state on the failing resources.
-	commits := map[string]model.Observation{} // resource → newest commit
+	all := map[string][]model.Observation{}   // resource → its commits
 	gitops := map[string]model.Observation{}  // resource → gitops state
 	changes := map[string]model.Observation{} // resource → newest deployment.state
 	for _, o := range in.Observations {
 		key := o.Resource.String()
 		switch o.Kind {
 		case "git.commit":
-			if cur, ok := commits[key]; !ok || o.Timestamp.After(cur.Timestamp) {
-				commits[key] = o
-			}
+			all[key] = append(all[key], o)
 		case "gitops.state":
 			gitops[key] = o
 		case "deployment.state":
 			if cur, ok := changes[key]; !ok || o.Timestamp.After(cur.Timestamp) {
 				changes[key] = o
 			}
+		}
+	}
+
+	commits := map[string]model.Observation{} // resource → the commit to blame
+	verdicts := map[string]verdict{}
+	for key, list := range all {
+		if c, v := pick(list, failures(in.Observations, list[0].Resource), onset); c != nil {
+			commits[key], verdicts[key] = *c, v
 		}
 	}
 
@@ -236,7 +245,36 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		// Mechanism: the failure follows the change. This is what makes the
 		// regression hypothesis the *explanation* rather than a coincidence:
 		// change applied → symptom observed, temporally ordered.
-		if !failedBefore {
+		diffText := ""
+		if commit != nil && !failedBefore {
+			diffText = analyze.Short(analyze.ChangeText(*commit), 160)
+			add := func(k, claim, label string, w float64, polarity int) {
+				e := model.Evidence{ID: fmt.Sprintf("configregression.%s.%s", resName(res), k), Claim: claim, Weight: w, Strength: 1.0}
+				evs = append(evs, e)
+				terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: label, Weight: w, Strength: 1.0, Polarity: polarity})
+			}
+			switch verdicts[key] {
+			case explains:
+				add("diff", "the commit changes the setting that failed", "the diff explains the failure: "+diffText, weightDiff, +1)
+			case unrelated:
+				add("unrelated", "the change does not explain the failure", "contradicting: the diff does not explain this failure: "+diffText, weightUnrelated, -1)
+			}
+			if deployed(in.Observations, *commit, res.Name) {
+				add("rollout", "the last rollout made the same change", "the last rollout made the same change", weightRollout, +1)
+			}
+		}
+		// A change that cannot cause the failure is not its mechanism, even when
+		// the failure came after it.
+		down := ""
+		if commit != nil && !failedBefore && verdicts[key] != explains {
+			down = calledServiceDown(in.Observations, res)
+		}
+		if down != "" {
+			e := model.Evidence{ID: fmt.Sprintf("configregression.%s.upstream", resName(res)), Claim: "a service this workload calls is down", Weight: weightUnrelated, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "contradicting: service " + down + ", which this workload calls, is down, and the commit does not explain that", Weight: weightUnrelated, Strength: 1.0, Polarity: -1})
+		}
+		if !failedBefore && verdicts[key] != unrelated && down == "" {
 			eSymptom := model.Evidence{
 				ID:     fmt.Sprintf("configregression.%s.symptom", resName(res)),
 				Claim:  "failure observed after the change",
@@ -270,6 +308,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			sha, _ := commit.Payload["sha"].(string)
 			msg, _ := commit.Payload["message"].(string)
 			claim = fmt.Sprintf("Configuration regression: commit %s (%s) preceded the failure", sha, firstLine(msg))
+			if verdicts[key] == explains && diffText != "" {
+				claim += ". It changed " + diffText
+			}
 		}
 		findings = append(findings, model.Finding{
 			ID:          fmt.Sprintf("configregression.%s", resName(res)),

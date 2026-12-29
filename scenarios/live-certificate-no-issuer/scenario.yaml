@@ -1,0 +1,11 @@
+name: live-certificate-no-issuer
+description: >-
+  RECORDED LIVE. A cert-manager Certificate names an issuer that nobody created. The
+  Ingress and the pods are healthy.
+ground_truth:
+  root_cause: >-
+    The issuer of the certificate does not exist, so it was never issued.
+  top_hypothesis_category: certificate
+  min_score: 0.80
+  expected_finding_analyzers: [certificate]
+  expected_status: CERTIFICATE

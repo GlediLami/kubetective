@@ -116,6 +116,20 @@ func Build(observations []model.Observation, changes []model.Change, onset *mode
 				ensureNode(to)
 				addEdge(o.Resource, to, model.EdgeDependsOn, o.ID, 1.0)
 			}
+		case "route.state":
+			// ingress or HTTPRoute → the services behind it (ROUTES_TO).
+			ensureNode(o.Resource)
+			for _, b := range objects(o.Payload["backends"]) {
+				if svc := str(b, "service"); svc != "" {
+					ns := str(b, "namespace")
+					if ns == "" {
+						ns = o.Resource.Namespace
+					}
+					to := model.ResourceRef{Kind: "service", Namespace: ns, Name: svc}
+					ensureNode(to)
+					addEdge(o.Resource, to, model.EdgeRoutesTo, o.ID, 1.0)
+				}
+			}
 		}
 	}
 
@@ -244,4 +258,21 @@ func payloadFloat(p map[string]any, key string) (float64, bool) {
 		return f, err == nil
 	}
 	return 0, false
+}
+
+// objects reads a list of objects, as collected or as read back from a record.
+func objects(v any) []map[string]any {
+	switch l := v.(type) {
+	case []map[string]any:
+		return l
+	case []any:
+		var out []map[string]any
+		for _, x := range l {
+			if m, ok := x.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	return nil
 }

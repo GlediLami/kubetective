@@ -1,0 +1,11 @@
+name: live-service-port-name
+description: >-
+  RECORDED LIVE. A Service sends traffic to a port name that no container declares.
+  All pods are healthy.
+ground_truth:
+  root_cause: >-
+    The targetPort of the Service is the name "web", which no container port has.
+  top_hypothesis_category: service
+  min_score: 0.90
+  expected_finding_analyzers: [service]
+  expected_status: NOENDPOINTS

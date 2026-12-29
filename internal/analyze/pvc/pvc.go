@@ -65,11 +65,15 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 	}
 	for _, o := range in.Observations {
-		if !a.Supports(o) {
+		if o.Kind != "event.recorded" || !a.Supports(o) {
 			continue
 		}
-		// FailedBinding events target the PVC resource (or the pod volume).
-		if c := claims[o.Resource.String()]; c != nil {
+		// Kubernetes names the kind in full in events.
+		res := o.Resource
+		if res.Kind == "persistentvolumeclaim" {
+			res.Kind = "pvc"
+		}
+		if c := claims[res.String()]; c != nil {
 			c.events = append(c.events, o)
 		}
 	}
@@ -133,9 +137,13 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			terms = append(terms, score.EvidenceTerm{ID: eReq.ID, Label: fmt.Sprintf("requested storage: %s", c.request), Weight: weightRequest, Strength: 1.0, Polarity: +1})
 		}
 
+		claimText := fmt.Sprintf("PersistentVolumeClaim %s cannot bind", res.Name)
+		if msg != "" {
+			claimText += ": " + msg
+		}
 		h := model.Hypothesis{
 			ID:       fmt.Sprintf("pvc.%s", res.Name),
-			Claim:    fmt.Sprintf("PersistentVolumeClaim cannot bind: %s", msg),
+			Claim:    claimText,
 			Category: model.CatPVC,
 			Status:   model.StatusLikely,
 			Score:    breakdown(terms),

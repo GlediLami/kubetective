@@ -92,7 +92,7 @@ func BuildDigest(res *api.InvestigationResult, maxHypotheses, maxTimeline, maxCh
 			break
 		}
 		td := TimelineDigest{
-			Time:   ev.Observation.Timestamp.Format("15:04:05"),
+			Time:   ev.Observation.Timestamp.UTC().Format("15:04:05"),
 			Kind:   ev.Observation.Kind,
 			Reason: reasonOf(ev.Observation),
 		}

@@ -1,6 +1,6 @@
 // Package git implements the Git collector: it reads a local repository and
 // emits git.commit observations for commits that touched manifests matching
-// the investigation's target (workload name). This is the "who changed it and
+// the investigation's target (workload name), with what changed in them. This is the "who changed it and
 // why" half of the config-regression story.
 //
 // The collector is optional and failure-tolerant: no repository configured or
@@ -9,6 +9,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"path"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/storer"
 
 	"github.com/GlediLami/kubetective/internal/collect"
+	"github.com/GlediLami/kubetective/internal/collect/manifest"
 	"github.com/GlediLami/kubetective/internal/model"
 )
 
@@ -112,25 +114,36 @@ func (c *Collector) Collect(_ context.Context, scope *collect.ScopePlan) ([]mode
 		for _, s := range stats {
 			files = append(files, s.Name)
 		}
+		diffs := diffsOf(commit, files, scope)
 		targets := matchingTargets(scope, files)
+		for _, t := range scope.Targets {
+			// A file that defines the workload counts, whatever its name is.
+			if diffs[t].Workload && !contains(targets, t) {
+				targets = append(targets, t)
+			}
+		}
 		if len(targets) == 0 {
 			return nil
 		}
 		short := commit.Hash.String()[:8]
 		for _, t := range targets {
+			payload := map[string]any{
+				"sha":      short,
+				"author":   commit.Author.Name,
+				"email":    commit.Author.Email,
+				"message":  commit.Message,
+				"files":    files,
+				"workload": t.Name,
+			}
+			if d := diffs[t]; d.Read {
+				payload["diff_read"], payload["changes"] = true, d.Changes
+			}
 			obs = append(obs, collect.NewObservation(
 				"git.commit",
 				model.SourceRef{System: "git", Query: "git log --name-only (matching target)"},
 				commit.Committer.When.UTC(),
 				t,
-				map[string]any{
-					"sha":      short,
-					"author":   commit.Author.Name,
-					"email":    commit.Author.Email,
-					"message":  commit.Message,
-					"files":    files,
-					"workload": t.Name,
-				},
+				payload,
 				1.0,
 			))
 		}
@@ -140,6 +153,86 @@ func (c *Collector) Collect(_ context.Context, scope *collect.ScopePlan) ([]mode
 		return obs, refs, err
 	}
 	return obs, refs, nil
+}
+
+const (
+	maxDiffFiles = 20
+	maxFileSize  = 1 << 20
+)
+
+// diffsOf compares the manifests a commit changed with their version before it.
+// Read is only true when every changed manifest could be compared: with one
+// unreadable file, "nothing changed" would be a guess.
+func diffsOf(commit *object.Commit, files []string, scope *collect.ScopePlan) map[model.ResourceRef]manifest.Diff {
+	out := map[model.ResourceRef]manifest.Diff{}
+	var parent *object.Commit // nil for the first commit, where every file is new
+	if commit.NumParents() > 0 {
+		var err error
+		if parent, err = commit.Parent(0); err != nil {
+			return out // a shallow clone ends here
+		}
+	}
+	names := map[string]bool{}
+	for _, n := range workloadNames(scope) {
+		names[n] = true
+	}
+	all, n := true, 0
+	for _, f := range files {
+		if ext := strings.ToLower(path.Ext(f)); ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+		if n++; n > maxDiffFiles {
+			all = false
+			break
+		}
+		before, ok1 := content(parent, f)
+		after, ok2 := content(commit, f)
+		for _, t := range scope.Targets {
+			d := manifest.Compare(before, after, names, t.Namespace)
+			// A file about something else says nothing about this target.
+			if !d.Workload && len(matchingTargets(&collect.ScopePlan{Targets: []model.ResourceRef{t}, Prior: scope.Prior}, []string{f})) == 0 {
+				continue
+			}
+			cur := out[t]
+			cur.Workload = cur.Workload || d.Workload
+			cur.Changes = append(cur.Changes, d.Changes...)
+			cur.Read = true
+			out[t] = cur
+			all = all && ok1 && ok2 && d.Read
+		}
+	}
+	if !all || n == 0 {
+		for t, d := range out {
+			d.Read = len(d.Changes) > 0
+			out[t] = d
+		}
+	}
+	return out
+}
+
+// content reads a file of a commit. A file that does not exist is empty.
+func content(c *object.Commit, name string) ([]byte, bool) {
+	if c == nil {
+		return nil, true
+	}
+	f, err := c.File(name)
+	if err != nil {
+		return nil, errors.Is(err, object.ErrFileNotFound)
+	}
+	if f.Size > maxFileSize {
+		return nil, false
+	}
+	s, err := f.Contents()
+	return []byte(s), err == nil
+}
+
+func contains(list []model.ResourceRef, r model.ResourceRef) bool {
+	for _, x := range list {
+		if x == r {
+			return true
+		}
+	}
+	return false
 }
 
 // workloadNames collects the workload names relevant to the investigation:

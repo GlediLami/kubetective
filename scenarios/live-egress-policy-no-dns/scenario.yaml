@@ -1,0 +1,25 @@
+name: live-egress-policy-no-dns
+description: >-
+  RECORDED LIVE. The first egress policy of a namespace allows the database and
+  forgets DNS. The log says "bad address". The 1.4 collector recorded the policy,
+  and the engine still blamed the crash loop at first.
+ground_truth:
+  root_cause: >-
+    The egress policy has no rule for DNS, so the pod cannot resolve the name of its
+    database.
+  top_hypothesis_category: network-policy
+  min_score: 0.85
+  expected_finding_analyzers: [netpolicy]
+  expected_status: NETPOLICY
+mutations:
+  - name: without-the-policy
+    reason: >-
+      The policy explains why the lookup fails. Without it only the crash is left.
+    remove_kinds: [network.dns]
+    expect_category: crashloop
+  - name: without-the-log
+    reason: >-
+      A blocked DNS port only matters when a lookup fails. The log says that one
+      did.
+    remove_kinds: [log.snippet]
+    expect_category: crashloop

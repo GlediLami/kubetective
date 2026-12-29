@@ -127,6 +127,10 @@ var traceRules = map[string]traceRule{
 	"configregression.change":       {onWorkload, anyOf(kind("deployment.state"), event("ScalingReplicaSet"))},
 	"configregression.gitops":       {onSelf, kind("gitops.state")},
 	"configregression.symptom":      {anywhere, failing}, // the analyzer asks for any failure in the record
+	"configregression.diff":         {onWorkload, kind("git.commit")},
+	"configregression.unrelated":    {onWorkload, kind("git.commit")},
+	"configregression.upstream":     {anywhere, dependencyNamed},
+	"configregression.rollout":      {onWorkload, kind("rollout.changed")},
 	"configregression.earlier":      {onWorkload, crash},
 	"configregression.nodepressure": {anywhere, condition("")},
 
@@ -145,6 +149,15 @@ var traceRules = map[string]traceRule{
 	"crashloop.exit-logs": {onSelf, kind("log.snippet")},
 	"crashloop.oom":       {onSelf, oomKill},
 	"crashloop.upstream":  {onSelf, dependencyNamed},
+
+	"crashloop.dnspolicy":   {onSelf, kind("network.dns")},
+	"initblocked.dnspolicy": {onSelf, kind("network.dns")},
+	"crashloop.netpolicy":   {onSelf, dependencyNamed},
+	"initblocked.netpolicy": {onSelf, dependencyNamed},
+	"probe.netpolicy":       {onSelf, dependencyNamed},
+
+	"crashloop.probekill": {onSelf, func(o model.Observation, _ string) bool { return probeKill(o) }},
+	"probe.kill":          {onSelf, func(o model.Observation, _ string) bool { return probeKill(o) }},
 
 	"probe.event":    {onSelf, event("Unhealthy")},
 	"probe.message":  {onSelf, quoted(event("Unhealthy"))},
@@ -236,6 +249,12 @@ var traceRules = map[string]traceRule{
 	"job.exit":     {onWorkload, crash},
 	"job.log":      {onWorkload, kind("log.snippet")},
 	"job.oom":      {onWorkload, oomKill},
+
+	"netpolicy.policy": {onSelf, dependencyNamed},
+	"netpolicy.calls":  {onSelf, dependencyNamed},
+	"netpolicy.oom":    {onSelf, oomKill},
+	"netpolicy.dns":    {onSelf, kind("network.dns")},
+	"netpolicy.log":    {onSelf, anyOf(kind("log.snippet"), event("Unhealthy"))},
 
 	"terminating.overdue":    {onSelf, kind("resource.terminating")},
 	"terminating.conditions": {onSelf, kind("resource.terminating")},

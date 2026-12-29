@@ -1,0 +1,19 @@
+name: live-slow-start-liveness
+description: >-
+  RECORDED LIVE. The application needs longer to start than the liveness probe
+  allows. The kubelet kills it, again and again, with exit code 137. That code also
+  belongs to an OOM kill, and the log holds no error.
+ground_truth:
+  root_cause: >-
+    The liveness probe starts too early and kills the application before it listens.
+  top_hypothesis_category: probe
+  min_score: 0.95
+  expected_finding_analyzers: [probe]
+  expected_status: CRASHLOOPBACKOFF
+mutations:
+  - name: without-the-events
+    reason: >-
+      The kubelet writes that it killed the container because of the probe. Without
+      its events only an exit code is left.
+    remove_kinds: [event.recorded]
+    expect_category: crashloop

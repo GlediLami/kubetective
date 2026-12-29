@@ -18,6 +18,7 @@ const (
 	weightEvent   = score.WeightPrimary
 	weightMessage = score.WeightCorroborating
 	weightRestart = score.WeightContextual
+	weightKill    = score.WeightStrong        // the kubelet says that the probe killed the container
 	weightOOM     = score.WeightCorroborating // contradiction: an OOMKill outranks a failing probe
 	// contradiction: the probe reports a problem that is explained elsewhere,
 	// by a starved CPU or a dead dependency. The probe did its job.
@@ -76,6 +77,8 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	}
 	starved := analyze.CPUStarved(in.Observations)
 	dead := analyze.DeadDependencies(in.Observations)
+	kills := analyze.ProbeKills(in.Observations)
+	blocked := analyze.BlockedDependencies(in.Observations)
 	for _, o := range in.Observations {
 		g := groups[o.Resource.String()]
 		if g == nil {
@@ -134,6 +137,16 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, eRestart)
 			terms = append(terms, score.EvidenceTerm{ID: eRestart.ID, Label: fmt.Sprintf("restarted after probe failures (×%d)", g.restarts), Weight: weightRestart, Strength: 1.0, Polarity: +1})
 		}
+		claim := fmt.Sprintf("Probe failing: %s", msg)
+		// A probe that fails because of something else is only the messenger, and so
+		// is its kill.
+		_, slow := starved[key]
+		if n := kills[key]; n > 0 && !slow && len(dead[key]) == 0 && len(blocked[key]) == 0 {
+			claim = fmt.Sprintf("The kubelet keeps killing the container because its probe fails: %s", msg)
+			eKill := model.Evidence{ID: fmt.Sprintf("probe.%s.kill", res.Name), Claim: "the kubelet killed the container because of the probe", Weight: weightKill, Strength: 1.0}
+			evs = append(evs, eKill)
+			terms = append(terms, score.EvidenceTerm{ID: eKill.ID, Label: fmt.Sprintf("the kubelet killed the container because of it (×%d)", n), Weight: weightKill, Strength: 1.0, Polarity: +1})
+		}
 		if oomOnResource[key] {
 			eOOM := model.Evidence{
 				ID:          fmt.Sprintf("probe.%s.oom", res.Name),
@@ -156,10 +169,13 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if d := dead[key]; len(d) > 0 {
 			against("upstream", fmt.Sprintf("service %s, which this pod calls, is down", d[0].Service), weightExplained)
 		}
+		if b := blocked[key]; len(b) > 0 && (b[0].ViaKind == "probe" || kills[key] == 0) {
+			against("netpolicy", fmt.Sprintf("a NetworkPolicy keeps this pod from service %s", b[0].Service), weightExplained)
+		}
 
 		h := model.Hypothesis{
 			ID:       fmt.Sprintf("probe.%s", res.Name),
-			Claim:    fmt.Sprintf("Probe failing: %s", msg),
+			Claim:    claim,
 			Category: model.CatProbe,
 			Status:   model.StatusLikely,
 			Score:    breakdown(terms),
