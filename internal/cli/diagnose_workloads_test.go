@@ -259,6 +259,16 @@ func TestDiagnoseTerminating(t *testing.T) {
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "prod", DeletionTimestamp: &at, Finalizers: []string{"x"}}, Status: corev1.NamespaceStatus{Conditions: []corev1.NamespaceCondition{
 		{Type: corev1.NamespaceDeletionDiscoveryFailure, Status: corev1.ConditionTrue, Message: "unable to retrieve the complete list of server APIs: metrics.k8s.io/v1beta1"}}}}
 	wantTop(t, diagnose(t, fake.NewSimpleClientset(ns), "namespace", "prod"), model.CatTerminating, "API service of the cluster does not answer")
+	// As a real API server reports it: both conditions, the vague one first.
+	ns.Status.Conditions = []corev1.NamespaceCondition{
+		{Type: corev1.NamespaceContentRemaining, Status: corev1.ConditionTrue, Message: "Some resources are remaining: configmaps. has 1 resource instances"},
+		{Type: corev1.NamespaceFinalizersRemaining, Status: corev1.ConditionTrue, Message: "Some content in the namespace has finalizers remaining: example.com/cleanup in 1 resource instances"},
+	}
+	res = diagnose(t, fake.NewSimpleClientset(ns), "namespace", "prod")
+	wantTop(t, res, model.CatTerminating, "objects in it wait for a finalizer")
+	if label := topHypothesis(res).Score.Lines[1].Label; !strings.Contains(label, "example.com/cleanup") {
+		t.Errorf("the finalizer is not named: %s", label)
+	}
 }
 
 // WHAT CHANGED works without Git, and never shows an env value.

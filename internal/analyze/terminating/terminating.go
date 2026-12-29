@@ -28,6 +28,20 @@ func (a *Analyzer) NeedsEvidence(_ model.Hypothesis) []analyze.EvidenceRequest {
 
 func (a *Analyzer) Explain(f model.Finding) string { return f.Title + ": " + f.Description }
 
+type nsCause struct {
+	rank int
+	text string
+}
+
+var namespaceCause = map[string]nsCause{
+	// Without the API that serves them, nobody can list what is left.
+	"NamespaceDeletionDiscoveryFailure":           {3, "an API service of the cluster does not answer, so its objects cannot be listed"},
+	"NamespaceFinalizersRemaining":                {2, "objects in it wait for a finalizer"},
+	"NamespaceContentRemaining":                   {1, "there are still objects in it"},
+	"NamespaceDeletionContentFailure":             {1, "there are still objects in it"},
+	"NamespaceDeletionGroupVersionParsingFailure": {1, "there are still objects in it"},
+}
+
 func (a *Analyzer) Supports(o model.Observation) bool { return o.Kind == "resource.terminating" }
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
@@ -50,29 +64,19 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		node, _ := o.Payload["node"].(string)
 		c := analyze.NewCase("terminating", name)
 		c.For("overdue", fmt.Sprintf("the deletion is overdue by %s", time.Duration(secs)*time.Second), score.WeightPrimary)
-		cause := ""
-		var messages []string
+		// Kubernetes reports several conditions at once. The most specific one wins:
+		// "objects remain" is true whenever a finalizer holds them.
+		cause, message, best := "", "", 0
 		for _, cond := range analyze.PayloadMaps(o.Payload, "conditions") {
 			typ, _ := cond["type"].(string)
-			msg, _ := cond["message"].(string)
-			messages = append(messages, msg)
-			switch typ {
-			case "NamespaceDeletionDiscoveryFailure":
-				// Without the API that serves them, nobody can list what is left.
-				cause = "an API service of the cluster does not answer, so its objects cannot be listed"
-			case "NamespaceFinalizersRemaining":
-				if cause == "" {
-					cause = "objects in it wait for a finalizer"
-				}
-			case "NamespaceContentRemaining", "NamespaceDeletionContentFailure", "NamespaceDeletionGroupVersionParsingFailure":
-				if cause == "" {
-					cause = "there are still objects in it"
-				}
+			if n := namespaceCause[typ]; n.rank > best {
+				best, cause = n.rank, n.text
+				message, _ = cond["message"].(string)
 			}
 		}
 		switch {
 		case cause != "":
-			c.For("conditions", "namespace: "+analyze.Short(strings.Join(messages, " "), 240), score.WeightDecisive)
+			c.For("conditions", "namespace: "+analyze.Short(message, 240), score.WeightDecisive)
 		case down[node]:
 			cause = fmt.Sprintf("node %s does not answer, so nobody can confirm that the containers stopped", node)
 			c.For("node", fmt.Sprintf("node %s is not ready", node), score.WeightSupporting)

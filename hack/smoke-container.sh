@@ -85,7 +85,8 @@ spec:
 apiVersion: v1
 kind: Service
 metadata: {name: no-address, namespace: broken}
-spec: {type: LoadBalancer, selector: {app: over-quota}, ports: [{port: 80}]}
+# No selector: a service without pods behind it has a more important problem.
+spec: {type: LoadBalancer, ports: [{port: 80}]}
 ---
 apiVersion: batch/v1
 kind: Job
