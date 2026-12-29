@@ -1,8 +1,7 @@
 // Package timeline merges observations into a deduplicated, time-sorted,
-// anchored timeline. The anchor is the earliest "critical" observation
-// (terminations, waiting states) - everything is rendered relative to it
-// (t-14m, t+3m) so replays read identically across timezones
-// .
+// anchored timeline. The anchor is the onset: the earliest failure in the
+// record - everything is rendered relative to it
+// (t-14m, t+3m) so replays read identically across timezones.
 package timeline
 
 import (
@@ -12,11 +11,42 @@ import (
 	"github.com/GlediLami/kubetective/internal/model"
 )
 
-// criticalKinds are observation kinds that signal incident onset.
-var criticalKinds = map[string]bool{
-	"container.terminated": true,
-	"container.waiting":    true,
-	"pod.state":            true,
+// FirstFailure returns the time of the earliest container that ended or could
+// not start. It is the onset of the incident, and zero when nothing of that
+// kind was observed. Every part of the engine that says "before the onset" must
+// use this one definition.
+func FirstFailure(observations []model.Observation) time.Time {
+	return earliest(observations, func(o model.Observation) bool {
+		return (o.Kind == "container.terminated" || o.Kind == "container.waiting") && o.Payload["reason"] != "Completed"
+	})
+}
+
+// onset picks what the timeline is anchored at. A pod's start is not a failure,
+// so it counts only when the record holds no sign of one.
+func onset(observations []model.Observation) time.Time {
+	if t := FirstFailure(observations); !t.IsZero() {
+		return t
+	}
+	for _, match := range []func(model.Observation) bool{
+		func(o model.Observation) bool { return o.Kind == "event.recorded" && o.Payload["type"] == "Warning" },
+		func(o model.Observation) bool { return o.Kind == "pod.state" },
+		func(model.Observation) bool { return true },
+	} {
+		if t := earliest(observations, match); !t.IsZero() {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+func earliest(observations []model.Observation, match func(model.Observation) bool) time.Time {
+	var first time.Time
+	for _, o := range observations {
+		if !o.Timestamp.IsZero() && match(o) && (first.IsZero() || o.Timestamp.Before(first)) {
+			first = o.Timestamp
+		}
+	}
+	return first
 }
 
 // Build merges, dedups (by Observation.ID), sorts, and anchors observations.
@@ -43,19 +73,9 @@ func Build(observations []model.Observation) []model.TimelineEvent {
 		return nil
 	}
 
-	// Anchor: the earliest critical observation (termination/waiting/pod
-	// state). A non-critical event before it (e.g. a node condition from
-	// hours ago) must not drag the anchor back - fall back to the earliest
-	// event only when no critical observation exists.
-	var anchor time.Time
-	for _, ev := range events {
-		if criticalKinds[ev.Observation.Kind] && (anchor.IsZero() || ev.Observation.Timestamp.Before(anchor)) {
-			anchor = ev.Observation.Timestamp
-		}
-	}
-	if anchor.IsZero() {
-		anchor = events[0].Observation.Timestamp
-	}
+	// A fact from before the incident, such as a node condition from hours ago,
+	// must not drag the anchor back.
+	anchor := onset(observations)
 	for i := range events {
 		events[i].Offset = events[i].Observation.Timestamp.Sub(anchor)
 	}

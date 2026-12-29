@@ -6,6 +6,7 @@ package change
 
 import (
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
@@ -13,7 +14,8 @@ import (
 	"github.com/GlediLami/kubetective/internal/model"
 )
 
-// changeEventReasons are event reasons that signal a meaningful change.
+// changeEventReasons are event reasons that signal a meaningful change. Failures
+// such as BackOff or Unhealthy are symptoms and do not belong here.
 var changeEventReasons = map[string]bool{
 	"ReplicaSetCreated": true,
 	"ScalingReplicaSet": true,
@@ -24,10 +26,6 @@ var changeEventReasons = map[string]bool{
 	"Pulled":            true,
 	"RollingUpdate":     true,
 	"Killing":           true,
-	"BackOff":           true,
-	"FailedScheduling":  true,
-	"Unhealthy":         true,
-	"OOMKilling":        true,
 }
 
 // Detect extracts candidate changes from observations.
@@ -39,6 +37,15 @@ func Detect(observations []model.Observation, windowStart time.Time) []model.Cha
 			out = append(out, model.Change{
 				Resource:    o.Resource,
 				Description: "deployment state observed (created or updated)",
+				Timestamp:   o.Timestamp,
+			})
+		case "git.commit":
+			sha, _ := o.Payload["sha"].(string)
+			msg, _ := o.Payload["message"].(string)
+			msg, _, _ = strings.Cut(msg, "\n")
+			out = append(out, model.Change{
+				Resource:    o.Resource,
+				Description: truncate("commit "+sha+": "+msg, 100),
 				Timestamp:   o.Timestamp,
 			})
 		case "event.recorded":

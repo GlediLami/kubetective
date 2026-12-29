@@ -18,6 +18,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/score"
+	"github.com/GlediLami/kubetective/internal/timeline"
 )
 
 const (
@@ -56,10 +57,7 @@ func (a *Analyzer) Supports(o model.Observation) bool {
 }
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
-	// The incident onset is the timeline anchor; the engine passes the
-	// earliest event's timestamp via the graph? No - recompute from
-	// observations: the earliest critical observation.
-	onset := onsetOf(in.Observations)
+	onset := timeline.FirstFailure(in.Observations)
 
 	// Symptom: is anything actually wrong on this workload? A regression
 	// hypothesis is only meaningful when the workload is failing.
@@ -198,6 +196,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		// GitOps state evidence (only when it indicates trouble).
 		if g, ok := gitops[key]; ok && gitopsTroubled(g) {
 			cond, _ := g.Payload["condition"].(string)
+			if cond == "" { // the controller gave no message, so name the state it reports
+				health, _ := g.Payload["health"].(string)
+				sync, _ := g.Payload["sync"].(string)
+				cond = strings.Join(strings.Fields(health+" "+sync), ", ")
+			}
 			e := model.Evidence{
 				ID:     fmt.Sprintf("configregression.%s.gitops", resName(res)),
 				Claim:  "GitOps controller reports a problem",
@@ -294,25 +297,6 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		evidence = append(evidence, evs...)
 	}
 	return findings, hypotheses, evidence, nil
-}
-
-// onsetOf finds the earliest failure signal (termination or waiting state) -
-// the regression's "onset" is when the workload started failing, not when it
-// was created.
-func onsetOf(obs []model.Observation) time.Time {
-	var onset time.Time
-	for _, o := range obs {
-		switch o.Kind {
-		case "container.terminated", "container.waiting":
-			if o.Payload["reason"] == "Completed" {
-				continue
-			}
-			if onset.IsZero() || o.Timestamp.Before(onset) {
-				onset = o.Timestamp
-			}
-		}
-	}
-	return onset
 }
 
 // hasSymptom reports whether the workload is failing (a regression claim
