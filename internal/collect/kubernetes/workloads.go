@@ -3,7 +3,6 @@ package kubernetes
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"sort"
 	"strconv"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/GlediLami/kubetective/internal/collect"
+	"github.com/GlediLami/kubetective/internal/collect/manifest"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
@@ -285,114 +285,13 @@ func (c *run) rolloutObservations(ctx context.Context, dep *appsv1.Deployment, r
 	if cur == nil || prev == nil || cur.CreationTimestamp.Before(&prev.CreationTimestamp) || !w.Contains(cur.CreationTimestamp.Time) {
 		return nil
 	}
-	diff := templateDiff(&prev.Spec.Template, &cur.Spec.Template)
+	diff := manifest.TemplateDiff(&prev.Spec.Template, &cur.Spec.Template)
 	if len(diff) == 0 {
 		return nil
 	}
 	return []model.Observation{collect.NewObservation("rollout.changed", ref, cur.CreationTimestamp.Time, res, map[string]any{
 		"revision": revision(cur), "previous_revision": revision(prev), "changes": diff,
 	}, 1.0)}
-}
-
-// templateDiff lists what differs between two pod templates. Env values,
-// commands and arguments can hold a password, so only the fact that they
-// changed is kept.
-func templateDiff(a, b *corev1.PodTemplateSpec) []map[string]any {
-	var out []map[string]any
-	add := func(container, field, from, to string) {
-		out = append(out, map[string]any{"container": container, "field": field, "from": from, "to": to})
-	}
-	compare := func(before, after []corev1.Container) {
-		old := map[string]*corev1.Container{}
-		for i := range before {
-			old[before[i].Name] = &before[i]
-		}
-		for i := range after {
-			n := &after[i]
-			o := old[n.Name]
-			delete(old, n.Name)
-			if o == nil {
-				add(n.Name, "container added", "", "")
-				continue
-			}
-			if o.Image != n.Image {
-				out = append(out, map[string]any{"container": n.Name, "field": "image", "image_from": o.Image, "image_to": n.Image})
-			}
-			for _, res := range []corev1.ResourceName{corev1.ResourceMemory, corev1.ResourceCPU} {
-				if x, y := quantity(o.Resources.Limits, res), quantity(n.Resources.Limits, res); x != y {
-					add(n.Name, string(res)+" limit", x, y)
-				}
-				if x, y := quantity(o.Resources.Requests, res), quantity(n.Resources.Requests, res); x != y {
-					add(n.Name, string(res)+" request", x, y)
-				}
-			}
-			for _, name := range changedEnv(o.Env, n.Env) {
-				out = append(out, map[string]any{"container": n.Name, "field": "env", "env": name})
-			}
-			if !reflect.DeepEqual(o.EnvFrom, n.EnvFrom) {
-				add(n.Name, "env sources", "", "")
-			}
-			if !reflect.DeepEqual(o.Command, n.Command) || !reflect.DeepEqual(o.Args, n.Args) {
-				add(n.Name, "command or arguments", "", "")
-			}
-			if !reflect.DeepEqual(o.LivenessProbe, n.LivenessProbe) || !reflect.DeepEqual(o.ReadinessProbe, n.ReadinessProbe) || !reflect.DeepEqual(o.StartupProbe, n.StartupProbe) {
-				add(n.Name, "probes", "", "")
-			}
-			if !reflect.DeepEqual(o.Ports, n.Ports) {
-				add(n.Name, "ports", "", "")
-			}
-			if !reflect.DeepEqual(o.VolumeMounts, n.VolumeMounts) {
-				add(n.Name, "volume mounts", "", "")
-			}
-			if !reflect.DeepEqual(o.SecurityContext, n.SecurityContext) {
-				add(n.Name, "security context", "", "")
-			}
-		}
-		for i := range before {
-			if old[before[i].Name] != nil {
-				add(before[i].Name, "container removed", "", "")
-			}
-		}
-	}
-	compare(a.Spec.InitContainers, b.Spec.InitContainers)
-	compare(a.Spec.Containers, b.Spec.Containers)
-	if !reflect.DeepEqual(a.Spec.Volumes, b.Spec.Volumes) {
-		add("", "volumes", "", "")
-	}
-	if !reflect.DeepEqual(a.Spec.NodeSelector, b.Spec.NodeSelector) || !reflect.DeepEqual(a.Spec.Affinity, b.Spec.Affinity) || !reflect.DeepEqual(a.Spec.Tolerations, b.Spec.Tolerations) {
-		add("", "scheduling rules", "", "")
-	}
-	if a.Spec.ServiceAccountName != b.Spec.ServiceAccountName {
-		add("", "service account", "", "")
-	}
-	return out
-}
-
-func quantity(l corev1.ResourceList, name corev1.ResourceName) string {
-	if q, ok := l[name]; ok {
-		return q.String()
-	}
-	return "none"
-}
-
-// changedEnv names the variables that were added, removed or changed.
-func changedEnv(a, b []corev1.EnvVar) []string {
-	old := map[string]corev1.EnvVar{}
-	for _, e := range a {
-		old[e.Name] = e
-	}
-	var out []string
-	for _, e := range b {
-		if o, ok := old[e.Name]; !ok || !reflect.DeepEqual(o, e) {
-			out = append(out, e.Name)
-		}
-		delete(old, e.Name)
-	}
-	for name := range old {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // unmatchedPorts compares the target ports of a service with the ports its pods

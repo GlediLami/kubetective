@@ -58,7 +58,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			if err != nil {
 				return err
 			}
-			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Namespace: namespace, Since: since, Max: max, State: state})
+			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Since: since, Max: max, State: state})
 			if err != nil {
 				return err
 			}

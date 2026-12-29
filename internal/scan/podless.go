@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -14,6 +15,8 @@ import (
 	"k8s.io/client-go/tools/pager"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/analyze/certificate"
+	"github.com/GlediLami/kubetective/internal/analyze/route"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
 )
@@ -122,6 +125,26 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 		}
 		if err != nil {
 			unchecked = append(unchecked, c.kind)
+		}
+	}
+	routes, missed := k8scollect.Routes(ctx, client, opt.Dynamic, ns, opt.Now)
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	unchecked = append(unchecked, missed...)
+	for _, o := range routes {
+		if ps := route.Problems(o); len(ps) > 0 {
+			add(o.Resource, analyze.Short(ps[0].Text, 80), o.Resource)
+		}
+		// A certificate is investigated through the route that uses it.
+		if via, _ := o.Payload["via"].(string); via != "" {
+			expired, notIssued := certificate.Broken(o)
+			ref := model.ResourceRef{Kind: strings.SplitN(via, "/", 2)[0], Namespace: o.Resource.Namespace, Name: strings.SplitN(via, "/", 2)[1]}
+			if expired {
+				add(ref, "TLS certificate expired", ref)
+			} else if notIssued {
+				add(ref, "TLS certificate not issued", ref)
+			}
 		}
 	}
 	for _, runs := range jobs {

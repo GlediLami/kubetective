@@ -1,0 +1,15 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: checkout, namespace: checkout}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: checkout}}
+  template:
+    metadata: {labels: {app: checkout}}
+    spec:
+      containers:
+        - name: checkout
+          image: busybox:1.36
+          # Holds about 60 MiB, like a cache that is filled at the start.
+          command: [sh, -c, "echo 'warming cache'; head -c 60000000 /dev/zero | tail | sleep 3600"]
+          resources: {requests: {memory: 128Mi}, limits: {memory: 256Mi}}

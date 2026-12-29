@@ -76,6 +76,8 @@ type Settings struct {
 	WebhookURL    string `yaml:"webhook_url,omitempty"`
 	WebhookSecret string `yaml:"webhook_secret,omitempty"`
 	// Alerts answers alerts where they were raised.
+	// Rules is a file, or a directory of files, with your own rules.
+	Rules    string              `yaml:"rules,omitempty"`
 	Alerts   AlertSettings       `yaml:"alerts,omitempty"`
 	Clusters map[string]Settings `yaml:"clusters,omitempty"` // per-context overrides (v0.9)
 }
@@ -104,6 +106,7 @@ func (s Settings) merge(p Settings) Settings {
 	s.ServerListen = FirstNonEmpty(p.ServerListen, s.ServerListen)
 	s.WebhookURL = FirstNonEmpty(p.WebhookURL, s.WebhookURL)
 	s.WebhookSecret = FirstNonEmpty(p.WebhookSecret, s.WebhookSecret)
+	s.Rules = FirstNonEmpty(p.Rules, s.Rules)
 	s.Alerts = s.Alerts.merge(p.Alerts)
 	s.LLM.Model = FirstNonEmpty(p.LLM.Model, s.LLM.Model)
 	s.LLM.BaseURL = FirstNonEmpty(p.LLM.BaseURL, s.LLM.BaseURL)

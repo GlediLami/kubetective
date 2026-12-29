@@ -91,10 +91,10 @@ func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 			}
 			shown++
 			fmt.Fprintf(w, "  %s  (t%+dm)  %s %s\n",
-				ev.Observation.Timestamp.Format("15:04:05"),
+				ev.Observation.Timestamp.Local().Format("15:04:05"),
 				int(ev.Offset.Minutes()),
 				ev.Observation.Kind,
-				report.Reason(ev.Observation.Payload),
+				strings.TrimSpace(strings.SplitN(report.Reason(ev.Observation.Payload), "\n", 2)[0]),
 			)
 		}
 	}

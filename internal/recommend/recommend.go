@@ -123,6 +123,21 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Risk:   model.RiskMedium,
 			Reason: "the pod has no network sandbox, so none of its containers can start",
 		},
+		model.CatNetPolicy: {
+			Action: "add a rule to the NetworkPolicy named in the cause that allows this traffic",
+			Risk:   model.RiskMedium,
+			Reason: "policies that select a pod block everything no rule allows - check with the owner of the policy first",
+		},
+		model.CatRouting: {
+			Action: "fix the route, class or reference named in the cause",
+			Risk:   model.RiskMedium,
+			Reason: "requests from outside do not reach the service - its pods can be healthy",
+		},
+		model.CatCertificate: {
+			Action: "read the status of the Certificate and its CertificateRequest, then fix the issuer or the DNS record",
+			Risk:   model.RiskLow,
+			Reason: "clients refuse a connection with an expired or missing certificate",
+		},
 		model.CatContainerStart: {
 			Action: "fix the command, the mount path or the security settings named in the runtime's message",
 			Risk:   model.RiskLow,
@@ -140,6 +155,9 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 		},
 	}
 	r, ok := table[h.Category]
+	if h.Action != "" { // a custom rule brings its own
+		r, ok = rule{Action: h.Action, Risk: model.RiskMedium, Reason: "from your rule for this cause"}, true
+	}
 	if !ok {
 		return nil
 	}

@@ -364,16 +364,19 @@ func (r *Redactor) resourceString(s string) string {
 // identityKeys are payload fields that name a thing rather than describe one.
 // They are pseudonymised, never scrubbed, so correlation survives.
 var identityKeys = map[string]string{
-	"container":    "container",
-	"node":         "node",
-	"owner_name":   "workload",
-	"workload":     "workload",
-	"pod":          "workload",
-	"volume_name":  "workload",
-	"service":      "workload",
-	"root_service": "workload",
-	"failing_pod":  "workload",
-	"dependent":    "workload",
+	"container":        "container",
+	"node":             "node",
+	"owner_name":       "workload",
+	"workload":         "workload",
+	"pod":              "workload",
+	"volume_name":      "workload",
+	"service":          "workload",
+	"root_service":     "workload",
+	"failing_pod":      "workload",
+	"dependent":        "workload",
+	"blocked_by":       "workload",
+	"configmap":        "workload",
+	"missing_gateways": "workload",
 }
 
 // structuralKeys carry engine semantics ("OOMKilled", "Running", "MemoryPressure").
@@ -382,7 +385,7 @@ var structuralKeys = map[string]bool{
 	"reason": true, "phase": true, "status": true, "type": true,
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
 	"health": true, "sync": true, "controller": true,
-	"via_kind": true, "failing_reason": true, "field": true,
+	"via_kind": true, "failing_reason": true, "field": true, "blocked_direction": true,
 }
 
 func (r *Redactor) payload(p map[string]any) map[string]any {

@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: shipping, namespace: shipping}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: shipping}}
+  template:
+    metadata: {labels: {app: shipping}}
+    spec:
+      containers:
+        - name: shipping
+          image: busybox:1.36
+          command: [sh, -c, "until nc -w 3 -z $QUEUE_HOST 6379; do sleep 1; done; while nc -w 3 -z $QUEUE_HOST 6379; do sleep 5; done; echo 'error: queue connection lost'; exit 1"]
+          env: [{name: QUEUE_HOST, value: queue}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: queue, namespace: shipping}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: queue}}
+  template:
+    metadata: {labels: {app: queue}}
+    spec:
+      containers:
+        - {name: queue, image: "redis:7-alpine"}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: queue, namespace: shipping}
+spec: {selector: {app: queue}, ports: [{port: 6379}]}

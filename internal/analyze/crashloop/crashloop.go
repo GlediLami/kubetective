@@ -100,6 +100,8 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 	}
 	dead := analyze.DeadDependencies(in.Observations)
+	kills := analyze.ProbeKills(in.Observations)
+	blocked := analyze.BlockedDependencies(in.Observations)
 	// Log snippets (adaptive collection): captured logs corroborate the crash
 	// and are kept for human inspection.
 	logLines := map[string]int{}
@@ -209,6 +211,24 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			}
 			evs = append(evs, eUp)
 			terms = append(terms, score.EvidenceTerm{ID: eUp.ID, Label: fmt.Sprintf("contradicting: service %s, which this pod calls, is down", d[0].Service), Weight: weightUpstream, Strength: 1.0, Polarity: -1})
+		}
+		if n := kills[key]; n > 0 {
+			eKill := model.Evidence{
+				ID:     fmt.Sprintf("crashloop.%s.probekill", res.Name),
+				Claim:  "the kubelet killed the container because of a failed probe",
+				Weight: weightUpstream, Strength: 1.0,
+			}
+			evs = append(evs, eKill)
+			terms = append(terms, score.EvidenceTerm{ID: eKill.ID, Label: fmt.Sprintf("contradicting: the kubelet killed it after failed probes (×%d), it did not exit on its own", n), Weight: weightUpstream, Strength: 1.0, Polarity: -1})
+		}
+		if b := blocked[key]; len(b) > 0 {
+			eNet := model.Evidence{
+				ID:     fmt.Sprintf("crashloop.%s.netpolicy", res.Name),
+				Claim:  "a NetworkPolicy blocks a service this pod calls",
+				Weight: weightUpstream, Strength: 1.0,
+			}
+			evs = append(evs, eNet)
+			terms = append(terms, score.EvidenceTerm{ID: eNet.ID, Label: fmt.Sprintf("contradicting: a NetworkPolicy keeps this pod from service %s", b[0].Service), Weight: weightUpstream, Strength: 1.0, Polarity: -1})
 		}
 		if n := logLines[key]; n > 0 {
 			eLogs := model.Evidence{

@@ -1,0 +1,383 @@
+# Workloads for hack/live/incidents.sh. Each namespace holds one incident.
+# A Job that needs a database nobody deployed.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: migrate, namespace: billing}
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: busybox:1.36
+          command: [sh, -c, "echo 'running 14 migrations'; nc -w 3 -z billing-db.billing.svc 5432 || { echo 'fatal: could not connect to billing-db:5432'; exit 1; }"]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: nightly, namespace: reports}
+spec:
+  schedule: "* * * * *"
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - {name: report, image: "busybox:1.36", command: [wget, --no-such-flag, "http://example.com"]}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: team-limits, namespace: sandbox}
+spec: {hard: {requests.cpu: 500m, requests.memory: 256Mi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: sandbox}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      containers:
+        - {name: web, image: "nginx:1.27-alpine", resources: {requests: {cpu: 300m, memory: 512Mi}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: catalog, namespace: catalog}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: catalog}}
+  template:
+    metadata: {labels: {app: catalog}}
+    spec:
+      containers:
+        - {name: catalog, image: "nginx:1.27-alpne"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: thumbs, namespace: media}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: thumbs}}
+  template:
+    metadata: {labels: {app: thumbs}}
+    spec:
+      containers:
+        - name: thumbs
+          image: busybox:1.36
+          command: [sh, -c, "echo 'thumbs 2.1'; mkdir -p /var/cache/thumbs || exit 1; sleep 3600"]
+          securityContext: {readOnlyRootFilesystem: true}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: payments, namespace: payments}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: payments}}
+  template:
+    metadata: {labels: {app: payments}}
+    spec:
+      containers:
+        - {name: payments, image: "nginx:1.27-alpine", securityContext: {runAsNonRoot: true}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: search, namespace: search}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: search}}
+  template:
+    metadata: {labels: {app: search}}
+    spec:
+      containers:
+        - name: search
+          image: busybox:1.36
+          command: [sh, -c, "echo 'loading index'; sleep 45; mkdir /www; echo ok > /www/healthz; exec httpd -f -p 8080 -h /www"]
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 5, periodSeconds: 5}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cart, namespace: cart}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: cart}}
+  template:
+    metadata: {labels: {app: cart}}
+    spec:
+      containers:
+        - name: cart
+          image: nginx:1.27-alpine
+          readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 5}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cart, namespace: cart}
+spec: {selector: {app: cart}, ports: [{port: 80}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: profile, namespace: profile}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: profile}}
+  template:
+    metadata: {labels: {app: profile}}
+    spec:
+      containers:
+        - {name: web, image: "nginx:1.27-alpine", ports: [{name: http, containerPort: 80}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: profile, namespace: profile}
+spec: {selector: {app: profiles}, ports: [{port: 80}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: orders, namespace: orders}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: orders}}
+  template:
+    metadata: {labels: {app: orders}}
+    spec:
+      containers:
+        - {name: web, image: "nginx:1.27-alpine", ports: [{name: http, containerPort: 80}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: orders, namespace: orders}
+spec: {selector: {app: orders}, ports: [{port: 80, targetPort: web}]}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: mailer, namespace: mail}
+data: {SMTP_HOST: smtp.example.com}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mailer, namespace: mail}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: mailer}}
+  template:
+    metadata: {labels: {app: mailer}}
+    spec:
+      containers:
+        - name: mailer
+          image: busybox:1.36
+          command: [sleep, "3600"]
+          env: [{name: SMTP_PORT, valueFrom: {configMapKeyRef: {name: mailer, key: SMTP_PORT}}}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: db, namespace: warehouse}
+spec:
+  serviceName: db
+  selector: {matchLabels: {app: db}}
+  template:
+    metadata: {labels: {app: db}}
+    spec:
+      containers: [{name: db, image: "redis:7-alpine", volumeMounts: [{name: data, mountPath: /data}]}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], storageClassName: fast-ssd, resources: {requests: {storage: 10Gi}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: trainer, namespace: ml}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: trainer}}
+  template:
+    metadata: {labels: {app: trainer}}
+    spec:
+      nodeSelector: {accelerator: nvidia-a100}
+      containers:
+        - {name: trainer, image: "busybox:1.36", command: [sleep, "3600"]}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: worker, namespace: legacy, finalizers: [legacy.example.com/drain]}
+spec: {terminationGracePeriodSeconds: 5, containers: [{name: worker, image: "nginx:1.27-alpine"}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: edge, namespace: edge}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: edge}}
+  template:
+    metadata: {labels: {app: edge}}
+    spec:
+      containers:
+        - {name: web, image: "nginx:1.27-alpine", ports: [{name: http, containerPort: 80}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: edge, namespace: edge}
+spec: {type: LoadBalancer, selector: {app: edge}, ports: [{port: 80}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: auth, namespace: auth}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: auth}}
+  template:
+    metadata: {labels: {app: auth}}
+    spec:
+      containers:
+        - name: auth
+          image: busybox:1.36
+          command: [sh, -c, "echo 'auth 4.0 starting'; test -n \"$SIGNING_KEY_ID\" || { echo 'panic: SIGNING_KEY_ID is not set'; exit 2; }"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: storefront, namespace: storefront}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: storefront}}
+  template:
+    metadata: {labels: {app: storefront}}
+    spec:
+      containers:
+        - name: storefront
+          image: busybox:1.36
+          command: [sh, -c, "wget -T 3 -qO- $API_URL || { echo 'error: api unreachable'; exit 1; }; sleep 3600"]
+          env: [{name: API_URL, value: "http://api:80/"}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, namespace: storefront}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api}}
+    spec:
+      containers:
+        - {name: api, image: "busybox:1.36", command: [sh, -c, "echo 'invalid config: line 3'; exit 1"]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: api, namespace: storefront}
+spec: {selector: {app: api}, ports: [{port: 80}]}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: inventory, namespace: inventory}
+data:
+  LOG_LEVEL: info
+  DATABASE_HOST: stock-db
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: inventory, namespace: inventory}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: inventory}}
+  template:
+    metadata: {labels: {app: inventory}}
+    spec:
+      containers:
+        - name: inventory
+          image: busybox:1.36
+          command: [sh, -c, "nc -w 3 -z $DATABASE_HOST 6379 || { echo 'error: connect to database failed'; exit 1; }; sleep 3600"]
+          envFrom: [{configMapRef: {name: inventory}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: stock-db, namespace: inventory}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: stock-db}}
+  template:
+    metadata: {labels: {app: stock-db}}
+    spec:
+      containers:
+        - {name: db, image: "redis:7-alpine", args: [--no-such-option, "yes"]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: stock-db, namespace: inventory}
+spec: {selector: {app: stock-db}, ports: [{port: 6379}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: db-only-from-reports, namespace: ledger}
+spec:
+  podSelector: {matchLabels: {app: ledger-db}}
+  policyTypes: [Ingress]
+  ingress: [{from: [{podSelector: {matchLabels: {app: reports}}}], ports: [{port: 6379}]}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ledger-db, namespace: ledger}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: ledger-db}}
+  template:
+    metadata: {labels: {app: ledger-db}}
+    spec:
+      containers:
+        - {name: db, image: "redis:7-alpine", ports: [{containerPort: 6379}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: ledger-db, namespace: ledger}
+spec: {selector: {app: ledger-db}, ports: [{port: 6379}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ledger, namespace: ledger}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: ledger}}
+  template:
+    metadata: {labels: {app: ledger}}
+    spec:
+      containers:
+        - name: ledger
+          image: busybox:1.36
+          command: [sh, -c, "nc -w 5 -z $DB_HOST 6379 || { echo 'error: ledger-db:6379: i/o timeout'; exit 1; }; sleep 3600"]
+          env: [{name: DB_HOST, value: ledger-db}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: blog, namespace: blog}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: blog}}
+  template:
+    metadata: {labels: {app: blog}}
+    spec:
+      containers:
+        - {name: web, image: "nginx:1.27-alpine", ports: [{name: http, containerPort: 80}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: blog, namespace: blog}
+spec: {selector: {app: blog}, ports: [{port: 80}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: blog, namespace: blog}
+spec:
+  ingressClassName: public
+  rules: [{host: blog.example.com, http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: blog, port: {number: 8080}}}}]}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: agent, namespace: agents}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: agent}}
+  template:
+    metadata: {labels: {app: agent}}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: kt-live-worker}
+      containers:
+        - {name: agent, image: "nginx:1.27-alpine", readinessProbe: {httpGet: {path: /, port: 80}}}

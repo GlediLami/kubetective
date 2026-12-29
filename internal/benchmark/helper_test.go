@@ -2,6 +2,7 @@ package benchmark
 
 import (
 	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/analyze/certificate"
 	"github.com/GlediLami/kubetective/internal/analyze/configregression"
 	"github.com/GlediLami/kubetective/internal/analyze/containerstart"
 	"github.com/GlediLami/kubetective/internal/analyze/cputhrottle"
@@ -15,11 +16,13 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/job"
 	"github.com/GlediLami/kubetective/internal/analyze/loadbalancer"
 	"github.com/GlediLami/kubetective/internal/analyze/missingref"
+	"github.com/GlediLami/kubetective/internal/analyze/netpolicy"
 	"github.com/GlediLami/kubetective/internal/analyze/nodenotready"
 	"github.com/GlediLami/kubetective/internal/analyze/nodepressure"
 	"github.com/GlediLami/kubetective/internal/analyze/oom"
 	"github.com/GlediLami/kubetective/internal/analyze/probe"
 	"github.com/GlediLami/kubetective/internal/analyze/pvc"
+	"github.com/GlediLami/kubetective/internal/analyze/route"
 	"github.com/GlediLami/kubetective/internal/analyze/sandbox"
 	"github.com/GlediLami/kubetective/internal/analyze/scheduling"
 	"github.com/GlediLami/kubetective/internal/analyze/service"
@@ -50,6 +53,7 @@ func contractFactory(cs ...collect.Collector) api.Investigator {
 		eviction.New(), cputhrottle.New(), upstream.New(),
 		createblocked.New(), nodenotready.New(), loadbalancer.New(), volumeattach.New(),
 		sandbox.New(), containerstart.New(), job.New(), terminating.New(),
+		netpolicy.New(), route.New(), certificate.New(),
 	} {
 		areg.Register(a)
 	}

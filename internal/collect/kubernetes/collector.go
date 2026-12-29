@@ -9,8 +9,10 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/GlediLami/kubetective/internal/collect"
@@ -30,6 +32,7 @@ const maxServicePods = 20
 // Collector normalizes Kubernetes API state into Observations.
 type Collector struct {
 	client kubernetes.Interface
+	dyn    dynamic.Interface // optional, for the Gateway API and cert-manager
 }
 
 var _ collect.Collector = (*Collector)(nil)
@@ -40,13 +43,22 @@ func New(client kubernetes.Interface) *Collector { return &Collector{client: cli
 // Collector: the server keeps one Collector for its whole life and serves
 // requests in parallel, so a shared cache would go stale and race.
 type run struct {
-	client   kubernetes.Interface
-	now      time.Time
-	services map[string][]corev1.Service
-	sets     map[string][]appsv1.ReplicaSet
-	jobs     map[string][]model.Observation
-	pods     map[string]podList
-	events   map[string]eventList
+	client    kubernetes.Interface
+	dyn       dynamic.Interface
+	now       time.Time
+	services  map[string][]corev1.Service
+	sets      map[string][]appsv1.ReplicaSet
+	jobs      map[string][]model.Observation
+	pods      map[string]podList
+	events    map[string]eventList
+	policies  map[string][]netv1.NetworkPolicy
+	nsLabels  map[string]map[string]string
+	extra     map[string]customList
+	fronted   map[string]bool // services whose routes were reported
+	ingresses map[string][]netv1.Ingress
+	// configMaps holds values only while a collection runs. They never get into
+	// an observation.
+	configMaps map[string]map[string]string
 }
 
 type podList struct {
@@ -62,19 +74,32 @@ type eventList struct {
 func (c *Collector) ID() string { return "kubernetes" }
 
 func (c *Collector) Collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Observation, []model.SourceRef, error) {
+	return c.newRun(scope.Now).collect(ctx, scope)
+}
+
+func (c *Collector) newRun(now time.Time) *run {
 	r := &run{
 		client:   c.client,
-		now:      scope.Now,
+		dyn:      c.dyn,
+		now:      now,
 		services: map[string][]corev1.Service{},
 		sets:     map[string][]appsv1.ReplicaSet{},
 		jobs:     map[string][]model.Observation{},
 		pods:     map[string]podList{},
 		events:   map[string]eventList{},
+		policies: map[string][]netv1.NetworkPolicy{},
+		nsLabels: map[string]map[string]string{},
+
+		extra:     map[string]customList{},
+		ingresses: map[string][]netv1.Ingress{},
+		fronted:   map[string]bool{},
+
+		configMaps: map[string]map[string]string{},
 	}
 	if r.now.IsZero() {
 		r.now = time.Now()
 	}
-	return r.collect(ctx, scope)
+	return r
 }
 
 func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Observation, []model.SourceRef, error) {
@@ -100,6 +125,8 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 			o, r, err = c.collectJob(ctx, scope, t.Namespace, t.Name)
 		case "cronjob", "cj":
 			o, r, err = c.collectCronJob(ctx, scope, t.Namespace, t.Name)
+		case "ingress", "ing", "httproute", "gateway", "gtw":
+			o, r, err = c.collectRoute(ctx, scope, model.CanonicalKind(t.Kind), t.Namespace, t.Name)
 		case "namespace", "ns":
 			// "namespace/prod" parses to Name=prod with no Namespace; the
 			// name is the namespace. Using t.Namespace alone listed pods in
@@ -112,7 +139,7 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		case "":
 			o, r, err = c.collectNamespace(ctx, scope, t.Namespace)
 		default:
-			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service or namespace)", t.Kind)
+			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway or namespace)", t.Kind)
 		}
 		if err != nil {
 			return obs, refs, err
@@ -180,6 +207,7 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 	obs = append(obs, c.serviceObservations(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.hpaObservations(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.dependencyObservations(ctx, pod, res, refs[0])...)
+	obs = append(obs, c.dnsBlocked(ctx, pod, res, refs[0])...)
 
 	if o, ok := terminatingObservation(pod, res, refs[0], c.now); ok {
 		obs = append(obs, o)
@@ -336,6 +364,7 @@ func (c *run) collectService(ctx context.Context, scope *collect.ScopePlan, ns, 
 		}
 	}
 	obs = append(obs, c.loadBalancerObservations(ctx, svc, refs[0], scope.Window)...)
+	obs = append(obs, c.inFront(ctx, svc)...)
 	// A service without a selector gets its endpoints from somewhere else, so
 	// "no matching pods" says nothing about it.
 	if len(svc.Spec.Selector) > 0 && svc.Spec.Type != corev1.ServiceTypeExternalName {
@@ -374,6 +403,14 @@ func (c *run) collectNamespace(ctx context.Context, scope *collect.ScopePlan, ns
 	}
 	var refs []model.SourceRef
 	obs := append(c.namespaceObservations(ctx, ns), c.podlessObservations(ctx, scope, ns)...)
+	// First, because it covers the routes in front of every service below.
+	routes, _ := c.allRoutes(ctx, ns)
+	obs = append(obs, routes...)
+	if list, lerr := c.servicesInNamespace(ctx, ns); lerr == nil {
+		for i := range list {
+			c.fronted[ns+"/"+list[i].Name] = true
+		}
+	}
 	for i := range pods.Items {
 		p := &pods.Items[i]
 		o, r, err := c.collectPod(ctx, scope, ns, p.Name)
@@ -478,6 +515,7 @@ func (c *run) serviceObservations(ctx context.Context, pod *corev1.Pod, res mode
 			continue
 		}
 		obs = append(obs, c.serviceState(ctx, svc, ref))
+		obs = append(obs, c.inFront(ctx, svc)...)
 	}
 	return obs
 }

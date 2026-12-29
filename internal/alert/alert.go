@@ -424,6 +424,8 @@ var labelKeys = []labelHint{
 	// "job" is the scrape job in Prometheus, so only these name a Job.
 	{"job_name", "job"},
 	{"cronjob", "cronjob"},
+	{"exported_ingress", "ingress"},
+	{"ingress", "ingress"},
 	{"kubernetes_namespace_name", "namespace"},
 	{"namespace", "namespace"},
 }

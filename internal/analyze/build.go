@@ -14,11 +14,19 @@ type Case struct {
 	terms    []score.EvidenceTerm
 	evidence []model.Evidence
 	missing  []string
+	facts    []string
 }
 
 // NewCase starts a case for the hypothesis "<prefix>.<resource>".
 func NewCase(prefix, resource string) *Case {
 	return &Case{prefix: prefix, resource: resource}
+}
+
+// From names the observations that the evidence added next was read from. Use it
+// when no rule in trace.go can find them.
+func (c *Case) From(ids ...string) *Case {
+	c.facts = ids
+	return c
 }
 
 // For adds supporting evidence.
@@ -37,7 +45,11 @@ func (c *Case) Missing(key string) {
 
 func (c *Case) add(key, label string, weight float64, polarity int) {
 	id := hypothesis.NewID(c.prefix, c.resource) + "." + key
-	c.evidence = append(c.evidence, model.Evidence{ID: id, Claim: label, Weight: weight, Strength: 1.0})
+	e := model.Evidence{ID: id, Claim: label, Weight: weight, Strength: 1.0, Facts: c.facts}
+	if len(c.facts) > 0 {
+		e.Observation = c.facts[0]
+	}
+	c.evidence = append(c.evidence, e)
 	c.terms = append(c.terms, score.EvidenceTerm{ID: id, Label: label, Weight: weight, Strength: 1.0, Polarity: polarity})
 }
 

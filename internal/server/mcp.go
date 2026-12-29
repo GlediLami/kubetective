@@ -112,7 +112,7 @@ func (m *MCPServer) tools() []toolSpec {
 	return []toolSpec{
 		{Name: "investigate", Description: "Run an investigation against the cluster and return the full result",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{
-				"target":    str("resource to investigate: pod, deployment, statefulset, daemonset, job, cronjob, service or namespace, e.g. deployment/checkout"),
+				"target":    str("resource to investigate: pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway or namespace, e.g. deployment/checkout"),
 				"namespace": str("namespace (optional)"),
 				"since":     str("window, e.g. 30m, 2h (optional)"),
 			}, "required": []string{"target"}}},
