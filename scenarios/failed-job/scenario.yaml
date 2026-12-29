@@ -1,0 +1,19 @@
+name: failed-job
+description: >-
+  A Job ran once, exited with code 3 and used up its retries. Its pod is not
+  restarted, so there is no crash loop.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_workloads_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The container of the Job exits with code 3.
+  top_hypothesis_category: job-failure
+  min_score: 0.8
+  expected_finding_analyzers: [job]
+  expected_status: JOBFAILED
+mutations:
+  - name: without-the-job
+    reason: >-
+      A single exit without the Job is not enough to name a cause.
+    remove_kinds: [job.state]
+    expect_category: "-"

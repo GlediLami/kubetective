@@ -12,6 +12,7 @@
 #                               "verify a release" commands (release versions only)
 #   action.yml, docs/github-action.md  the CLI version the action installs
 #                               (release versions only)
+#   deploy/scheduled-scan.yaml  image tag (release versions only)
 #   SECURITY.md                 VERSION= in the verify steps (release versions only)
 #
 # A -dev version leaves server.json and the site alone: they describe what
@@ -42,6 +43,8 @@ if [[ "$V" != *-* ]]; then
   sed -i.bak -E "s|^VERSION=v[0-9][0-9.]*|VERSION=v${N}|" SECURITY.md
   sed -i.bak -E "s|^(    default: )v[0-9][0-9.]*$|\1v${N}|" action.yml
   sed -i.bak -E "s#(GlediLami/kubetective@)v[0-9][0-9.]*#\1v${N}#; s#^(\| \`version\` \| \`)v[0-9][0-9.]*#\1v${N}#" docs/github-action.md
+  sed -i.bak -E "s|(ghcr.io/gledilami/kubetective:)[0-9][0-9.]*|\1${N}|" deploy/scheduled-scan.yaml
+  rm -f deploy/scheduled-scan.yaml.bak
   rm -f action.yml.bak docs/github-action.md.bak
   rm -f server.json.bak site/index.html.bak SECURITY.md.bak
 fi

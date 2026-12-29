@@ -206,6 +206,44 @@ var traceRules = map[string]traceRule{
 	"hpa.atmax":   {onSelf, kind("hpa.state")},
 	"hpa.scaling": {onSelf, kind("hpa.state")},
 
+	"createblocked.refused":  {onSelf, createRefused},
+	"createblocked.message":  {onSelf, createRefused},
+	"createblocked.replicas": {onSelf, kind("deployment.state")},
+
+	"nodenotready.condition": {onSelf, nodeDown},
+	"nodenotready.message":   {onSelf, nodeDown},
+	"nodenotready.pods":      {anywhere, kind("pod.state")},
+
+	"loadbalancer.pending": {onSelf, kind("loadbalancer.state")},
+	"loadbalancer.class":   {onSelf, kind("loadbalancer.state")},
+	"loadbalancer.failure": {onSelf, quoted(kind("event.recorded"))},
+
+	"volumeattach.event":   {onSelf, quoted(event("FailedAttachVolume", "FailedMapVolume", "FailedMount"))},
+	"volumeattach.waiting": {onSelf, kind("pod.state")},
+	"volumeattach.repeats": {onSelf, event("FailedAttachVolume", "FailedMapVolume", "FailedMount")},
+
+	"sandbox.event":   {onSelf, quoted(event("FailedCreatePodSandBox", "NetworkNotReady"))},
+	"sandbox.waiting": {onSelf, kind("pod.state")},
+	"sandbox.repeats": {onSelf, event("FailedCreatePodSandBox", "NetworkNotReady")},
+
+	"containerstart.state":    {onSelf, anyOf(waiting, crash)},
+	"containerstart.message":  {onSelf, quoted(anyOf(waiting, crash))},
+	"containerstart.restarts": {onSelf, hasRestarts},
+
+	"job.failed":   {onSelf, kind("job.state")},
+	"job.retrying": {onSelf, kind("job.state")},
+	"job.pods":     {onSelf, kind("job.state")},
+	"job.exit":     {onWorkload, crash},
+	"job.log":      {onWorkload, kind("log.snippet")},
+	"job.oom":      {onWorkload, oomKill},
+
+	"terminating.overdue":    {onSelf, kind("resource.terminating")},
+	"terminating.conditions": {onSelf, kind("resource.terminating")},
+	"terminating.finalizers": {onSelf, kind("resource.terminating")},
+	"terminating.node":       {anywhere, nodeDown},
+
+	"service.port": {onSelf, kind("service.state")},
+
 	"dns.events":  {anywhere, dnsEvent},
 	"dns.coredns": {anywhere, coreDNS},
 	"dns.symptom": {onSelf, anyOf(crash, waiting)},
@@ -215,6 +253,12 @@ var traceRules = map[string]traceRule{
 func evicted(o model.Observation, _ string) bool {
 	return (o.Kind == "pod.state" || o.Kind == "event.recorded") && str(o.Payload, "reason") == "Evicted"
 }
+
+func createRefused(o model.Observation, _ string) bool {
+	return ReplicaFailure(o) != nil || (o.Kind == "event.recorded" && str(o.Payload, "reason") == "FailedCreate")
+}
+
+func nodeDown(o model.Observation, _ string) bool { return NodeDown(o) }
 
 func coreDNS(o model.Observation, _ string) bool {
 	return o.Kind == "deployment.state" && (strings.Contains(o.Resource.Name, "coredns") || strings.Contains(o.Resource.Name, "kube-dns"))

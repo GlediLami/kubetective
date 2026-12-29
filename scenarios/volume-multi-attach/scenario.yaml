@@ -1,0 +1,19 @@
+name: volume-multi-attach
+description: >-
+  A pod waits for a volume that is still attached to another node.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_workloads_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The volume can be attached to one node only, and the old node has not
+    released it.
+  top_hypothesis_category: volume-attach
+  min_score: 0.8
+  expected_finding_analyzers: [volumeattach]
+  expected_status: VOLUMEATTACH
+mutations:
+  - name: without-the-event
+    reason: >-
+      ContainerCreating alone does not say what the pod waits for.
+    remove_kinds: [event.recorded]
+    expect_category: "-"

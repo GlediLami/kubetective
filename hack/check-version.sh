@@ -123,6 +123,11 @@ else
   else
     bad "server.json must pin ${WANT} (version '${SJ_VERSION:-unreadable}'; run hack/bump-version.sh v${WANT})"
   fi
+  if grep -q "ghcr.io/gledilami/kubetective:${WANT}$" deploy/scheduled-scan.yaml; then
+    ok "deploy/scheduled-scan.yaml image tag ${WANT}"
+  else
+    bad "deploy/scheduled-scan.yaml must use the image tag ${WANT}"
+  fi
   if grep -q "\"softwareVersion\": \"${WANT}\"" site/index.html; then
     ok "site JSON-LD softwareVersion ${WANT}"
   else

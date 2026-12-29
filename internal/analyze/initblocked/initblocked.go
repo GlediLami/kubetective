@@ -11,7 +11,6 @@ import (
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
-	"github.com/GlediLami/kubetective/internal/redact"
 	"github.com/GlediLami/kubetective/internal/score"
 )
 
@@ -97,7 +96,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			p.broken = p.broken || reason == "FailedMount"
 		case "log.snippet":
 			if c, _ := o.Payload["container"].(string); c != "" && c == p.container {
-				p.lastLine = lastLine(o.Payload["lines"])
+				p.lastLine = analyze.LastLine(o)
 			}
 		}
 	}
@@ -147,31 +146,6 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		})
 	}
 	return findings, hypotheses, evidence, nil
-}
-
-// lastLine returns the last non-empty log line, scrubbed and shortened.
-func lastLine(v any) string {
-	var lines []string
-	switch l := v.(type) {
-	case []string:
-		lines = l
-	case []any:
-		for _, x := range l {
-			if s, ok := x.(string); ok {
-				lines = append(lines, s)
-			}
-		}
-	}
-	for i := len(lines) - 1; i >= 0; i-- {
-		if s := strings.TrimSpace(lines[i]); s != "" {
-			r := []rune(redact.Scrub(s))
-			if len(r) > 100 {
-				r = append(r[:99], '…')
-			}
-			return string(r)
-		}
-	}
-	return ""
 }
 
 func (a *Analyzer) NeedsEvidence(h model.Hypothesis) []analyze.EvidenceRequest {

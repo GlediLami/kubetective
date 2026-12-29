@@ -20,21 +20,29 @@ import (
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/analyze/configregression"
+	"github.com/GlediLami/kubetective/internal/analyze/containerstart"
 	"github.com/GlediLami/kubetective/internal/analyze/cputhrottle"
 	"github.com/GlediLami/kubetective/internal/analyze/crashloop"
+	"github.com/GlediLami/kubetective/internal/analyze/createblocked"
 	"github.com/GlediLami/kubetective/internal/analyze/dns"
 	"github.com/GlediLami/kubetective/internal/analyze/eviction"
 	"github.com/GlediLami/kubetective/internal/analyze/hpa"
 	"github.com/GlediLami/kubetective/internal/analyze/imagepull"
 	"github.com/GlediLami/kubetective/internal/analyze/initblocked"
+	"github.com/GlediLami/kubetective/internal/analyze/job"
+	"github.com/GlediLami/kubetective/internal/analyze/loadbalancer"
 	"github.com/GlediLami/kubetective/internal/analyze/missingref"
+	"github.com/GlediLami/kubetective/internal/analyze/nodenotready"
 	"github.com/GlediLami/kubetective/internal/analyze/nodepressure"
 	"github.com/GlediLami/kubetective/internal/analyze/oom"
 	"github.com/GlediLami/kubetective/internal/analyze/probe"
 	"github.com/GlediLami/kubetective/internal/analyze/pvc"
+	"github.com/GlediLami/kubetective/internal/analyze/sandbox"
 	"github.com/GlediLami/kubetective/internal/analyze/scheduling"
 	"github.com/GlediLami/kubetective/internal/analyze/service"
+	"github.com/GlediLami/kubetective/internal/analyze/terminating"
 	"github.com/GlediLami/kubetective/internal/analyze/upstream"
+	"github.com/GlediLami/kubetective/internal/analyze/volumeattach"
 	"github.com/GlediLami/kubetective/internal/benchmark"
 	"github.com/GlediLami/kubetective/internal/config"
 	"github.com/GlediLami/kubetective/internal/score"
@@ -206,6 +214,14 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(eviction.New())
 	ar.Register(cputhrottle.New())
 	ar.Register(upstream.New())
+	ar.Register(createblocked.New())
+	ar.Register(nodenotready.New())
+	ar.Register(loadbalancer.New())
+	ar.Register(volumeattach.New())
+	ar.Register(sandbox.New())
+	ar.Register(containerstart.New())
+	ar.Register(job.New())
+	ar.Register(terminating.New())
 	ar.Register(configregression.New())
 	return engine.New(reg, ar)
 }

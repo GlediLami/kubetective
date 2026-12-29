@@ -83,6 +83,18 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		res := s.obs.Resource
 		ready, _ := analyze.PayloadInt64(s.obs.Payload, "ready_endpoints")
 		total, _ := analyze.PayloadInt64(s.obs.Payload, "total_endpoints")
+		if ports := analyze.PayloadStrings(s.obs.Payload, "missing_port_names"); len(ports) > 0 {
+			claim := fmt.Sprintf("Service %s sends traffic to the port name %q, and no container of its pods has a port with that name", res.Name, strings.Join(ports, ", "))
+			c := analyze.NewCase("service", res.Name)
+			c.For("port", fmt.Sprintf("targetPort %q matches no container port", strings.Join(ports, ", ")), weightNoEndpoints+weightMismatch)
+			if ready == 0 {
+				c.For("noendpoints", "0 ready endpoints", weightPods)
+			}
+			hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatService))
+			evidence = append(evidence, c.Evidence()...)
+			findings = append(findings, model.Finding{ID: "service." + res.Name, Analyzer: a.ID(), Severity: model.SevHigh, Title: "Service points at a port that does not exist", Description: claim, Timestamp: s.obs.Timestamp})
+			continue
+		}
 		if ready > 0 {
 			continue // endpoints exist - nothing to diagnose
 		}

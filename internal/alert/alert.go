@@ -421,6 +421,9 @@ var labelKeys = []labelHint{
 	{"workload", "deployment"},
 	{"statefulset", "statefulset"},
 	{"daemonset", "daemonset"},
+	// "job" is the scrape job in Prometheus, so only these name a Job.
+	{"job_name", "job"},
+	{"cronjob", "cronjob"},
 	{"kubernetes_namespace_name", "namespace"},
 	{"namespace", "namespace"},
 }
@@ -445,7 +448,7 @@ func targetFromLabels(labels map[string]any) (model.ResourceRef, bool) {
 		exporter = true
 	}
 	if s, _ := labels["pod"].(string); strings.Contains(s, "kube-state-metrics") {
-		for _, k := range []string{"deployment", "statefulset", "daemonset"} {
+		for _, k := range []string{"deployment", "statefulset", "daemonset", "job_name", "cronjob"} {
 			if c, _ := labels[k].(string); c != "" {
 				exporter = true
 			}
@@ -467,9 +470,9 @@ func targetFromLabels(labels map[string]any) (model.ResourceRef, bool) {
 
 // kindNameRE recognizes "deployment/checkout", "pod checkout-7f84c9" etc.
 var (
-	kindNsSlashRE = regexp.MustCompile(`(?:^|\s|\()((?i:deployment|pod|daemonset|statefulset|service|pvc|hpa))/([a-z0-9][a-z0-9-]{0,62})/([a-z0-9][a-z0-9.-]{0,63})`)
+	kindNsSlashRE = regexp.MustCompile(`(?:^|\s|\()((?i:deployment|pod|daemonset|statefulset|cronjob|job|service|pvc|hpa))/([a-z0-9][a-z0-9-]{0,62})/([a-z0-9][a-z0-9.-]{0,63})`)
 	nsTextRE      = regexp.MustCompile(`(?:^|\s)(?:namespace|ns)\s*=\s*([a-z0-9][a-z0-9-]{0,62})|(?:^|\s)(?:-n|--namespace)\s+([a-z0-9][a-z0-9-]{0,62})|\sin\s+namespace\s+([a-z0-9][a-z0-9-]{0,62})`)
-	kindSlashRE   = regexp.MustCompile(`(?:^|\s|\()((?i:deployment|pod|daemonset|statefulset|service|pvc|hpa))/([a-z0-9][a-z0-9.-]{0,63})`)
+	kindSlashRE   = regexp.MustCompile(`(?:^|\s|\()((?i:deployment|pod|daemonset|statefulset|cronjob|job|service|pvc|hpa))/([a-z0-9][a-z0-9.-]{0,63})`)
 	kindSpaceRE   = regexp.MustCompile(`(?:^|\s|\()((?i:deployment|pod|daemonset|statefulset|service))\s+([a-z0-9][a-z0-9.-]{0,63})`)
 	barePodRE     = regexp.MustCompile(`(?:^|\s|\()([a-z0-9][a-z0-9.-]{0,63})`)
 	nameRE        = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)

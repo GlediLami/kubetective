@@ -71,6 +71,15 @@ func (c *Client) Send(ctx context.Context, p *alert.Payload, text string) (strin
 	return "", ErrNowhere
 }
 
+// Post sends text to the Slack channel, outside any thread.
+func (c *Client) Post(ctx context.Context, text string) error {
+	if c.SlackToken == "" || c.SlackChannel == "" {
+		return errors.New("posting to Slack needs KUBETECTIVE_SLACK_TOKEN and KUBETECTIVE_SLACK_CHANNEL")
+	}
+	return c.slack(ctx, http.MethodPost, "chat.postMessage", nil,
+		map[string]any{"channel": c.SlackChannel, "text": slackText(text), "unfurl_links": false}, nil)
+}
+
 // respond answers a slash command. The URL comes from the request, so only
 // Slack's own host is accepted.
 func (c *Client) respond(ctx context.Context, raw, text string) error {

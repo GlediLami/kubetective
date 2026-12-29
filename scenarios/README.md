@@ -67,7 +67,7 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (31)
+## Current suite (39)
 
 **From a live cluster (6).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised.
@@ -89,11 +89,18 @@ well the analyzers do on incidents nobody has recorded yet.
 collected dependencies, so the fact that decides it is not in the file.
 `upstream-dependency` is the same incident with that fact recorded.
 
-**From the fake cluster (6).** `upstream-dependency`, `upstream-two-hops`,
+**From the fake cluster (14).** `upstream-dependency`, `upstream-two-hops`,
 `init-waits-for-dead-service`, `missing-configmap-key`,
 `service-selects-nothing` and `unexplained-not-ready` are recorded from
 `internal/cli/diagnose_test.go`. The collector and the engine are the real ones.
 The cluster behind them is not.
+
+Eight more come from `TestWorkloadScenarios` in
+`internal/cli/diagnose_workloads_test.go`. They cover failures without a crash loop:
+`quota-exceeded`, `node-not-ready`, `loadbalancer-pending`, `volume-multi-attach`,
+`sandbox-cni-failure`, `command-not-found`, `failed-job` and `namespace-terminating`.
+The messages in them are written after real ones. `hack/smoke-container.sh` makes the
+quota, load balancer, command, Job and namespace cases happen in a real kind cluster.
 
 `unexplained-not-ready` checks that the engine says `UNKNOWN` when nothing in the
 record names a cause.

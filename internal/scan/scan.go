@@ -35,6 +35,9 @@ type Options struct {
 	Since     time.Duration // window for restarts, events and investigations
 	Max       int           // most workloads to investigate
 	Now       time.Time
+	// State remembers what was reported before. With it, a scan investigates and
+	// returns only what is new.
+	State *State
 }
 
 // Item is one broken workload with its verdict.
@@ -60,6 +63,10 @@ type Result struct {
 	PodsScanned int    `json:"pods_scanned"`
 	// Skipped counts broken workloads beyond Options.Max.
 	Skipped int `json:"skipped,omitempty"`
+	// Known counts broken workloads that an earlier scan reported (Options.State).
+	Known int `json:"known,omitempty"`
+	// Unchecked names the kinds this identity may not list.
+	Unchecked []string `json:"unchecked,omitempty"`
 }
 
 // Run scans the cluster. It only reads.
@@ -77,7 +84,16 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{PodsScanned: total, Items: items}
+	more, unchecked, err := withoutPods(ctx, client, opt, items)
+	if err != nil {
+		return nil, err
+	}
+	items = append(items, more...)
+	res := &Result{PodsScanned: total, Unchecked: unchecked}
+	if opt.State != nil {
+		items, res.Known = opt.State.fresh(items, opt.Now)
+	}
+	res.Items = items
 	if len(items) > opt.Max {
 		res.Items, res.Skipped = items[:opt.Max], len(items)-opt.Max
 	}
@@ -98,6 +114,9 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 		return nil, err
 	}
 	rank(res.Items)
+	if opt.State != nil {
+		opt.State.report(res.Items, opt.Now)
+	}
 	return res, nil
 }
 
@@ -111,6 +130,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]It
 		healthy int
 	}
 	groups := map[string]*group{}
+	stuck := map[string]*Item{} // deletions that do not finish, by workload
 	total := 0
 	for next := ""; ; {
 		list, err := client.CoreV1().Pods(opt.Namespace).List(ctx, metav1.ListOptions{Limit: pageSize, Continue: next})
@@ -120,6 +140,14 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]It
 		for i := range list.Items {
 			p := &list.Items[i]
 			total++
+			if k8scollect.Overdue(p.DeletionTimestamp, opt.Now) {
+				w := workload(p)
+				if stuck[w.String()] == nil {
+					stuck[w.String()] = &Item{Target: w, Symptom: "Terminating", pod: model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name}}
+				}
+				stuck[w.String()].Pods++
+				stuck[w.String()].PodsTotal++
+			}
 			if p.DeletionTimestamp != nil {
 				continue // on its way out: neither a failure nor a sign of health
 			}
@@ -174,7 +202,11 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]It
 		default:
 			continue
 		}
+		delete(stuck, g.Target.String())
 		out = append(out, g.Item)
+	}
+	for _, it := range stuck {
+		out = append(out, *it)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Pods != out[j].Pods {
@@ -309,12 +341,17 @@ func rank(items []Item) {
 // Text writes the ranking for a terminal.
 func (r *Result) Text(w io.Writer) {
 	if len(r.Items) == 0 {
-		fmt.Fprintf(w, "nothing is broken (%d pods checked)\n", r.PodsScanned)
+		if r.Known > 0 {
+			fmt.Fprintf(w, "nothing new (%d known problem(s), %d pods checked)\n", r.Known, r.PodsScanned)
+		} else {
+			fmt.Fprintf(w, "nothing is broken (%d pods checked)\n", r.PodsScanned)
+		}
+		r.notes(w)
 		return
 	}
-	fmt.Fprintf(w, "%d broken workload(s), %d pods checked\n", len(r.Items)+r.Skipped, r.PodsScanned)
+	fmt.Fprintf(w, "%d %sbroken workload(s), %d pods checked\n", len(r.Items)+r.Skipped, r.fresh(), r.PodsScanned)
 	for i, it := range r.Items {
-		fmt.Fprintf(w, "\n%2d. %-8s %s  (%d/%d pods failing)\n", i+1, it.Severity, it.Target, it.Pods, it.PodsTotal)
+		fmt.Fprintf(w, "\n%2d. %-8s %s%s\n", i+1, it.Severity, it.Target, it.pods("  (%d/%d pods failing)"))
 		fmt.Fprintf(w, "    %s\n", it.line())
 		if it.Dependents > 0 {
 			fmt.Fprintf(w, "    %d workload(s) call it\n", it.Dependents)
@@ -324,6 +361,33 @@ func (r *Result) Text(w io.Writer) {
 	if r.Skipped > 0 {
 		fmt.Fprintf(w, "\n%d more not investigated (raise --max)\n", r.Skipped)
 	}
+	if r.Known > 0 {
+		fmt.Fprintf(w, "\n%d known problem(s) not shown\n", r.Known)
+	}
+	r.notes(w)
+}
+
+// fresh is the word that tells a reader the list is not everything.
+func (r *Result) fresh() string {
+	if r.Known > 0 {
+		return "new "
+	}
+	return ""
+}
+
+// notes says what the scan could not see. Silence would read as good health.
+func (r *Result) notes(w io.Writer) {
+	if len(r.Unchecked) > 0 {
+		fmt.Fprintf(w, "\nnot checked, because they could not be listed: %s\n", strings.Join(r.Unchecked, ", "))
+	}
+}
+
+// pods formats the pod counts, or nothing for a problem without pods.
+func (it Item) pods(format string) string {
+	if it.PodsTotal == 0 {
+		return ""
+	}
+	return fmt.Sprintf(format, it.Pods, it.PodsTotal)
 }
 
 func (it Item) line() string {
@@ -339,8 +403,10 @@ func (it Item) line() string {
 func (it Item) command() string {
 	t := it.Target
 	switch t.Kind {
-	case "pod", "deployment", "statefulset", "daemonset":
-	default: // jobs and custom controllers are investigated through a pod
+	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service":
+	case "namespace":
+		return "kubetective investigate namespace/" + t.Name
+	default: // replica sets and custom controllers are investigated through a pod
 		t = it.pod
 	}
 	return fmt.Sprintf("kubetective investigate %s/%s -n %s", t.Kind, t.Name, t.Namespace)
@@ -350,14 +416,20 @@ func (it Item) command() string {
 // table cell.
 func (r *Result) Markdown(w io.Writer, esc func(string) string) {
 	if len(r.Items) == 0 {
-		fmt.Fprintf(w, "Nothing is broken (%d pods checked).\n", r.PodsScanned)
+		if r.Known > 0 {
+			fmt.Fprintf(w, "Nothing new (%d known problem(s), %d pods checked).\n", r.Known, r.PodsScanned)
+		} else {
+			fmt.Fprintf(w, "Nothing is broken (%d pods checked).\n", r.PodsScanned)
+		}
+		r.notes(w)
 		return
 	}
-	fmt.Fprintf(w, "## %d broken workload(s)\n\n| # | Workload | Severity | Pods failing | Cause |\n|---|---|---|---|---|\n", len(r.Items)+r.Skipped)
+	fmt.Fprintf(w, "## %d %sbroken workload(s)\n\n| # | Workload | Severity | Pods failing | Cause |\n|---|---|---|---|---|\n", len(r.Items)+r.Skipped, r.fresh())
 	for i, it := range r.Items {
-		fmt.Fprintf(w, "| %d | %s | %s | %d/%d | %s |\n", i+1, esc(it.Target.String()), it.Severity, it.Pods, it.PodsTotal, esc(it.line()))
+		fmt.Fprintf(w, "| %d | %s | %s | %s | %s |\n", i+1, esc(it.Target.String()), it.Severity, it.pods("%d/%d"), esc(it.line()))
 	}
 	if r.Skipped > 0 {
 		fmt.Fprintf(w, "\n%d more not investigated.\n", r.Skipped)
 	}
+	r.notes(w)
 }

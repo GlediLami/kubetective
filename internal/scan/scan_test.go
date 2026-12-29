@@ -263,7 +263,7 @@ func TestOutput(t *testing.T) {
 		"deployment/prod/checkout  (1/1 pods failing)", "a|b (87%)", "2 workload(s) call it",
 		"kubetective investigate deployment/checkout -n prod",
 		"could not be investigated: api timeout",
-		"kubetective investigate pod/j-1 -n prod", // a Job is investigated through its pod
+		"kubetective investigate job/migrate -n prod",
 	} {
 		if !strings.Contains(text.String(), want) {
 			t.Errorf("text misses %q:\n%s", want, &text)

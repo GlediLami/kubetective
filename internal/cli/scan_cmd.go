@@ -1,52 +1,87 @@
 package cli
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/GlediLami/kubetective/internal/config"
+	"github.com/GlediLami/kubetective/internal/reply"
 	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/internal/scan"
 )
 
 func newScanCmd() *cobra.Command {
 	var (
-		namespace, format, kubeconfig, kubeCtx, prometheusURL, lokiURL, gitRepo string
+		namespace, format, kubeconfig, kubeCtx, prometheusURL, lokiURL, gitRepo, statePath string
 
 		since time.Duration
 		max   int
+		slack bool
 	)
 	cmd := &cobra.Command{
 		Use:   "scan",
 		Short: "Rank everything that is broken right now",
-		Long: `Lists the pods of the cluster (or of one namespace), investigates one pod per
-broken workload, and ranks the results. A workload that fails because of another
-one is ranked below it. Read-only, and no incident records are written.`,
+		Long: `Lists what is broken in the cluster (or in one namespace), investigates one pod
+per broken workload, and ranks the results. It also finds workloads that cannot
+create pods, load balancers without an address, failed Jobs and deletions that do
+not finish. A workload that fails because of another one is ranked below it.
+Read-only, and no incident records are written.
+
+With --state, a scan reports only problems that an earlier scan with the same
+file did not report. A problem that was gone for an hour counts as new again. Use
+one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a schedule.`,
 		Example: `  kubetective scan
-  kubetective scan -n prod --format=markdown`,
+  kubetective scan -n prod --format=markdown
+  kubetective scan --state ~/.kubetective/prod-scan.json --slack`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := checkFormat(format); err != nil {
 				return err
 			}
+			st := currentSettings.ForContext(config.FirstNonEmpty(kubeCtx, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
+			poster := reply.New(replyConfig(st))
+			if slack && (poster.SlackToken == "" || poster.SlackChannel == "") {
+				return errors.New("--slack needs KUBETECTIVE_SLACK_TOKEN and KUBETECTIVE_SLACK_CHANNEL, see docs/alerts.md")
+			}
+			var state *scan.State
+			if statePath != "" {
+				var err error
+				if state, err = scan.LoadState(statePath); err != nil {
+					return err
+				}
+			}
 			collectors, client, _, err := buildLiveCollectors(kubeconfig, config.FirstNonEmpty(kubeCtx, os.Getenv("KUBETECTIVE_CONTEXT")), prometheusURL, gitRepo, lokiURL)
 			if err != nil {
 				return err
 			}
-			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Namespace: namespace, Since: since, Max: max})
+			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Namespace: namespace, Since: since, Max: max, State: state})
 			if err != nil {
 				return err
 			}
 			w := cmd.OutOrStdout()
 			switch format {
 			case "json":
-				return renderJSON(w, res)
+				if err := renderJSON(w, res); err != nil {
+					return err
+				}
 			case "markdown":
 				res.Markdown(w, report.Escape)
 			default:
 				res.Text(w)
+			}
+			if slack && len(res.Items) > 0 {
+				var text bytes.Buffer
+				res.Text(&text)
+				if err := poster.Post(cmd.Context(), text.String()); err != nil {
+					return err // the state is not saved, so the next scan reports them again
+				}
+			}
+			if state != nil {
+				return state.Save(statePath)
 			}
 			return nil
 		},
@@ -54,6 +89,8 @@ one is ranked below it. Read-only, and no incident records are written.`,
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "kubernetes namespace (default: all namespaces)")
 	cmd.Flags().DurationVar(&since, "since", 30*time.Minute, "how far back a restart or an event still counts")
 	cmd.Flags().IntVar(&max, "max", 20, "most workloads to investigate")
+	cmd.Flags().StringVar(&statePath, "state", "", "report only problems that are not in this file yet, and update it")
+	cmd.Flags().BoolVar(&slack, "slack", false, "also post the result to Slack when something is broken (needs a token and a channel, see docs/alerts.md)")
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "path to kubeconfig (default: KUBECONFIG or ~/.kube/config)")
 	cmd.Flags().StringVar(&kubeCtx, "context", "", "kubeconfig context to use")

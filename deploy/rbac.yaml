@@ -7,7 +7,7 @@
 #
 # Read path (investigate):
 #   pods + logs, nodes, events, pvcs, services, endpoints, hpas, ingresses,
-#   deployments/replicasets/statefulsets/daemonsets,
+#   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
 #   plus gitops CRDs (Flux Kustomization/HelmRelease, ArgoCD Application).
 #
 # Secrets are not on the list. A missing Secret is found in the kubelet's own
@@ -37,6 +37,9 @@ rules:
     verbs: ["get", "list"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
     verbs: ["get", "list"]
   - apiGroups: ["autoscaling"]
     resources: ["horizontalpodautoscalers"]

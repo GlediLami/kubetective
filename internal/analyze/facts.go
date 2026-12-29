@@ -33,8 +33,10 @@ type Symptom struct {
 // from "broken, and no analyzer knows why". Order follows the observations.
 func Symptoms(obs []model.Observation) []Symptom {
 	young := map[string]bool{}
+	pods := false
 	for _, o := range obs {
 		if o.Kind == "pod.state" {
+			pods = true
 			if age, ok := PayloadInt64(o.Payload, "age_seconds"); ok && age < StartupGrace {
 				young[o.Resource.String()] = true
 			}
@@ -78,7 +80,36 @@ func Symptoms(obs []model.Observation) []Symptom {
 			if ready, ok := o.Payload["ready"].(bool); ok && !ready && !(timed && up < StartupGrace) && o.Payload["init"] != true && !young[o.Resource.String()] {
 				add(o.Resource, "%s: container %s runs but is not ready", o.Resource, str(o.Payload, "container"))
 			}
+		case "deployment.state", "workload.state":
+			if o.Payload["context"] == true {
+				continue
+			}
+			desired, _ := PayloadInt64(o.Payload, "desired_replicas")
+			have, counted := PayloadInt64(o.Payload, "replicas")
+			age, _ := PayloadInt64(o.Payload, "age_seconds")
+			if ReplicaFailure(o) != nil {
+				add(o.Resource, "%s cannot create its pods", o.Resource)
+			} else if counted && !pods && desired > 0 && have == 0 && age >= StartupGrace {
+				add(o.Resource, "%s has no pods and wants %d", o.Resource, desired)
+			}
+		case "node.condition":
+			if NodeDown(o) {
+				add(o.Resource, "%s is not ready %s", o.Resource, paren(str(o.Payload, "reason")))
+			}
+		case "loadbalancer.state":
+			if LoadBalancerPending(o) {
+				add(o.Resource, "%s has no external address", o.Resource)
+			}
+		case "job.state":
+			if o.Payload["failed_condition"] == true {
+				add(o.Resource, "%s failed %s", o.Resource, paren(str(o.Payload, "reason")))
+			}
+		case "resource.terminating":
+			add(o.Resource, "%s is stuck in Terminating", o.Resource)
 		case "service.state":
+			for _, p := range PayloadStrings(o.Payload, "missing_port_names") {
+				add(o.Resource, "%s sends traffic to port %q, which no container has", o.Resource, p)
+			}
 			if ready, ok := PayloadInt64(o.Payload, "ready_endpoints"); ok && ready == 0 {
 				add(o.Resource, "%s has no ready endpoints", o.Resource)
 			}

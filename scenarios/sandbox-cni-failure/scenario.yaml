@@ -1,0 +1,18 @@
+name: sandbox-cni-failure
+description: >-
+  A pod never starts because the network plugin of its node is not ready.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_workloads_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The CNI plugin of the node is not initialized.
+  top_hypothesis_category: network
+  min_score: 0.8
+  expected_finding_analyzers: [sandbox]
+  expected_status: SANDBOXFAILED
+mutations:
+  - name: without-the-event
+    reason: >-
+      ContainerCreating alone does not say what the pod waits for.
+    remove_kinds: [event.recorded]
+    expect_category: "-"

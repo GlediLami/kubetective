@@ -1,0 +1,19 @@
+name: loadbalancer-pending
+description: >-
+  A Service of type LoadBalancer never gets an address, and the controller
+  says why in an event.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_workloads_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The load balancer controller cannot create another load balancer.
+  top_hypothesis_category: load-balancer
+  min_score: 0.8
+  expected_finding_analyzers: [loadbalancer]
+  expected_status: LBPENDING
+mutations:
+  - name: without-the-service
+    reason: >-
+      The missing address is the symptom. The event alone could be old.
+    remove_kinds: [loadbalancer.state]
+    expect_category: "-"

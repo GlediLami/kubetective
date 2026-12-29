@@ -1,0 +1,20 @@
+name: command-not-found
+description: >-
+  The command of a container does not exist in its image. The kubelet
+  reports a crash loop, but the application never ran.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_workloads_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The command "serve" is not in the image.
+  top_hypothesis_category: container-start
+  min_score: 0.8
+  expected_finding_analyzers: [containerstart]
+  expected_status: STARTERROR
+mutations:
+  - name: without-the-termination
+    reason: >-
+      The runtime message is in the last termination. Without it only
+      the crash loop is left.
+    remove_kinds: [container.terminated]
+    expect_category: crashloop
