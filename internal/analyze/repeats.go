@@ -15,9 +15,9 @@ import (
 // a fault while they keep coming. A loop with one failure in ten minutes or less is
 // always seen, whenever somebody looks.
 const (
-	repeatCount = 3
-	repeatSpan  = 30 * time.Minute
-	repeatLast  = 10 * time.Minute
+	repeatRounds = 3
+	repeatSpan   = 30 * time.Minute
+	repeatLast   = 10 * time.Minute
 )
 
 // Loss is a workload that loses one pod after the other.
@@ -30,25 +30,50 @@ type Loss struct {
 	Slow bool
 }
 
-// KeepsFailing takes how long ago each pod of a workload failed, and reports whether
-// that goes on.
-func KeepsFailing(ago []time.Duration) (Loss, bool) {
-	if len(ago) == 0 {
+// Fail is a failed pod. All three are how long ago that was.
+type Fail struct {
+	Born    time.Duration // it was created
+	Stopped time.Duration // its containers ended, so its controller could replace it
+	Ago     time.Duration // it was seen as failed, never before Stopped
+}
+
+// KeepsFailing takes the failed pods of a workload, and reports whether that goes on. A
+// node under pressure evicts all replicas that it has at once, and when the next ones
+// work, that is over. So the pods have to be of several rounds: one replaced another
+// that had failed before. Two rounds are not enough, because the pods can move to a
+// second node that is under pressure too.
+func KeepsFailing(fails []Fail) (Loss, bool) {
+	if len(fails) == 0 {
 		return Loss{}, false
 	}
-	l := Loss{Last: max(slices.Min(ago), 0), Span: repeatSpan}
-	for _, d := range ago {
-		if l.Counts(d) {
-			l.N++
+	byAgo := func(a, b Fail) int { return int(a.Ago - b.Ago) }
+	l := Loss{Last: max(slices.MinFunc(fails, byAgo).Ago, 0), Span: repeatSpan}
+	var lately []Fail
+	for _, f := range fails {
+		if l.Counts(f.Ago) {
+			lately = append(lately, f)
 		}
 	}
-	if l.N >= repeatCount && l.Last <= repeatLast {
+	if l.N = len(lately); rounds(lately) >= repeatRounds && l.Last <= repeatLast {
 		return l, true
 	}
 	// The same rule as for a container that restarts again and again.
-	n, first := int64(len(ago)), slices.Max(ago)
-	l = Loss{N: len(ago), Last: l.Last, Span: first, Slow: true}
+	n, first := rounds(fails), slices.MaxFunc(fails, byAgo).Ago
+	l = Loss{N: len(fails), Last: l.Last, Span: first, Slow: true}
 	return l, often(n, first) && l.Last <= 2*first/time.Duration(n)
+}
+
+// rounds is the longest row of pods in which each was created after the one before it
+// had failed.
+func rounds(fails []Fail) (n int64) {
+	sorted := slices.SortedFunc(slices.Values(fails), func(a, b Fail) int { return int(b.Stopped - a.Stopped) })
+	var end time.Duration
+	for _, f := range sorted {
+		if n == 0 || f.Born <= end {
+			n, end = n+1, f.Stopped
+		}
+	}
+	return n
 }
 
 // Counts reports whether a failure is one of the N.

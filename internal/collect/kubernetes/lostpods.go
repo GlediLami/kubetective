@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -41,7 +42,7 @@ type Lost struct {
 // an hour, and a controller stops to write them when there are too many, so the count
 // is the least that it can be.
 func LostPods(events []corev1.Event, kind, ns, name string, after, now time.Time) *Lost {
-	var evicted []time.Duration
+	evicted := map[string][]time.Duration{} // by the same
 	var last *corev1.Event
 	var combined []*corev1.Event
 	bySlot := map[string][]time.Duration{} // by pod of a StatefulSet, or by node
@@ -54,7 +55,10 @@ func LostPods(events []corev1.Event, kind, ns, name string, after, now time.Time
 		slot := ""
 		switch {
 		case e.Reason == ReasonEvicted && o.Kind == "Pod" && ownsByName(kind, name, o.Name):
-			evicted = append(evicted, spread(e, after, now)...)
+			if slot = o.Name; kind == "DaemonSet" && e.Source.Host != "" {
+				slot = e.Source.Host
+			}
+			evicted[slot] = append(evicted[slot], spread(e, after, now)...)
 			if last == nil || eventTime(last).Before(eventTime(e)) {
 				last = e
 			}
@@ -85,18 +89,36 @@ func LostPods(events []corev1.Event, kind, ns, name string, after, now time.Time
 		slot := firstMatch(failedDaemonRE, e.Message) + firstMatch(recreatingRE, e.Message)
 		bySlot[slot] = append(bySlot[slot], ago...)
 	}
-	if l, yes := analyze.KeepsFailing(evicted); yes {
+	var fails []analyze.Fail
+	for _, ago := range evicted {
+		fails = append(fails, inARow(ago)...)
+	}
+	if l, yes := analyze.KeepsFailing(fails); yes {
 		return &Lost{l, ReasonEvicted, last.Message}
 	}
 	// Without the reason, only the same pod or node counts. Three nodes that are shut
 	// down are three failed pods too.
 	var worst *Lost
 	for _, ago := range bySlot {
-		if l, yes := analyze.KeepsFailing(ago); yes && (worst == nil || l.N > worst.N) {
+		if l, yes := analyze.KeepsFailing(inARow(ago)); yes && (worst == nil || l.N > worst.N) {
 			worst = &Lost{Loss: l}
 		}
 	}
 	return worst
+}
+
+// inARow are the failures of one pod of a StatefulSet, or of the pods of a DaemonSet on
+// one node. There is only one at a time, so each was created after the one before failed.
+func inARow(ago []time.Duration) (out []analyze.Fail) {
+	slices.Sort(ago)
+	for i, d := range ago {
+		born := time.Duration(math.MaxInt64) // unknown, so it replaced nothing
+		if i+1 < len(ago) {
+			born = ago[i+1]
+		}
+		out = append(out, analyze.Fail{Born: born, Stopped: d, Ago: d})
+	}
+	return out
 }
 
 func firstMatch(re *regexp.Regexp, s string) string {

@@ -37,6 +37,18 @@ func setWith(first, last time.Duration, n int32, message string) []runtime.Objec
 	return objs
 }
 
+// waves are pods of the StatefulSet that a node evicts together, n times in ten minutes.
+func waves(n int32, pods ...string) []runtime.Object {
+	objs := setWith(2*time.Minute, 2*time.Minute, 1, "")[:2]
+	for i, p := range pods {
+		for reason, o := range map[string]corev1.ObjectReference{"Evicted": {Kind: "Pod", Namespace: "prod", Name: p}, "RecreatingFailedPod": {Kind: "StatefulSet", Namespace: "prod", Name: "db"}} {
+			objs = append(objs, &corev1.Event{ObjectMeta: metav1.ObjectMeta{Name: p + reason, Namespace: "prod"}, InvolvedObject: o, Reason: reason,
+				Message: "StatefulSet prod/db is recreating failed Pod " + p, Count: n, FirstTimestamp: ago(10 * time.Minute), LastTimestamp: ago(2*time.Minute + time.Duration(i)*time.Second)})
+		}
+	}
+	return objs
+}
+
 // folded adds the event that stands for many similar ones.
 func folded(objs []runtime.Object, node string) []runtime.Object {
 	return append(objs, &corev1.Event{ObjectMeta: metav1.ObjectMeta{Name: "folded", Namespace: "prod"}, InvolvedObject: corev1.ObjectReference{Kind: "DaemonSet", Namespace: "prod", Name: "agent"},
@@ -70,6 +82,9 @@ func TestPodsThatTheirControllerDeletes(t *testing.T) {
 		"evicted 20 times":              {setWith(29*time.Minute, 75*time.Second, 20, own), "20 pods of statefulset/prod/db failed like this"},
 		"no event says why":             {setWith(29*time.Minute, 75*time.Second, 20, ""), "20 pods of statefulset/prod/db failed like this"},
 		"one node again and again":      {daemon("a", "a", "a", "a"), "4 pods of daemonset/prod/agent failed like this"},
+		"three pods of it, once each":   {waves(1, "db-0", "db-1", "db-2"), ""},
+		"three pods of it, two waves":   {waves(2, "db-0", "db-1", "db-2"), ""},
+		"three pods of it, three waves": {waves(3, "db-0", "db-1", "db-2"), "9 pods of statefulset/prod/db failed like this"},
 		"evicted twice":                 {setWith(5*time.Minute, 2*time.Minute, 2, own), ""},
 		"it stopped":                    {setWith(50*time.Minute, 20*time.Minute, 20, own), ""},
 		"three nodes went down":         {daemon("a", "b", "c"), ""},

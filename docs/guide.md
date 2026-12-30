@@ -298,8 +298,10 @@ minutes. So a scan does not wait for the last try:
 runs, even when each pod is evicted seconds later. That is a problem while it goes on. It counts
 when all of this is true:
 
-- At least 3 pods of the workload failed in the last 30 minutes, and the last one in the last 10
-  minutes. So a workload that loses a pod every 10 minutes or more often is always found.
+- The replacements fail too. At least 3 pods failed one after the other in the last 30 minutes, each created
+  after the one before it had failed. The last one failed in the last 10 minutes. So a workload with one
+  replica that loses a pod every 10 minutes or more often is always found. When several replicas fail
+  together, it takes three such rounds.
 - They were evicted, whoever caused that, or their container ended with an error.
 - They are of a version that still runs. After a rollout that fixes it, the old ones do not count.
 
@@ -312,8 +314,8 @@ for now:
 ```
 
 **One now and then.** A workload that loses a pod every 16 minutes never has 3 in half an hour. It is a
-WARNING when at least 5 pods failed in 3 hours or more, at least once a day on average, and the last one
-is not older than two such pauses. This needs the failed pods to be still there.
+WARNING when at least 5 pods failed one after the other in 3 hours or more, at least once a day on average,
+and the last one is not older than two such pauses. This needs the failed pods to be still there.
 
 **When the node ran out of something**, the cause says so and quotes the kubelet. The kubelet names each
 container that uses more than its request, also small ones. So who acts is `unclear`, unless a container
@@ -327,6 +329,10 @@ used more than its request by at least the amount that the node has to keep free
     next: find out why container app uses 14Gi, and give it a memory request and limit that fit (its request is 0)
 ```
 
+**Replicas that fail together** are not a loop. A node under pressure can evict 10 replicas of a workload in
+one minute. When the next ones work, that is over, and only `investigate` mentions it in a note. The same
+goes for a second round, because the next node can be full too.
+
 When one node evicted pods of 3 workloads or more in the window of the scan, a note names the node and the
 workloads.
 
@@ -335,6 +341,8 @@ Only events tell about it: `RecreatingFailedPod`, `FailedDaemonPod` and `Evicted
 the same, with these limits:
 
 - A cluster keeps events for one hour by default. So a loss now and then is not found here, only a loop.
+- An event does not say when the pod was created. Failures count as one after the other when they are of the
+  same pod of a StatefulSet, or of a DaemonSet on the same node.
 - The count is the least it can be, because Kubernetes drops events when there are many.
 - Only an eviction says why the pod failed. Without one, the cause is `unknown`, and only failures of the
   same pod or on the same node count.

@@ -101,6 +101,25 @@ func FailedAt(p *corev1.Pod) time.Time {
 	return at
 }
 
+// StoppedAt is when the last container of a failed pod ended. Its controller makes the
+// next pod then. A condition about the sandbox can change some seconds later.
+func StoppedAt(p *corev1.Pod) (at time.Time) {
+	for _, s := range p.Status.ContainerStatuses {
+		if t := s.State.Terminated; t != nil && t.FinishedAt.After(at) {
+			at = t.FinishedAt.Time
+		}
+	}
+	if !at.IsZero() {
+		return at
+	}
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodReady && c.Status == corev1.ConditionFalse && !c.LastTransitionTime.IsZero() {
+			return c.LastTransitionTime.Time
+		}
+	}
+	return FailedAt(p)
+}
+
 // CanRepeat reports a failed pod that can be one of a loop: it was evicted, or its
 // container ended with an error. A preemption and a node that is shut down are not about
 // the workload, and a pod that its node rejected never ran.

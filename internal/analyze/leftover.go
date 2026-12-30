@@ -121,14 +121,16 @@ func WithoutLeftovers(target model.ResourceRef, obs []model.Observation) (kept [
 	}
 	again = map[string]Again{}
 	for up, pods := range lost {
-		var ago []time.Duration
+		var fails []Fail
 		for _, o := range pods {
-			d, _ := failedAgo(o)
-			ago = append(ago, d)
+			ago, _ := failedAgo(o)
+			born, _ := PayloadInt64(o.Payload, "created_seconds")
+			stopped, _ := PayloadInt64(o.Payload, "stopped_seconds")
+			fails = append(fails, Fail{Born: time.Duration(born) * time.Second, Stopped: time.Duration(stopped) * time.Second, Ago: ago})
 		}
-		l, yes := KeepsFailing(ago)
+		l, yes := KeepsFailing(fails)
 		for i, o := range pods {
-			if yes && l.Counts(ago[i]) {
+			if yes && l.Counts(fails[i].Ago) {
 				again[o.Resource.String()] = Again{l.Text(up, true), l.Slow}
 			}
 		}
