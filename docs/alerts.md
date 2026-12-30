@@ -276,8 +276,10 @@ Also affected:
 ### When the server stops
 
 `serve` takes an alert with status 202 and investigates it later. When it gets a SIGTERM, it takes no
-more alerts and answers the ones that wait. It has 25 seconds for that, because Kubernetes gives a pod
-30 seconds. What is not answered by then is in the log, with the names of the alerts and their targets:
+more alerts and answers the ones that wait. These answers go to the Slack channel and not to the thread
+of the alert, because looking for the thread can take ten seconds. There are 25 seconds for all of them,
+because Kubernetes gives a pod 30 seconds. What is not answered by then is in the log, with the names of
+the alerts and their targets:
 
 ```
 time=2026-12-30T17:34:45.281+01:00 level=WARN msg="alert not answered" provider=alertmanager alerts=KubePodNotReady targets=deployment/prod/web error="context canceled"
