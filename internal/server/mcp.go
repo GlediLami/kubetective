@@ -154,7 +154,7 @@ func (m *MCPServer) tools() []toolSpec {
 		{Name: "scan", Annotations: readOnly("Scan for broken workloads", true),
 			Description: "List the workloads that are broken right now, ranked, each with its symptom, severity, confidence and most likely cause. " +
 				"Start here when no workload is named, then call investigate on an item for the full evidence. " +
-				"Analyzes up to 20 workloads over the last 30 minutes and reports how many it skipped, which kinds it was not allowed to read (unchecked) and what no scan looks at (not_covered). Reads the live cluster and changes nothing. " +
+				"Analyzes up to 20 workloads over the last 30 minutes and reports how many it skipped, which kinds it was not allowed to read (unchecked) and what no scan looks at (not_covered). Reads the live cluster, also the log of one pod per workload, and changes nothing. A cause can quote a log line. " +
 				"An empty list means nothing broken was found in what was checked. If notice is set, only one namespace was scanned: tell the user.",
 			InputSchema: object(map[string]any{
 				"namespace": str("Only scan this namespace, e.g. prod. Default: all namespaces, which takes longer on a large cluster. Without cluster-wide read access, only the namespace of the kubeconfig context is scanned."),

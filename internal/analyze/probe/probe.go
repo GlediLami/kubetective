@@ -147,7 +147,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, eRestart)
 			terms = append(terms, score.EvidenceTerm{ID: eRestart.ID, Label: fmt.Sprintf("restarted after probe failures (×%d)", g.restarts), Weight: weightRestart, Strength: 1.0, Polarity: +1})
 		}
-		claim := fmt.Sprintf("Probe failing: %s", msg)
+		claim, noLog := fmt.Sprintf("Probe failing: %s", msg), ""
 		// A probe that fails because of something else is only the messenger, and so
 		// is its kill.
 		_, slow := starved[key]
@@ -158,7 +158,8 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			terms = append(terms, score.EvidenceTerm{ID: eKill.ID, Label: fmt.Sprintf("the kubelet killed the container because of it (×%d)", n), Weight: weightKill, Strength: 1.0, Polarity: +1})
 		}
 		if s, ok := slowStart[key]; ok && !slow && len(dead[key]) == 0 && len(blocked[key]) == 0 {
-			claim = fmt.Sprintf("The container needs longer to start than the %s probe allows: the kubelet kills it after about %d s, while it still starts (last log line: %q)", s.Probe, s.Budget, s.Line)
+			noLog = fmt.Sprintf("The container needs longer to start than the %s probe allows: the kubelet kills it after about %d s, while it still starts", s.Probe, s.Budget)
+			claim = noLog + fmt.Sprintf(" (last log line: %q)", s.Line)
 			e := model.Evidence{ID: fmt.Sprintf("probe.%s.budget", res.Name), Claim: "the application was still starting", Weight: weightBudget, Strength: 1.0}
 			evs = append(evs, e)
 			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: fmt.Sprintf("the %s probe allows about %d s, and the log shows no error until then", s.Probe, s.Budget), Weight: weightBudget, Strength: 1.0, Polarity: +1})
@@ -207,11 +208,12 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 
 		h := model.Hypothesis{
-			ID:       fmt.Sprintf("probe.%s", res.Name),
-			Claim:    claim,
-			Category: model.CatProbe,
-			Status:   model.StatusLikely,
-			Score:    breakdown(terms),
+			ID:         fmt.Sprintf("probe.%s", res.Name),
+			Claim:      claim,
+			ClaimNoLog: noLog,
+			Category:   model.CatProbe,
+			Status:     model.StatusLikely,
+			Score:      breakdown(terms),
 		}
 		for _, e := range evs {
 			h.Evidence = append(h.Evidence, e.ID)

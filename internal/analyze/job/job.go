@@ -95,6 +95,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if line != "" {
 			c.For("log", fmt.Sprintf("log: %q", line), score.WeightContextual)
+			c.HasLog()
 		}
 		if killed {
 			c.Against("oom", "OOMKilled present (more specific explanation)", score.WeightDecisive)

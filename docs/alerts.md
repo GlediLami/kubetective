@@ -184,7 +184,8 @@ answers from `serve`. For `alert --reply` on another machine, leave the setting 
 ### What leaves the cluster
 
 Secrets, tokens, URLs and IP addresses are removed from the answer. Names of
-workloads, images and services are not. Post only to channels that may see them.
+workloads, images and services are not. The cause can quote a line of the application log,
+after the same filter. Post only to channels that may see them.
 
 ## How the target is found
 
@@ -216,8 +217,13 @@ kubectl apply -f deploy/scheduled-scan.yaml
 
 The token needs the scope `chat:write`, and the app must be in the channel. If Slack
 does not answer, the scan fails and the next one posts the same problems. The volume
-keeps the list of reported problems, with names of workloads and causes.
+keeps the list of reported problems. It holds the names of the workloads and when they were seen.
+It holds no causes and no log lines.
 
-A cause can quote a line of the application log, as in the replies to alerts. Secrets, addresses
-and emails are filtered by pattern first, and that can miss something. Add `--no-logs` to the
-arguments if no log line should reach the channel.
+The scan reads the log of the broken pods, but no log line goes to the channel. The cause is
+there without the quote, for example "Application crash loop: container exits repeatedly". Add
+`--slack-logs` to the arguments if the channel may see the line. Secrets, addresses and emails are
+then filtered by pattern first, and that can miss something. The replies to alerts do quote the log.
+
+The scan also prints its result, with the quote, so the log of the scan pod has it. With
+`--no-logs` the scan reads no log at all, and the causes are less exact.

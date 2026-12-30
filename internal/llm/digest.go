@@ -67,7 +67,7 @@ func BuildDigest(res *api.InvestigationResult, maxHypotheses, maxTimeline, maxCh
 		}
 		h := &res.Hypotheses[i]
 		hd := HypothesisDigest{
-			Claim:    sanitize(h.Claim, 240),
+			Claim:    sanitize(h.WithoutLog(), 240),
 			Category: string(h.Category),
 		}
 		if h.Score != nil {
@@ -117,9 +117,10 @@ func BuildDigest(res *api.InvestigationResult, maxHypotheses, maxTimeline, maxCh
 }
 
 // evidenceLabel is a score line without log content. Some lines quote the log to
-// the user, and logs never leave the machine.
+// the user, and the model gets no logs.
 func evidenceLabel(l model.ScoreLine) string {
-	if strings.HasSuffix(l.EvidenceID, ".log") || strings.HasSuffix(l.EvidenceID, ".logs") {
+	// The suffixes are for records from before the mark.
+	if l.Log || strings.HasSuffix(l.EvidenceID, ".log") || strings.HasSuffix(l.EvidenceID, ".logs") {
 		return "container logs captured (not shown here)"
 	}
 	return sanitize(l.Label, 140)

@@ -22,7 +22,8 @@ func newScanCmd() *cobra.Command {
 		slack bool
 		all   bool
 
-		noLogs bool
+		noLogs    bool
+		slackLogs bool
 	)
 	cmd := &cobra.Command{
 		Use:   "scan",
@@ -87,9 +88,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 				res.Text(w)
 			}
 			if slack && len(res.Items) > 0 {
-				var text bytes.Buffer
-				res.Text(&text)
-				if err := poster.Post(cmd.Context(), text.String()); err != nil {
+				if err := poster.Post(cmd.Context(), slackText(res, slackLogs)); err != nil {
 					return err // the state is not saved, so the next scan reports them again
 				}
 			}
@@ -107,6 +106,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 	cmd.Flags().BoolVar(&noLogs, "no-logs", false, "do not read the logs of the investigated pods. The causes are less exact then")
 	cmd.Flags().StringVar(&statePath, "state", "", "report only problems that are not in this file yet, and update it")
 	cmd.Flags().BoolVar(&slack, "slack", false, "also post the result to Slack when something is broken (needs a token and a channel, see docs/alerts.md)")
+	cmd.Flags().BoolVar(&slackLogs, "slack-logs", false, "with --slack, let a cause in the channel quote a line of the application log")
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "path to kubeconfig (default: KUBECONFIG or ~/.kube/config)")
 	cmd.Flags().StringVar(&kubeCtx, "context", "", "kubeconfig context to use")
@@ -114,4 +114,15 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 	cmd.Flags().StringVar(&lokiURL, "loki-url", "", "Grafana Loki base URL (or KUBETECTIVE_LOKI_URL env)")
 	cmd.Flags().StringVar(&gitRepo, "git-repo", "", "path to the manifests git checkout (or KUBETECTIVE_GIT_REPO env)")
 	return cmd
+}
+
+// slackText is what a channel gets. A channel has other readers than the log of
+// an application, so a quote from the log needs a yes.
+func slackText(res *scan.Result, logs bool) string {
+	if !logs {
+		res = res.WithoutLogs()
+	}
+	var text bytes.Buffer
+	res.Text(&text)
+	return text.String()
 }

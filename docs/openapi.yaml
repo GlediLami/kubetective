@@ -515,6 +515,7 @@ components:
         label: { type: string, examples: ['commit 6 min before onset'] }
         delta: { type: number, description: Signed contribution. Negative lines are contradicting evidence. }
         evidence_id: { type: string }
+        log: { type: boolean, description: The label quotes the log of the application. }
 
     ScoreBreakdown:
       type: object
@@ -547,6 +548,7 @@ components:
           description: '`<prefix>.<resource>` — the outranking rule splits on the first dot.'
           examples: [memory.checkout-7f84c9]
         claim: { type: string }
+        claim_without_log: { type: string, description: The claim without the quoted log line. Only there when the claim quotes the log. }
         category: { $ref: '#/components/schemas/HypothesisCategory' }
         status: { $ref: '#/components/schemas/HypothesisStatus' }
         score: { $ref: '#/components/schemas/ScoreBreakdown' }

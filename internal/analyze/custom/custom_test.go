@@ -149,3 +149,29 @@ func TestDocs(t *testing.T) {
 		t.Errorf("found %d examples", n)
 	}
 }
+
+// The message of an ended container can be the end of its log.
+func TestLogTextIsMarked(t *testing.T) {
+	rules, err := Parse([]byte(`rules:
+  - id: license
+    cause: The license ended
+    when:
+      - {kind: log.snippet, field: lines, contains: license}
+      - {kind: container.terminated, field: message, contains: license}
+      - {kind: container.terminated, field: reason, equals: Error}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, hs, _, err := rules[0].Analyze(context.Background(), &analyze.AnalysisInput{Observations: []model.Observation{
+		obs("log.snippet", "pod", "api-1", map[string]any{"lines": []any{"no license"}}),
+		obs("container.terminated", "pod", "api-1", map[string]any{"reason": "Error", "message": "no license"})}})
+	if err != nil || len(hs) != 1 {
+		t.Fatal(hs, err)
+	}
+	for i, want := range []bool{true, true, false, false} {
+		if l := hs[0].Score.Lines[i]; l.Log != want {
+			t.Errorf("%q: marked %v", l.Label, l.Log)
+		}
+	}
+}
