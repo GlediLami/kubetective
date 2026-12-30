@@ -53,7 +53,14 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
   - a connection that the log names, when a probe fails without a message
   - a cluster DNS without ready pods
   - a config file that the program cannot read, and a write to a read-only root file system
+  - a pod that no scheduler looked at
+  - a Service whose `targetPort` nobody listens on
+  - a name that no Service has, with a similar name and the setting that holds it
+  - a container that something outside of it kills, when it is no OOM kill and no failed probe
   - a pod that waits, because the nodes that fit do not report
+- The next step names the field and value that the API server refuses.
+- When a password is refused, the next step names the Secret and the key of both sides. When versions do not
+  fit, it names the image and the workload or CronJob.
 
 ### Changed
 
@@ -67,6 +74,10 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 - A scan of a big cluster asks for a list that fails only once. Requests have a time limit, and the scan names
   what is missing.
 - `benchmark` fails when a scenario names the wrong side for who acts.
+- A pod within its startup probe, or before its first readiness check, is starting and not broken. The report has
+  the status `STARTING` and says how much time is left.
+- A Job with tries left is too early to say.
+- Long messages keep their end, where the reason stands.
 
 ### Fixed
 
@@ -77,6 +88,11 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
   sign, flags of commands, and messages that are cut.
 - Control characters from the cluster do not reach the terminal in any command.
 - `sanitize` keeps the kind of an object that a fact names, and replaces its name.
+- A failed pod is no problem when its Job finished or its workload has all replicas ready.
+- A scan reads fault conditions in any case, such as `error` of Percona, and those of RabbitMQ.
+- A pod without a node is no longer said to find no room when no scheduler said that. No sentence ends in an
+  empty reason.
+- The advice to add a startup probe does not appear when there is one.
 
 ## [1.6.1] - 2026-12-30
 

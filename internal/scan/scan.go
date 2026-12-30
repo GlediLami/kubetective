@@ -278,21 +278,33 @@ type podScan struct {
 	unchecked []string
 }
 
+// group is what the pods of one workload show.
+type group struct {
+	Item
+	worst   int // symptom rank of the pod to investigate
+	now     int // pods failing inside the window
+	old     int // pods that failed before it
+	healthy int
+	back    []*back // pods that are ready again after a crash
+	young   *Item   // a pod that had no time to start, or a Job that tries again
+}
+
+// see picks the pod to investigate: one that is down rather than one that is up
+// again, and either rather than an old failure.
+func (g *group) see(rank int, reason, pod string) {
+	if rank > g.worst {
+		g.worst, g.Symptom = rank, reason
+		g.pod = model.ResourceRef{Kind: "pod", Namespace: g.Target.Namespace, Name: pod}
+	}
+}
+
 // broken groups the unhealthy pods by workload.
 func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*podScan, error) {
-	type group struct {
-		Item
-		worst   int // symptom rank of the pod to investigate
-		now     int // pods failing inside the window
-		old     int // pods that failed before it
-		healthy int
-		back    []*back // pods that are ready again after a crash
-		young   *Item   // a pod that had no time to start
-	}
 	res := &podScan{}
 	groups := map[string]*group{}
 	lost := map[string][]lostPod{} // by node
 	stuck := map[string]*Item{}    // deletions that do not finish, by workload
+	dead := map[string][]deadPod{} // pods in phase Failed, by workload
 	for next := ""; ; {
 		list, err := client.CoreV1().Pods(opt.Namespace).List(ctx, metav1.ListOptions{Limit: pageSize, Continue: next})
 		if err != nil {
@@ -326,6 +338,10 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				continue
 			}
 			reason, old := problem(p, opt)
+			if p.Status.Phase == corev1.PodFailed {
+				dead[w.String()] = append(dead[w.String()], deadPodOf(p, reason, old))
+				continue
+			}
 			rank := 3
 			switch {
 			case strings.HasPrefix(reason, startingAt):
@@ -343,25 +359,36 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				g.healthy++
 				g.PodsTotal++
 				continue
-			case old:
-				g.old++
-				rank = 1
-			default:
-				g.now++
-				g.PodsTotal++
-				if strings.HasPrefix(reason, restarted) {
-					rank = 2
-				}
+			case strings.HasPrefix(reason, restarted):
+				rank = 2
 			}
-			// Investigate a pod that is down rather than one that is up again,
-			// and either rather than an old failure.
-			if rank > g.worst {
-				g.worst, g.Symptom = rank, reason
-				g.pod = model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name}
-			}
+			g.now++
+			g.PodsTotal++
+			g.see(rank, reason, p.Name)
 		}
 		if next = list.Continue; next == "" {
 			break
+		}
+	}
+	after := controllers{ctx, client, opt.Namespace}
+	for k, pods := range dead {
+		g := groups[k]
+		for _, d := range pods {
+			switch f := after.fate(g.Target, d); {
+			case f == replaced:
+			case f == triesAgain:
+				if g.young == nil {
+					it := earlyJob(g.Target, d, opt.Now)
+					g.young = &it
+				}
+			case d.old:
+				g.old++
+				g.see(1, d.reason, d.name)
+			default:
+				g.now++
+				g.PodsTotal++
+				g.see(3, d.reason, d.name)
+			}
 		}
 	}
 	restarts, refused := nodeRestarts(ctx, client, lost)

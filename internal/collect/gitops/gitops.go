@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -265,7 +266,7 @@ func conditionSummary(u *unstructured.Unstructured) string {
 		}
 		text := str(m, "reason")
 		if msg := str(m, "message"); msg != "" {
-			text = truncate(msg, 160)
+			text = truncate(msg, 240)
 		}
 		return fmt.Sprintf("Ready:%s (%s)", str(m, "status"), text)
 	}
@@ -282,8 +283,5 @@ func nestedString(u *unstructured.Unstructured, fields ...string) string {
 
 func truncate(s string, n int) string {
 	s = redact.Credentials(s) // before the cut, which can hide what a password looks like
-	if len(s) <= n {
-		return s
-	}
-	return s[:n-1] + "…"
+	return analyze.ShortMessage(s, n)
 }

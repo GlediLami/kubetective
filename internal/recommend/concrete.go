@@ -421,7 +421,7 @@ func update(res *api.InvestigationResult) string {
 		}
 		return fmt.Sprintf("fix the manifests of %s that the message names. Build them on your machine first to see the same error", target.Resource)
 	case analyze.UpdateInvalid:
-		return fmt.Sprintf("fix the field of %s that the message names", object)
+		return invalidField(f, object)
 	case analyze.UpdateImmutable:
 		return fmt.Sprintf("take the change of that field back, or plan to create %s again", object)
 	case analyze.UpdateForbidden:
@@ -440,6 +440,20 @@ func update(res *api.InvestigationResult) string {
 		return fmt.Sprintf("check that the controller for %s runs", target.Resource)
 	}
 	return ""
+}
+
+func invalidField(f analyze.UpdateFault, object string) string {
+	switch {
+	case f.Field == "":
+		return fmt.Sprintf("fix the field of %s that the message names", object)
+	case f.Detail == "unknown":
+		return fmt.Sprintf("correct or remove the field %s of %s. The API server does not know it", f.Field, object)
+	case f.Detail == "required":
+		return fmt.Sprintf("set %s of %s, which is required", f.Field, object)
+	case f.Value == "":
+		return fmt.Sprintf("fix %s of %s. The API server does not accept what it has now", f.Field, object)
+	}
+	return fmt.Sprintf("fix %s of %s. The API server does not accept %s", f.Field, object, analyze.CleanLine(f.Value))
 }
 
 // rolledBack is for a release that Flux took back because it did not get ready. The

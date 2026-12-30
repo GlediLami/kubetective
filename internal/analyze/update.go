@@ -47,6 +47,9 @@ type UpdateFault struct {
 	Object model.ResourceRef
 	// Detail is a name out of the message, such as the webhook.
 	Detail string
+	// Field and Value are what the API server does not accept, when the message
+	// says so. Value is as in the message, with its quotes.
+	Field, Value string
 	// Named is set when the message of a failed build names a fault in the
 	// manifests. The tools put the same words in front of every other failure.
 	Named bool
@@ -57,6 +60,13 @@ var (
 	fluxObjectRE = regexp.MustCompile(`\b([A-Z][A-Za-z]+)/([a-z0-9-]+)/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)`)
 	// Argo CD: "waiting for healthy state of apps/Deployment/api".
 	argoObjectRE = regexp.MustCompile(`^waiting for (?:healthy state of|completion of hook|deletion of) ([a-z0-9.-]*)/([A-Z][A-Za-z]+)/([a-z0-9][a-z0-9.-]*)`)
+
+	// Helm: "server-side apply failed for object prod/api apps/v1, Kind=Deployment".
+	helmObjectRE = regexp.MustCompile(`\bobject ([a-z0-9-]*)/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?) [a-z0-9./]*, Kind=([A-Z][A-Za-z]+)`)
+	// "spec.type: Unsupported value: "loadbalancer"". A long value is a dump of the
+	// object and helps nobody.
+	wrongFieldRE   = regexp.MustCompile(`([a-zA-Z][\w./\[\]-]*): (Unsupported|Invalid|Duplicate|Required) value(?:: ("(?:[^"\\]|\\.){0,60}"|-?[0-9.]+|true|false)(?:$|[^\w.]))?`)
+	unknownFieldRE = regexp.MustCompile(`unknown field "([^"]+)"`)
 
 	loginRE       = regexp.MustCompile(`(?i)authentication (?:required|failed)|unable to authenticate|permission denied|unauthorized|40[13] forbidden|status(?: code)?:? 40[13]|access denied|invalid (?:username|credentials|password)|could not read username|bad credentials|denied: |repository not found`)
 	unreachableRE = regexp.MustCompile(`(?i)no such host|i/o timeout|connection (?:refused|reset|timed out)|deadline exceeded|no route to host|network is unreachable|could ?n.t resolve host|too many requests|rate limit|x509:|tls: |tls handshake|temporary failure in name resolution|server misbehaving|50[0-9] (?:bad gateway|service unavailable|gateway timeout|internal server error)|status(?: code)?:? 50[0-9]`)
@@ -204,6 +214,14 @@ func FailedUpdate(o model.Observation) UpdateFault {
 		f.Class = UpdateForbidden
 	case has(invalidRE):
 		f.Class = UpdateInvalid
+		if m := wrongFieldRE.FindStringSubmatch(message); m != nil {
+			f.Field, f.Value = m[1], m[3]
+			if m[2] == "Required" {
+				f.Detail, f.Value = "required", ""
+			}
+		} else if m := unknownFieldRE.FindStringSubmatch(message); m != nil {
+			f.Field, f.Detail = m[1], "unknown"
+		}
 	case has(lockedRE):
 		f.Class = UpdateLocked
 	case has(timeoutRE):
@@ -226,6 +244,9 @@ func updateObject(o model.Observation, message string) model.ResourceRef {
 	}
 	if m := fluxObjectRE.FindStringSubmatch(message); m != nil {
 		return model.ResourceRef{Kind: strings.ToLower(m[1]), Namespace: m[2], Name: m[3]}
+	}
+	if m := helmObjectRE.FindStringSubmatch(message); m != nil {
+		return model.ResourceRef{Kind: strings.ToLower(m[3]), Namespace: m[1], Name: m[2]}
 	}
 	return model.ResourceRef{}
 }

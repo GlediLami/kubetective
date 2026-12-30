@@ -82,7 +82,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 
 	// Stage 2 - initial collection.
 	observations, gaps, sources := e.collectAll(ctx, scopePlan)
-	observations = dedup(observations)
+	observations, leftover := analyze.WithoutLeftovers(req.Target, dedup(observations))
 
 	// Stage 3–5 - build + analyze + score.
 	events, changes, g := e.buildStage(observations, req)
@@ -100,7 +100,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		scopePlan.EvidenceRequests = requests
 		newObs, ngaps, _ := e.collectAll(ctx, scopePlan)
 		gaps = append(gaps, ngaps...)
-		merged := dedup(append(observations, newObs...))
+		merged, _ := analyze.WithoutLeftovers(req.Target, dedup(append(observations, newObs...)))
 		if len(merged) == len(observations) {
 			break // nothing new arrived; re-requesting would spin
 		}
@@ -203,6 +203,9 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 				var warn bool
 				if summary.Note, warn = analyze.RestartNote(observations, true); warn {
 					summary.Severity = model.SevWarning
+				}
+				if summary.Note == "" {
+					summary.Note = leftover
 				}
 			}
 		}

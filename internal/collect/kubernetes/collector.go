@@ -1238,6 +1238,9 @@ func deploymentStateObservation(dep *appsv1.Deployment, res model.ResourceRef, r
 	if limit, left := progressLeft(dep, now); left > 0 {
 		payload["progress_deadline_seconds"], payload["progress_left_seconds"] = limit, left
 	}
+	if DeploymentReady(dep) {
+		payload["all_ready"] = true
+	}
 	return collect.NewObservation("deployment.state", ref, dep.CreationTimestamp.Time, res, payload, 1.0)
 }
 

@@ -57,7 +57,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		case failed != nil:
 			msg, _ := failed.Payload["message"].(string)
 			claim += "the load balancer controller reports an error"
-			c.For("failure", "controller: "+analyze.Short(msg, 200), score.WeightDecisive)
+			c.For("failure", "controller: "+analyze.Message(msg), score.WeightDecisive)
 		case spoke == nil:
 			claim += "probably no load balancer controller handles it"
 			// Events expire after an hour, so silence proves little for an old

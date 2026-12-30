@@ -43,7 +43,7 @@ func logFault(res *api.InvestigationResult, h *model.Hypothesis, at model.Resour
 			return passwords(l, owner)
 		}
 		if c, ok := analyze.ClashOf(res.Observations, pod); ok {
-			return fmt.Sprintf("set an image for container %s of %s that has the version the other side needs. It is %s now, and the log says: %q", c.Container, owner, c.Image, analyze.Short(c.Line, 120))
+			return fmt.Sprintf("set an image for container %s of %s that has the version the other side needs. It is %s now, and the log says: %q", c.Container, owner, c.Image, analyze.ShortMessage(c.Line, 120))
 		}
 	}
 	return ""

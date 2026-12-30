@@ -29,7 +29,8 @@ func (a *Analyzer) Explain(f model.Finding) string { return f.Title + ": " + f.D
 func (a *Analyzer) Supports(o model.Observation) bool {
 	failed, _ := analyze.PayloadInt64(o.Payload, "failed")
 	succeeded, _ := analyze.PayloadInt64(o.Payload, "succeeded")
-	return o.Kind == "job.state" && (o.Payload["failed_condition"] == true || failed > 0 && succeeded == 0)
+	// A Job that can still finish its work is not broken yet.
+	return o.Kind == "job.state" && (o.Payload["failed_condition"] == true || failed > 0 && succeeded == 0 && o.Payload["trying"] != true)
 }
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
