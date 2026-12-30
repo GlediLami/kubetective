@@ -283,7 +283,8 @@ A comparison needs at least three broken workloads. These rules keep a coinciden
 - A workload that failed before its node did stays outside too, and keeps its own cause. The kubelet
   needs some minutes to notice a broken node. So a pod counts as earlier when it was not ready 5
   minutes before the node. A container that never started because of its own settings needs no such
-  margin.
+  margin. A crash loop makes a pod ready for a moment at each restart. So its age comes from its
+  restarts, and from how long the kubelet waits before the next one.
 - If the same pods share a node pool and a zone, the group names both. The numbers cannot tell
   them apart.
 - Two different images that are missing in one registry are two problems.

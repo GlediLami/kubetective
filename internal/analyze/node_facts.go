@@ -238,5 +238,5 @@ func FailedBefore(obs []model.Observation, node string, problem time.Time) (pod 
 
 // BeforeNode words it.
 func BeforeNode(pod model.ResourceRef, lead time.Duration) string {
-	return fmt.Sprintf("%s was not ready %s before that, so the node is not the reason", pod, Moments(lead))
+	return fmt.Sprintf("%s failed already %s before that, so the node is not the reason", pod, Moments(lead))
 }
