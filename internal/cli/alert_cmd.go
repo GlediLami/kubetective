@@ -215,7 +215,10 @@ const cliBudget = 5 * time.Minute
 // be told.
 func sendAnswer(cmd *cobra.Command, st config.Settings, p *alert.Payload, text, link string) {
 	where, err := reply.New(replyConfig(st)).SendWithLink(cmd.Context(), p, text, link)
-	if err != nil {
+	if u := (alert.Unsure{}); errors.As(err, &u) {
+		fmt.Fprintln(textErr(cmd), "note: not sure if the reply was posted:", err)
+		return
+	} else if err != nil {
 		fmt.Fprintln(textErr(cmd), "note: reply not sent:", err)
 		return
 	}

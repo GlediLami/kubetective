@@ -200,6 +200,13 @@ func (l Left) Error() string {
 	return fmt.Sprintf("%d target(s) of the notification were not looked at", len(l))
 }
 
+// Unsure is an answer that was sent, and whose receipt never came, such as when the
+// server stops at that moment. Nobody here knows whether it was posted.
+type Unsure struct{ Err error }
+
+func (u Unsure) Error() string { return u.Err.Error() }
+func (u Unsure) Unwrap() error { return u.Err }
+
 // Targets returns every target once, a workload before a bare namespace.
 func (p *Payload) Targets() []model.ResourceRef {
 	if len(p.Alerts) == 0 {

@@ -178,7 +178,11 @@ func unanswered(p *alert.Payload, targets []model.ResourceRef, err error) {
 	if one := (alert.Single{Name: p.AlertName}); len(alerts) == 0 && p.AlertName != "" {
 		alerts = append(alerts, one.Display())
 	}
-	slog.Warn("alert not answered", "provider", string(p.Kind), "alerts", strings.Join(alerts, ", "), "targets", names(targets), "error", err)
+	msg := "alert not answered"
+	if u := (alert.Unsure{}); errors.As(err, &u) {
+		msg = "not sure if the answer to this alert was posted"
+	}
+	slog.Warn(msg, "provider", string(p.Kind), "alerts", strings.Join(alerts, ", "), "targets", names(targets), "error", err)
 }
 
 func names(targets []model.ResourceRef) string {

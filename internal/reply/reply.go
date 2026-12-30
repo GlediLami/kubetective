@@ -11,10 +11,12 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -313,6 +315,19 @@ func (c *Client) do(ctx context.Context, method, u string, header map[string]str
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
+	var sent atomic.Bool
+	if method == http.MethodPost {
+		req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			WroteRequest: func(i httptrace.WroteRequestInfo) { sent.Store(i.Err == nil) },
+		}))
+	}
+	// What was sent and got no reply can be posted all the same.
+	unsure := func(err error) error {
+		if sent.Load() {
+			return alert.Unsure{Err: err}
+		}
+		return err
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		// A url.Error prints the URL, and a response_url is a credential.
@@ -320,12 +335,12 @@ func (c *Client) do(ctx context.Context, method, u string, header map[string]str
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return nil, fmt.Errorf("reply to %s: %w", req.URL.Host, err)
+		return nil, unsure(fmt.Errorf("reply to %s: %w", req.URL.Host, err))
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return nil, err
+		return nil, unsure(fmt.Errorf("reply to %s: %w", req.URL.Host, err))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, fmt.Errorf("reply to %s: status %s", req.URL.Host, resp.Status)

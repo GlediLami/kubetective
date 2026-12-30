@@ -472,6 +472,22 @@ func TestDrain(t *testing.T) {
 			}
 		})
 	}
+	t.Run("the reply of Slack is cut off", func(t *testing.T) {
+		b := logged(t)
+		a := start(t, func(ctx context.Context, p *alert.Payload) error {
+			<-ctx.Done()
+			if p.Target.Name == "a" {
+				return fmt.Errorf("answer: %w", alert.Unsure{Err: ctx.Err()})
+			}
+			return ctx.Err()
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		a.Drain(ctx)
+		if s := b.String(); strings.Count(s, "not sure if the answer to this alert was posted") != 1 || strings.Count(s, "alert not answered") != 2 || !strings.Contains(s, `was posted" provider=alertmanager alerts=X targets=pod/prod/a `) {
+			t.Errorf("log:\n%s", s)
+		}
+	})
 	(*Alerts)(nil).Drain(context.Background())
 	(&Alerts{}).Drain(context.Background())
 }

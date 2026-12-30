@@ -285,6 +285,9 @@ the alerts and their targets:
 time=2026-12-30T17:34:45.281+01:00 level=WARN msg="alert not answered" provider=alertmanager alerts=KubePodNotReady targets=deployment/prod/web error="context canceled"
 ```
 
+The stop can also cut off the reply of Slack after the answer went out. Then the line says `not sure if
+the answer to this alert was posted`. Look into the channel.
+
 An investigation can take longer than 25 seconds. A larger `terminationGracePeriodSeconds` does not
 change the limit. After a crash or a SIGKILL there is no line in the log. Alertmanager sends an alert
 that still fires again after its `repeat_interval`.
