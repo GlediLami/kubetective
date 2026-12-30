@@ -247,6 +247,7 @@ too early to say, scan again in some minutes: 1
 | A pod that is not ready | 1 minute. A workload with a pod that fails already is a problem |
 | A workload without pods, a load balancer without an address, an autoscaler without readings | A few minutes |
 | A certificate that is not issued, or whose renewal is a little late | At least 10 minutes |
+| A Job with a failed pod and tries left | Until the Job is done or has no tries left |
 
 - What does not pass by itself gets no such time. It is a problem at once. Examples are a release
   that was rolled back, a field that cannot change, a build error, a missing branch, and a sync that
@@ -256,6 +257,24 @@ too early to say, scan again in some minutes: 1
 - The list does not change the exit code. The text shows ten, and `--format=json` has all of them
   in `too_early`.
 - A pod that is shutting down, a Job that waits in a queue and a new route are not in the list.
+
+#### Pods that failed earlier
+
+A pod in the phase `Failed` never runs again, and it stays in the list for a long time. It is a
+problem only while its work is missing.
+
+| Owner of the failed pod | What a scan says |
+|---|---|
+| A Job that is complete, or a CronJob whose later run worked | Nothing |
+| A Job that was deleted | Nothing |
+| A Job that has tries left | [Too early to say](#too-early-to-say) |
+| A Job that failed, or an indexed Job with an index that has no tries left | A problem |
+| A Deployment, StatefulSet or DaemonSet with all replicas ready | Nothing |
+| The same with a replica missing, or with a rollout that is not through | A problem |
+
+This covers pods that were evicted or preempted, and pods of a node that was shut down.
+`investigate` on the Job or the workload says the same, with a note that names the failed pods.
+Investigate the pod itself to see why it failed.
 
 #### Failed updates
 
@@ -1042,6 +1061,8 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
   DaemonSet or outside of the cluster is not found, and then the report only names it.
 - A mounted ConfigMap is linked to a log line by the path of the file. A program that does not log
   the path gives no link.
+- A workload whose pods are evicted again and again, each time with a new pod that gets ready, is
+  no problem in a scan. Pressure on the node is reported.
 - A CronJob with `Forbid` is reported from the second skipped run on, and only when the run takes
   longer than each finished run that is still there. A run that is younger than three minutes is
   never called stuck.

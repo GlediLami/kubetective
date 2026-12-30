@@ -1213,14 +1213,18 @@ func deploymentStateObservation(dep *appsv1.Deployment, res model.ResourceRef, r
 	if dep.Spec.Replicas != nil {
 		desired = *dep.Spec.Replicas
 	}
-	return collect.NewObservation("deployment.state", ref, dep.CreationTimestamp.Time, res, map[string]any{
+	payload := map[string]any{
 		"desired_replicas":   desired,
 		"age_seconds":        secondsSince(dep.CreationTimestamp.Time, now),
 		"replicas":           dep.Status.Replicas,
 		"updated_replicas":   dep.Status.UpdatedReplicas,
 		"available_replicas": dep.Status.AvailableReplicas,
 		"conditions":         deploymentConditions(dep),
-	}, 1.0)
+	}
+	if DeploymentReady(dep) {
+		payload["all_ready"] = true
+	}
+	return collect.NewObservation("deployment.state", ref, dep.CreationTimestamp.Time, res, payload, 1.0)
 }
 
 func deploymentConditions(dep *appsv1.Deployment) []map[string]any {
