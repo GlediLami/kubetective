@@ -52,6 +52,7 @@ type IncidentReport struct {
 	RecordedEngine string                   `json:"recorded_engine,omitempty"`
 	RecordedCause  string                   `json:"recorded_cause,omitempty"`
 	Resolution     *model.Resolution        `json:"resolution,omitempty"`
+	Tried          *model.Resolution        `json:"tried,omitempty"`
 	Actions        []action.Action          `json:"actions,omitempty"`
 	Result         *api.InvestigationResult `json:"result"`
 }
@@ -157,7 +158,7 @@ func (s *REST) handleIncidentReport(w http.ResponseWriter, r *http.Request) {
 	res.SeenBefore = memory.SeenBefore(s.Store, inc, at)
 	out := IncidentReport{
 		ID: inc.ID, Created: created(inc.ID), ClusterID: inc.Meta.ClusterID, RecordedEngine: inc.Meta.EngineVersion,
-		Resolution: inc.Resolution, Actions: action.Plan(res), Result: res,
+		Resolution: inc.Resolution, Tried: inc.Tried, Actions: action.Plan(res), Result: res,
 	}
 	if inc.Result != nil {
 		if top := score.Top(inc.Result.Hypotheses); top != nil {

@@ -157,7 +157,11 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 					fmt.Fprintln(textErr(cmd), "note: replied to", where)
 				}
 			}
-			return gate.finish(render(textOut(cmd), format, details, res), res)
+			shown := res
+			if format == "text" {
+				shown = choice.forTerminal(res)
+			}
+			return gate.finish(render(textOut(cmd), format, details, shown), res)
 		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "payload file (default: read stdin; use - for stdin)")

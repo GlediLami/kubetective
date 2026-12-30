@@ -14,6 +14,7 @@ import (
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/config"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -98,7 +99,11 @@ func (c clusterChoice) withNamespace(target model.ResourceRef) model.ResourceRef
 func (c clusterChoice) investigator(inv api.Investigator) api.Investigator {
 	return investigatorFunc(func(ctx context.Context, req *api.InvestigationRequest) (*api.InvestigationResult, error) {
 		req.Target = c.withNamespace(req.Target)
-		return inv.Investigate(ctx, req)
+		res, err := inv.Investigate(ctx, req)
+		if res != nil {
+			res.Meta.Cluster = c.publicName()
+		}
+		return res, err
 	})
 }
 
@@ -125,6 +130,19 @@ func (c clusterChoice) namedID() string {
 // name is what people call the cluster: the id they set, or the context. The
 // derived id is a hash and tells a reader nothing.
 func (c clusterChoice) name() string { return config.FirstNonEmpty(c.namedID(), c.context) }
+
+// publicName is the name for a text that leaves the machine, or "".
+func (c clusterChoice) publicName() string {
+	return report.ClusterName(model.ResultMeta{Cluster: c.name(), ClusterByContext: c.namedID() == ""})
+}
+
+// headline says in a channel which cluster a scan is about.
+func (c clusterChoice) headline() string {
+	if name := c.publicName(); name != "" {
+		return "Cluster: " + name + "\n"
+	}
+	return ""
+}
 
 // describe names the cluster for somebody who is about to change it.
 func (c clusterChoice) describe(id string) string {

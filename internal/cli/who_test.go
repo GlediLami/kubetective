@@ -146,7 +146,7 @@ func TestWhoSplitsACategory(t *testing.T) {
 // A refused read that can change the answer takes it back. One that cannot does
 // not, but it is still listed.
 func TestWhoWithRefusedReads(t *testing.T) {
-	probe := fact("event.recorded", payload{"reason": "Unhealthy", "type": "Warning", "count": 9, "message": "Readiness probe failed: HTTP probe failed with statuscode: 500"})
+	probe := fact("event.recorded", payload{"reason": "Unhealthy", "type": "Warning", "count": 9, "message": "Readiness probe failed: HTTP probe failed with statuscode: 404"})
 	wantWho(t, answer(t, probe), model.SideWorkload, "own probe")
 	wantWho(t, answer(t, probe, noRight("services")), model.SideUnclear, "could not read services")
 

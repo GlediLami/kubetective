@@ -205,9 +205,11 @@ Tools: `investigate`, `scan`, `replay`, `list_incidents`, `read_incident`,
 `action_preview`. All read-only.
 
 `investigate` returns a short answer since v1.7.0: `target`, `status`, `severity`, `cause`,
-`confidence`, up to 5 `facts`, `hint`, `who`, `next`, `check` and `not_checked`. `hint` names a
-deploy shortly before the failure that nothing proves to be the cause. It can also be a change that
-Flux could not apply. `note` says why there is no cause, for example that the workload has 0 replicas. `record_id` is there when the result was recorded. Up to v1.6 it returned the
+`confidence`, up to 5 `facts`, `hint`, `who`, `next`, `check`, `cluster` and `not_checked`. The
+commands do not name the cluster, so `cluster` does. `hint` names a deploy shortly before the
+failure that nothing proves to be the cause. It can also be a change that Flux or Argo CD could
+not apply. `note` says why there is no cause, for example that the workload has 0 replicas.
+`record_id` is there when the result was recorded. Up to v1.6 it returned the
 [whole result](#the-result-shape). Ask for that with `detail`:
 
 ```json
@@ -220,7 +222,9 @@ The answers go to a model provider. So no tool returns the
 [name of an owner](guide.md#the-name-of-the-owner) unless you set `owner_keys` or
 `KUBETECTIVE_OWNER_KEYS`.
 
-A rollback in `action_preview` has a `warning` when Flux or Argo CD can undo it.
+A rollback in `action_preview` names its revision in `args`. It has a `warning` when that
+revision is not known to work, or when Flux or Argo CD can undo the rollback. `check` is the
+command that shows whether it worked. `no_rollback` says why none is offered.
 
 There is deliberately no apply tool. An agent can investigate, read history, and
 see what a remediation *would* do; executing it requires a human at a terminal.

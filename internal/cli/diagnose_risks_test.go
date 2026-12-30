@@ -124,7 +124,7 @@ func TestDiagnoseCertificate(t *testing.T) {
 	if a := advice(t, res); !strings.Contains(a, "does not renew Certificate web") {
 		t.Errorf("advice = %s", a)
 	}
-	wantShort(t, res, "used by ingress/prod/shop", "CHECK: kubectl get certificate web -n prod")
+	wantShort(t, res, "used by ingress/prod/shop", "CHECK: kubectl get certificates.cert-manager.io web -n prod")
 	wantWho(t, res.Who, model.SideUnclear, "")
 
 	res = investigateCert(t, fake.NewSimpleClientset(), certificateWith(-day, -31*day), "certificate", "web")

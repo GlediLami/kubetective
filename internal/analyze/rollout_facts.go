@@ -86,6 +86,31 @@ func NewVersion(obs []model.Observation) map[string]Rollout {
 	return out
 }
 
+// OtherVersionWorks reports a ready pod of the same workload that runs another
+// version than this one. Then the new version is what makes the difference.
+func OtherVersionWorks(obs []model.Observation, pod model.ResourceRef) bool {
+	owner, hash, ready := ownerWorkload(obs), map[string]string{}, map[string]bool{}
+	for _, o := range obs {
+		switch key := o.Resource.String(); {
+		case o.Kind == "pod.state":
+			hash[key] = str(o.Payload, "revision_hash")
+		case o.Kind == "container.running":
+			if was, seen := ready[key]; !seen || was {
+				ready[key] = o.Payload["ready"] == true
+			}
+		case o.Kind == "container.waiting" || o.Kind == "container.terminated" && o.Payload["previous"] != true:
+			ready[key] = false
+		}
+	}
+	this := pod.String()
+	for key, h := range hash {
+		if ready[key] && h != "" && hash[this] != "" && h != hash[this] && owner[this] != "" && owner[key] == owner[this] {
+			return true
+		}
+	}
+	return false
+}
+
 func otherVersion(pod, rollout model.Observation) bool {
 	a, b := str(pod.Payload, "revision_hash"), str(rollout.Payload, "revision_hash")
 	return a != "" && b != "" && a != b
@@ -198,11 +223,18 @@ type SlowStart struct {
 	Probe  string // startup | liveness
 	Budget int64  // seconds until the kill
 	Line   string // the last thing the application said
-	Kills  int64
+	// Working is set when that line is about work that was not finished. Without
+	// it, the application may as well never open the port.
+	Working bool
+	Answers bool // the port is open, and the application says 503
+	Kills   int64
 }
 
 var (
-	refusedRE   = regexp.MustCompile(`(?i)(startup|liveness) probe failed:.*(connection refused|statuscode: 503)`)
+	refusedRE = regexp.MustCompile(`(?i)(startup|liveness) probe failed:.*(connection refused|statuscode: 503)`)
+	// workingRE matches a log that stops in the middle of a task. "starting" is no
+	// such sign: it is often the only line of a program that then does its work.
+	workingRE   = regexp.MustCompile(`(?i)\b(loading|migrating|applying migration|indexing|importing|downloading|restoring|replaying|recovering|rebuilding|compiling|warming up)\b`)
 	probeKindRE = regexp.MustCompile(`(?i)failed (liveness|startup) probe`)
 )
 
@@ -211,13 +243,16 @@ var (
 func SlowStarts(obs []model.Observation) map[string]SlowStart {
 	kills, alone := ProbeKills(obs), ExitedAlone(obs)
 	refused, killed, line, bad := map[string]bool{}, map[string]string{}, map[string]string{}, map[string]bool{}
-	budget := map[string]int64{}
+	budget, answers := map[string]int64{}, map[string]bool{}
 	for _, o := range obs {
 		key := o.Resource.String()
 		msg := str(o.Payload, "message")
 		switch o.Kind {
 		case "event.recorded":
-			refused[key] = refused[key] || refusedRE.MatchString(msg)
+			if refusedRE.MatchString(msg) {
+				refused[key] = true
+				answers[key] = answers[key] || strings.Contains(strings.ToLower(msg), "statuscode")
+			}
 			if m := probeKindRE.FindStringSubmatch(msg); probeKill(o) && m != nil {
 				killed[key] = strings.ToLower(m[1])
 			}
@@ -239,7 +274,7 @@ func SlowStarts(obs []model.Observation) map[string]SlowStart {
 		if _, exited := alone[key]; !refused[key] || bad[key] || exited || b == 0 || line[key] == "" {
 			continue
 		}
-		out[key] = SlowStart{Probe: probe, Budget: b, Line: line[key], Kills: kills[key]}
+		out[key] = SlowStart{Probe: probe, Budget: b, Line: line[key], Kills: kills[key], Working: workingRE.MatchString(line[key]), Answers: answers[key]}
 	}
 	return out
 }

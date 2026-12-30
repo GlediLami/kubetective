@@ -212,6 +212,10 @@ paths:
                   recorded_engine: { type: string, description: Version that made the record. }
                   recorded_cause: { type: string, description: What that version named as the cause. }
                   resolution: { type: object, additionalProperties: true }
+                  tried:
+                    description: The last action that was applied. It says nothing about its effect.
+                    type: object
+                    additionalProperties: true
                   actions: { type: array, items: { type: object, additionalProperties: true } }
                   result: { $ref: '#/components/schemas/InvestigationResult' }
         '404':
@@ -850,6 +854,9 @@ components:
         cause: { type: string }
         same_workload: { type: boolean }
         resolution: { $ref: '#/components/schemas/Resolution' }
+        tried:
+          description: An action that was applied, without a sign that it helped.
+          allOf: [{ $ref: '#/components/schemas/Resolution' }]
 
     Incident:
       type: object
@@ -878,3 +885,6 @@ components:
             changes: { type: array, items: { $ref: '#/components/schemas/Change' } }
             gaps: { type: array, items: { $ref: '#/components/schemas/EvidenceGap' } }
         resolution: { $ref: '#/components/schemas/Resolution' }
+        tried:
+          description: The last action that was applied. It says nothing about its effect.
+          allOf: [{ $ref: '#/components/schemas/Resolution' }]

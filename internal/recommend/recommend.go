@@ -190,7 +190,7 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Reason: "the pod recovers on its own once the operator has finished its work",
 		},
 		model.CatPermission: {
-			Action: "add a Role with exactly this verb and resource, and bind it to the ServiceAccount",
+			Action: "add a Role with exactly this verb and resource, and bind it to the ServiceAccount. For the whole cluster it has to be a ClusterRole",
 			Risk:   model.RiskMedium,
 			Reason: "the API server refuses the call - a wider role than needed is a security problem",
 		},
@@ -285,6 +285,28 @@ func neverAdmitted(h *model.Hypothesis) bool {
 	})
 }
 
+// Named puts the workload into the advice for a whole namespace. Many causes say
+// "the pod" or "the container", and nothing else tells the reader which one.
+func Named(recs []model.Recommendation, h *model.Hypothesis, subject model.ResourceRef) []model.Recommendation {
+	if h == nil || h.Score == nil || subject.Kind == "namespace" {
+		return recs
+	}
+	name := subject.String()
+	if len(recs) == 0 {
+		return []model.Recommendation{{
+			ID:       fmt.Sprintf("rec-%s-%s", strings.ToLower(string(h.Category)), subject.Name),
+			Action:   "look at " + name,
+			Risk:     model.RiskLow,
+			Reason:   "the cause is about this workload",
+			Evidence: h.Evidence,
+		}}
+	}
+	if !strings.Contains(recs[0].Action, name) {
+		recs[0].Action = "for " + name + ": " + recs[0].Action
+	}
+	return recs
+}
+
 // onPurpose replaces the advice when the evidence says that a queue or a
 // controller holds the workload back. Starting it by hand is wrong then. So is a
 // rollback when no change is known.
@@ -314,7 +336,7 @@ func onPurpose(h *model.Hypothesis) (rule, bool) {
 			Reason: "the Job asks for more than the whole queue can give, so it does not fit even when the queue is empty",
 		}},
 		{"queue", rule{
-			Action: "wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job",
+			Action: "wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io -A). Do not change spec.suspend of the Job",
 			Risk:   model.RiskLow,
 			Reason: "Kueue starts the Job when the queue admits it - resuming it by hand goes around the queue",
 		}},
@@ -334,7 +356,7 @@ func onPurpose(h *model.Hypothesis) (rule, bool) {
 			Reason: "that controller decides when the Job runs, and it can undo a change made by hand",
 		}},
 		{"idle", rule{
-			Action: "check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobject). Do not scale the workload up by hand",
+			Action: "check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobjects.keda.sh -A). Do not scale the workload up by hand",
 			Risk:   model.RiskLow,
 			Reason: "KEDA owns the number of replicas - it goes back to 0 while no trigger is active",
 		}},
@@ -346,6 +368,10 @@ func onPurpose(h *model.Hypothesis) (rule, bool) {
 	}
 	for _, r := range rules {
 		for _, id := range h.Evidence {
+			// A Certificate has a key "missing" too, and no queue.
+			if r.key == "missing" && h.Category != model.CatSuspended {
+				continue
+			}
 			if strings.HasSuffix(id, "."+r.key) {
 				return r.rule, true
 			}

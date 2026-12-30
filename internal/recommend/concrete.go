@@ -41,8 +41,8 @@ func For(res *api.InvestigationResult) []model.Recommendation {
 		named := a != "" && (top.Category != model.CatConfig || labelsOf(top)["commit"] != "")
 		InGit(&recs[0], top, target, m.Name, m.Revision, named)
 	}
-	if target != res.Incident.Target && !strings.Contains(recs[0].Action, target.String()) {
-		recs[0].Action = fmt.Sprintf("for %s: %s", target, recs[0].Action)
+	if res.Incident.Target.Kind == "namespace" {
+		recs = Named(recs, top, target)
 	}
 	return recs
 }
@@ -53,11 +53,12 @@ func subject(res *api.InvestigationResult, h *model.Hypothesis) model.ResourceRe
 	if res.Incident.Target.Kind != "namespace" {
 		return res.Incident.Target
 	}
+	// Another fact can carry the name when none of the cited ones does.
 	switch at := workloadOf(res, who.Subject(res, h)); at.Kind {
 	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob":
 		return at
 	}
-	return res.Incident.Target
+	return analyze.Subject(h, res.Incident.Target, res.Evidence, res.Observations)
 }
 
 // workloadOf is the owner of a pod, and anything else as it is.
@@ -171,7 +172,7 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 			if h.Category == model.CatJob {
 				previous = ""
 			}
-			return fmt.Sprintf("read why it exits: kubectl logs %s -n %s%s. Then fix it%s", at.Name, at.Namespace, previous, again)
+			return fmt.Sprintf("read why it exits: kubectl logs %s%s -n %s%s. Then fix it%s", at.Name, crashingContainer(res, at), at.Namespace, previous, again)
 		}
 	case model.CatImage:
 		return pull(res, at, h)
@@ -187,7 +188,7 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		if labels["budget"] != "" {
 			return "give the startup probe more time, with a higher failureThreshold"
 		}
-		return probe(h)
+		return probe(res, h, at)
 	case model.CatScheduling:
 		return place(res, h, at)
 	case model.CatService:
@@ -225,7 +226,11 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		return refused(h)
 	case model.CatPermission:
 		if m := find(rightRE, h.Claim); m != nil {
-			return fmt.Sprintf("allow %s to %s, with a Role and a RoleBinding", m[1], m[2])
+			kinds := "a Role and a RoleBinding"
+			if strings.HasSuffix(m[2], "in the whole cluster") {
+				kinds = "a ClusterRole and a ClusterRoleBinding"
+			}
+			return fmt.Sprintf("allow %s to %s, with %s", m[1], m[2], kinds)
 		}
 	case model.CatRouting:
 		if m := find(noSvcRE, labels["backend"]); m != nil {
@@ -244,7 +249,7 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 	case model.CatUpdateWaiting:
 		target, _, _ := analyze.UpdateFacts(res.Observations)
 		if on, _ := target.Payload["waits_for"].(string); on != "" {
-			return lookAt(on)
+			return lookAt(on, "")
 		}
 	case model.CatNodeDown:
 		return fmt.Sprintf("check the machine, the kubelet and the network of node %s", at.Name)
@@ -252,24 +257,56 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 	return other(res, h, at, labels)
 }
 
+// crashingContainer is the flag that picks the container, when the pod has several.
+func crashingContainer(res *api.InvestigationResult, pod model.ResourceRef) string {
+	names, crashed := map[string]bool{}, ""
+	for _, o := range res.Observations {
+		name, _ := o.Payload["container"].(string)
+		if o.Resource != pod || !safeRE.MatchString(name) {
+			continue
+		}
+		names[name] = true
+		if o.Kind == "container.terminated" || o.Payload["reason"] == "CrashLoopBackOff" {
+			crashed = name
+		}
+	}
+	if len(names) < 2 || crashed == "" {
+		return ""
+	}
+	return " -c " + crashed
+}
+
 // lookAt is the next command for another object, given as kind/namespace/name.
-func lookAt(ref string) string {
+func lookAt(ref, group string) string {
 	p := strings.Split(ref, "/")
 	if len(p) != 3 || !safeRE.MatchString(p[1]) || !safeRE.MatchString(p[2]) || !safeRE.MatchString(p[0]) {
 		return ""
 	}
-	return fmt.Sprintf("look at %s first: %s", ref, Command(model.ResourceRef{Kind: p[0], Namespace: p[1], Name: p[2]}))
+	at := model.ResourceRef{Kind: p[0], Namespace: p[1], Name: p[2]}
+	if investigates(at.Kind) && !foreign(at.Kind, group) {
+		return fmt.Sprintf("look at %s first: %s", ref, Command(at))
+	}
+	what := fmt.Sprintf("look at %s first", ref)
+	if a := describe(what, at.Kind, group, at); a != what {
+		return a
+	}
+	return what + ". The message does not name its API group, and this lists them: kubectl api-resources"
+}
+
+// investigates reports a kind that can be the target of an investigation.
+func investigates(kind string) bool {
+	switch kind {
+	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway", "certificate":
+		return true
+	}
+	return model.IsUpdateKind(kind)
 }
 
 // Command looks closer at an object: an investigation where there is one for the
 // kind, and kubectl otherwise.
 func Command(at model.ResourceRef) string {
-	switch at.Kind {
-	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway", "certificate":
-	default:
-		if !model.IsUpdateKind(at.Kind) {
-			return fmt.Sprintf("kubectl describe %s %s -n %s", at.Kind, at.Name, at.Namespace)
-		}
+	if !investigates(at.Kind) {
+		return fmt.Sprintf("kubectl describe %s %s -n %s", at.Kind, at.Name, at.Namespace)
 	}
 	return fmt.Sprintf("kubetective investigate %s/%s -n %s", at.Kind, at.Name, at.Namespace)
 }
@@ -315,7 +352,8 @@ func update(res *api.InvestigationResult) string {
 	switch f.Class {
 	case analyze.UpdateHealth:
 		if f.Object.Name != "" && f.Object.Namespace != "" {
-			return lookAt(f.Object.String())
+			group, _ := failed.Payload["object_group"].(string)
+			return lookAt(f.Object.String(), group)
 		}
 	case analyze.UpdateLogin:
 		return fmt.Sprintf("check the credentials that %s uses, and whether they still have access", source)
@@ -329,7 +367,15 @@ func update(res *api.InvestigationResult) string {
 		return fmt.Sprintf("fix the values of %s, or the ConfigMap or Secret that they come from", target.Resource)
 	case analyze.UpdateDecrypt:
 		return fmt.Sprintf("check the decryption key of %s, and with which key the file was encrypted", target.Resource)
+	case analyze.UpdateToolDown, analyze.UpdateToolFull:
+		if target.Resource.Kind == "application" {
+			return "look at the repo-server of Argo CD: kubectl get pods -A -l app.kubernetes.io/name=argocd-repo-server"
+		}
+		return "look at the controllers of Flux: kubectl get pods -A -l app.kubernetes.io/part-of=flux"
 	case analyze.UpdateBuild:
+		if !f.Named {
+			return "build the manifests on your machine, to see whether the same error comes there"
+		}
 		return "fix the manifests that the message names. Build them on your machine first to see the same error"
 	case analyze.UpdateInvalid:
 		return fmt.Sprintf("fix the field of %s that the message names", object)
@@ -392,6 +438,22 @@ func pull(res *api.InvestigationResult, at model.ResourceRef, h *model.Hypothesi
 	return read(fmt.Sprintf("find out why image %s cannot be pulled", name), "describe pod", at)
 }
 
+// taintOf is the taint that keeps the pod away. One that somebody chose comes
+// first, because the others go away with the problem of the node.
+func taintOf(o model.Observation) string {
+	first := ""
+	for _, t := range analyze.PayloadMaps(o.Payload, "untolerated") {
+		name, _ := t["taint"].(string)
+		if !who.OfTheNode(name) {
+			return name
+		}
+		if first == "" {
+			first = name
+		}
+	}
+	return first
+}
+
 func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
 	for _, o := range res.Observations {
 		if o.Kind != "scheduling.nodes" || o.Resource != at {
@@ -415,8 +477,10 @@ func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			if nodes := analyze.PayloadStrings(o.Payload, "cordoned_nodes"); len(nodes) > 0 {
 				return fmt.Sprintf("find out why %s is cordoned, then uncordon it", strings.Join(nodes, ", "))
 			}
-			if t := analyze.PayloadMaps(o.Payload, "untolerated"); len(t) > 0 {
-				return fmt.Sprintf("add a toleration for %v if the pod may run there, or add other nodes", t[0]["taint"])
+			if t := taintOf(o); who.OfTheNode(t) {
+				return fmt.Sprintf("find out what is wrong with the nodes that have the taint %s: kubectl describe nodes", t)
+			} else if t != "" {
+				return fmt.Sprintf("add a toleration for %s if the pod may run there, or add other nodes", t)
 			}
 		}
 		if m := find(inUseRE, h.Claim); m != nil {

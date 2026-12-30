@@ -23,7 +23,9 @@ const (
 	UpdateValues      UpdateClass = "values"
 	UpdateDecrypt     UpdateClass = "decrypt"
 	UpdateBuild       UpdateClass = "build"
-	UpdateInvalid     UpdateClass = "invalid" // the API server says a field is wrong
+	UpdateToolDown    UpdateClass = "tool-down" // the part that builds the manifests does not answer
+	UpdateToolFull    UpdateClass = "tool-full" // it has no disk or memory left
+	UpdateInvalid     UpdateClass = "invalid"   // the API server says a field is wrong
 	UpdateImmutable   UpdateClass = "immutable"
 	UpdateForbidden   UpdateClass = "forbidden" // RBAC, or a rule of Flux
 	UpdateProject     UpdateClass = "project"   // the AppProject
@@ -45,6 +47,9 @@ type UpdateFault struct {
 	Object model.ResourceRef
 	// Detail is a name out of the message, such as the webhook.
 	Detail string
+	// Named is set when the message of a failed build names a fault in the
+	// manifests. The tools put the same words in front of every other failure.
+	Named bool
 }
 
 var (
@@ -54,12 +59,19 @@ var (
 	argoObjectRE = regexp.MustCompile(`^waiting for (?:healthy state of|completion of hook|deletion of) ([a-z0-9.-]*)/([A-Z][A-Za-z]+)/([a-z0-9][a-z0-9.-]*)`)
 
 	loginRE       = regexp.MustCompile(`(?i)authentication (?:required|failed)|unable to authenticate|permission denied|unauthorized|40[13] forbidden|status(?: code)?:? 40[13]|access denied|invalid (?:username|credentials|password)|could not read username|bad credentials|denied: |repository not found`)
-	unreachableRE = regexp.MustCompile(`(?i)no such host|i/o timeout|connection (?:refused|reset|timed out)|deadline exceeded|no route to host|x509:|tls: |tls handshake|temporary failure in name resolution|server misbehaving|50[0-9] (?:bad gateway|service unavailable|gateway timeout|internal server error)|status(?: code)?:? 50[0-9]`)
+	unreachableRE = regexp.MustCompile(`(?i)no such host|i/o timeout|connection (?:refused|reset|timed out)|deadline exceeded|no route to host|network is unreachable|could ?n.t resolve host|too many requests|rate limit|x509:|tls: |tls handshake|temporary failure in name resolution|server misbehaving|50[0-9] (?:bad gateway|service unavailable|gateway timeout|internal server error)|status(?: code)?:? 50[0-9]`)
 	notFoundRE    = regexp.MustCompile(`(?i)couldn't find remote ref|reference not found|no '[^']*' chart with version|no chart (?:version|name) found|chart .{0,80}not found|path not found|app path does not exist|unable to resolve .{0,80} to a commit|manifest unknown|404 not found|status(?: code)?:? 404|no match found for semver|no matching (?:version|tag)|not found: manifest|failed to resolve commit|improper constraint`)
 	noSourceRE    = regexp.MustCompile(`(?i)source artifact not found|does not have an artifact|could not get source object|(?:repository|chart|bucket) '[^']*' not found|failed to get source|no artifact`)
 	decryptRE     = regexp.MustCompile(`(?i)\bsops\b|decrypt`)
 	valuesRE      = regexp.MustCompile(`(?i)values don't meet the specification|chart values|valuesFrom|could not resolve .{0,40} values|failed to (?:compose|merge) values`)
 	buildRE       = regexp.MustCompile(`(?i)kustomize build failed|accumulating resources|manifest generation error|failed to generate manifest|error converting yaml|yaml: |parse error at|execution error at|template: |failed to (?:load|parse) |unable to build kubernetes objects|failed exit status`)
+	// The faults of the build that are written in the manifests.
+	manifestRE = regexp.MustCompile(`(?i)accumulating resources|error converting yaml|yaml: |parse error at|execution error at|template: |failed to parse |failed to load values|error validating|(?:values|kustomization|chart)[^ /]*: no such file`)
+	remoteRE   = regexp.MustCompile(`(?i)git (?:fetch|clone)|https?://`)
+	// The faults of the tool itself.
+	repoServerRE  = regexp.MustCompile(`(?i):8081\b|repo-server`)
+	noReplyRE     = regexp.MustCompile(`(?i)code = (?:unavailable|deadlineexceeded|canceled|resourceexhausted)|context canceled`)
+	toolFullRE    = regexp.MustCompile(`(?i)no space left|ENOSPC|disk quota exceeded|read-only file system|input/output error|too many open files|cannot allocate memory|signal: killed|/tmp\S*: permission denied`)
 	webhookRE     = regexp.MustCompile(`admission webhook "([^"]+)" denied the request`)
 	webhookDownRE = regexp.MustCompile(`failed calling webhook "([^"]+)"`)
 	vapRE         = regexp.MustCompile(`ValidatingAdmissionPolicy '([^']+)'`)
@@ -134,6 +146,8 @@ func FailedUpdate(o model.Observation) UpdateFault {
 		return m != nil
 	}
 	fetched := slices.Contains(fetchReasons, reason) || IsUpdateSource(o.Resource.Kind)
+	building := fetched || reason == "BuildFailed" || has(buildRE)
+	f.Named = has(manifestRE) && !has(remoteRE)
 	switch {
 	case str(o.Payload, "state") == "waiting":
 		f.Class = UpdateWaits
@@ -158,20 +172,26 @@ func FailedUpdate(o model.Observation) UpdateFault {
 		}
 	case has(noSourceRE) && fetched:
 		f.Class = UpdateNoSource
+	case building && has(toolFullRE):
+		f.Class = UpdateToolFull
+	case building && has(repoServerRE) && (has(unreachableRE) || has(noReplyRE)):
+		f.Class, f.Detail = UpdateToolDown, "repo-server"
 	case fetched && has(notFoundRE):
 		f.Class = UpdateNotFound
 	case fetched && has(loginRE):
 		f.Class = UpdateLogin
 	case has(noKindRE):
 		f.Class = UpdateNoKind
+	case building && has(noReplyRE) && !strings.Contains(message, "dial tcp"):
+		f.Class = UpdateToolDown
+	case building && has(unreachableRE) && !has(webhookDownRE):
+		f.Class = UpdateUnreachable
 	case has(valuesRE) || reason == "ValuesError":
 		f.Class = UpdateValues
 	case reason == "BuildFailed" && has(notFoundRE):
 		f.Class = UpdateNotFound
 	case reason == "BuildFailed" || has(buildRE):
 		f.Class = UpdateBuild
-	case fetched && has(unreachableRE):
-		f.Class = UpdateUnreachable
 	case name(webhookRE) || name(vapRE):
 		f.Class = UpdatePolicy
 	case name(webhookDownRE):

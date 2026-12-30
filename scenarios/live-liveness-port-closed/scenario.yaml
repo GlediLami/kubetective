@@ -1,0 +1,21 @@
+name: live-liveness-port-closed
+description: >-
+  RECORDED LIVE. The liveness probe asks for port 80, and the application never opens
+  that port. It starts at once and is not slow. The log only says "started". The workload
+  had the name "probe" and got another one here, because that word is in the events too.
+ground_truth:
+  root_cause: >-
+    The liveness probe asks a port that the application does not listen on.
+  top_hypothesis_category: probe
+  min_score: 0.90
+  expected_finding_analyzers: [probe]
+  expected_status: CRASHLOOPBACKOFF
+  who: workload
+  names: or it never opens that port
+mutations:
+  - name: without-the-events
+    reason: >-
+      The kubelet writes that it killed the container because of the probe. Without
+      its events only a container that ends again and again is left.
+    remove_kinds: [event.recorded]
+    expect_category: crashloop

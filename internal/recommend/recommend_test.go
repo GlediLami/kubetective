@@ -110,3 +110,33 @@ func TestPausedOnPurpose(t *testing.T) {
 		}
 	}
 }
+
+func TestNamed(t *testing.T) {
+	web := model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "web"}
+	for cat, want := range map[model.HypothesisCategory]string{
+		model.CatProbe:  "for deployment/prod/web: fix the probe",
+		model.CatMemory: "roll back deployment/prod/web to",
+		model.CatDNS:    "look at deployment/prod/web",
+		model.CatCustom: "look at deployment/prod/web",
+	} {
+		h := scored(cat)
+		got := Named(ForTop(&h, web), &h, web)
+		if len(got) != 1 || !strings.HasPrefix(got[0].Action, want) || len(got[0].Evidence) != 2 {
+			t.Errorf("%s: %+v", cat, got)
+		}
+	}
+	h := scored(model.CatRouting)
+	ns := model.ResourceRef{Kind: "namespace", Name: "prod"}
+	if got := Named(ForTop(&h, ns), &h, ns); strings.Contains(got[0].Action, "namespace") {
+		t.Errorf("a namespace is no workload: %q", got[0].Action)
+	}
+}
+
+// The key "missing" of a Certificate is not the one of a Kueue queue.
+func TestCertificateNeedsNoQueue(t *testing.T) {
+	h := scored(model.CatCertificate)
+	h.Evidence = []string{"certificate.web.missing"}
+	if got := ForTop(&h, model.ResourceRef{Kind: "namespace", Name: "prod"}); !strings.Contains(got[0].Action, "Certificate") {
+		t.Errorf("%q", got[0].Action)
+	}
+}

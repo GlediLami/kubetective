@@ -339,8 +339,8 @@ func TestDefaultDirFollowsHome(t *testing.T) {
 	}
 }
 
-// A fix applied through `kubetective action` counts as the resolution, and a
-// note from a person replaces it.
+// An action applied through `kubetective action` was tried. Only a person, or a
+// later investigation, can say that it helped.
 func TestResolutionFromAuditAndNote(t *testing.T) {
 	s := NewStore(t.TempDir())
 	inc := &model.Incident{ID: "incident-1-x", Meta: model.IncidentMeta{RecordVersion: RecordVersion}}
@@ -359,12 +359,12 @@ func TestResolutionFromAuditAndNote(t *testing.T) {
 		}
 	}
 	add(`{"kind":"action.audit","user":"ann","timestamp":"2026-11-03T10:00:00Z","result":"","error":"forbidden"}`)
-	if got, _ := s.Load(inc.ID); got.Resolution != nil {
-		t.Errorf("a failed action resolved the incident: %+v", got.Resolution)
+	if got, _ := s.Load(inc.ID); got.Resolution != nil || got.Tried != nil {
+		t.Errorf("a failed action changed the incident: %+v %+v", got.Resolution, got.Tried)
 	}
 	add(`{"kind":"action.audit","user":"ann","timestamp":"2026-11-03T10:00:00Z","result":"rolled back deployment/x"}`)
-	if got, _ := s.Load(inc.ID); got.Resolution == nil || got.Resolution.Note != "rolled back deployment/x" || got.Resolution.By != "ann" {
-		t.Errorf("resolution = %+v", got.Resolution)
+	if got, _ := s.Load(inc.ID); got.Resolution != nil || got.Tried == nil || got.Tried.Note != "rolled back deployment/x" || got.Tried.By != "ann" {
+		t.Errorf("resolution = %+v, tried = %+v", got.Resolution, got.Tried)
 	}
 	if err := s.Resolve(inc.ID, model.Resolution{Note: "raised the limit"}); err != nil {
 		t.Fatal(err)

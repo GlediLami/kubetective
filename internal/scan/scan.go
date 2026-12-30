@@ -82,6 +82,7 @@ type Item struct {
 	Objects     *Objects `json:"objects,omitempty"` // for custom resources
 
 	pod    model.ResourceRef
+	node   string              // of the pod
 	unread []string            // what its investigation could not read
 	noLog  string              // the cause without log text
 	key    string              // in the state file, when it is not the target
@@ -223,6 +224,7 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 		res.uncheck(res.Restarted[i].unread...)
 	}
 	res.moveBroken()
+	res.Notes = append(res.Notes, shareNode(res.Items)...)
 	res.Items = foldMissing(res.Items)
 	groups := customItems(foldNamed(res.Items, custom))
 	n := min(len(groups), opt.Max)
@@ -439,7 +441,7 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 		it.Error = err.Error()
 		return
 	}
-	it.Dependents, it.Who = len(res.Dependents), res.Who
+	it.Dependents, it.Who, it.node = len(res.Dependents), res.Who, nodeOf(res, it.pod)
 	for _, g := range res.EvidenceGaps {
 		if (g.Category == model.GapPermission || g.Category == model.GapReadFailed) && g.Expected != "" {
 			it.unread = append(it.unread, g.Expected)

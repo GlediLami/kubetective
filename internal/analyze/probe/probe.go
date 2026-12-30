@@ -158,13 +158,18 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			terms = append(terms, score.EvidenceTerm{ID: eKill.ID, Label: fmt.Sprintf("the kubelet killed the container because of it (×%d)", n), Weight: weightKill, Strength: 1.0, Polarity: +1})
 		}
 		if s, ok := slowStart[key]; ok && !slow && len(dead[key]) == 0 && len(blocked[key]) == 0 {
-			noLog = fmt.Sprintf("The container needs longer to start than the %s probe allows: the kubelet kills it after about %d s, while it still starts", s.Probe, s.Budget)
+			noLog = slowClaim(s)
 			claim = noLog + fmt.Sprintf(" (last log line: %q)", s.Line)
+		}
+		if s := slowStart[key]; s.Working && noLog != "" {
 			e := model.Evidence{ID: fmt.Sprintf("probe.%s.budget", res.Name), Claim: "the application was still starting", Weight: weightBudget, Strength: 1.0}
 			evs = append(evs, e)
-			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: fmt.Sprintf("the %s probe allows about %d s, and the log shows no error until then", s.Probe, s.Budget), Weight: weightBudget, Strength: 1.0, Polarity: +1})
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: fmt.Sprintf("the %s probe allows about %d s, and the log stops in the middle of its work", s.Probe, s.Budget), Weight: weightBudget, Strength: 1.0, Polarity: +1})
 		} else if v, ok := version[key]; ok {
 			claim += v.Note()
+			if noLog != "" {
+				noLog += v.Note()
+			}
 			e := model.Evidence{ID: fmt.Sprintf("probe.%s.rollout", res.Name), Claim: "the pod came with the last rollout", Weight: weightRollout, Strength: 1.0}
 			evs = append(evs, e)
 			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "this pod came with the last rollout, which changed " + analyze.Short(v.Text, 120), Weight: weightRollout, Strength: 1.0, Polarity: +1})
@@ -222,6 +227,16 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		evidence = append(evidence, evs...)
 	}
 	return findings, hypotheses, evidence, nil
+}
+
+func slowClaim(s analyze.SlowStart) string {
+	switch {
+	case s.Working:
+		return fmt.Sprintf("The container needs longer to start than the %s probe allows: the kubelet kills it after about %d s, while it still starts", s.Probe, s.Budget)
+	case s.Answers:
+		return fmt.Sprintf("The %s probe gets the answer 503, and the kubelet kills the container after about %d s. Either the application needs longer to start, or it never becomes healthy", s.Probe, s.Budget)
+	}
+	return fmt.Sprintf("Nothing answers on the port of the %s probe, and the kubelet kills the container after about %d s. Either the application needs longer to start, or it never opens that port", s.Probe, s.Budget)
 }
 
 func breakdown(terms []score.EvidenceTerm) *model.ScoreBreakdown {

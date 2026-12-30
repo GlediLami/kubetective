@@ -88,7 +88,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			}
 			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Dynamic: dynamicOf(collectors), CertPercent: certPercentOf(collectors), Namespace: namespace, Fallback: fallback, Since: since, Max: max, NoLogs: noLogs, State: state, Custom: custom})
 			if err != nil {
-				return err
+				return choice.inError(err)
 			}
 			w := textOut(cmd)
 			switch format {
@@ -99,10 +99,12 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			case "markdown":
 				res.Markdown(w, report.Escape)
 			default:
-				res.Text(w)
+				var text bytes.Buffer
+				res.Text(&text)
+				fmt.Fprint(w, choice.inCommands(text.String()))
 			}
 			if slack && res.WorthPosting() {
-				if err := poster.Post(cmd.Context(), slackText(res, slackLogs)); err != nil {
+				if err := poster.Post(cmd.Context(), choice.headline()+slackText(res, slackLogs)); err != nil {
 					return err // the state is not saved, so the next scan reports them again
 				}
 			}

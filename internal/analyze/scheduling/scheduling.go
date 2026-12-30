@@ -84,7 +84,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if o.Kind == "event.recorded" && a.Supports(o) {
 			if groups[key] == nil {
-				groups[key] = &pending{}
+				groups[key] = &pending{state: model.Observation{Resource: o.Resource, Timestamp: o.Timestamp}}
 				order = append(order, key)
 			}
 			if msg, ok := o.Payload["message"].(string); ok && msg != "" {

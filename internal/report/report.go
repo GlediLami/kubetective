@@ -127,6 +127,9 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 		if res.Check != "" {
 			p("\nHow to check: %s\n", code(res.Check))
 		}
+		if name := ClusterName(res.Meta); name != "" {
+			p("\nCluster: %s\n", esc(name))
+		}
 	}
 	if len(res.EvidenceGaps) > 0 {
 		p("\n### EVIDENCE GAPS\n\n")
@@ -237,7 +240,7 @@ func Plain(res *api.InvestigationResult) string {
 	if res.Check != "" {
 		line("Check: %s", res.Check)
 	}
-	if name := clusterName(res.Meta); name != "" {
+	if name := ClusterName(res.Meta); name != "" {
 		line("Cluster: %s", name)
 	}
 	if id := recordName(res.Meta.RecordID); id != "" {
@@ -254,6 +257,12 @@ func Past(p model.PastIncident) string {
 	}
 	if p.Resolution != nil {
 		return s + ", fixed by: " + p.Resolution.Note
+	}
+	if p.Tried != nil && p.SameWorkload {
+		return s + ", tried before: " + p.Tried.Note + ", and it came back"
+	}
+	if p.Tried != nil {
+		return s + ", tried there: " + p.Tried.Note + ", not known to have helped"
 	}
 	return s + " (" + p.ID + ", no fix recorded)"
 }
@@ -303,10 +312,10 @@ var (
 	cloudName = regexp.MustCompile(`^(?:arn:[^:]+:eks:[^:]*:[^:]*:cluster/|gke_[^_]+_[^_]+_)([A-Za-z0-9][A-Za-z0-9.-]*)$`)
 )
 
-// clusterName is the name for a text that leaves the machine, or empty. An id
+// ClusterName is the name for a text that leaves the machine, or empty. An id
 // that the user set is what they want to show. A context name can hold a user, an
 // account, a project or an address, so only a plain word is taken from it.
-func clusterName(meta model.ResultMeta) string {
+func ClusterName(meta model.ResultMeta) string {
 	if !meta.ClusterByContext {
 		return meta.Cluster
 	}

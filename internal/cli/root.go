@@ -74,6 +74,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/notify"
 	"github.com/GlediLami/kubetective/internal/record"
+	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -443,7 +444,7 @@ func newInvestigateCmd() *cobra.Command {
 					explanation = exp
 				}
 			}
-			return gate.finish(renderReport(textOut(cmd), details, res, explanation), res)
+			return gate.finish(renderReport(textOut(cmd), details, choice.forTerminal(res), explanation), res)
 		}),
 	}
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "kubernetes namespace")
@@ -570,8 +571,13 @@ same result.`,
 			if err != nil {
 				return err
 			}
-			res.Meta.RecordID = args[0]
-			return gate.finish(render(textOut(cmd), format, details, res), res)
+			res.Meta.RecordID, res.Meta.Cluster = args[0], namedCluster(inc.Meta.ClusterID)
+			rerr := render(textOut(cmd), format, details, res)
+			if rerr == nil && format == "text" && res.Meta.Cluster != "" {
+				// The record does not hold the context, so the commands cannot name it.
+				fmt.Fprintf(textOut(cmd), "CLUSTER: %s. The commands above use the current context, so check that it is this one.\n", report.Visible(res.Meta.Cluster))
+			}
+			return gate.finish(rerr, res)
 		}),
 	}
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
@@ -687,6 +693,7 @@ Exits 1 when anything is broken; warnings never fail the command.
 					return diag.Access(ctx, client, config.FirstNonEmpty(namespace, choice.homeNamespace()))
 				},
 			})
+			choice.inReport(&rep)
 			return renderDoctorReport(textOut(cmd), &rep)
 		},
 	}
