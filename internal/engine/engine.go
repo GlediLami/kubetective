@@ -217,6 +217,9 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		}
 	} else {
 		summary.Confidence = top.Score.Score
+		if own := storyOf(top, hypotheses, findings); e.statusFromFindings(own) != noStatus {
+			summary.Status, summary.Severity = e.statusFromFindings(own), severityFromFindings(own)
+		}
 		if more := aboutAgain(top, evidence, observations, again); more.Text != "" {
 			top.AddToClaim(more.Text)
 			if more.Slow {
@@ -441,7 +444,7 @@ func (e *Engine) statusFromFindings(fs []model.Finding) string {
 	for _, a := range e.analyzers.All() {
 		byID[a.ID()] = a
 	}
-	best, bestRank := "INVESTIGATED", 0
+	best, bestRank := noStatus, 0
 	for _, f := range fs {
 		a, ok := byID[f.Analyzer]
 		if !ok {
@@ -453,6 +456,23 @@ func (e *Engine) statusFromFindings(fs []model.Finding) string {
 		}
 	}
 	return best
+}
+
+const noStatus = "INVESTIGATED"
+
+// storyOf are the findings that can be next to the cause. A symptom of the pod can give the
+// status, such as a crash loop because of a missing service. But a problem of the node is
+// not the status of a pod that has a cause of its own, and the other way round.
+func storyOf(top *model.Hypothesis, hs []model.Hypothesis, fs []model.Finding) []model.Finding {
+	ofNode := func(h *model.Hypothesis) bool { return h.Category == model.CatNode || h.Category == model.CatNodeDown }
+	node := map[string]bool{}
+	for i := range hs {
+		node[hs[i].ID] = ofNode(&hs[i])
+	}
+	return slices.DeleteFunc(slices.Clone(fs), func(f model.Finding) bool {
+		is, known := node[f.ID]
+		return known && is != ofNode(top)
+	})
 }
 
 func severityFromFindings(fs []model.Finding) model.Severity {
