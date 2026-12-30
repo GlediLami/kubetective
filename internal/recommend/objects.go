@@ -21,6 +21,7 @@ var (
 	hookDenyRE  = regexp.MustCompile(`the admission (webhook|policy) (\S+) denied the pod`)
 	hookDownRE  = regexp.MustCompile(`the admission webhook ([^\s:]+) does not answer(: (?:the CA certificate|the certificate|its Certificate|the API server does not trust))?`)
 	hookSvcRE   = regexp.MustCompile(`[iI]ts Service (\S+/\S+) `)
+	rangeRE     = regexp.MustCompile(`outside the LimitRange of the namespace: (.+?)(?:, and the workload sets no .*)?$`)
 	levelRE     = regexp.MustCompile(`breaks the Pod Security level "([^"]+)"`)
 	priorityRE  = regexp.MustCompile(`the priority class (\S+) does not exist`)
 	noGatewayRE = regexp.MustCompile(`^it attaches to Gateway (.+), which does not exist`)
@@ -322,6 +323,13 @@ func refused(res *api.InvestigationResult, h *model.Hypothesis, at model.Resourc
 		return fmt.Sprintf("repair the service behind the admission webhook %s", m[1])
 	} else if m := find(levelRE, h.Claim); m != nil {
 		return fmt.Sprintf("make the pod fit the Pod Security level %s in %s, or ask for another level on the namespace", m[1], analyze.Workload(res.Observations, workloadOf(res, at)))
+	} else if m := find(rangeRE, h.Claim); m != nil {
+		w := analyze.Workload(res.Observations, workloadOf(res, at))
+		how := fmt.Sprintf("make the pods of %s fit the LimitRange of namespace %s (%s), or change it", w, at.Namespace, m[1])
+		if d := find(defaultRE, h.Claim); d != nil {
+			how = fmt.Sprintf("set an own %s in %s that fits the LimitRange of namespace %s (%s), or change its default", d[1], w, at.Namespace, m[1])
+		}
+		return how + ": kubectl describe limitranges" + in(at.Namespace)
 	} else if m := find(priorityRE, h.Claim); m != nil {
 		return fmt.Sprintf("create the PriorityClass %s, or fix its name in the workload", m[1])
 	}

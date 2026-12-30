@@ -565,6 +565,9 @@ func createBlocked(v *view) answer {
 		return setup("%s. Whoever runs the webhook has to repair it.", sentenceStart(why))
 	case strings.HasPrefix(why, "the quota"), strings.HasPrefix(why, "the admission "), strings.HasPrefix(why, "the pod "):
 		why, _, _ = strings.Cut(why, " (")
+		if strings.HasPrefix(why, "the pod is outside") {
+			why, _, _ = strings.Cut(why, ": ")
+		}
 		return setup("%s. The rule has to change, or the pod has to fit it.", sentenceStart(why))
 	}
 	return unclear("The API server refuses the pods with a message that no rule knows.")

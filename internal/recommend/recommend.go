@@ -105,7 +105,7 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Reason: "the failure starts in the dependency - restarting or rolling back this workload does not help",
 		},
 		model.CatCreateBlocked: {
-			Action: "fix what refuses the pods (quota, policy, webhook or service account), named in the cause",
+			Action: "fix what refuses the pods (quota, LimitRange, policy, webhook or service account), named in the cause",
 			Risk:   model.RiskLow,
 			Reason: "the API server rejects the pods - the controller creates them on its own once it is allowed to",
 		},

@@ -54,6 +54,7 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
   `kubectl describe node`.
 - When many workloads share a problem, each of them has the answer and the next step of the group.
 - An eviction because of a storage limit names the LimitRange that set the limit.
+- Pods that a LimitRange refuses have its numbers in the cause and in the next step, also in a scan.
 
 ### Fixed
 
