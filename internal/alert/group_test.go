@@ -35,9 +35,31 @@ func TestEveryAlertOfAGroup(t *testing.T) {
 		if p.Target.Name != "a-1" || p.AlertName != "KubePodNotReady" {
 			t.Errorf("%s: the first one is %s %s", kind, p.Target, p.AlertName)
 		}
-		p.Without([]model.ResourceRef{{Kind: "pod", Namespace: "prod", Name: "a-1"}})
+		if !p.Without(func(a Single) bool { return a.Target == model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "a-1"} }) {
+			t.Errorf("%s: nothing is left", kind)
+		}
 		if got := targetsOf(p); got != "deployment/prod/b namespace/prod" || p.Before != 1 || p.AlertName != "KubeDeploymentReplicasMismatch" || p.Target.Name != "b" {
 			t.Errorf("%s: after Without: %s, before %d, %s %s", kind, got, p.Before, p.AlertName, p.Target)
+		}
+	}
+}
+
+// Several series of a rule can have one name and target.
+func TestSeverityAndStartOfAnAlert(t *testing.T) {
+	one := func(severity, since string) string {
+		return `{"status":"firing","startsAt":"` + since + `","labels":{"alertname":"X","severity":"` + severity + `","namespace":"prod","pod":"a"}}`
+	}
+	p, err := Parse(Alertmanager, []byte(`{"alerts":[`+one("Warning", "2026-10-01T12:00:00Z")+","+one("critical", "2026-10-01T11:00:00Z")+","+one("info", "nonsense")+`]}`))
+	if err != nil || len(p.Alerts) != 1 || p.Alerts[0].Severity != "critical" || p.Alerts[0].Since.Hour() != 12 {
+		t.Errorf("%v %+v", err, p)
+	}
+	for _, tt := range []struct {
+		now    string
+		before []string
+		want   bool
+	}{{"critical", []string{"warning"}, true}, {"warning", []string{"critical"}, false}, {"warning", nil, true}, {"", []string{"info"}, false}, {"p1", []string{"critical"}, true}, {"p1", []string{"critical", "p1"}, false}} {
+		if got := Higher(tt.now, tt.before...); got != tt.want {
+			t.Errorf("%q after %q: %v", tt.now, tt.before, got)
 		}
 	}
 }

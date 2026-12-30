@@ -244,6 +244,51 @@ func TestAlertsDedup(t *testing.T) {
 	}
 }
 
+// Within the ten minutes, only what was seen already is a repeat.
+func TestAlertsDedupLetsNewsThrough(t *testing.T) {
+	body := func(name, severity, since string) string {
+		return fmt.Sprintf(`{"alerts":[{"status":"firing","startsAt":%q,"labels":{"alertname":%q,"severity":%q,"namespace":"prod","pod":"a"}}]}`, since, name, severity)
+	}
+	const start, later = "2026-10-01T12:00:00Z", "2026-10-01T12:04:00Z"
+	for name, tt := range map[string]struct {
+		body string
+		want string
+	}{
+		"the same":             {body("X", "warning", start), "ignored"},
+		"without a time":       {body("X", "warning", ""), "ignored"},
+		"less severe":          {body("X", "info", start), "ignored"},
+		"more severe":          {body("X", "critical", start), "accepted"},
+		"resolved in between":  {body("X", "warning", later), "accepted"},
+		"another alert":        {body("Y", "warning", start), "accepted"},
+		"an unknown severity":  {body("X", "sev-7", start), "accepted"},
+		"started before that":  {body("X", "warning", "2026-10-01T11:00:00Z"), "ignored"},
+		"a time without sense": {body("X", "warning", "soon"), "ignored"},
+	} {
+		a, got, _ := startAlerts(t)
+		send(a, "alertmanager", body("X", "warning", start), bearer(testToken))
+		wantHandled(t, got)
+		for i, want := range []string{tt.want, "ignored"} {
+			if w := send(a, "alertmanager", tt.body, bearer(testToken)); !strings.Contains(w.Body.String(), want) {
+				t.Errorf("%s, %d: got %s, want %s", name, i, w.Body, want)
+			}
+		}
+	}
+}
+
+func TestAlertsEveryIncidentIsHandled(t *testing.T) {
+	a, got, _ := startAlerts(t)
+	body := func(id string) string {
+		return fmt.Sprintf(`{"event":{"event_type":"incident.triggered","data":{"id":%q,"title":"pod/prod/a is down"}}}`, id)
+	}
+	for _, c := range [][2]string{{"P1", "accepted"}, {"P1", "ignored"}, {"P2", "accepted"}} {
+		if w := send(a, "pagerduty", body(c[0]), bearer(testToken)); !strings.Contains(w.Body.String(), c[1]) {
+			t.Errorf("%s: got %s, want %s", c[0], w.Body, c[1])
+		}
+	}
+	wantHandled(t, got)
+	wantHandled(t, got)
+}
+
 func TestAlertsQueueFull(t *testing.T) {
 	started, release := make(chan struct{}, 100), make(chan struct{})
 	a := &Alerts{Token: testToken, SlackSigningSecret: testSecret, Handle: func(context.Context, *alert.Payload) error {
@@ -353,7 +398,8 @@ func TestAlertsConcurrentRepeats(t *testing.T) {
 
 func TestRepeatKeyKeepsProvidersApart(t *testing.T) {
 	ref := model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "web"}
-	if repeatKey(&alert.Payload{Kind: alert.PagerDuty, Target: ref}) == repeatKey(&alert.Payload{Kind: alert.Alertmanager, Target: ref}) {
+	one := alert.Single{Name: "X", Target: ref}
+	if keyOf(&alert.Payload{Kind: alert.PagerDuty}, one) == keyOf(&alert.Payload{Kind: alert.Alertmanager}, one) {
 		t.Error("a PagerDuty incident would get no note after an Alertmanager alert")
 	}
 }

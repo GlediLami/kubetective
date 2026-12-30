@@ -26,10 +26,13 @@ type chat struct {
 	t    time.Time
 	said []string
 	fail error
+	// other are the causes of single workloads, severity is that of all.
+	other    map[string]model.Hypothesis
+	severity model.Severity
 }
 
 func newChat() *chat {
-	c := &chat{t: time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)}
+	c := &chat{severity: model.SevHigh, t: time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)}
 	c.answerer = &answerer{window: time.Hour, baseURL: "https://kt.example.com", now: func() time.Time { return c.t }, said: map[string]*explained{},
 		send: func(_ context.Context, _ *alert.Payload, text, link string) (string, error) {
 			if c.fail != nil {
@@ -43,9 +46,21 @@ func newChat() *chat {
 			if strings.HasPrefix(target.Name, "own") {
 				h = model.Hypothesis{ID: "x", Category: model.CatMissingConfig, Claim: "Missing ConfigMap " + target.Name}
 			}
+			if o, ok := c.other[target.Name]; ok {
+				h = o
+			}
 			h.Score = &model.ScoreBreakdown{Score: 0.94}
-			return &api.InvestigationResult{Alert: f, Incident: &model.IncidentSummary{Target: target, Status: "NOT READY", Severity: model.SevHigh, Confidence: 0.94},
-				Hypotheses: []model.Hypothesis{h}, Who: &model.Who{Side: model.SidePlatform, Reason: "The node is not ready."}, Meta: model.ResultMeta{RecordID: "incident-1-" + target.Name}}, nil
+			res := &api.InvestigationResult{Alert: f, Incident: &model.IncidentSummary{Target: target, Status: "NOT READY", Severity: c.severity, Confidence: 0.94},
+				Who: &model.Who{Side: model.SidePlatform, Reason: "The node is not ready."}, Meta: model.ResultMeta{RecordID: "incident-1-" + target.Name}}
+			switch {
+			case strings.HasPrefix(target.Name, "svc-"):
+				h.ID, h.Category, h.Claim = "upstream.db", model.CatUpstream, "Upstream dependency: service db has no ready endpoints"
+				res.Observations = []model.Observation{{ID: "o1", Kind: "dependency.state", Resource: model.ResourceRef{Kind: "service", Namespace: "prod", Name: "db"}}}
+			case target.Name == "own-db":
+				res.Dependents = []model.Dependent{{Workload: "deployment/prod/svc-a", Service: "db"}}
+			}
+			res.Hypotheses = []model.Hypothesis{h}
+			return res, nil
 		}}
 	return c
 }
@@ -109,9 +124,13 @@ func TestPointersEnd(t *testing.T) {
 	c.alert(t, alert.Alertmanager, "KubePodNotReady", "a")
 	for i := range maxPointers {
 		got := c.alert(t, alert.Alertmanager, "KubePodNotReady", fmt.Sprintf("b-%d", i))
-		if last := strings.Contains(got, "Further alerts with this cause get no answer here until 12:15 UTC."); got == "" || last != (i == maxPointers-1) {
+		if last := strings.Contains(got, "Until 12:15 UTC, further alerts with this cause are answered here only when they say something new."); got == "" || last != (i == maxPointers-1) {
 			t.Errorf("pointer %d:\n%s", i+1, got)
 		}
+	}
+	// A new workload is named, and only once.
+	if got := c.alert(t, alert.Alertmanager, "KubePodNotReady", "c"); !strings.Contains(got, "Also affected:\n  - KubePodNotReady on deployment/prod/c\n") || strings.Contains(got, "NOT READY") {
+		t.Errorf("a new workload:\n%s", got)
 	}
 	if got := c.alert(t, alert.Alertmanager, "KubePodNotReady", "c"); got != "" {
 		t.Errorf("one too many:\n%s", got)

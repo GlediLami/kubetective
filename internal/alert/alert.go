@@ -65,6 +65,35 @@ type Payload struct {
 type Single struct {
 	Name   string
 	Target model.ResourceRef
+	// Severity is the label of that name in lower case, and can be anything.
+	Severity string
+	// Since is when it began to fire. A later time than before means that it was
+	// resolved in between. It is zero when the sender does not say it.
+	Since time.Time
+}
+
+// merge keeps the highest severity and the latest start of the alerts with this
+// name and target.
+func (s *Single) merge(a labelAlert) {
+	sev, _ := a.Labels["severity"].(string)
+	if sev = strings.ToLower(strings.TrimSpace(sev)); s.Severity == "" || Higher(sev, s.Severity) {
+		s.Severity = sev
+	}
+	// A time that cannot be read is like none.
+	if t, err := time.Parse(time.RFC3339, a.StartsAt); err == nil && t.After(s.Since) {
+		s.Since = t
+	}
+}
+
+var severities = map[string]int{"none": 1, "info": 1, "warn": 2, "warning": 2, "high": 3, "error": 3, "critical": 4, "page": 4}
+
+// Higher reports whether a severity label is above the ones before. A label that
+// nobody can place counts as higher when it is new.
+func Higher(now string, before ...string) bool {
+	if now == "" || slices.Contains(before, now) {
+		return false
+	}
+	return severities[now] == 0 || !slices.ContainsFunc(before, func(b string) bool { return severities[b] >= severities[now] })
 }
 
 // Left are the targets of a notification that was answered without them, because
@@ -98,18 +127,23 @@ func (p *Payload) Targets() []model.ResourceRef {
 	return out
 }
 
-// Without takes the alerts for some targets out. What is left must name one.
-func (p *Payload) Without(old []model.ResourceRef) {
-	if len(old) == 0 {
-		return
-	}
-	p.Alerts = slices.DeleteFunc(p.Alerts, func(a Single) bool {
-		if !slices.Contains(old, a.Target) {
-			return false
+// Without takes out the alerts that are old. It changes nothing and returns false
+// when no alert with a target would be left.
+func (p *Payload) Without(old func(Single) bool) bool {
+	var left []Single
+	for _, a := range p.Alerts {
+		if !old(a) {
+			left = append(left, a)
 		}
-		p.Before++
+	}
+	if !slices.ContainsFunc(left, func(a Single) bool { return a.Target.Name != "" }) {
+		return false
+	}
+	if len(left) == len(p.Alerts) {
 		return true
-	})
+	}
+	p.Before += len(p.Alerts) - len(left)
+	p.Alerts = left
 	p.Target = p.Targets()[0]
 	for _, a := range p.Alerts {
 		if a.Target == p.Target {
@@ -117,6 +151,7 @@ func (p *Payload) Without(old []model.ResourceRef) {
 			break
 		}
 	}
+	return true
 }
 
 // Parse extracts an investigation seed from a provider webhook payload.
@@ -181,6 +216,7 @@ type labelAlert struct {
 	Labels      map[string]any `json:"labels"`
 	Annotations map[string]any `json:"annotations"`
 	Fingerprint string         `json:"fingerprint"`
+	StartsAt    string         `json:"startsAt"`
 }
 
 func parseAlertmanager(body []byte) (*Payload, error) {
@@ -203,7 +239,7 @@ func parseAlertmanager(body []byte) (*Payload, error) {
 // fromAlerts fills the payload from the first firing alert that names a
 // target, a workload before a bare namespace.
 func (p *Payload) fromAlerts(alerts []labelAlert) error {
-	firing, seen := false, map[Single]bool{}
+	firing, seen := false, map[Single]int{}
 	for _, a := range alerts {
 		if strings.EqualFold(a.Status, "resolved") {
 			continue
@@ -212,10 +248,13 @@ func (p *Payload) fromAlerts(alerts []labelAlert) error {
 		ref, ok := targetFromLabels(a.Labels)
 		one := Single{Target: ref}
 		one.Name, _ = a.Labels["alertname"].(string)
-		if !seen[one] {
-			seen[one] = true
+		i, dup := seen[one]
+		if !dup {
+			i = len(p.Alerts)
+			seen[one] = i
 			p.Alerts = append(p.Alerts, one)
 		}
+		p.Alerts[i].merge(a)
 		if ok && (p.Target.Name == "" || (p.Target.Kind == "namespace" && ref.Kind != "namespace")) {
 			p.Target = ref
 			p.AlertName, _ = a.Labels["alertname"].(string)
@@ -396,6 +435,9 @@ func parseGrafana(body []byte) (*Payload, error) {
 			for _, c := range []string{un.Title, un.Message} {
 				if ref, ok := targetFromText(c); ok {
 					p.Target = ref
+					for i := range p.Alerts {
+						p.Alerts[i].Target = ref
+					}
 					break
 				}
 			}

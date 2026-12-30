@@ -47,7 +47,9 @@ Keep your Slack or PagerDuty receiver as it is, and add this one next to it with
 PagerDuty (webhook subscription, custom header) can send the same header.
 
 The request returns at once and the investigation runs in the background, one at
-a time. The same target from the same sender is investigated once in ten minutes. Resolved alerts,
+a time. The same alert on the same target is investigated once in ten minutes. It is looked at again
+before that when its `severity` label goes up, or when `startsAt` says that it was resolved in between.
+Another alert on the same target is looked at too, because it can have another cause. Resolved alerts,
 acknowledgements and notes are ignored. If 32 notifications wait already, the next one gets
 the status 503, and Alertmanager sends it again.
 
@@ -237,8 +239,28 @@ Answered at 12:00 UTC, record incident-1-a.
 
 - Each of these targets is still investigated. Only the text is shorter.
 - A new problem in the same notification is always written out.
-- A cause gets five short answers in Slack. The fifth says until when further ones stay silent. An
-  alert that is known to be about something else gets an answer anyway.
+- A cause gets five short answers in Slack. The fifth says that later ones come only when they say
+  something new. A short answer that could not be sent does not count.
+
+After the fifth, only this is posted:
+
+```
+Same cause as before: node node-7 is not ready
+Answered at 12:00 UTC, record incident-1-a.
+Also affected:
+  - KubePodNotReady on deployment/prod/c
+```
+
+- A workload that was not named yet is named. In a long list, the first eight alerts have a line and
+  up to 50 more targets have their name. The text says when there are more.
+- An alert on a known workload is posted when its `severity` label or the severity of the fault went
+  up, when the cause reads different, when the alert was resolved and fires again, or when nobody
+  knows what the alert means. Such a line begins with `New:`.
+- That an alert fires again is read from `startsAt`, which Alertmanager and Grafana send. You do not
+  need `send_resolved`. An alert that flaps gets a line each time.
+- An alert that is known to be about something else always gets an answer.
+- Another alert about the same fault gets no answer when its workload was named less than ten minutes
+  ago.
 - A PagerDuty incident always gets its own note. A Slack command always gets the full answer.
 - `serve` keeps this in memory. After a restart the full answer comes once more.
 

@@ -2,8 +2,10 @@ package report
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/score"
@@ -13,14 +15,20 @@ import (
 // maxGroupLines keeps a list in a chat short. The JSON has every alert.
 const maxGroupLines = 8
 
+// maxGroupNames is how many more are named without their reason.
+const maxGroupNames = 50
+
 // Answered is an earlier answer with the same cause.
 type Answered struct {
 	At     time.Time
 	Record string
 	Link   string
-	// Until is set when this is the last pointer to it: later alerts with this
-	// cause get no answer before that time.
+	// Until is set when later alerts with this cause are answered before that time
+	// only if they say something new.
 	Until time.Time
+	// News is what was not said in the earlier answers, made safe with Line or
+	// AlertLine.
+	News []string
 }
 
 func (a Answered) line() string {
@@ -30,7 +38,10 @@ func (a Answered) line() string {
 	}
 	s += "."
 	if !a.Until.IsZero() {
-		s += " Further alerts with this cause get no answer here until " + a.Until.UTC().Format("15:04 UTC") + "."
+		s += " Until " + a.Until.UTC().Format("15:04 UTC") + ", further alerts with this cause are answered here only when they say something new."
+	}
+	for _, n := range a.News {
+		s += "\nNew: " + n
 	}
 	return s
 }
@@ -44,14 +55,7 @@ func Group(g *model.AlertGroup, meta model.ResultMeta, known map[string]Answered
 		if len(alerts) == 0 {
 			return
 		}
-		b.WriteString(head + " (" + fmt.Sprint(len(alerts)) + "):\n")
-		for i, a := range alerts {
-			if i == maxGroupLines {
-				line("  - %d more", len(alerts)-i)
-				break
-			}
-			b.WriteString("  - " + alertLine(a) + "\n")
-		}
+		b.WriteString(head + " (" + fmt.Sprint(len(alerts)) + "):\n" + alertLines(alerts))
 	}
 	line("%s", groupHead(g))
 	for _, c := range g.Causes {
@@ -111,9 +115,75 @@ func groupHead(g *model.AlertGroup) string {
 	return s + "."
 }
 
-// alertLine is one alert of a group. Its name was made safe by the alert
+// alertLines has a line for the first alerts of a list. Of the others it has the
+// targets, so that nobody has to guess who is affected.
+func alertLines(alerts []model.GroupedAlert) string {
+	var b strings.Builder
+	head := alerts[:min(len(alerts), maxGroupLines)]
+	for _, a := range head {
+		b.WriteString("  - " + AlertLine(a) + "\n")
+	}
+	if len(alerts) == len(head) {
+		return b.String()
+	}
+	fmt.Fprintf(&b, "  - %d more", len(alerts)-len(head))
+	if names := moreTargets(alerts); len(names) > 0 {
+		b.WriteString(", on " + clean(strings.Join(names, ", ")))
+	}
+	if n := len(alerts) - len(Named(alerts)); n > 0 {
+		fmt.Fprintf(&b, ", and %d that are not named here", n)
+	}
+	return b.String() + "\n"
+}
+
+// moreTargets are the targets behind the cut that have no line.
+func moreTargets(alerts []model.GroupedAlert) []string {
+	var out []string
+	lines := map[string]bool{"": true}
+	for i, a := range alerts {
+		if i >= maxGroupLines && !lines[a.Target] && len(out) < maxGroupNames {
+			out = append(out, a.Target)
+		}
+		lines[a.Target] = true
+	}
+	return out
+}
+
+// Named are the alerts of a list whose targets the text of a group names.
+func Named(alerts []model.GroupedAlert) []model.GroupedAlert {
+	names := moreTargets(alerts)
+	for _, a := range alerts[:min(len(alerts), maxGroupLines)] {
+		names = append(names, a.Target)
+	}
+	return slices.DeleteFunc(slices.Clone(alerts), func(a model.GroupedAlert) bool { return !slices.Contains(names, a.Target) })
+}
+
+// Line makes a sentence with names from the cluster safe for a chat.
+func Line(s string) string { return clean(s) }
+
+// Label makes a label of an alert safe to repeat.
+func Label(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(" _-", r) {
+			return r
+		}
+		return -1
+	}, s)
+}
+
+// Brief says only what is new about a cause that was answered often enough.
+func Brief(cause string, old Answered, unnamed []model.GroupedAlert) string {
+	old.Until = time.Time{} // the last pointer said it
+	s := clean("Same cause as before: "+cause) + "\n" + old.line()
+	if len(unnamed) > 0 {
+		s += "\nAlso affected:\n" + strings.TrimRight(alertLines(unnamed), "\n")
+	}
+	return Visible(s)
+}
+
+// AlertLine is one alert of a group. Its name was made safe by the alert
 // package, and the scrubber would take a long one for a key.
-func alertLine(a model.GroupedAlert) string {
+func AlertLine(a model.GroupedAlert) string {
 	s := a.Alert
 	if s == "" {
 		s = "an alert without a name"
@@ -150,7 +220,7 @@ func GroupMarkdown(g *model.AlertGroup) string {
 		if len(alerts) > 0 {
 			p("\n**%s**\n\n", head)
 			for _, a := range alerts {
-				p("- %s\n", mdEscaper.Replace(alertLine(a)))
+				p("- %s\n", mdEscaper.Replace(AlertLine(a)))
 			}
 		}
 	}

@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -26,6 +28,7 @@ const (
 	// sameCause is how long a cause that was explained is only pointed to.
 	sameCause = 15 * time.Minute
 	// maxPointers is how many of these answers a cause gets in one Slack channel.
+	// After that, only what the channel does not know yet is posted.
 	maxPointers = 5
 )
 
@@ -33,7 +36,32 @@ const (
 type explained struct {
 	report.Answered
 	pointers int
+	heard    map[string]*heard // by workload
+	behind   string
 }
+
+// topic is a cause that was explained, and what a notification says about it.
+type topic struct {
+	*explained
+	text      string
+	facts     []affected
+	behind    string
+	unnamed   []model.GroupedAlert
+	changed   []string
+	unrelated bool // an alert is known to be about something else
+}
+
+func newTopic(e *explained, text, behind string, facts []affected) topic {
+	t := topic{explained: e, text: text, behind: behind, facts: facts}
+	t.unnamed, t.changed = e.news(facts)
+	if behind != "" && behind != e.behind {
+		t.changed = append(t.changed, report.Line(behind))
+	}
+	t.unrelated = slices.ContainsFunc(facts, func(f affected) bool { return f.why == report.OtherMatter })
+	return t
+}
+
+func (t topic) new() bool { return len(t.unnamed)+len(t.changed) > 0 }
 
 // answerer investigates the alerts that serve receives, and replies. The worker
 // of server.Alerts calls it one at a time, so it has no lock. What it remembers is
@@ -94,18 +122,25 @@ func (a *answerer) handle(ctx context.Context, p *alert.Payload) error {
 	if asked || cause == nil {
 		return a.reply(ctx, p, report.Plain(res), report.Link(a.baseURL, res))
 	}
-	key := channel(p) + " " + cause.Key()
+	key, facts := causeKey(p, cause.Key(), cause.Text), factsOf(p, res)
 	if old := a.earlier(key); old != nil {
-		_, why := report.Explains(p.AlertName, res)
-		if a.silent(p, []*explained{old}, why == report.OtherMatter) {
-			return nil
-		}
-		return a.point(ctx, p, []*explained{old}, func() (string, string) { return report.Pointer(res, old.Answered), old.Link })
+		t := newTopic(old, cause.Text, "", facts)
+		return a.point(ctx, p, []topic{t}, func(known []report.Answered) string {
+			// The text has the name of one alert.
+			for _, u := range t.unnamed {
+				if u.Reason != "" && u.Alert != p.Firing().Name {
+					known[0].News = append(known[0].News, report.AlertLine(u))
+				}
+			}
+			return report.Pointer(res, known[0])
+		})
 	}
 	if err := a.reply(ctx, p, report.Plain(res), report.Link(a.baseURL, res)); err != nil {
 		return err
 	}
-	a.remember(key, report.RecordName(res), report.Link(a.baseURL, res))
+	// The answer names one alert. The others are news the next time.
+	facts = slices.DeleteFunc(facts, func(f affected) bool { return f.Name != p.AlertName || f.Target != p.Target })
+	a.remember(key, report.RecordName(res), report.Link(a.baseURL, res)).hear(a.now(), facts)
 	return nil
 }
 
@@ -119,42 +154,39 @@ func (a *answerer) many(ctx context.Context, p *alert.Payload, window time.Durat
 		a.failed(ctx, p)
 		return err
 	}
-	var old []*explained
-	other := false // an alert is about another matter
-	known := func() map[string]report.Answered {
-		out := map[string]report.Answered{}
-		for _, c := range ans.Group.Causes {
-			if e := a.earlier(channel(p) + " " + c.ID); e != nil {
-				out[c.ID] = e.Answered
-			}
-		}
-		return out
-	}
+	var old []topic
+	known := map[string]report.Answered{}
 	for _, c := range ans.Group.Causes {
-		if e := a.earlier(channel(p) + " " + c.ID); e != nil {
-			old = append(old, e)
+		if e := a.earlier(causeKey(p, c.ID, c.Text)); e != nil {
+			t := newTopic(e, c.Text, behind(c), groupFacts(p, c, ans.Results))
+			old = append(old, t)
+			known[c.ID] = t.answered()
 		}
-		other = other || slices.ContainsFunc(c.Possible, func(g model.GroupedAlert) bool { return g.Reason == report.OtherMatter })
 	}
 	meta := ans.Results[0].Meta
-	if n := len(old); n > 0 && n == len(ans.Group.Causes) && len(ans.Group.NotExplained) == 0 {
-		if a.silent(p, old, other) {
-			return nil
-		}
-		return a.point(ctx, p, old, func() (string, string) { return report.Group(ans.Group, meta, known()), old[0].Link })
+	if n := len(old); n > 0 && n == len(ans.Group.Causes) && len(ans.Group.NotExplained) == 0 && ans.Group.Truncated == 0 {
+		return a.point(ctx, p, old, func(answers []report.Answered) string {
+			for i, c := range ans.Group.Causes {
+				known[c.ID] = answers[i]
+			}
+			return report.Group(ans.Group, meta, known)
+		})
 	}
 	link := ""
 	if len(ans.Group.Causes) > 0 {
 		link = a.link(ans.Group.Causes[0].Record)
 	}
-	before := known()
-	if err := a.reply(ctx, p, report.Group(ans.Group, meta, before), link); err != nil {
+	if err := a.reply(ctx, p, report.Group(ans.Group, meta, known), link); err != nil {
 		return err
 	}
 	for _, c := range ans.Group.Causes {
-		if _, ok := before[c.ID]; !ok {
-			a.remember(channel(p)+" "+c.ID, c.Record, a.link(c.Record))
+		key := causeKey(p, c.ID, c.Text)
+		e := a.earlier(key)
+		if e == nil {
+			e = a.remember(key, c.Record, a.link(c.Record))
 		}
+		e.hear(a.now(), groupFacts(p, c, ans.Results))
+		e.behind = cmp.Or(behind(c), e.behind)
 	}
 	if len(ans.Left) > 0 {
 		return alert.Left(ans.Left)
@@ -162,26 +194,59 @@ func (a *answerer) many(ctx context.Context, p *alert.Payload, window time.Durat
 	return nil
 }
 
-// point sends a short answer that names the earlier one.
-func (a *answerer) point(ctx context.Context, p *alert.Payload, old []*explained, text func() (string, string)) error {
-	for _, e := range old {
-		e.pointers++
-		if e.pointers == maxPointers && channel(p) == "slack" {
-			e.Until = e.At.Add(sameCause)
-		}
-	}
-	msg, link := text()
-	return a.reply(ctx, p, msg, link)
+// answered is the earlier answer, with what is new since then.
+func (t topic) answered() report.Answered {
+	out := t.Answered
+	out.News = t.changed
+	return out
 }
 
-// silent reports that the channel has seen enough pointers to these causes. An
-// incident in PagerDuty always gets its own note.
-func (a *answerer) silent(p *alert.Payload, old []*explained, other bool) bool {
-	if other || channel(p) != "slack" || slices.ContainsFunc(old, func(e *explained) bool { return e.pointers < maxPointers }) {
-		return false
+// point answers with a short text that names the earlier answer. After enough of
+// these, a Slack channel gets only what it was not told yet, and nothing when
+// there is no such thing. An incident in PagerDuty always gets its own note.
+func (a *answerer) point(ctx context.Context, p *alert.Payload, old []topic, text func([]report.Answered) string) error {
+	slack, now := channel(p) == "slack", a.now()
+	all := func(f func(topic) bool) bool {
+		return !slices.ContainsFunc(old, func(t topic) bool { return !f(t) })
 	}
-	slog.Info("alert has the same cause as earlier ones, no further answer", "target", p.Target.String(), "record", old[0].Record)
-	return true
+	enough := slack && all(func(t topic) bool { return t.pointers >= maxPointers && !t.unrelated })
+	named := slack && all(func(t topic) bool { return t.recent(now, t.facts) && !t.unrelated })
+	if (enough || named) && all(func(t topic) bool { return !t.new() }) {
+		slog.Info("alert says nothing new about a cause that was answered, no further answer", "target", p.Target.String(), "record", old[0].Record)
+		return nil
+	}
+	var known []report.Answered
+	var brief []string
+	for _, t := range old {
+		k := t.answered()
+		if slack && t.pointers+1 >= maxPointers {
+			k.Until = k.At.Add(sameCause)
+		}
+		known = append(known, k)
+		if t.new() {
+			brief = append(brief, report.Brief(t.text, k, t.unnamed))
+		}
+	}
+	msg := strings.Join(brief, "\n\n")
+	if !enough {
+		msg = text(known)
+	}
+	// Only what arrived counts.
+	if err := a.reply(ctx, p, msg, old[0].Link); err != nil {
+		return err
+	}
+	for _, t := range old {
+		t.pointers++
+		facts := t.facts
+		if enough {
+			facts = slices.DeleteFunc(slices.Clone(facts), func(f affected) bool {
+				return t.heard[f.target()] == nil && !slices.Contains(report.Named(t.unnamed), f.line())
+			})
+		}
+		t.hear(now, facts)
+		t.explained.behind = cmp.Or(t.behind, t.explained.behind)
+	}
+	return nil
 }
 
 func (a *answerer) reply(ctx context.Context, p *alert.Payload, text, link string) error {
@@ -220,8 +285,16 @@ func (a *answerer) earlier(key string) *explained {
 	return a.said[key]
 }
 
-func (a *answerer) remember(key, record, link string) {
-	a.said[key] = &explained{Answered: report.Answered{At: a.now(), Record: record, Link: link}}
+func (a *answerer) remember(key, record, link string) *explained {
+	e := &explained{Answered: report.Answered{At: a.now(), Record: record, Link: link}, heard: map[string]*heard{}}
+	a.said[key] = e
+	return e
+}
+
+// causeKey has the text of the cause too: a webhook that refuses pods and one
+// that does not answer are two causes with one name.
+func causeKey(p *alert.Payload, id, text string) string {
+	return channel(p) + " " + id + " " + text
 }
 
 func (a *answerer) link(record string) string {

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,7 +52,20 @@ type Alerts struct {
 	mu   sync.Mutex
 	ctx  context.Context  // of the worker, nil before Start
 	now  func() time.Time // nil means time.Now
-	seen map[string]time.Time
+	seen map[seenKey]seenAlert
+}
+
+// seenKey is an alert on a target. The senders are apart: an incident in PagerDuty
+// needs its own note even when Alertmanager already sent the same target.
+type seenKey struct {
+	kind   alert.Kind
+	target model.ResourceRef
+	name   string
+}
+
+type seenAlert struct {
+	at, since time.Time
+	severity  string
 }
 
 // Enabled reports whether any sender can be authenticated.
@@ -62,7 +76,7 @@ func (a *Alerts) Enabled() bool { return a != nil && (a.Token != "" || a.SlackSi
 func (a *Alerts) Start(ctx context.Context) {
 	queue := make(chan *alert.Payload, alertQueue)
 	a.mu.Lock()
-	a.ctx, a.queue, a.seen = ctx, queue, map[string]time.Time{}
+	a.ctx, a.queue, a.seen = ctx, queue, map[seenKey]seenAlert{}
 	a.mu.Unlock()
 	go func() {
 		for {
@@ -222,46 +236,54 @@ func slackForm(body []byte) []byte {
 	return out
 }
 
-// first registers the targets of a payload and takes out the ones that were
-// investigated a moment ago. It reports whether one is left.
+// first registers the alerts of a payload and takes out the ones that were
+// investigated a moment ago. It reports whether one is left. Another alert on the
+// same target can have another cause, so it is looked at. So is an alert that got
+// more severe, or that was resolved in between.
 func (a *Alerts) first(p *alert.Payload) bool {
 	now := a.clock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for k, t := range a.seen {
-		if now.Sub(t) > alertRepeat {
+	for k, s := range a.seen {
+		if now.Sub(s.at) > alertRepeat {
 			delete(a.seen, k)
 		}
 	}
-	targets := p.Targets()
-	var old []model.ResourceRef
-	for _, t := range targets {
-		if _, dup := a.seen[targetKey(p.Kind, t)]; dup {
-			old = append(old, t)
-		}
+	repeat := func(one alert.Single) bool {
+		s, ok := a.seen[keyOf(p, one)]
+		return ok && !alert.Higher(one.Severity, s.severity) && (s.since.IsZero() || !one.Since.After(s.since))
 	}
-	if len(old) == len(targets) {
+	if len(p.Alerts) == 0 {
+		one := alert.Single{Name: p.AlertName, Target: p.Target}
+		if repeat(one) {
+			return false
+		}
+		a.seen[keyOf(p, one)] = seenAlert{at: now}
+		return true
+	}
+	if !p.Without(repeat) {
 		return false
 	}
-	p.Without(old)
-	for _, t := range p.Targets() {
-		a.seen[targetKey(p.Kind, t)] = now
+	for _, one := range p.Alerts {
+		a.seen[keyOf(p, one)] = seenAlert{at: now, since: one.Since, severity: one.Severity}
 	}
 	return true
+}
+
+func keyOf(p *alert.Payload, one alert.Single) seenKey {
+	k := seenKey{kind: p.Kind, target: one.Target, name: one.Name}
+	if p.Kind == alert.PagerDuty && p.SourceID != "" {
+		k.name = p.SourceID
+	}
+	return k
 }
 
 func (a *Alerts) forget(kind alert.Kind, targets []model.ResourceRef) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for _, t := range targets {
-		delete(a.seen, targetKey(kind, t))
+	for k := range a.seen {
+		if k.kind == kind && slices.Contains(targets, k.target) {
+			delete(a.seen, k)
+		}
 	}
-}
-
-// repeatKey keeps providers apart: an incident in PagerDuty needs its own note
-// even when Alertmanager already sent the same target.
-func repeatKey(p *alert.Payload) string { return targetKey(p.Kind, p.Target) }
-
-func targetKey(kind alert.Kind, target model.ResourceRef) string {
-	return string(kind) + " " + target.String()
 }

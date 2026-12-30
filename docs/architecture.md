@@ -93,8 +93,9 @@ pages belong together.
 An alert notification can name many targets. `internal/alertgroup` investigates up to ten of them,
 one after the other, and compares the verdicts with the same `internal/together` as a scan. Whether an
 alert is explained is decided by `report.Explains`, which knows the alerts of kube-prometheus. The
-queue, the limits and the memory of targets are in `internal/server/alerts.go`. The memory of causes that
-were answered is in `internal/cli/alert_answer.go`. Both are lost with a restart, and then an answer
+queue, the limits and the memory of alerts are in `internal/server/alerts.go`. The memory of causes that
+were answered is in `internal/cli/alert_answer.go`. What a channel was told about each workload is in
+`internal/cli/alert_heard.go`, and only a message that arrived counts. Both are lost with a restart, and then an answer
 comes twice and not never.
 
 ## Safety model
