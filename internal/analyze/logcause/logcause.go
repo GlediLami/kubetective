@@ -70,6 +70,18 @@ func denied(m []string, _ bool) string {
 	return fmt.Sprintf("Missing permission: %s may not %s %s%s (RBAC)", who, m[2], what, where)
 }
 
+var (
+	accountRE = regexp.MustCompile(`^system:serviceaccount:[a-z0-9-]+:[a-z0-9.-]+$`)
+	verbRE    = regexp.MustCompile(`^(get|list|watch|create|update|patch|delete|deletecollection|use|bind|escalate|impersonate)$`)
+	nameRE    = regexp.MustCompile(`^[a-z0-9./-]*$`)
+)
+
+// plainNames reports a denied call that consists of Kubernetes names only. The
+// log can hold any text in these places, for example the email of a person.
+func plainNames(m []string) bool {
+	return accountRE.MatchString(m[1]) && verbRE.MatchString(m[2]) && nameRE.MatchString(m[3]) && nameRE.MatchString(m[4]) && nameRE.MatchString(m[5])
+}
+
 func noGPU(_ []string, asks bool) string {
 	if !asks {
 		return "The application finds no GPU, and the pod does not ask for one (no GPU in its resource limits)"
@@ -116,6 +128,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		claim := s.claim(m, gpu[key])
 		c := analyze.NewCase("logcause", o.Resource.Name)
 		c.For("line", fmt.Sprintf("log: %q", analyze.CleanLine(line)), score.WeightDecisive)
+		c.HasLog()
 		if n := exits[key]; n != 0 && kills[key] == 0 && !oom[key] {
 			c.For("exit", fmt.Sprintf("the container ends with exit code %d", n), score.WeightPrimary)
 		} else {
@@ -123,11 +136,16 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if later != "" {
 			c.Against("later", fmt.Sprintf("the log goes on, with another error: %q", analyze.CleanLine(later)), score.WeightStrong)
+			c.HasLog()
 		}
 		if oom[key] {
 			c.Against("oom", "OOMKilled present (more specific explanation)", score.WeightDecisive)
 		}
-		hypotheses = append(hypotheses, c.Hypothesis(claim, s.cat))
+		h := c.Hypothesis(claim, s.cat)
+		if s.cat == model.CatPermission && !plainNames(m) {
+			h.ClaimNoLog = "Missing permission: the API server denied a request of the application (RBAC)"
+		}
+		hypotheses = append(hypotheses, h)
 		evidence = append(evidence, c.Evidence()...)
 		findings = append(findings, model.Finding{ID: "logcause." + o.Resource.Name, Analyzer: a.ID(), Severity: model.SevHigh, Title: "The log names the cause", Description: claim, Timestamp: o.Timestamp})
 	}

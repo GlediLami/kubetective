@@ -665,7 +665,8 @@ the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD ca
 - A Job in a queue is recognised by the label of Kueue or by `spec.managedBy`. Other queue
   systems that suspend a Job without a mark look like a person did it.
 - Causes that only the log names need the log. With `--no-logs`, `scan` and `investigate` say
-  "crash loop" where they could say more, and they can name another cause.
+  "crash loop" where they could say more, and they can name another cause. `scan --slack` reads
+  the log and posts the cause without the quote.
 - A GPU is known by what the node offers. Broken drivers show only as a GPU that is missing,
   or in the log of the application.
 - `namespace/...` reports only the strongest problem in the namespace. Use

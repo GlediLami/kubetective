@@ -38,4 +38,9 @@ A longer comparison with k8sgpt is on the
 
 KubeTective needs no model and no account, and it sends no telemetry. If you turn on the
 optional model, it gets the causes, the score lines and the changes. That text is
-filtered for secrets and addresses first, and log lines are left out.
+filtered for secrets and addresses first, and log lines are left out. A cause that quotes the
+log goes out without the quote.
+
+`scan --slack` leaves the quote out too, unless you add `--slack-logs`. Replies to alerts and
+the comment on a pull request can quote a log line. An agent that uses the MCP server gets
+log lines too, in the short answer as well, and so does the model behind it.

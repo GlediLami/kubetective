@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -68,6 +69,7 @@ type Item struct {
 
 	pod    model.ResourceRef
 	unread []string // what its investigation could not read
+	noLog  string   // the cause without log text
 }
 
 // Result is a ranked scan.
@@ -369,7 +371,7 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 	if top := score.Top(res.Hypotheses); top != nil {
 		it.Status, it.Severity = res.Incident.Status, res.Incident.Severity
 		it.Confidence, it.Category = top.Score.Score, top.Category
-		it.Cause = redact.Scrub(top.Claim)
+		it.Cause, it.noLog = redact.Scrub(top.Claim), redact.Scrub(top.WithoutLog())
 	}
 }
 
@@ -402,6 +404,18 @@ func (r *Result) Shared() *Result {
 	out.Items = append([]Item{}, r.Items...)
 	for i := range out.Items {
 		out.Items[i].Who = out.Items[i].Who.Shared()
+	}
+	return &out
+}
+
+// WithoutLogs is the same result with causes that have no log text in them.
+func (r *Result) WithoutLogs() *Result {
+	out := *r
+	out.Items = slices.Clone(r.Items)
+	for i := range out.Items {
+		if it := &out.Items[i]; it.noLog != "" {
+			it.Cause = it.noLog
+		}
 	}
 	return &out
 }

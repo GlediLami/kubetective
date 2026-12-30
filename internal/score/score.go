@@ -59,6 +59,7 @@ type EvidenceTerm struct {
 	Weight   float64 // from the scoring table
 	Strength float64 // -1..1, analyzer-assigned
 	Polarity int     // +1 supports, -1 contradicts
+	Log      bool    // the label has log text in it
 }
 
 // Margin computes the raw margin for a hypothesis.
@@ -90,6 +91,7 @@ func Breakdown(h model.Hypothesis, terms []EvidenceTerm, missing int) model.Scor
 			Label:      t.Label,
 			Delta:      delta,
 			EvidenceID: t.ID,
+			Log:        t.Log,
 		})
 	}
 	gapPenalty := DefaultLambdaMissing * float64(missing)

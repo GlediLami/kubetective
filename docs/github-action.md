@@ -159,6 +159,7 @@ again, the comment says so. A first healthy rollout writes no comment.
   It does not check the signature of that file. [SECURITY.md](../SECURITY.md)
   shows how to do that by hand.
 - The comment and the job summary can be read by everyone who can read the
-  repository. They name your workloads. Secrets are scrubbed first, but use
+  repository. They name your workloads, and a cause can quote a line of the application
+  log. Secrets are scrubbed first, but use
   `comment: false` in a public repository if the names are private too. The
   job summary is still written.

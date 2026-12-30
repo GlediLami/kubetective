@@ -26,7 +26,9 @@ and `scaledobjects` of KEDA. If you use `deploy/scheduled-scan.yaml`, apply that
   `action` warns that the tool can undo the rollback.
 - A crash that was there before the last rollout is no longer blamed on it.
 - `scan` reads the log of one pod per broken workload, so that it names the same cause as `investigate`.
-  `--no-logs` turns that off.
+  `--no-logs` turns that off. `scan --slack` leaves log lines out unless you add `--slack-logs`. The MCP
+  tool `scan` and `POST /v1/scan` can quote one, as `investigate` does.
+- The optional LLM no longer gets a log line that a cause quotes. The docs promised that.
 - **Paused on purpose:** the advice for a Job that waits in a Kueue queue or belongs to another controller is
   no longer to resume it. The advice for a workload that KEDA or a downscaler set to 0 is no longer to scale
   it up.

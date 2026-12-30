@@ -37,6 +37,10 @@ func (c *Case) Against(key, label string, weight float64) {
 	c.add(key, "contradicting: "+label, weight, -1)
 }
 
+// HasLog marks the evidence added last: its label has log text in it. Such a label
+// stays on this machine, see model.ScoreLine.
+func (c *Case) HasLog() { c.terms[len(c.terms)-1].Log = true }
+
 // Missing records evidence that was expected and not collected. Each one costs
 // the hypothesis the standard gap penalty.
 func (c *Case) Missing(key string) {

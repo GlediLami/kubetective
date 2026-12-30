@@ -172,6 +172,7 @@ const (
 type Hypothesis struct {
 	ID             string             `json:"id"`
 	Claim          string             `json:"claim"`
+	ClaimNoLog     string             `json:"claim_without_log,omitempty"` // the claim without log text, set only when the claim has some
 	Category       HypothesisCategory `json:"category"`
 	Status         HypothesisStatus   `json:"status"`
 	Score          *ScoreBreakdown    `json:"score,omitempty"`
@@ -181,6 +182,14 @@ type Hypothesis struct {
 	Action         string             `json:"action,omitempty"`         // what to do, when the rule that made it says so
 	Side           Side               `json:"side,omitempty"`           // who has to act, when the rule that made it says so
 	AIGenerated    bool               `json:"ai_generated,omitempty"`   // labeled, never CAUSED_BY-capable
+}
+
+// WithoutLog is the claim for a reader who must not get log text.
+func (h *Hypothesis) WithoutLog() string {
+	if h.ClaimNoLog != "" {
+		return h.ClaimNoLog
+	}
+	return h.Claim
 }
 
 // ScoreBreakdown is the explainable scoring output.
@@ -198,6 +207,7 @@ type ScoreLine struct {
 	Label      string  `json:"label"`
 	Delta      float64 `json:"delta"` // signed contribution
 	EvidenceID string  `json:"evidence_id,omitempty"`
+	Log        bool    `json:"log,omitempty"` // the label has log text in it
 }
 
 // Finding is a deterministic analyzer output, always evidence-anchored.

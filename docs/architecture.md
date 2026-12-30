@@ -76,7 +76,8 @@ mechanism, direction, and exclusivity) keep the output honest by construction.
 - **ConfigMaps are read, not recorded.** Only the ones a pod uses, to find the
   services named in them. Secrets are never read.
 - **LLM is optional and constrained.** The model receives only a digest
-  (no log lines, no kubeconfig). Quoted cluster messages are filtered first. Its output is validated strict JSON,
+  (no log lines, no kubeconfig). An analyzer that quotes the log marks the quote, and the digest
+  and `scan --slack` leave it out. Other quoted cluster messages are filtered first. Its output is validated strict JSON,
   and it cannot change scores or propose actions. Unreachable models degrade
   gracefully; the deterministic verdict always stands.
 - **No secrets leave the machine.** The digest boundary is regression-tested.

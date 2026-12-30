@@ -159,7 +159,7 @@ func (m *MCPServer) tools() []toolSpec {
 		{Name: "scan", Annotations: readOnly("Scan for broken workloads", true),
 			Description: "List the workloads that are broken right now, ranked, each with its symptom, severity, confidence, most likely cause and who has to act. " +
 				"Start here when no workload is named, then call investigate on an item for the full evidence. " +
-				"Analyzes up to 20 workloads over 30 minutes. skipped, unchecked (kinds it may not read) and not_covered say what was not looked at. Reads the live cluster and changes nothing. " +
+				"Analyzes up to 20 workloads over 30 minutes. skipped, unchecked (kinds it may not read) and not_covered say what was not checked. Reads the live cluster and one log per workload, and changes nothing. A cause can quote a log line. " +
 				"risks are not broken yet: webhooks that can stop new pods, certificates that are not renewed. " +
 				"An empty list of items means nothing broken was found in what was checked. If notice is set, only one namespace was scanned: tell the user.",
 			InputSchema: object(map[string]any{
