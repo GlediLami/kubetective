@@ -139,7 +139,9 @@ const CHANGES = new Set(["git.commit", "gitops.state", "deployment.state"]);
 const BAD_EVENTS = /^(Unhealthy|BackOff|Failed|OOMKilling|Evicted|FailedMount|FailedScheduling|FailedBinding|FailedCreatePodSandBox|FailedToCreatePodSandBox)$/;
 function roleOf(o) {
   const p = o.payload || {};
-  if (o.kind === "gitops.state") return !p.context && (p.health === "Degraded" || p.health === "Missing") ? "broke" : "changed";
+  // The state of the workload counts, if the tool gives it. The app holds more than that.
+  const health = p.workload_health || p.health;
+  if (o.kind === "gitops.state") return !p.context && (health === "Degraded" || health === "Missing" || health === "Failed") ? "broke" : "changed";
   if (CHANGES.has(o.kind)) return "changed";
   switch (o.kind) {
     case "container.terminated": return p.reason === "Completed" ? "" : "broke";

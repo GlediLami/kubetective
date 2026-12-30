@@ -11,7 +11,6 @@ package configregression
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -25,7 +24,7 @@ import (
 const (
 	weightCommit       = score.WeightPrimary       // git commit touching the workload
 	weightRecency      = score.WeightStrong        // commit close before the incident onset
-	weightGitOps       = score.WeightStrong        // GitOps controller reports trouble around the onset
+	weightGitOps       = score.WeightStrong        // GitOps controller shows a change before the onset, or a failed one
 	weightChange       = score.WeightContextual    // cluster-observed change on the workload
 	weightNodePressure = score.WeightSupporting    // contradiction: infrastructure trouble competes with the change
 	weightEarlier      = score.WeightCorroborating // contradiction: it was broken before the commit
@@ -123,13 +122,17 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			changedResources = append(changedResources, o.Resource)
 		}
 	}
+	facts := map[string]*gitopsFact{}
+	for k, g := range gitops {
+		facts[k] = readGitOps(in.Observations, g)
+	}
 	hasRelatedChange := func(r model.ResourceRef) bool {
 		// The collector says what the object manages. Records from before v1.6.1
 		// do not, so there the names have to do.
 		if g := gitops[r.String()]; g.Payload["match"] != nil {
 			managed := analyze.PayloadStrings(g.Payload, "workloads")
 			for _, c := range changedResources {
-				if slices.Contains(managed, c.Name) {
+				if contains(managed, c.Name) {
 					return true
 				}
 			}
@@ -161,10 +164,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	// two runs over the same recording.
 	for _, key := range sortedKeys(keys) {
 		// A change is only a cause when something points at it: a commit, or a
-		// GitOps controller that reports trouble. "The workload exists and is
+		// GitOps controller that shows one. "The workload exists and is
 		// failing" is true of every investigation.
 		_, hasCommit := commits[key]
-		if !hasCommit && !gitopsTroubled(gitops[key]) {
+		fact := facts[key]
+		if !hasCommit && fact == nil {
 			continue
 		}
 		// A commit cannot cause what happened before it.
@@ -219,27 +223,23 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			}
 		}
 
-		// GitOps state evidence (only when it indicates trouble).
-		if g, ok := gitops[key]; ok && gitopsTroubled(g) {
-			cond, _ := g.Payload["condition"].(string)
-			if cond == "" { // the controller gave no message, so name the state it reports
-				health, _ := g.Payload["health"].(string)
-				sync, _ := g.Payload["sync"].(string)
-				cond = strings.Join(strings.Fields(health+" "+sync), ", ")
-			}
+		// GitOps evidence (only when it shows a change).
+		if fact != nil {
 			e := model.Evidence{
 				ID:     fmt.Sprintf("configregression.%s.gitops", resName(res)),
-				Claim:  "GitOps controller reports a problem",
-				Weight: weightGitOps, Strength: 1.0,
+				Claim:  "GitOps controller reports a change or a failed one",
+				Weight: fact.weight, Strength: 1.0,
 			}
 			evs = append(evs, e)
-			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: fmt.Sprintf("gitops: %s", cond), Weight: weightGitOps, Strength: 1.0, Polarity: +1})
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: fact.label, Weight: fact.weight, Strength: 1.0, Polarity: +1})
 		}
+		// Only a change that came before the failure can be followed by it.
+		follows := hasCommit || fact.before
 
 		// Cluster-observed change on the workload itself (name-overlap
 		// tolerant: a gitops object may be named checkout-app while the
 		// deployment is checkout).
-		if _, ok := changes[key]; ok || hasRelatedChange(res) {
+		if _, ok := changes[key]; follows && (ok || hasRelatedChange(res)) {
 			e := model.Evidence{
 				ID:     fmt.Sprintf("configregression.%s.change", resName(res)),
 				Claim:  "workload changed around the incident",
@@ -302,7 +302,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, e)
 			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: label, Weight: weightOld, Strength: 1.0, Polarity: -1})
 		}
-		if !failedBefore && verdicts[key] != unrelated && down == "" && !old {
+		if follows && !failedBefore && verdicts[key] != unrelated && down == "" && !old {
 			eSymptom := model.Evidence{
 				ID:     fmt.Sprintf("configregression.%s.symptom", resName(res)),
 				Claim:  "failure observed after the change",
@@ -331,7 +331,10 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			terms = append(terms, score.EvidenceTerm{ID: eNode.ID, Label: "contradicting: node under pressure (infrastructure, not the change)", Weight: weightNodePressure, Strength: 0.8, Polarity: -1})
 		}
 
-		claim := "Configuration regression: a change preceded the incident"
+		claim := changePreceded
+		if fact != nil {
+			claim = fact.claim
+		}
 		if commit != nil {
 			sha, _ := commit.Payload["sha"].(string)
 			msg, _ := commit.Payload["message"].(string)
@@ -387,15 +390,6 @@ func hasSymptom(obs []model.Observation) bool {
 		}
 	}
 	return false
-}
-
-func gitopsTroubled(o model.Observation) bool {
-	cond, _ := o.Payload["condition"].(string)
-	if strings.Contains(cond, "False") || strings.Contains(cond, "Failed") {
-		return true
-	}
-	health, _ := o.Payload["health"].(string)
-	return health == "Degraded" || health == "Missing"
 }
 
 // clockSkew is how far the clocks of a laptop and a node may differ.

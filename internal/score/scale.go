@@ -25,8 +25,8 @@ package score
 //
 //	Strong (25)        Evidence that is not the mechanism but is hard to
 //	                   explain any other way — a commit landing minutes before
-//	                   onset, a GitOps controller reporting Degraded at the
-//	                   same time.
+//	                   onset, a GitOps controller that deployed a revision
+//	                   right before it.
 //
 //	Corroborating (20) An independent source agreeing with the mechanism:
 //	                   Prometheus confirming the limit was reached, an event

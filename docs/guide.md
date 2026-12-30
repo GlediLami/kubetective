@@ -96,7 +96,25 @@ up. A similar name or the same namespace is not enough. One of these is needed:
 - An app that manages only a Service of the workload or a ConfigMap it uses is listed, but not
   blamed.
 - For a namespace, only the apps of its broken workloads count.
-- If the account may not read these objects, the report says so under EVIDENCE GAPS:
+
+Bad health is not a cause. A workload that crashes makes its own app Degraded, and a health
+check of Flux fails for the same reason. The report blames a change, so it looks for one:
+
+| What the tool says about the workload | What it counts for |
+|---|---|
+| A sync or release ended at most 30 minutes before the failure, and a broken pod is newer than it | A cause |
+| It is `OutOfSync`, and a rollout came shortly before the failure | A cause |
+| It could not be applied | A hint, at most 70% |
+| It is `OutOfSync`, and nothing else | A hint, at most 60% |
+| The app is Degraded, Progressing or `OutOfSync` because of something else | Nothing |
+
+- The times come from `status.operationState` and `status.history` of Argo CD, and from
+  `status.history` of Flux. A sync that left the workload unchanged does not count.
+- The record keeps the state of the workload itself as `workload_sync` and `workload_health`.
+  Argo CD 3 leaves the health out, unless `controller.resource.health.persist` is on. The
+  verdict does not depend on it.
+
+If the account may not read these objects, the report says so under EVIDENCE GAPS:
 
 ```
 ! may not read Argo CD applications, so a GitOps change behind this could be missed [gitops-unread]
@@ -171,8 +189,13 @@ the change. It runs only with `--apply <action-id> --yes`.
   listed as a hint, because declaring a port is optional.
 - A commit is linked by time and by what it changed. That is strong evidence, not proof.
   The report shows both, and you decide.
-- An Argo CD Application or a Flux Kustomization has one state for everything in it. If it
-  manages your workload and is in trouble because of another one, it can still be blamed.
+- Flux does not say which workload a new revision changed. The same is true for older syncs of
+  Argo CD. If a new revision of a large app changed something else, and your pod started and
+  failed shortly after it, the revision can still be blamed.
+- A Kustomization without `status.history`, from an older version of Flux, gives no time of a
+  deploy. It is not blamed then. `--git-repo` can still find the commit.
+- A pod that is older than the sync is not linked to it. So a changed ConfigMap that breaks a
+  running pod is missed.
 - An Argo CD Application for another cluster is ignored. If your cluster is registered in Argo CD
   under an outside address, the workload needs the tracking annotation or the label
   `argocd.argoproj.io/instance`.

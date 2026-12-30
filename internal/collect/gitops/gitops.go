@@ -202,6 +202,7 @@ func (r *run) addFlux(u *unstructured.Unstructured, m match) {
 		"revision":   nestedString(u, "status", "lastAppliedRevision"),
 		"condition":  conditionSummary(u),
 	})
+	fluxState(u, m.objects, payload)
 	if lower == "kustomization" {
 		payload["source_ref"] = nestedString(u, "spec", "sourceRef", "name")
 	}
@@ -216,18 +217,20 @@ func (r *run) addFlux(u *unstructured.Unstructured, m match) {
 }
 
 func argocdObservation(u *unstructured.Unstructured, m match) model.Observation {
+	payload := m.payload(map[string]any{
+		"controller": "argocd",
+		"kind":       "Application",
+		"health":     nestedString(u, "status", "health", "status"),
+		"sync":       nestedString(u, "status", "sync", "status"),
+		"revision":   nestedString(u, "status", "sync", "revision"),
+	})
+	argocdState(u, m.objects, payload)
 	return collect.NewObservation(
 		"gitops.state",
 		model.SourceRef{System: "gitops", Query: "argocd application status"},
 		u.GetCreationTimestamp().Time,
 		model.ResourceRef{Kind: "application", Namespace: nestedString(u, "spec", "destination", "namespace"), Name: u.GetName()},
-		m.payload(map[string]any{
-			"controller": "argocd",
-			"kind":       "Application",
-			"health":     nestedString(u, "status", "health", "status"),
-			"sync":       nestedString(u, "status", "sync", "status"),
-			"revision":   nestedString(u, "status", "sync", "revision"),
-		}),
+		payload,
 		1.0,
 	)
 }
@@ -246,20 +249,15 @@ func conditionSummary(u *unstructured.Unstructured) string {
 	// An object that no controller looked at yet has no status.
 	conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
 	for _, c := range conds {
-		m, ok := c.(map[string]any)
-		if !ok {
+		m, _ := c.(map[string]any)
+		if m["type"] != "Ready" {
 			continue
 		}
-		typ, _ := m["type"].(string)
-		if typ == "Ready" {
-			status, _ := m["status"].(string)
-			reason, _ := m["reason"].(string)
-			msg, _ := m["message"].(string)
-			if msg != "" {
-				return fmt.Sprintf("%s:%s (%s)", typ, status, truncate(msg, 80))
-			}
-			return fmt.Sprintf("%s:%s (%s)", typ, status, reason)
+		text := str(m, "reason")
+		if msg := str(m, "message"); msg != "" {
+			text = truncate(msg, 80)
 		}
+		return fmt.Sprintf("Ready:%s (%s)", str(m, "status"), text)
 	}
 	return ""
 }
