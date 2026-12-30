@@ -50,6 +50,15 @@ func TestOneStoryAboutANodeThatEvicts(t *testing.T) {
 	}
 }
 
+// The line says that the work goes on without the pods, so a workload in a loop is not in it.
+func TestALoopIsNotInTheLineOfItsNode(t *testing.T) {
+	objs := append(losing("loop", fmt.Sprintf(lowMemory, "20Mi"), 5*time.Minute, 4), losing("once", fmt.Sprintf(lowMemory, "20Mi"), time.Minute, 1)...)
+	r := scanObjects(t, Options{}, append(objs, pressedNode(corev1.ConditionTrue))...)
+	if s := textOf(r); len(r.Items) != 1 || !strings.Contains(s, "and pods of 1 workload(s) ended there: deployment/prod/once.") {
+		t.Errorf("%s", s)
+	}
+}
+
 func TestOneStoryWithAGroup(t *testing.T) {
 	objs := fleet()
 	for i, o := range objs {
@@ -74,11 +83,17 @@ func TestOneStoryWithAGroup(t *testing.T) {
 	for _, n := range []string{"a", "b", "c", "d"} {
 		add(n, "20Mi", 4, "Node ran out of memory and evicted the pod")
 	}
+	// The pods that are up there now are next. They are no sign that the node is fine.
+	for _, o := range objs {
+		if p, ok := o.(*corev1.Pod); ok && strings.HasSuffix(p.Name, "-now") {
+			p.Spec.NodeName = "node-7"
+		}
+	}
 	add("fine", "20Mi", 1, "")
 	add("leak", "14Gi", 4, "Node ran out of memory and evicted the pod, which used much more than it asked for")
 	r := newWorld(t, objs).scan(t, &verdicts{byPod: by}, Options{Max: 50})
 	s := textOf(r)
-	if len(r.Items) != 5 || len(r.Groups) != 1 || r.Groups[0].ID != "node/node-7" || len(r.Groups[0].Workloads) != 4 || strings.Contains(strings.Join(r.Groups[0].Workloads, " "), "leak") {
+	if len(r.Items) != 5 || len(r.Groups) != 1 || r.Groups[0].ID != "node/node-7" || len(r.Groups[0].Workloads) != 4 || r.Groups[0].Counts.Healthy != 4 || strings.Contains(strings.Join(r.Groups[0].Workloads, " "), "leak") {
 		t.Fatalf("groups %s\n%s", groupsOf(r), s)
 	}
 	if strings.Count(s, "node node-7 evicted pods of 6 workloads") != 1 || strings.Count(s, "reports MemoryPressure now") != 1 || strings.Count(s, "The kubelet names deployment/prod/leak") != 1 {
