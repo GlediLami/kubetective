@@ -1,0 +1,9 @@
+apiVersion: data.example.com/v1
+kind: Database
+metadata: {name: orders-db, namespace: b-orders}
+spec: {engine: postgres, credentialsSecret: orders-db-credentials}
+---
+apiVersion: data.example.com/v1
+kind: Database
+metadata: {name: billing-db, namespace: b-dbs}
+spec: {engine: postgres, size: 500Gi}
