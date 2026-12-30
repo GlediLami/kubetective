@@ -106,6 +106,7 @@ type podFact struct {
 	// restarted is a pod that crashed and is ready again. It is no broken one, and no
 	// sign that all is well where it runs.
 	restarted bool
+	losing    bool // it is up, and its workload loses one pod after the other
 	// early is a pod that nobody can judge yet, so it counts for no side.
 	early bool
 }
@@ -152,7 +153,7 @@ func (s *seen) losing(workload string) {
 	}
 	for i := range s.pods {
 		if p := &s.pods[i]; p.workload == workload && !p.broken {
-			p.restarted = true
+			p.losing = true
 		}
 	}
 }
@@ -548,7 +549,7 @@ func (g *grouping) compare(kind string, of func(podFact) []string, done map[stri
 	values := map[string]map[string]bool{}
 	var brokenPods, healthyPods int
 	for _, p := range g.pods {
-		if p.restarted || p.early {
+		if p.restarted || p.losing || p.early {
 			continue
 		}
 		if p.broken {

@@ -179,7 +179,7 @@ func span(seconds int64) string {
 	case seconds >= 2*hour:
 		return fmt.Sprintf("%d hours", seconds/hour)
 	}
-	return fmt.Sprintf("%d minutes", seconds/60)
+	return analyze.Age(time.Duration(seconds) * time.Second)
 }
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {

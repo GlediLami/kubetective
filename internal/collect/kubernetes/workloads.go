@@ -108,6 +108,8 @@ func jobStateObservation(job *batchv1.Job, now time.Time) model.Observation {
 		payload["complete"] = true
 	} else if JobTrying(job) {
 		payload["trying"] = true
+	} else if NoneWanted(job) {
+		payload["none_wanted"] = true
 	}
 	ts := job.CreationTimestamp.Time
 	if cond := JobFailure(job); cond != nil {

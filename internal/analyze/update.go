@@ -268,7 +268,9 @@ func UpdateObjects(o model.Observation) []model.ResourceRef {
 // Age is a duration as people say it.
 func Age(d time.Duration) string {
 	switch {
-	case d >= time.Minute && d < 2*time.Minute:
+	case d < time.Minute:
+		return "less than a minute"
+	case d < 2*time.Minute:
 		return "1 minute"
 	case d < 2*time.Hour:
 		return fmt.Sprintf("%d minutes", int(d.Minutes()))

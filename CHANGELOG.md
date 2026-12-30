@@ -89,6 +89,10 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
   oldest one in full.
 - Alerts that waited when `serve` stopped were lost without a word. Now it answers them first, for up to 25 seconds,
   and logs the rest. The log also says when it is not known whether an answer was posted.
+- A workload that was scaled to 0 or deleted, or a Job that was suspended, was still reported because of its old
+  failed pods. For a workload at 0, the report even said that the next pod can fail. Now `scan` is quiet about it, and
+  `investigate` says that it is scaled to 0 or suspended.
+- Ages under one minute read "0 minutes". Now they read "less than a minute".
 
 ## [1.7.1] - 2026-12-30
 

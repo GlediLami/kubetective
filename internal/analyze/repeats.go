@@ -84,11 +84,7 @@ const likeThis = " failed like this in the last "
 
 // Text is the sentence behind the cause. ready says that the workload is up now.
 func (l Loss) Text(workload string, ready bool) string {
-	when := "less than a minute"
-	if l.Last >= time.Minute {
-		when = Age(l.Last)
-	}
-	s := fmt.Sprintf("%d pods of %s%s%s, the last one %s ago", l.N, workload, likeThis, Age(l.Span), when)
+	s := fmt.Sprintf("%d pods of %s%s%s, the last one %s ago", l.N, workload, likeThis, Age(l.Span), Age(l.Last))
 	if ready {
 		s += ". All replicas are ready for now, and the next pod can fail the same way"
 	}

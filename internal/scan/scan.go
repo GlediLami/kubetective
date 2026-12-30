@@ -336,6 +336,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 	stuck := map[string]*Item{} // deletions that do not finish, by workload
 	pressed := pressure{}
 	dead := map[string][]deadPod{} // pods in phase Failed, by workload
+	live := map[string]bool{}      // workloads with a pod that did not end, also one on its way out
 	var stopped []*corev1.Pod      // ended with 0, and only an event can say why
 	for next := ""; ; {
 		list, err := client.CoreV1().Pods(opt.Namespace).List(ctx, metav1.ListOptions{Limit: pageSize, Continue: next})
@@ -352,6 +353,9 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				}
 				stuck[w.String()].Pods++
 				stuck[w.String()].PodsTotal++
+			}
+			if p.Status.Phase != corev1.PodFailed && p.Status.Phase != corev1.PodSucceeded {
+				live[k8scollect.WorkloadOf(p).String()] = true
 			}
 			if p.DeletionTimestamp != nil {
 				continue // on its way out: neither a failure nor a sign of health
@@ -433,7 +437,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 			pressed.see(w, q, opt)
 		}
 	}
-	after := controllers{ctx, client, opt.Namespace, tries}
+	after := controllers{ctx, client, opt.Namespace, tries, live}
 	ended := map[string][]string{} // workloads that are fine again, by the node that ended their pod
 	for k, pods := range dead {
 		g := groups[k]
@@ -445,6 +449,11 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 			switch f := after.fate(g.Target, d); {
 			case f == replaced:
 				done = append(done, d)
+			case f == over:
+				g.ownLoop = ""
+				if d.node != "" {
+					ended[d.node] = append(ended[d.node], k)
+				}
 			case f == triesAgain:
 				opt.seen.pod(d.fact, startingAt+d.reason, false)
 				again = append(again, d)
@@ -457,6 +466,9 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				g.PodsTotal++
 				g.see(3, d.reason, d.name)
 			}
+		}
+		if g.ownLoop != "" {
+			opt.seen.losing(k)
 		}
 		if len(again) > 0 && g.young == nil {
 			it := earlyJob(g.Target, again[len(again)-1], opt.Now)
@@ -478,7 +490,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 			}
 		}
 	}
-	if !lostByController(ctx, client, groups, pressed, opt) {
+	if !lostByController(after, groups, pressed, opt) {
 		res.unchecked = append(res.unchecked, "events")
 	}
 	var refused bool

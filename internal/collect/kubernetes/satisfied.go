@@ -19,6 +19,24 @@ func wanted(n *int32) int32 {
 	return *n
 }
 
+// NoneWanted reports a controller that makes no pod now: it is scaled to 0, or it is a Job
+// that is suspended. Its failed pods have no next one.
+func NoneWanted(o any) bool {
+	switch o := o.(type) {
+	case *appsv1.Deployment:
+		return wanted(o.Spec.Replicas) == 0
+	case *appsv1.ReplicaSet:
+		return wanted(o.Spec.Replicas) == 0
+	case *appsv1.StatefulSet:
+		return wanted(o.Spec.Replicas) == 0
+	case *appsv1.DaemonSet:
+		return o.Status.ObservedGeneration > 0 && o.Status.ObservedGeneration >= o.Generation && o.Status.DesiredNumberScheduled == 0
+	case *batchv1.Job:
+		return o.Spec.Suspend != nil && *o.Spec.Suspend && !JobDone(o) && !jobHas(o, batchv1.JobFailed, batchv1.JobFailureTarget)
+	}
+	return false
+}
+
 // DeploymentReady reports that all replicas are ready and of the newest version. In
 // a rollout, the old pods can be ready while every new one fails.
 func DeploymentReady(d *appsv1.Deployment) bool {

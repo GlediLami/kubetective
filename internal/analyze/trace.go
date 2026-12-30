@@ -324,6 +324,7 @@ var traceRules = map[string]traceRule{
 	"readinessgate.gate":       {onSelf, kind("pod.state")},
 	"readinessgate.containers": {onSelf, kind("pod.state")},
 	"suspended.flag":           {onSelf, kind("job.state", "cronjob.state")},
+	"suspended.failed":         {onSelf, kind("job.state")},
 	"suspended.queue":          {onSelf, kind("job.state")},
 	"suspended.reason":         {onSelf, kind("job.state")},
 	"suspended.deactivated":    {onSelf, kind("job.state")},

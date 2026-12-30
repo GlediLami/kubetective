@@ -1283,6 +1283,9 @@ func deploymentStateObservation(dep *appsv1.Deployment, res model.ResourceRef, r
 	if DeploymentReady(dep) {
 		payload["all_ready"] = true
 	}
+	if NoneWanted(dep) {
+		payload["none_wanted"] = true
+	}
 	return collect.NewObservation("deployment.state", ref, dep.CreationTimestamp.Time, res, payload, 1.0)
 }
 

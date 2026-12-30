@@ -73,6 +73,7 @@ type fate int
 const (
 	stillMissing fate = iota // or nobody can say
 	replaced                 // its work is done, or another pod does it
+	over                     // nobody wants another pod
 	triesAgain
 	inVain // its Job still runs, and cannot succeed or gets nowhere
 )
@@ -84,6 +85,7 @@ type controllers struct {
 	client kubernetes.Interface
 	ns     string
 	tries  jobTries
+	live   map[string]bool // workloads with a pod that did not end
 }
 
 // jobTries are the pods of each Job, by namespace and name.
@@ -111,7 +113,7 @@ func (c controllers) fate(w model.ResourceRef, d deadPod) fate {
 	if d.owner.Kind == "Job" {
 		return c.jobFate(w, d)
 	}
-	ready := false
+	ready, done := false, false
 	switch w.Kind {
 	case "deployment":
 		list, err := collect.List(c.ctx, "deployments/"+c.ns, func() (*appsv1.DeploymentList, error) {
@@ -120,6 +122,7 @@ func (c controllers) fate(w model.ResourceRef, d deadPod) fate {
 		if err == nil {
 			o := find(list.Items, w.Namespace, w.Name)
 			ready = o != nil && k8scollect.DeploymentReady(o)
+			done = o != nil && k8scollect.NoneWanted(o) || o == nil && c.withoutOwner(w, d)
 		}
 	case "replicaset":
 		list, err := collect.List(c.ctx, "replicasets/"+c.ns, func() (*appsv1.ReplicaSetList, error) {
@@ -127,7 +130,7 @@ func (c controllers) fate(w model.ResourceRef, d deadPod) fate {
 		})
 		if err == nil {
 			o := find(list.Items, w.Namespace, w.Name)
-			ready = o != nil && k8scollect.ReplicaSetReady(o)
+			ready, done = o != nil && k8scollect.ReplicaSetReady(o), wantsNone(c, w, o, d)
 		}
 	case "statefulset":
 		list, err := collect.List(c.ctx, "statefulsets/"+c.ns, func() (*appsv1.StatefulSetList, error) {
@@ -135,7 +138,7 @@ func (c controllers) fate(w model.ResourceRef, d deadPod) fate {
 		})
 		if err == nil {
 			o := find(list.Items, w.Namespace, w.Name)
-			ready = o != nil && k8scollect.StatefulSetReady(o)
+			ready, done = o != nil && k8scollect.StatefulSetReady(o), wantsNone(c, w, o, d)
 		}
 	case "daemonset":
 		list, err := collect.List(c.ctx, "daemonsets/"+c.ns, func() (*appsv1.DaemonSetList, error) {
@@ -143,13 +146,41 @@ func (c controllers) fate(w model.ResourceRef, d deadPod) fate {
 		})
 		if err == nil {
 			o := find(list.Items, w.Namespace, w.Name)
-			ready = o != nil && k8scollect.DaemonSetReady(o)
+			ready, done = o != nil && k8scollect.DaemonSetReady(o), wantsNone(c, w, o, d)
 		}
 	}
-	if ready {
+	switch {
+	case done:
+		return over
+	case ready:
 		return replaced
 	}
 	return stillMissing
+}
+
+// wantsNone reports that the owner of a failed pod makes no other one: it is at 0, it was
+// deleted, or a new one has its name. A workload that still has a live pod is not gone, whatever the list says.
+func wantsNone[T any, P interface {
+	*T
+	metav1.Object
+}](c controllers, w model.ResourceRef, o P, d deadPod) bool {
+	if o == nil {
+		return !c.live[w.String()]
+	}
+	return !sameUID(o.GetUID(), d.owner.UID) || k8scollect.NoneWanted(o)
+}
+
+// withoutOwner reports a pod of a Deployment that is not there. Its ReplicaSet can live on,
+// or belong to something else that makes ReplicaSets, such as a Rollout.
+func (c controllers) withoutOwner(w model.ResourceRef, d deadPod) bool {
+	list, err := collect.List(c.ctx, "replicasets/"+c.ns, func() (*appsv1.ReplicaSetList, error) {
+		return c.client.AppsV1().ReplicaSets(c.ns).List(c.ctx, metav1.ListOptions{})
+	})
+	if err != nil {
+		return false
+	}
+	o := find(list.Items, w.Namespace, d.owner.Name)
+	return wantsNone(c, w, o, d)
 }
 
 // keepsFailing reports a workload that is ready and loses one pod after the other.
@@ -184,6 +215,9 @@ func (c controllers) jobFate(w model.ResourceRef, d deadPod) fate {
 		if o := &list.Items[i]; w.Kind == "cronjob" && k8scollect.JobDone(o) && jobOwner(o) == w && j.CreationTimestamp.Before(&o.CreationTimestamp) {
 			return replaced
 		}
+	}
+	if k8scollect.NoneWanted(j) {
+		return over
 	}
 	if k8scollect.JobTrying(j) {
 		t := c.tries[j.Namespace+"/"+j.Name]

@@ -30,6 +30,9 @@ func (a *Analyzer) Explain(f model.Finding) string { return f.Title + ": " + f.D
 func (a *Analyzer) Supports(o model.Observation) bool {
 	failed, _ := analyze.PayloadInt64(o.Payload, "failed")
 	succeeded, _ := analyze.PayloadInt64(o.Payload, "succeeded")
+	if o.Payload["none_wanted"] == true {
+		return false // it is suspended, and the rule about that says so
+	}
 	// A Job that can still finish its work is not broken yet.
 	return o.Kind == "job.state" && (o.Payload["failed_condition"] == true || o.Payload["in_vain"] == true || failed > 0 && succeeded == 0 && o.Payload["trying"] != true)
 }

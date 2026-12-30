@@ -75,7 +75,8 @@ func jobTries(obs []model.Observation) ([]model.Observation, map[string]Tries) {
 }
 
 // WithoutLeftovers takes out the facts about pods in phase Failed that are no fault
-// now: their Job is done or tries again, or their workload has all replicas ready.
+// now: their Job is done or tries again, or their workload has all replicas ready
+// or wants none.
 // A Job that tries again in vain is no Job that is still at work, see Tries.
 // A workload that loses one pod after the other keeps its latest ones, see
 // KeepsFailing, and again says so for each of them.
@@ -97,10 +98,18 @@ func WithoutLeftovers(target model.ResourceRef, obs []model.Observation) (kept [
 			state[me] = "and the Job finished its work"
 		case o.Kind == "job.state" && o.Payload["trying"] == true && !tries[me].InVain():
 			state[me] = "and the Job still has tries left. It is " + tooEarly
+		case o.Kind == "job.state" && o.Payload["none_wanted"] == true:
+			state[me] = "and the Job is suspended, so it makes no other one"
+		case (o.Kind == "deployment.state" || o.Kind == "workload.state") && o.Payload["none_wanted"] == true:
+			state[me] = noneWanted
 		case (o.Kind == "deployment.state" || o.Kind == "workload.state") && o.Payload["all_ready"] == true:
 			state[me] = allReady
 		}
 	}
+	// Only events tell about these pods, and there is no next one.
+	obs = slices.DeleteFunc(slices.Clone(obs), func(o model.Observation) bool {
+		return o.Kind == "pods.lost" && state[o.Resource.String()] == noneWanted
+	})
 	workload := func(o model.Observation) string {
 		up := key(str(o.Payload, "owner_kind"), o.Resource.Namespace, o.Payload["owner_name"])
 		if p := parent[up]; p != "" {
@@ -191,6 +200,7 @@ func isOver(o model.Observation) bool {
 }
 
 const (
-	tooEarly = "too early to say whether it works"
-	allReady = "and all replicas are ready without it"
+	tooEarly   = "too early to say whether it works"
+	noneWanted = "and it is scaled to 0, so no other one takes its place"
+	allReady   = "and all replicas are ready without it"
 )

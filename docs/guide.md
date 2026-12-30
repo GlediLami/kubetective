@@ -389,15 +389,20 @@ note. `investigate node/node-a` has the cause. Only pods that the node ended sta
 of something, it shut down, or it was lost. A pod that went over its own limit is not one of them, and
 neither is one that was preempted or drained.
 
-When the node is well again, both say nothing about it.
+When the node is well again, both say nothing about it. There is one exception. When a node evicted pods of 3 or
+more workloads in the last 30 minutes (`--since`), `scan` still has a line about that node.
+
+A workload that nobody wants to run has no next pod. So failed pods are no problem when the workload is scaled
+to 0 or deleted, or when its Job is suspended. `investigate` says that it is scaled to 0 or suspended.
 
 A program that ends with exit code 0 when its node evicts it leaves the phase `Succeeded`. Such a pod is
 treated like a failed one, but not when it belongs to a Job. So several of them, one after the other, are a
 problem, and a single one is a leftover. Often only the event `Evicted` says why such a pod ended. A cluster keeps
 events for one hour by default, so an older one does not count.
 
-When the only live pod of a workload is on a dead node, the node is the cause. If the pods before it were
-evicted one after the other because of their own limit, a line `NOTE` says so, and `scan` adds it to the cause. That goes on when the node is back.
+When a live pod of a workload is on a dead node, the node is the cause. If other pods of it were evicted one after
+the other because of their own limit, a line `NOTE` says so, and `scan` adds it to the cause. That goes on when the
+node is back.
 
 **A Job that tries again.** `backoffLimit` can be 100, and the pause between two tries grows to 6
 minutes. So a scan does not wait for the last try:

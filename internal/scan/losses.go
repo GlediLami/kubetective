@@ -36,7 +36,8 @@ func eventsAbout(ctx context.Context, client kubernetes.Interface, opt Options, 
 // lostByController finds the StatefulSets and DaemonSets that lose one pod after the
 // other. Their controllers delete the failed pods, so it reads events. It returns false
 // when these could not be read.
-func lostByController(ctx context.Context, client kubernetes.Interface, groups map[string]*group, nodes pressure, opt Options) bool {
+func lostByController(c controllers, groups map[string]*group, nodes pressure, opt Options) bool {
+	ctx, client := c.ctx, c.client
 	var events []corev1.Event
 	owners := map[string]corev1.ObjectReference{}
 	for _, reason := range []string{k8scollect.ReasonRecreating, k8scollect.ReasonFailedDaemon} {
@@ -47,8 +48,7 @@ func lostByController(ctx context.Context, client kubernetes.Interface, groups m
 		for _, e := range list {
 			o := e.InvolvedObject
 			w := model.ResourceRef{Kind: map[string]string{"StatefulSet": "statefulset", "DaemonSet": "daemonset"}[o.Kind], Namespace: o.Namespace, Name: o.Name}
-			// A workload that fails now is reported with what its pods say.
-			if g := groups[w.String()]; g != nil && g.now == 0 {
+			if groups[w.String()] != nil {
 				owners[w.String()] = o
 			}
 		}
@@ -71,19 +71,31 @@ func lostByController(ctx context.Context, client kubernetes.Interface, groups m
 				nodes.add(g.Target, k8scollect.HostOf(e), e.Message, k8scollect.EventTime(e), opt)
 			}
 		}
-		if lost && g.now == 0 {
+		if lost {
 			owners[k] = corev1.ObjectReference{Kind: kind, Namespace: g.Target.Namespace, Name: g.Target.Name}
 		}
 	}
 	for k, o := range owners {
 		if l := k8scollect.LostPods(events, o.Kind, o.Namespace, o.Name, versionSince(ctx, client, o), opt.Now); l != nil {
 			g := groups[k]
+			if c.fate(g.Target, deadPod{}) == over {
+				continue
+			}
+			// A workload that fails now is reported with what its pods say. When that is
+			// a node, its own loop is a second cause.
+			if own := analyze.EvictedByOwnLimit(l.Message); g.now > 0 {
+				if own {
+					g.ownLoop = analyze.AlsoLoses(l.N, k, l.Last, l.Message)
+					opt.seen.losing(k)
+				}
+				continue
+			}
+			opt.seen.losing(k)
 			g.lose(l.Loss)
 			f := podFact{workload: k, node: l.Node}
 			if analyze.OwnEviction(l.Reason, l.Message) {
 				f.fault = analyze.FaultLimit
 			}
-			opt.seen.losing(k)
 			opt.seen.pod(f, "lost", false)
 			g.now, g.PodsTotal, g.pod = l.N, g.PodsTotal+l.N, g.Target
 			g.Symptom = "its pods fail, and no event says why"

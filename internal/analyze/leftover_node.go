@@ -119,7 +119,7 @@ func AlsoFails(top *model.Hypothesis, obs []model.Observation) string {
 			continue
 		}
 		if l, ok := LostPods(o); ok {
-			return ownLoop(l.N, o.Resource.String(), l.Last, msg)
+			return AlsoLoses(l.N, o.Resource.String(), l.Last, msg)
 		}
 		ago, ok := failedAgo(o)
 		if !ok {
@@ -156,15 +156,12 @@ func OwnLoop(workload string, fails []Fail, message string) string {
 		since[i] = Fail{f.Born - last, f.Stopped - last, f.Ago - last}
 	}
 	if l, yes := KeepsFailing(since); yes {
-		return ownLoop(l.N, workload, last, message)
+		return AlsoLoses(l.N, workload, last, message)
 	}
 	return ""
 }
 
-func ownLoop(n int, workload string, last time.Duration, message string) string {
-	when := "less than a minute"
-	if last >= time.Minute {
-		when = Age(last)
-	}
-	return fmt.Sprintf("%s also keeps failing by its own limit, and the node is not the reason for that. %d of its pods were evicted one after the other, the last one %s ago: %q", workload, n, when, strings.TrimSpace(message))
+// AlsoLoses is that sentence for a number of lost pods.
+func AlsoLoses(n int, workload string, last time.Duration, message string) string {
+	return fmt.Sprintf("%s also keeps failing by its own limit, and the node is not the reason for that. %d of its pods were evicted one after the other, the last one %s ago: %q", workload, n, Age(last), strings.TrimSpace(message))
 }
