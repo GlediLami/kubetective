@@ -121,17 +121,19 @@ func slug(r model.ResourceRef) string {
 // The id becomes the file name, so Save refuses one that could leave the
 // store directory. The callers build safe ids; this keeps it true for new ones.
 func (s *Store) Save(inc *model.Incident) (string, error) {
-	if inc.ID == "" || inc.ID == "." || strings.ContainsAny(inc.ID, "/\\") || strings.Contains(inc.ID, "..") {
-		return "", fmt.Errorf("%w: %q", ErrInvalidID, inc.ID)
+	if err := checkID(inc.ID); err != nil {
+		return "", err
 	}
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return "", err
 	}
 	path := filepath.Join(s.dir, inc.ID+".jsonl")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	// Written under another name first: nobody lists, reads or removes half a record.
+	f, err := os.CreateTemp(s.dir, ".new-*")
 	if err != nil {
 		return "", err
 	}
+	defer os.Remove(f.Name()) // gone after the rename
 	defer f.Close()
 	w := bufio.NewWriter(f)
 	enc := json.NewEncoder(w)
@@ -165,6 +167,12 @@ func (s *Store) Save(inc *model.Incident) (string, error) {
 	if err := w.Flush(); err != nil {
 		return "", err
 	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		return "", err
+	}
 	return path, nil
 }
 
@@ -177,10 +185,64 @@ var ErrInvalidID = errors.New("invalid incident id")
 // (REST and MCP). An id must be a single file name: no separators, no "..".
 func (s *Store) LoadID(id string) (*model.Incident, error) {
 	id = strings.TrimSuffix(id, ".jsonl")
-	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\") || strings.Contains(id, "..") || filepath.IsAbs(id) {
-		return nil, fmt.Errorf("%w: %q", ErrInvalidID, id)
+	if err := checkID(id); err != nil {
+		return nil, err
 	}
 	return s.Load(id)
+}
+
+// checkID refuses an id that is not a single file name. A colon names a drive
+// or a stream on Windows.
+func checkID(id string) error {
+	if id == "" || id == "." || strings.ContainsAny(id, "/\\:") || strings.Contains(id, "..") {
+		return fmt.Errorf("%w: %q", ErrInvalidID, id)
+	}
+	return nil
+}
+
+// Size returns the size of a record in bytes.
+func (s *Store) Size(id string) (int64, error) {
+	if err := checkID(id); err != nil {
+		return 0, err
+	}
+	fi, err := os.Lstat(filepath.Join(s.dir, id+".jsonl"))
+	if err != nil {
+		return 0, err
+	}
+	if !fi.Mode().IsRegular() {
+		return 0, fmt.Errorf("%w: %q is not a file", ErrInvalidID, id)
+	}
+	return fi.Size(), nil
+}
+
+// Remove deletes one record.
+func (s *Store) Remove(id string) error {
+	if _, err := s.Size(id); err != nil {
+		return err
+	}
+	return os.Remove(filepath.Join(s.dir, id+".jsonl"))
+}
+
+// Old returns the records created before a time, or without a time all but the
+// newest keep records. The oldest comes first. Files whose name has no time in it
+// are not records of an investigation and are left out.
+func (s *Store) Old(before time.Time, keep int) ([]string, error) {
+	all, err := s.List()
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, id := range all {
+		if !Created(id).IsZero() {
+			ids = append(ids, id)
+		}
+	}
+	sort.SliceStable(ids, func(i, j int) bool { return Created(ids[i]).Before(Created(ids[j])) })
+	n := len(ids) - keep
+	if !before.IsZero() {
+		n = sort.Search(len(ids), func(i int) bool { return !Created(ids[i]).Before(before) })
+	}
+	return ids[:max(n, 0)], nil
 }
 
 // Load reads an incident record by ID (from the store dir) or by direct path.

@@ -15,9 +15,13 @@ info:
     kubetective serve --listen :8080
     ```
 
-    **No authentication.** The server is designed to run inside a cluster
-    behind an ingress or service mesh that terminates auth, or on localhost.
-    Do not expose it directly to untrusted networks.
+    **Authentication is optional.** With `KUBETECTIVE_SERVER_TOKEN` set, every
+    request needs `Authorization: Bearer <token>`, except the ones that carry no
+    data. Without it, keep the server on localhost or behind something that checks
+    who is asking. The server does not speak TLS.
+
+    **Investigations and scans are limited** to 60 per minute and client address
+    (`--rate-limit`).
 
     **Every investigation is recorded.** A successful `POST /v1/investigate`
     appends a JSONL incident record and returns its id in `meta.record_id`.
@@ -43,7 +47,21 @@ tags:
   - name: ops
     description: Liveness and self-telemetry.
 
+security: [{ serverToken: [] }, {}]
+
 paths:
+  /openapi.json:
+    get:
+      tags: [ops]
+      summary: This document as JSON
+      operationId: openapi
+      security: []
+      responses:
+        '200':
+          description: OpenAPI 3.1.
+          content:
+            application/json: { schema: { type: object } }
+
   /v1/investigate:
     post:
       tags: [investigate]
@@ -91,6 +109,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/NoToken' }
+        '429': { $ref: '#/components/responses/TooMany' }
 
   /v1/incidents:
     get:
@@ -133,6 +153,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/NoToken' }
 
   /v1/incidents/{id}:
     get:
@@ -161,6 +182,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/NoToken' }
 
   /v1/incidents/{id}/report:
     get:
@@ -197,6 +219,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/NoToken' }
 
   /v1/scan:
     post:
@@ -247,6 +270,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/NoToken' }
+        '429': { $ref: '#/components/responses/TooMany' }
 
   /v1/server:
     get:
@@ -265,6 +290,7 @@ paths:
                   cluster_id: { type: string }
                   demo: { type: boolean }
                   live: { type: boolean }
+        '401': { $ref: '#/components/responses/NoToken' }
 
   /v1/alerts/{provider}:
     post:
@@ -297,6 +323,7 @@ paths:
       tags: [ops]
       summary: Liveness
       operationId: healthz
+      security: []
       responses:
         '200':
           description: Server is up.
@@ -319,6 +346,7 @@ paths:
           content:
             application/json:
               schema: { type: object, additionalProperties: true }
+        '401': { $ref: '#/components/responses/NoToken' }
 
   /:
     get:
@@ -354,6 +382,25 @@ paths:
 components:
   securitySchemes:
     alertToken: { type: http, scheme: bearer }
+    serverToken:
+      type: http
+      scheme: bearer
+      description: The value of `KUBETECTIVE_SERVER_TOKEN`. Not needed when the server runs without one.
+  responses:
+    NoToken:
+      description: The server has a token, and the request does not carry it.
+      headers:
+        WWW-Authenticate: { schema: { type: string } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooMany:
+      description: This address started too many investigations and scans in the last minute.
+      headers:
+        Retry-After: { description: Seconds to wait., schema: { type: integer } }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
   schemas:
     IncidentRow:
       type: object

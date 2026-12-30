@@ -18,10 +18,31 @@ function build(node, attrs, kids) {
 const h = (tag, attrs, ...kids) => build(document.createElement(tag), attrs, kids);
 const s = (tag, attrs, ...kids) => build(document.createElementNS(SVG, tag), attrs, kids);
 
+// The token stays in this tab and is gone when the tab closes.
+const TOKEN = "kubetective-token";
+let login = null;
+function askToken(again) {
+  return login ||= new Promise((done) => {
+    const box = $("login"), field = h("input", { type: "password", id: "token", autocomplete: "current-password", required: true });
+    box.replaceChildren(h("form", { onsubmit: (e) => { e.preventDefault(); sessionStorage.setItem(TOKEN, field.value.trim()); box.close(); } },
+      h("label", { for: "token" }, again ? "This token is wrong. Try again." : "This server needs a token."), field,
+      h("p", {}, "It is the value of KUBETECTIVE_SERVER_TOKEN on the server."), h("button", { class: "act", type: "submit" }, "Log in")));
+    box.oncancel = (e) => e.preventDefault();
+    box.onclose = () => { login = null; done(); };
+    box.showModal();
+  });
+}
+
 async function ask(path, body) {
-  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const opt = body === undefined ? { headers: {} } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const token = sessionStorage.getItem(TOKEN);
+  if (token) opt.headers.Authorization = `Bearer ${token}`;
   let res;
   try { res = await fetch(path, opt); } catch { throw new Error("The KubeTective server does not answer. Is it still running?"); }
+  if (res.status === 401) {
+    if (sessionStorage.getItem(TOKEN) === token) { sessionStorage.removeItem(TOKEN); await askToken(!!token); }
+    return ask(path, body);
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `The server answered ${res.status}.`);
   return data;
@@ -33,7 +54,10 @@ const STATUS = {
   OOMKILLED: "Out of memory", CRASHLOOPBACKOFF: "Crash loop", IMAGEPULLBACKOFF: "Image pull failure", PENDING: "Pending",
   NODEPRESSURE: "Node pressure", UNHEALTHY: "Probe failing", UPSTREAMDOWN: "Upstream down", EVICTED: "Evicted",
   MISSINGCONFIG: "Missing config", INITBLOCKED: "Init blocked", CPUTHROTTLED: "CPU throttled", NOENDPOINTS: "No endpoints",
-  PVCUNBOUND: "Volume not bound",
+  PVCUNBOUND: "Volume not bound", ROLLOUTHELD: "Rollout held", DRAINBLOCKED: "Drain blocked", WAITSFORRESOURCE: "Waits for a resource",
+  CREATEBLOCKED: "Pods refused", NOTREADY: "Not ready", NODENOTREADY: "Node not ready", JOBFAILED: "Job failed", SUSPENDED: "Suspended",
+  LBPENDING: "No external address", ROUTEBROKEN: "Broken route", STARTERROR: "Cannot start", SANDBOXFAILED: "No pod network", CERTIFICATE: "Certificate problem",
+  VOLUMEATTACH: "Volume not attached", NETPOLICY: "Blocked by a network policy", TERMINATING: "Stuck in deletion", CUSTOMRULE: "Your rule",
   UNKNOWN: "Cause unknown", NODATA: "No data", INVESTIGATED: "Nothing wrong found",
 };
 const statusText = (t) => STATUS[t] || (t ? t.charAt(0) + t.slice(1).toLowerCase() : "Not read");

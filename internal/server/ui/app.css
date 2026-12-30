@@ -314,6 +314,11 @@ dialog::backdrop { background: rgb(12 14 15 / .66); }
 .keys-box dl { display: grid; grid-template-columns: 110px 1fr; padding: 0 16px 14px; row-gap: 7px; }
 .keys-box dd { margin: 0; color: var(--soft); }
 
+.login-box form { display: grid; gap: 10px; padding: 16px; }
+.login-box input { height: 36px; padding: 0 10px; background: none; border: 1px solid var(--line-strong); border-radius: 3px; }
+.login-box p { margin: 0; color: var(--dim); }
+.login-box button { justify-self: start; }
+
 /* ---- smaller screens ---- */
 @media (max-width: 1240px) {
   .desk, .desk:has(.lens:empty) { grid-template-columns: 280px minmax(0, 1fr); }

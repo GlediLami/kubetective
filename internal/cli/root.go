@@ -563,28 +563,41 @@ func newBenchmarkCmd() *cobra.Command {
 	var (
 		scenariosDir string
 		adopt        bool
+		filter       string
+		verbose      bool
 	)
 	cmd := &cobra.Command{
 		Use:   "benchmark [suite]",
 		Short: "Run the scenario benchmark gate",
 		Long: `Replays every scenario in scenarios/ through the engine and asserts the
 ground truth (top hypothesis category, minimum score, expected findings).
-Exit code 1 if any scenario fails - this is the analyzer contribution gate.`,
+Exit code 1 if any scenario fails - this is the analyzer contribution gate.
+
+While you write an analyzer, run only its scenarios and look at the evidence:
+  kubetective benchmark --filter oom --verbose`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
 				scenariosDir = args[0]
 			}
-			suite, err := benchmark.RunSuite(cmd.Context(), scenariosDir, func(cs ...collect.Collector) api.Investigator {
+			if adopt && filter != "" {
+				return fmt.Errorf("--adopt needs the whole suite, not a part of it")
+			}
+			suite, err := benchmark.RunSome(cmd.Context(), scenariosDir, filter, func(cs ...collect.Collector) api.Investigator {
 				return newEngine(cs...)
 			})
 			if err != nil {
 				return err
 			}
+			if verbose {
+				renderEvidence(cmd.OutOrStdout(), suite)
+			}
 			return renderBenchmark(suite, adopt)
 		},
 	}
 	cmd.Flags().StringVar(&scenariosDir, "scenarios", "scenarios", "directory containing benchmark scenarios")
+	cmd.Flags().StringVar(&filter, "filter", "", "run only these scenarios: a name, a part of it, or a pattern such as 'oom*'")
+	cmd.Flags().BoolVar(&verbose, "verbose", false, "print every hypothesis with its evidence")
 	cmd.Flags().BoolVar(&adopt, "adopt", false, "persist the validated calibration temperature to the config file")
 	return cmd
 }

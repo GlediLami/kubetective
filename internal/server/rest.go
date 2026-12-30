@@ -9,8 +9,12 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
+	"sigs.k8s.io/yaml"
+
+	"github.com/GlediLami/kubetective/docs"
 	"github.com/GlediLami/kubetective/internal/engine"
 	"github.com/GlediLami/kubetective/internal/logging"
 	"github.com/GlediLami/kubetective/internal/memory"
@@ -46,6 +50,7 @@ func (s *REST) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	mux.HandleFunc("GET /openapi.json", handleOpenAPI)
 	mux.HandleFunc("POST /v1/investigate", s.handleInvestigate)
 	mux.HandleFunc("GET /v1/incidents", s.handleListIncidents)
 	mux.HandleFunc("GET /v1/incidents/{id}", s.handleGetIncident)
@@ -63,9 +68,21 @@ func (s *REST) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"version": engine.Version, "cluster_id": s.ClusterID, "demo": s.Demo, "live": s.Scan != nil})
 	})
 	mux.HandleFunc("GET /metrics", s.handleMetrics)
-	// There is no login, so a page on another site must not be able to make the
+	// The login is optional, so a page on another site must not be able to make the
 	// browser start work here. Clients that are not browsers are not affected.
 	return withLogging(http.NewCrossOriginProtection().Handler(mux))
+}
+
+var openAPI = sync.OnceValues(func() ([]byte, error) { return yaml.YAMLToJSON(docs.OpenAPI) })
+
+func handleOpenAPI(w http.ResponseWriter, _ *http.Request) {
+	b, err := openAPI()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(b)
 }
 
 // defaultWindow applies when a request names none. Without it an OOM kill from
