@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -101,8 +102,38 @@ func (c *run) revisionObservations(ctx context.Context, uid types.UID, kind stri
 	if len(diff) == 0 {
 		return nil
 	}
-	return []model.Observation{collect.NewObservation("rollout.changed", model.SourceRef{System: "k8s", Query: "list controllerrevisions"}, cur.CreationTimestamp.Time, res,
-		map[string]any{"revision": cur.Revision, "previous_revision": prev.Revision, "revision_hash": strings.TrimPrefix(cur.Name, res.Name+"-"), "changes": diff}, 1.0)}
+	payload := map[string]any{"revision": cur.Revision, "previous_revision": prev.Revision, "revision_hash": strings.TrimPrefix(cur.Name, res.Name+"-"), "changes": diff}
+	c.recordFailing(ctx, payload, uid, strings.TrimPrefix(prev.Name, res.Name+"-"), res.Namespace, cur.CreationTimestamp.Time)
+	return []model.Observation{collect.NewObservation("rollout.changed", model.SourceRef{System: "k8s", Query: "list controllerrevisions"}, cur.CreationTimestamp.Time, res, payload, 1.0)}
+}
+
+// recordFailing notes what is wrong with a pod of the version before the rollout.
+// It is asked here because an investigation of one pod sees no other pod.
+func (c *run) recordFailing(ctx context.Context, payload map[string]any, owner types.UID, hash, ns string, rollout time.Time) {
+	pods, _ := c.podsInNamespace(ctx, ns) // a refusal is noted there
+	for i := range pods {
+		p := &pods[i]
+		if revisionHash(p) != hash || !slices.ContainsFunc(p.OwnerReferences, func(o metav1.OwnerReference) bool { return o.UID == owner }) {
+			continue
+		}
+		why := PodProblem(p)
+		if why == "Pending" || why == "NotReady" && !unreadySince(p, rollout) {
+			continue // moved or shut down by the rollout itself
+		}
+		if why != "" {
+			payload["previous_failing"] = why
+			return
+		}
+	}
+}
+
+func unreadySince(p *corev1.Pod, t time.Time) bool {
+	for _, cond := range p.Status.Conditions {
+		if cond.Type == corev1.PodReady {
+			return cond.Status != corev1.ConditionTrue && cond.LastTransitionTime.Time.Before(t)
+		}
+	}
+	return false
 }
 
 // newestRevisions returns the current ControllerRevision and the one before it.

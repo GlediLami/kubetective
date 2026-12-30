@@ -182,6 +182,12 @@ check of Flux fails for the same reason. The report blames a change, so it looks
 | CronJob | The failed run has another pod template than the run before it, and the deploy came between the two |
 | Job | The Job was made during the deploy |
 
+- The last sync that began before the version was made is the one that is named. A later sync,
+  even seconds after it, is not. If two fit equally well, the report says "deployed a change".
+- Flux keeps one history entry for the same manifests. When a newer commit changes none of them,
+  the entry gets the name of that commit and keeps its old time. So the revision of a
+  Kustomization is named only while the entry was reconciled once. After that the report says
+  "deployed a change" with the time.
 - These changes leave no proof, so the report only gives the hint: a rollback to an old
   version, a changed ConfigMap or Secret, a CronJob with one run left, and ReplicaSets that may
   not be read. The hint looks like this:
@@ -193,6 +199,21 @@ check of Flux fails for the same reason. The report blames a change, so it looks
 - The record keeps the state of the workload itself as `workload_sync` and `workload_health`.
   Argo CD 3 leaves the health out, unless `controller.resource.health.persist` is on. The
   verdict does not depend on it.
+
+A Kustomization or HelmRelease can fail while the workload runs well. Then the newest change did
+not arrive. That is no incident, but it is listed under EVIDENCE GAPS:
+
+```
+! the newest change of Flux Kustomization bad-apps failed, so what runs can be older than what is in Git: Service/apps2/fbad dry-run failed (Invalid): Service "fbad" is invalid: spec.po… [change-not-applied]
+```
+
+If Flux or Argo CD manages the workload, a rollback in the cluster may not last. The
+advice is then to revert the change in Git, or to pause the sync first. This holds for every
+cause. `kubetective action` warns before and after a rollback:
+
+```
+WARNING: Argo CD application ssa manages deployment/ssaapp and can undo this. Revert revision c8d92185 in Git instead, or pause the sync first
+```
 
 If the account may not read these objects, the report says so under EVIDENCE GAPS:
 
@@ -328,7 +349,8 @@ optional LLM can rewrite the explanation in plainer words. It cannot change the
 score, the cause or the action.
 
 Remediation is read-only by default. `kubetective action <incident-id>` shows
-the change. It runs only with `--apply <action-id> --yes`.
+the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD can undo the change, it
+[says so](#flux-and-argo-cd).
 
 ## Known limits
 
@@ -338,9 +360,7 @@ the change. It runs only with `--apply <action-id> --yes`.
   listed as a hint, because declaring a port is optional.
 - A commit is linked by time and by what it changed. That is strong evidence, not proof.
   The report shows both, and you decide.
-- Flux does not say which workload a new revision changed. The same is true for older syncs of
-  Argo CD. If a new revision of a large app changed something else, and your pod started and
-  failed shortly after it, the revision can still be blamed.
+- If somebody changes a workload by hand while a sync runs, the sync is blamed.
 - A Kustomization without `status.history`, from an older version of Flux, gives no time of a
   deploy. It is not blamed then. `--git-repo` can still find the commit.
 - A pod that is older than the sync is not linked to it. So a changed ConfigMap that breaks a
@@ -361,8 +381,8 @@ the change. It runs only with `--apply <action-id> --yes`.
   include your custom resources. Add the groups you use.
 - A Job in a queue is recognised by the label of Kueue or by `spec.managedBy`. Other queue
   systems that suspend a Job without a mark look like a person did it.
-- Causes that only the log names need the log. `kubetective scan` does not read logs, so it says
-  "crash loop" where `investigate` says more.
+- Causes that only the log names need the log. With `--no-logs`, `scan` and `investigate` say
+  "crash loop" where they could say more, and they can name another cause.
 - A GPU is known by what the node offers. Broken drivers show only as a GPU that is missing,
   or in the log of the application.
 - `namespace/...` reports only the strongest problem in the namespace. Use
@@ -373,13 +393,13 @@ the change. It runs only with `--apply <action-id> --yes`.
 The scenario suite runs on every commit:
 
 ```
-93/93 scenarios passed
-mutation gate: 72/72 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    93/93 verdicts held under 500 irrelevant observations
-calibration:   91 ground-truth points (0 incorrect), accuracy 100%
+97/97 scenarios passed
+mutation gate: 74/74 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    97/97 verdicts held under 500 irrelevant observations
+calibration:   94 ground-truth points (0 incorrect), accuracy 100%
 ```
 
-58 scenarios were recorded on a real cluster, with faults put there on purpose. The
+62 scenarios were recorded on a real cluster, with faults put there on purpose. The
 analyzers were written with the scenarios in view, so the 100% says that known bugs are
 fixed. It is not a measure of new incidents. For that there are three tests, where the
 engine saw the incidents for the first time:

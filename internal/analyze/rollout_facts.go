@@ -43,7 +43,7 @@ type Rollout struct {
 
 // NewVersion returns, per pod, the last rollout of its workload, for pods that
 // are of the new version: their revision is the new one, and they started after
-// the rollout.
+// the rollout. When the version before failed too, the rollout is not named.
 func NewVersion(obs []model.Observation) map[string]Rollout {
 	owner := ownerWorkload(obs)
 	last := map[string]model.Observation{}
@@ -57,19 +57,59 @@ func NewVersion(obs []model.Observation) map[string]Rollout {
 			ordered[key] = true
 		}
 	}
+	broken := map[string]bool{}
+	failing := failingPods(obs)
+	for w, r := range last {
+		broken[w] = str(r.Payload, "previous_failing") != ""
+	}
+	for _, o := range obs {
+		w := owner["pod/"+o.Resource.Namespace+"/"+o.Resource.Name]
+		if o.Kind == "pod.state" && failing[o.Resource.String()] && otherVersion(o, last[w]) {
+			broken[w] = true
+		}
+	}
 	out := map[string]Rollout{}
 	for _, o := range obs {
 		if o.Kind != "pod.state" {
 			continue
 		}
 		w := owner["pod/"+o.Resource.Namespace+"/"+o.Resource.Name]
-		if r, ok := last[w]; ok && !o.Timestamp.Before(r.Timestamp.Add(-time.Second)) {
+		if r, ok := last[w]; ok && !broken[w] && !o.Timestamp.Before(r.Timestamp.Add(-time.Second)) {
 			// A pod of the old version can be younger than the rollout too, for
 			// example after an eviction.
-			if a, b := str(o.Payload, "revision_hash"), str(r.Payload, "revision_hash"); a != "" && b != "" && a != b {
+			if otherVersion(o, r) {
 				continue
 			}
 			out[o.Resource.String()] = Rollout{Text: ChangeText(r), Waits: ordered[w], Observation: r}
+		}
+	}
+	return out
+}
+
+func otherVersion(pod, rollout model.Observation) bool {
+	a, b := str(pod.Payload, "revision_hash"), str(rollout.Payload, "revision_hash")
+	return a != "" && b != "" && a != b
+}
+
+// failingPods are the pods with a container that does not start or keeps crashing.
+func failingPods(obs []model.Observation) map[string]bool {
+	out, up := map[string]bool{}, map[string]bool{}
+	for _, o := range obs {
+		key := o.Resource.String()
+		switch o.Kind {
+		case "container.running":
+			up[key] = up[key] || o.Payload["ready"] == true
+		case "container.waiting":
+			if r := str(o.Payload, "reason"); r != "ContainerCreating" && r != "PodInitializing" {
+				out[key] = true
+			}
+		}
+	}
+	for _, o := range obs { // between two back-offs a container is not waiting
+		code, _ := PayloadInt64(o.Payload, "exit_code")
+		n, _ := PayloadInt64(o.Payload, "restarts")
+		if key := o.Resource.String(); o.Kind == "container.terminated" && code != 0 && n >= 2 && !up[key] {
+			out[key] = true
 		}
 	}
 	return out

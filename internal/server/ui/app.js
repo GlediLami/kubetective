@@ -547,7 +547,7 @@ function drawSteps() {
   const cites = (ids) => { const all = model.lines.filter((l) => (ids || []).some((id) => (model.r.hypotheses[l.cause].score.lines[Number(l.cite.split(".")[1]) - 1] || {}).evidence_id === id)); return h("span", { class: "cites" }, all.map((l) => citeTag(l.cite))); };
   const body = [
     ...recs.map((x) => h("div", { class: "step" }, h("p", {}, h("strong", {}, x.action.charAt(0).toUpperCase() + x.action.slice(1))), h("p", { class: "why" }, `${levelText(x.risk)} risk. ${x.reason.charAt(0).toUpperCase() + x.reason.slice(1)}. `, cites(x.evidence)))),
-    ...acts.map((a) => h("div", { class: "step" }, h("p", { class: "why" }, a.type === "rollback" ? "Preview the rollback. This command changes nothing:" : "Preview the restart. This command changes nothing:"), command(a.dry_run))),
+    ...acts.map((a) => h("div", { class: "step" }, h("p", { class: "why" }, a.type === "rollback" ? "Preview the rollback. This command changes nothing:" : "Preview the restart. This command changes nothing:"), command(a.dry_run), a.warning && h("p", { class: "why" }, a.warning + "."))),
   ];
   return part("What to do", null, body.length ? body : h("p", { class: "because" }, model.top ? "There is no standard step for this cause." : model.r.incident.status === "INVESTIGATED" ? "Nothing. If you still see a problem, investigate again with a longer time window: --since 6h" : "Without a cause there is no safe step to suggest. Start with the facts marked as broken."));
 }

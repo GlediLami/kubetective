@@ -49,7 +49,11 @@ func TestStateOfTheWorkload(t *testing.T) {
 		// The second entry of a digest is a new result, not a new deploy.
 		"flux history": {fluxed("Kustomization", fields{"history": []any{
 			fields{"digest": "b", "firstReconciled": "2026-08-07T14:20:00Z", "lastReconciledDuration": "5m0s", "metadata": fields{"revision": "new"}},
-			fields{"digest": "b", "firstReconciled": "2026-08-07T14:01:00Z", "lastReconciledDuration": "1m0s", "metadata": fields{"revision": "new"}}}}), "map[deploys:[" + newest + "]]"},
+			fields{"digest": "b", "firstReconciled": "2026-08-07T14:01:00Z", "lastReconciled": "2026-08-07T14:01:00Z", "lastReconciledDuration": "1m0s", "metadata": fields{"revision": "new"}}}}), "map[deploys:[" + newest + "]]"},
+		// A later commit with the same manifests takes over the entry.
+		"flux moves the revision": {fluxed("Kustomization", fields{"history": []any{
+			fields{"digest": "b", "firstReconciled": "2026-08-07T14:01:00Z", "lastReconciled": "2026-08-07T14:16:00Z", "lastReconciledDuration": "1m0s", "metadata": fields{"revision": "later"}}}}),
+			"map[deploys:[map[finished:2026-08-07T14:01:00Z started:2026-08-07T14:00:00Z]]]"},
 		"helm history":         {fluxed("HelmRelease", fields{"history": []any{fields{"chartVersion": "1.2.0", "lastDeployed": "2026-08-07T14:00:00Z"}}}), "map[deploys:[map[finished:2026-08-07T14:00:00Z revision:1.2.0 started:2026-08-07T14:00:00Z]]]"},
 		"flux names it":        {fluxed("Kustomization", fields{"conditions": ready("HealthCheckFailed", "timeout waiting for: [Deployment/prod/api status: 'InProgress']")}), "map[workload_health:Failed]"},
 		"flux names another":   {fluxed("Kustomization", fields{"conditions": ready("HealthCheckFailed", "timeout waiting for: [Deployment/prod/api-2 status: 'InProgress']")}), "map[]"},

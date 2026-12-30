@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"fmt"
 
+	"github.com/GlediLami/kubetective/internal/analyze/configregression"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
@@ -41,6 +42,8 @@ type Action struct {
 	EvidenceIDs []string          `json:"evidence_ids,omitempty"`
 	// DryRun shows the kubectl-equivalent command (preview rendering).
 	DryRun string `json:"dry_run"`
+	// Warning says why the change may not last.
+	Warning string `json:"warning,omitempty"`
 }
 
 // Actionable categories: change/regression or crash behavior where reverting
@@ -79,6 +82,7 @@ func Plan(res *api.InvestigationResult) []Action {
 				DryRun:      fmt.Sprintf("kubectl rollout undo deployment/%s%s --dry-run=client", ch.Resource.Name, nsFlag(ch.Resource.Namespace)),
 			}
 			act.ID = idOf(act)
+			act.Warning = undone(res, act.Target)
 			actions = append(actions, act)
 			break // one rollback per investigation
 		}
@@ -101,6 +105,20 @@ func Plan(res *api.InvestigationResult) []Action {
 		}
 	}
 	return actions
+}
+
+// undone warns when Flux or Argo CD manages the workload: with self-heal, or at
+// the next change in Git, a rollback in the cluster is gone again.
+func undone(res *api.InvestigationResult, target model.ResourceRef) string {
+	m := configregression.ManagerOf(res.Observations, target.Name)
+	if m == nil {
+		return ""
+	}
+	change := "the change"
+	if m.Revision != "" {
+		change = "revision " + m.Revision
+	}
+	return fmt.Sprintf("%s manages %s/%s and can undo this. Revert %s in Git instead, or pause the sync first", m.Name, target.Kind, target.Name, change)
 }
 
 // nsFlag renders " -n <ns>" for the printed kubectl hint, so a copy-paste

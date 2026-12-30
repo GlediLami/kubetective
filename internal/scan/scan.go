@@ -41,6 +41,7 @@ type Options struct {
 	Fallback string
 	Since    time.Duration // window for restarts, events and investigations
 	Max      int           // most workloads to investigate
+	NoLogs   bool          // do not read the log of the investigated pods
 	Now      time.Time
 	// State remembers what was reported before. With it, a scan investigates and
 	// returns only what is new.
@@ -340,6 +341,9 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 	res, err := inv.Investigate(ctx, &api.InvestigationRequest{
 		Target: it.pod,
 		Window: api.Window{Start: opt.Now.Add(-opt.Since), End: opt.Now},
+		// The log line can decide between two causes, so without it a scan and
+		// an investigation of the same workload disagree.
+		Scope: api.ScopeOptions{Logs: !opt.NoLogs},
 	})
 	if err != nil {
 		it.Error = err.Error()

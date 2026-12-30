@@ -220,6 +220,7 @@ type Redactor struct {
 	nodes      *aliaser
 	containers *aliaser
 	images     *aliaser
+	revisions  map[string]int
 	report     Report
 }
 
@@ -231,6 +232,7 @@ func New(opts Options) *Redactor {
 		nodes:      newAliaser("node"),
 		containers: newAliaser("container"),
 		images:     newAliaser("image"),
+		revisions:  map[string]int{},
 		report:     Report{Scrubbed: map[string]int{}},
 	}
 }
@@ -503,6 +505,23 @@ func sortedStringKeys(m map[string]string) []string {
 	return out
 }
 
+var hashRE = regexp.MustCompile(`[0-9a-f]{40,64}`)
+
+func (r *Redactor) revision(val string) string {
+	if val == "" {
+		return ""
+	}
+	if h := hashRE.FindString(val); h != "" {
+		val = h // main@sha1:<hash> and <hash> are the same commit
+	}
+	n, ok := r.revisions[val]
+	if !ok {
+		n = len(r.revisions)
+		r.revisions[val] = n
+	}
+	return fmt.Sprintf("%07d", n)
+}
+
 func (r *Redactor) payloadString(key, val string) string {
 	if structuralKeys[key] {
 		return val
@@ -527,7 +546,8 @@ func (r *Redactor) payloadString(key, val string) string {
 		return r.images.get(val)
 	case "sha", "revision":
 		// A commit SHA identifies a repository as surely as its URL.
-		return "0000000"
+		// The changes of one record still have to be told apart.
+		return r.revision(val)
 	case "author", "email":
 		return "<redacted>"
 	}
