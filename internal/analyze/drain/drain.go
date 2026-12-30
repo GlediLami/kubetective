@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -34,6 +35,23 @@ var uncounted = map[string]string{
 	"cannot-count":  "cannot count its pods",
 	"not-yet":       "has not counted its pods since it was made or changed",
 	"no-controller": "counts only pods of a controller, and its pods have none",
+}
+
+// Hints names a budget whose status is older than its last change. It allows no
+// eviction yet, and that is no verdict about the drain.
+func (a *Analyzer) Hints(obs []model.Observation) (out []model.EvidenceGap) {
+	done := map[string]bool{}
+	for _, o := range obs {
+		if o.Kind != "pdb.uncounted" || done[o.Resource.String()] {
+			continue
+		}
+		done[o.Resource.String()] = true
+		age, _ := analyze.PayloadInt64(o.Payload, "age_seconds")
+		out = append(out, model.EvidenceGap{Category: "too-early", Expected: "PodDisruptionBudget " + o.Resource.Name + ", which changed a moment ago",
+			Description: fmt.Sprintf("too early to judge: PodDisruptionBudget %s was made or changed %s ago, and Kubernetes has not counted its pods yet. Nobody knows whether it holds up the drain of node %s. Ask again in a minute",
+				o.Resource.Name, analyze.Moments(time.Duration(age)*time.Second), text(o, "node"))})
+	}
+	return out
 }
 
 func text(o model.Observation, k string) string { s, _ := o.Payload[k].(string); return s }

@@ -437,6 +437,11 @@ func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.O
 	}
 	var out []model.Observation
 	for _, b := range full {
+		if at, young := BudgetYoung(b, c.now); young {
+			out = append(out, collect.NewObservation("pdb.uncounted", ref, at, model.ResourceRef{Kind: "pdb", Namespace: b.Namespace, Name: b.Name},
+				map[string]any{"node": pod.Spec.NodeName, "pod": pod.Name, "age_seconds": secondsSince(at, c.now)}, 1.0))
+			continue
+		}
 		rule := ""
 		if v := b.Spec.MinAvailable; v != nil {
 			rule = "minAvailable " + v.String()
@@ -458,6 +463,22 @@ func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.O
 // only when it guards a pod: a budget without pods allows none either.
 func BudgetFull(b *policyv1.PodDisruptionBudget) bool {
 	return b.Status.DisruptionsAllowed <= 0 || b.Status.ObservedGeneration < b.Generation
+}
+
+// budgetGrace is far more than the disruption controller needs to count.
+const budgetGrace = 2 * time.Minute
+
+// BudgetYoung reports a budget that was made or changed at a moment that is not long
+// ago, and whose status is still the one from before. It allows no eviction yet, and
+// that says nothing about the next one.
+func BudgetYoung(b *policyv1.PodDisruptionBudget, now time.Time) (at time.Time, young bool) {
+	if b.Status.ObservedGeneration >= b.Generation {
+		return at, false
+	}
+	if _, at = lastSetBy(b.ManagedFields, "f:spec"); at.IsZero() {
+		at = b.CreationTimestamp.Time
+	}
+	return at, now.Sub(at) < budgetGrace
 }
 
 // Why a budget that guards a pod has no room.
@@ -567,11 +588,18 @@ func (c *run) cordoned(ctx context.Context, name string) bool {
 	return c.cordons[name]
 }
 
+// Drain is a pod that a cordoned node cannot get rid of now.
+type Drain struct {
+	Pod    *corev1.Pod
+	Budget string    // the only one, or "" when the pod has several
+	Young  time.Time // set when it is too early to say, because the budget changed then
+}
+
 // DrainBlocked returns a pod on a cordoned node for each budget that holds one there
 // because it has no room, and for each workload whose pods have several budgets.
 // missed names what could not be read, so that nobody takes an empty answer for a free
 // way.
-func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []policyv1.PodDisruptionBudget) (out []*corev1.Pod, missed []string) {
+func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []policyv1.PodDisruptionBudget, now time.Time) (out []Drain, missed []string) {
 	in := map[string][]policyv1.PodDisruptionBudget{}
 	for _, b := range budgets {
 		in[b.Namespace] = append(in[b.Namespace], b)
@@ -599,10 +627,14 @@ func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []po
 			if !c.cordoned(ctx, p.Spec.NodeName) {
 				continue
 			}
-			for _, by := range heldBy(in[ns], p) {
+			for _, d := range drains(in[ns], p, now) {
+				by := model.ResourceRef{Kind: "pdb", Name: d.Budget}
+				if d.Budget == "" {
+					by = WorkloadOf(p)
+				}
 				if !seen[by] {
 					seen[by] = true
-					out = append(out, p)
+					out = append(out, d)
 				}
 			}
 		}
@@ -610,14 +642,17 @@ func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []po
 	return out, missed
 }
 
-// heldBy names the full budgets of a pod, or its workload when it has several budgets.
-func heldBy(budgets []policyv1.PodDisruptionBudget, pod *corev1.Pod) (out []model.ResourceRef) {
+func drains(budgets []policyv1.PodDisruptionBudget, pod *corev1.Pod, now time.Time) (out []Drain) {
 	full, several := HoldBack(Selecting(budgets, pod), pod)
 	if several {
-		return []model.ResourceRef{WorkloadOf(pod)}
+		return []Drain{{Pod: pod}}
 	}
 	for _, b := range full {
-		out = append(out, model.ResourceRef{Kind: "pdb", Namespace: b.Namespace, Name: b.Name})
+		d := Drain{Pod: pod, Budget: b.Name}
+		if at, young := BudgetYoung(b, now); young {
+			d.Young = at
+		}
+		out = append(out, d)
 	}
 	return out
 }

@@ -107,3 +107,26 @@ func TestDrainWithTwoBudgets(t *testing.T) {
 	quiet(t, diagnose(t, cluster(nil, fullBudget("api", "api", withRoom), fullBudget("old", "api", withRoom)), "deployment", "api"))
 	quiet(t, diagnose(t, cluster(cordon1, fullBudget("api", "api", withRoom), fullBudget("old", "other", withRoom)), "deployment", "api"))
 }
+
+func TestDrainWithABudgetThatJustChanged(t *testing.T) {
+	uncounted := func(age time.Duration) runtime.Object {
+		return fullBudget("api", "api", func(b *policyv1.PodDisruptionBudget) { b.Generation, b.CreationTimestamp = 1, ago(age) })
+	}
+	const gap = "too early to judge: PodDisruptionBudget api was made or changed less than a minute ago"
+	api := model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "api"}
+	c := nodeCluster([]runtime.Object{goodNode("node-a", cordon1), uncounted(20 * time.Second)}, healthy("api"))
+	res := investigateTarget(t, c, api)
+	if len(res.Hypotheses) != 0 || !strings.Contains(fmt.Sprint(res.EvidenceGaps), gap) {
+		t.Errorf("%+v %v", res.Hypotheses, res.EvidenceGaps)
+	}
+	wantShort(t, res, "NOT CHECKED: PodDisruptionBudget api, which changed a moment ago")
+	res = diagnoseNodeOn(t, "node-a", c)
+	wantTop(t, res, model.CatNodeUnusable, "is cordoned")
+	if len(res.Hypotheses) != 1 || !strings.Contains(fmt.Sprint(res.EvidenceGaps), gap) {
+		t.Errorf("%+v %v", res.Hypotheses, res.EvidenceGaps)
+	}
+	// A controller that never counts is a problem, and a node that takes pods is none.
+	old := nodeCluster([]runtime.Object{goodNode("node-a", cordon1), uncounted(10 * time.Minute)}, healthy("api"))
+	wantTop(t, diagnose(t, old, "deployment", "api"), model.CatDrain, "because it has not counted its pods")
+	quiet(t, diagnose(t, nodeCluster([]runtime.Object{goodNode("node-a", nil), uncounted(20 * time.Second)}, healthy("api")), "deployment", "api"))
+}

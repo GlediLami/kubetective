@@ -315,6 +315,7 @@ too early to say, scan again in some minutes: 1
 | A custom resource that is not ready | 10 minutes, or one hour while it starts |
 | A pod that is not ready | 1 minute. A workload with a pod that fails already is a problem |
 | A workload without pods, a load balancer without an address, an autoscaler without readings | A few minutes |
+| A disruption budget that changed, and whose pods Kubernetes has not counted since. Only when one of them is on a cordoned node | 2 minutes. After that the budget blocks the drain |
 | A certificate that is not issued, or whose renewal is a little late | At least 10 minutes |
 
 - What does not pass by itself gets no such time. It is a problem at once. Examples are a release
@@ -1035,6 +1036,8 @@ NOT CHECKED: the log of the kubelet and the host
 - When a budget keeps pods on a cordoned node, the report names the budget, because it stops the
   drain. Two budgets for the same pod stop it too, even when both have room. Kubernetes evicts no pod
   that has more than one, so keep one of them. A scan and the report of the workload say the same.
+- A budget that was made or changed less than 2 minutes ago, and that Kubernetes has not counted since,
+  is no cause yet. The report names it under what was not checked.
 - Pods that are not ready and younger than 60 seconds, and volumes that detach for less than 6 minutes,
   are no fault yet. The report names them under what was not checked, so ask again a moment later.
 - Budgets and failing pods are read in at most 20 namespaces of a node, and at most 5000

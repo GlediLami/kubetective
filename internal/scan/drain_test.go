@@ -117,3 +117,51 @@ func TestDrainWithTwoBudgets(t *testing.T) {
 		})
 	}
 }
+
+// Until Kubernetes has counted the pods again, the status is the one of the old rule.
+func TestDrainWithABudgetThatJustChanged(t *testing.T) {
+	changed := func(age time.Duration, observed int64) *policyv1.PodDisruptionBudget {
+		at := ago(age)
+		return budgetFor("db", "db", withRoom, func(b *policyv1.PodDisruptionBudget) {
+			b.Generation, b.Status.ObservedGeneration = 2, observed
+			b.ManagedFields = []metav1.ManagedFieldsEntry{{Manager: "kubectl", Time: &at, FieldsV1: metav1.NewFieldsV1(`{"f:spec":{"f:minAvailable":{}}}`)}}
+		})
+	}
+	made := changed(time.Hour, 0)
+	made.ManagedFields, made.CreationTimestamp, made.Generation = nil, ago(20*time.Second), 1
+	full := changed(20*time.Second, 2)
+	full.Status = budgetFor("db", "db").Status
+	full.Status.ObservedGeneration = 2
+	const blocked = "deployment/prod/db 0/0 blocks the drain of node n1"
+	const early = "PodDisruptionBudget db was made or changed less than a minute ago, too early to say. Kubernetes has not counted the pods of this budget yet, so nobody knows whether it holds up the drain of node n1"
+	for name, c := range map[string]struct {
+		budget *policyv1.PodDisruptionBudget
+		node   *corev1.Node
+		want   string
+		early  string
+	}{
+		"changed just now":           {changed(20*time.Second, 1), cordonedNode("n1"), "", early},
+		"made just now":              {made, cordonedNode("n1"), "", early},
+		"never counted":              {changed(10*time.Minute, 1), cordonedNode("n1"), blocked, ""},
+		"counted, and it is full":    {full, cordonedNode("n1"), blocked, ""},
+		"counted, and it has room":   {changed(20*time.Second, 2), cordonedNode("n1"), "", ""},
+		"the node takes pods as yet": {changed(20*time.Second, 1), &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1"}}, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := scanObjects(t, Options{}, c.node, podOf("db", "db-1"), c.budget)
+			if got := summary(res); got != c.want {
+				t.Errorf("items = %q, want %q", got, c.want)
+			}
+			var young string
+			for _, it := range res.TooEarly {
+				young += it.Cause
+			}
+			if young != c.early {
+				t.Errorf("too early = %q, want %q", young, c.early)
+			}
+			if c.early != "" && strings.Contains(textOf(res), "nothing is broken") {
+				t.Error(textOf(res))
+			}
+		})
+	}
+}

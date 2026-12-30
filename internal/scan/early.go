@@ -14,6 +14,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/certificate"
 	"github.com/GlediLami/kubetective/internal/analyze/failedupdate"
 	"github.com/GlediLami/kubetective/internal/collect/gitops"
+	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
 )
 
@@ -67,6 +68,13 @@ func earlyUpdate(f gitops.Failing, now time.Time) Item {
 		it.Affects = append(it.Affects, a.String())
 	}
 	return it
+}
+
+// earlyBudget is about a budget that Kubernetes has not counted since it changed. Until
+// then it allows no eviction, whatever its rule says.
+func earlyBudget(w model.ResourceRef, d k8scollect.Drain, now time.Time) Item {
+	return early(TypeWorkload, w, d.Young, fmt.Sprintf("%s. Kubernetes has not counted the pods of this budget yet, so nobody knows whether it holds up the drain of node %s",
+		began("PodDisruptionBudget "+d.Budget+" was made or changed", d.Young, now), d.Pod.Spec.NodeName))
 }
 
 // earlyCustom puts young objects with one reason in one line, like customItems.

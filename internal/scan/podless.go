@@ -212,10 +212,17 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 	for _, j := range never {
 		add(jobOwner(j), "never admitted by its queue", model.ResourceRef{Kind: "job", Namespace: j.Namespace, Name: j.Name})
 	}
-	drains, notRead := k8scollect.DrainBlocked(ctx, client, budgets)
+	drains, notRead := k8scollect.DrainBlocked(ctx, client, budgets, opt.Now)
 	unchecked = append(unchecked, notRead...)
-	for _, p := range drains {
-		add(k8scollect.WorkloadOf(p), "blocks the drain of node "+p.Spec.NodeName, model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name})
+	for _, d := range drains {
+		w, probe := k8scollect.WorkloadOf(d.Pod), model.ResourceRef{Kind: "pod", Namespace: d.Pod.Namespace, Name: d.Pod.Name}
+		if d.Young.IsZero() {
+			add(w, "blocks the drain of node "+d.Pod.Spec.NodeName, probe)
+			continue
+		}
+		it := earlyBudget(w, d, opt.Now)
+		it.pod = probe
+		young = append(young, it)
 	}
 	routes, missed := k8scollect.Routes(ctx, client, opt.Dynamic, ns, opt.Now)
 	if ctx.Err() != nil {
