@@ -84,6 +84,9 @@ type run struct {
 	unready         map[string][]customObject
 	unreadCRDs      map[string][]string // kinds that this account may not list
 	operatorsRead   bool
+	deploymentsRead bool
+	deployments     []appsv1.Deployment
+	deploymentsErr  error
 	downDeployments []*appsv1.Deployment
 	nodePods        map[string][]corev1.Pod // pods by node
 	sizes           map[string][]workloadSize
@@ -569,22 +572,28 @@ func (c *run) pvcObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 			continue
 		}
 		pvcRes := model.ResourceRef{Kind: "pvc", Namespace: pod.Namespace, Name: name}
+		evs, everr := c.eventsFor(ctx, pod.Namespace, "PersistentVolumeClaim", name, api.Window{})
+		payload := map[string]any{
+			"phase":       string(pvc.Status.Phase),
+			"requested":   pvc.Spec.Resources.Requests.Storage().String(),
+			"capacity":    pvc.Status.Capacity.Storage().String(),
+			"volume_name": pvc.Spec.VolumeName,
+			"pod":         pod.Name,
+		}
+		if pvc.Status.Phase == corev1.ClaimPending {
+			payload["age_seconds"] = secondsSince(pvc.CreationTimestamp.Time, c.now)
+			c.recordProvisioner(ctx, provisionerOf(pvc, evs), payload)
+		}
 		obs = append(obs, collect.NewObservation(
 			"pvc.state",
 			ref,
 			pvc.CreationTimestamp.Time,
 			pvcRes,
-			map[string]any{
-				"phase":       string(pvc.Status.Phase),
-				"requested":   pvc.Spec.Resources.Requests.Storage().String(),
-				"capacity":    pvc.Status.Capacity.Storage().String(),
-				"volume_name": pvc.Spec.VolumeName,
-				"pod":         pod.Name,
-			},
+			payload,
 			1.0,
 		))
 		// Binding failures arrive as events on the PVC itself.
-		if evs, err := c.eventsFor(ctx, pod.Namespace, "PersistentVolumeClaim", name, api.Window{}); err == nil {
+		if everr == nil {
 			obs = append(obs, evs...)
 		}
 	}
@@ -1120,6 +1129,9 @@ func containerStateObservation(pod *corev1.Pod, ctr *corev1.Container, res model
 			ts := t.FinishedAt.Time
 			if ts.IsZero() {
 				ts = pod.CreationTimestamp.Time
+			}
+			if t.Reason == "Completed" {
+				base["finished_seconds"] = secondsSince(ts, now)
 			}
 			kind := "container.terminated"
 			if init && t.ExitCode == 0 {

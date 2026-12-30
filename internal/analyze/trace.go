@@ -226,9 +226,11 @@ var traceRules = map[string]traceRule{
 	"scheduling.requests": {onSelf, kind("container.spec")},
 	"scheduling.pvc":      {anywhere, kind("pvc.state")},
 
-	"pvc.pending": {onSelf, kind("pvc.state")},
-	"pvc.request": {onSelf, kind("pvc.state")},
-	"pvc.event":   {onSelf, quoted(kind("event.recorded"))},
+	"pvc.pending":         {onSelf, kind("pvc.state")},
+	"pvc.request":         {onSelf, kind("pvc.state")},
+	"pvc.provisioner":     {onSelf, kind("pvc.state")},
+	"pvc.provisionerdown": {onSelf, kind("pvc.state")},
+	"pvc.event":           {onSelf, quoted(kind("event.recorded"))},
 
 	"service.noendpoints": {onSelf, kind("service.state")},
 	"service.selector":    {onSelf, kind("service.state")},
@@ -244,6 +246,16 @@ var traceRules = map[string]traceRule{
 
 	"nodenotready.condition": {onSelf, nodeDown},
 	"nodenotready.message":   {onSelf, nodeDown},
+	"nodenotready.waiting":   {anywhere, kind("scheduling.nodes")},
+	"scheduling.nodedown":    {anywhere, nodeDown},
+	"stuckrun.active":        {onSelf, kind("cronjob.state")},
+	"stuckrun.skipped":       {onSelf, kind("cronjob.state")},
+	"stuckrun.usual":         {onSelf, kind("cronjob.state")},
+	"stuckrun.replaced":      {onSelf, kind("cronjob.state")},
+	"stuckrun.policy":        {onSelf, kind("cronjob.state")},
+	"stuckrun.log":           {onWorkload, kind("log.snippet")},
+	"stuckrun.ended":         {onWorkload, kind("container.terminated")},
+	"stuckrun.sidecar":       {onWorkload, kind("container.running")},
 	"nodenotready.pods":      {anywhere, kind("pod.state")},
 
 	"loadbalancer.pending": {onSelf, kind("loadbalancer.state")},

@@ -64,7 +64,7 @@ var rules = map[model.HypothesisCategory]rule{
 	// Facts that do not name one owner.
 	model.CatScheduling:     {side: model.SideUnclear, why: "The pod can ask for too much, and the cluster can have too little.", symptom: true, decide: scheduling},
 	model.CatNode:           {side: model.SideUnclear, why: "The node runs out of something. It can be too small, or a pod on it can use too much."},
-	model.CatPVC:            {side: model.SideUnclear, why: "The claim can ask for the wrong storage, or the cluster can lack it.", control: true},
+	model.CatPVC:            {side: model.SideUnclear, why: "The claim can ask for the wrong storage, or the cluster can lack it.", control: true, decide: claim},
 	model.CatVolumeAttach:   {side: model.SideUnclear, why: "The volume is not at the node. The storage system, the old node or the update strategy of the workload can cause that.", control: true},
 	model.CatInit:           {side: model.SideUnclear, why: "The init container still runs. What it waits for was not recorded.", symptom: true},
 	model.CatCertificate:    {side: model.SideUnclear, why: "The certificate can name the wrong issuer, or the issuer can be missing or broken."},
@@ -130,9 +130,28 @@ func crash(v *view) answer {
 	return ended(v, exitCode(v), v.about("log.snippet"))
 }
 
+var stillRE = regexp.MustCompile(`^container (\S+) still runs$`)
+
 func job(v *view) answer {
 	if a, ok := ofTheSpec(v); ok {
 		return a
+	}
+	switch {
+	case v.has("sidecar"):
+		m := stillRE.FindStringSubmatch(v.labels["sidecar"])
+		for _, o := range v.res.Observations {
+			if m == nil || o.Kind != "container.running" || o.Payload["container"] != m[1] {
+				continue
+			}
+			if i, ok := analyze.Injected(v.res.Observations, o.Resource, m[1]); ok {
+				return fromInjection(i, analyze.Workload(v.res.Observations, o.Resource))
+			}
+		}
+		return workload("The work is done, and a sidecar of the Job itself keeps its pod alive.")
+	case v.has("active"):
+		return unclear("An earlier run does not end. What it waits for was not recorded.")
+	case v.has("replaced"):
+		return unclear("No run is fast enough for the schedule. The runs can be too slow, or something that they wait for.")
 	}
 	if strings.Contains(v.h.Claim, "activeDeadlineSeconds") {
 		return unclear("The Job did not finish in the time that its own activeDeadlineSeconds allows. What took so long was not recorded.")
@@ -513,6 +532,13 @@ func drain(v *view) answer {
 		return unclear("The budget has no room because some of its pods are not healthy. Look at those pods first.")
 	}
 	return setup("The PodDisruptionBudget %s allows no eviction, so the drain cannot finish.", v.at.Name)
+}
+
+func claim(v *view) answer {
+	if v.has("provisionerdown") {
+		return platform("%s.", v.labels["provisionerdown"])
+	}
+	return answer{side: model.SideUnclear}
 }
 
 func suspended(v *view) answer {

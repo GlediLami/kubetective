@@ -117,6 +117,8 @@ func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res mod
 	var cordoned []string
 	var open []*corev1.Node
 	taints := map[string]int{}
+	var gone []string
+	var down []model.Observation
 	for _, n := range candidates {
 		if n.Spec.Unschedulable && !tolerates(pod, &corev1.Taint{Key: corev1.TaintNodeUnschedulable, Effect: corev1.TaintEffectNoSchedule}) {
 			cordoned = append(cordoned, n.Name)
@@ -124,6 +126,11 @@ func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res mod
 		}
 		if t := untolerated(pod, n); t != "" {
 			taints[t]++
+			// The taint only stands for the state of the node. That state is the cause.
+			if notReporting(t) {
+				gone = append(gone, n.Name)
+				down = append(down, nodeObservations(n, ref)...)
+			}
 			continue
 		}
 		open = append(open, n)
@@ -131,6 +138,12 @@ func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res mod
 	payload["open"], payload["cordoned"] = len(open), len(cordoned)
 	if len(cordoned) > 0 {
 		payload["cordoned_nodes"] = firstNames(cordoned)
+	}
+	if len(open) > 0 {
+		down = nil // another node would do
+	}
+	if len(gone) > 0 {
+		payload["down_nodes"] = firstNames(gone)
 	}
 	if len(taints) > 0 {
 		var list []map[string]any
@@ -168,7 +181,11 @@ func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res mod
 			payload["taken_ports"] = names
 		}
 	}
-	return emit(payload)
+	return append(emit(payload), down...)
+}
+
+func notReporting(taint string) bool {
+	return strings.HasPrefix(taint, corev1.TaintNodeUnreachable) || strings.HasPrefix(taint, corev1.TaintNodeNotReady)
 }
 
 // extended reports a device such as nvidia.com/gpu, which a device plugin offers.

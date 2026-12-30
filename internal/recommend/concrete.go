@@ -159,6 +159,9 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 			return fmt.Sprintf("compare %s with Git, and correct the one that is wrong", managed(at))
 		}
 	case model.CatCrashLoop, model.CatJob:
+		if a := stuck(res, at, labels); a != "" {
+			return a
+		}
 		again := ""
 		if h.Category == model.CatJob {
 			again = ", then create the Job again"

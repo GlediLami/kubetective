@@ -433,6 +433,8 @@ var identityKeys = map[string]string{
 	"configmap":                 "workload",
 	"missing_gateways":          "workload",
 	"cordoned_nodes":            "node",
+	"down_nodes":                "node",
+	"active_job":                "workload",
 	"holders":                   "workload",
 	"port_holders":              "workload",
 	"scaled_to_zero":            "workload",
@@ -598,7 +600,7 @@ func (r *Redactor) payloadString(key, val string) string {
 		return val
 	case "namespace_selector", "object_selector", "match_conditions":
 		return "<redacted>"
-	case "similar", "used_by", "backed_by", "source_object", "waits_for":
+	case "similar", "used_by", "backed_by", "provisioner_workload", "source_object", "waits_for":
 		return r.resourceString(val)
 	case "queue_message": // names ClusterQueues, flavors and checks, which nothing else holds
 		if val == "" || r.opts.KeepMessages {

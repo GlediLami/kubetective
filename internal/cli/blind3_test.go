@@ -7,10 +7,12 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -517,4 +519,186 @@ func TestProbeWithoutAMessage(t *testing.T) {
 			t.Errorf("blamed for a call that worked: %s", top.Claim)
 		}
 	})
+}
+
+func waitingForAVolume(more ...runtime.Object) []runtime.Object {
+	w := healthy("docs")
+	w.age = 10 * time.Minute
+	w.status = corev1.PodStatus{Phase: corev1.PodPending}
+	w.spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "data"}}}}
+	return append(adds(w, func(p *corev1.Pod) { p.Spec.NodeName = "" }), more...)
+}
+
+func claimFor(provisioner string, events bool) []runtime.Object {
+	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "data", Namespace: "prod", CreationTimestamp: ago(10 * time.Minute)}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimPending}}
+	if !events {
+		pvc.Annotations = map[string]string{"volume.kubernetes.io/storage-provisioner": provisioner}
+		return []runtime.Object{pvc}
+	}
+	ev := eventOn("PersistentVolumeClaim", "data", "ExternalProvisioning", "Waiting for a volume to be created either by the external provisioner '"+provisioner+"' or manually by the system administrator.")
+	ev.Type = "Normal"
+	return []runtime.Object{pvc, ev}
+}
+
+func operator(ns, name string, replicas, available int32, args ...string) *appsv1.Deployment {
+	return &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}, Status: appsv1.DeploymentStatus{AvailableReplicas: available},
+		Spec: appsv1.DeploymentSpec{Replicas: &replicas, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": name}}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "main", Args: args}}}}}}
+}
+
+func TestClaimWaitsForItsProvisioner(t *testing.T) {
+	for name, tc := range map[string]struct {
+		provisioner string
+		events      bool
+		d           *appsv1.Deployment
+		who         model.Side
+		claim, next string
+	}{
+		"scaled to 0":         {"rancher.io/local-path", true, operator("local-path-storage", "local-path-provisioner", 0, 0), model.SidePlatform, "deployment/local-path-provisioner in local-path-storage is scaled to 0", "scale deployment/local-path-provisioner in local-path-storage up"},
+		"a CSI driver":        {"ebs.csi.aws.com", false, operator("kube-system", "ebs-csi-controller", 2, 0), model.SidePlatform, "deployment/ebs-csi-controller in kube-system does not run", "deployment/kube-system/ebs-csi-controller"},
+		"named in its args":   {"corp.example/fast", true, operator("storage", "volumes", 1, 0, "--provisioner=corp.example/fast"), model.SidePlatform, "deployment/volumes in storage does not run", "deployment/storage/volumes"},
+		"it runs":             {"ebs.csi.aws.com", false, operator("kube-system", "ebs-csi-controller", 2, 2), model.SideUnclear, "although deployment/ebs-csi-controller in kube-system runs", "kubectl logs deployment/ebs-csi-controller -n kube-system"},
+		"another one is down": {"nfs.example/export", true, operator("kube-system", "ebs-csi-controller", 2, 0), model.SideUnclear, "The provisioner nfs.example/export has to make it and does not react", "the provisioner nfs.example/export"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := diagnose(t, fake.NewSimpleClientset(append(waitingForAVolume(claimFor(tc.provisioner, tc.events)...), tc.d)...), "deployment", "docs")
+			wantClaim(t, res, model.CatPVC, tc.claim)
+			wantWho(t, res.Who, tc.who, "")
+			wantNext(t, res, tc.next)
+		})
+	}
+	t.Run("the list is refused", func(t *testing.T) {
+		c := fake.NewSimpleClientset(waitingForAVolume(claimFor("rancher.io/local-path", true)...)...)
+		refuse(c, func(verb, resource, ns string) bool { return verb == "list" && resource == "deployments" && ns == "" })
+		res := diagnoseWith(t, c, extensions{}, "deployment", "docs")
+		wantWho(t, res.Who, model.SideUnclear, "")
+		if !strings.Contains(mustJSON(t, res.EvidenceGaps), "whether the provisioner of a volume runs") {
+			t.Errorf("the refused read is not visible: %+v", res.EvidenceGaps)
+		}
+	})
+}
+
+// cronRuns is a CronJob with one Job and its pod.
+func cronRuns(policy batchv1.ConcurrencyPolicy, age time.Duration, change func(*corev1.Pod), more ...runtime.Object) []runtime.Object {
+	owner := func(kind, name string, uid types.UID) []metav1.OwnerReference {
+		return []metav1.OwnerReference{{Kind: kind, Name: name, UID: uid}}
+	}
+	w := healthy("run")
+	w.age = age
+	pod := w.objects()[2].(*corev1.Pod)
+	pod.Name, pod.OwnerReferences, pod.Labels = "settle-1-x1", owner("Job", "settle-1", "j1"), nil
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "settle-1", Namespace: "prod", UID: "j1", CreationTimestamp: ago(age), OwnerReferences: owner("CronJob", "settle", "c1")},
+		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: *pod.Spec.DeepCopy()}}, Status: batchv1.JobStatus{Active: 1}}
+	change(pod)
+	return append([]runtime.Object{&batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: "settle", Namespace: "prod", UID: "c1", CreationTimestamp: ago(24 * time.Hour)}, Spec: batchv1.CronJobSpec{ConcurrencyPolicy: policy}}, job, pod}, more...)
+}
+
+func cronEvent(reason, msg string, count int32, first, last time.Duration) *corev1.Event {
+	ev := eventOn("CronJob", "settle", reason, msg)
+	ev.Name, ev.Type, ev.Count, ev.FirstTimestamp, ev.LastTimestamp = "settle."+reason+msg, "Normal", count, ago(first), ago(last)
+	return ev
+}
+
+func TestRunThatDoesNotEnd(t *testing.T) {
+	same := func(*corev1.Pod) {}
+	skip := func(n int32) *corev1.Event {
+		return cronEvent("JobAlreadyActive", "Not starting job because prior execution is running and concurrency policy is Forbid", n, 9*time.Minute, time.Minute)
+	}
+	log := map[string]string{"prod/app": "settling batch 88\nwaiting for lock batch-88"}
+	t.Run("Forbid", func(t *testing.T) {
+		res := said(t, cronRuns(batchv1.ForbidConcurrent, 10*time.Minute, same, skip(4)), log, "cronjob", "settle")
+		wantClaim(t, res, model.CatJob, "job/settle-1 still runs since")
+		wantClaim(t, res, model.CatJob, "4 runs were skipped")
+		wantClaim(t, res, model.CatJob, "waiting for lock batch-88")
+		wantWho(t, res.Who, model.SideUnclear, "")
+		wantNext(t, res, "kubectl logs job/settle-1 -n prod", "delete job/settle-1", "activeDeadlineSeconds", "cronjob/settle")
+		if n := topHypothesis(res).ClaimNoLog; strings.Contains(n, "lock") || n == "" {
+			t.Errorf("without the log: %q", n)
+		}
+	})
+	t.Run("the usual time", func(t *testing.T) {
+		done := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "settle-0", Namespace: "prod", UID: "j0", CreationTimestamp: ago(time.Hour), OwnerReferences: []metav1.OwnerReference{{Kind: "CronJob", Name: "settle", UID: "c1"}}},
+			Status: batchv1.JobStatus{Succeeded: 1, StartTime: ptr(ago(time.Hour)), CompletionTime: ptr(ago(40 * time.Minute))}}
+		for name, objs := range map[string][]runtime.Object{
+			"an earlier run took longer": cronRuns(batchv1.ForbidConcurrent, 10*time.Minute, same, skip(4), done),
+			"one run was skipped":        cronRuns(batchv1.ForbidConcurrent, 10*time.Minute, same, skip(1)),
+			"none was skipped":           cronRuns(batchv1.ForbidConcurrent, 10*time.Minute, same),
+			"it was before this run":     cronRuns(batchv1.ForbidConcurrent, 30*time.Second, same, skip(4)),
+			"replaced once":              cronRuns(batchv1.ReplaceConcurrent, time.Minute, same, cronEvent("SuccessfulDelete", "Deleted job settle-0", 1, time.Minute, time.Minute)),
+			"old runs are cleaned up": cronRuns(batchv1.ReplaceConcurrent, time.Minute, same, cronEvent("SuccessfulDelete", "Deleted job settle-0", 1, time.Minute, time.Minute),
+				cronEvent("SuccessfulDelete", "Deleted job settle-00", 1, 2*time.Minute, 2*time.Minute), cronEvent("SawCompletedJob", "Saw completed job: settle-0", 1, time.Minute, time.Minute)),
+		} {
+			if res := said(t, objs, log, "cronjob", "settle"); len(res.Hypotheses) != 0 {
+				t.Errorf("%s: %s", name, res.Hypotheses[0].Claim)
+			}
+		}
+	})
+	t.Run("Replace", func(t *testing.T) {
+		res := said(t, cronRuns(batchv1.ReplaceConcurrent, time.Minute, same, cronEvent("SuccessfulDelete", "Deleted job settle-0", 1, time.Minute, time.Minute),
+			cronEvent("SuccessfulDelete", "Deleted job settle-00", 1, 2*time.Minute, 2*time.Minute)), log, "cronjob", "settle")
+		wantClaim(t, res, model.CatJob, "No run of cronjob/prod/settle ends")
+		wantWho(t, res.Who, model.SideUnclear, "")
+		wantNext(t, res, "cronjob/settle")
+	})
+	beside := func(name string, ended time.Duration) func(*corev1.Pod) {
+		return func(p *corev1.Pod) {
+			p.Spec.Containers = append(p.Spec.Containers, corev1.Container{Name: name})
+			p.Status.ContainerStatuses = []corev1.ContainerStatus{
+				{Name: "app", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed", FinishedAt: ago(ended)}}},
+				{Name: name, Ready: true, State: running(true, 9*time.Minute)}}
+		}
+	}
+	t.Run("a sidecar that something added", func(t *testing.T) {
+		res := said(t, cronRuns(batchv1.AllowConcurrent, 10*time.Minute, beside("istio-proxy", 5*time.Minute)), log, "job", "settle-1")
+		wantClaim(t, res, model.CatJob, "job/prod/settle-1 does not end: the container app has finished, and the sidecar istio-proxy still runs")
+		wantWho(t, res.Who, model.SideSetup, "istio-proxy")
+		wantNext(t, res, "istio-proxy", "job/settle-1")
+	})
+	t.Run("an own sidecar", func(t *testing.T) {
+		objs := cronRuns(batchv1.ForbidConcurrent, 10*time.Minute, beside("cloud-sql-proxy", 5*time.Minute), skip(3))
+		objs[1].(*batchv1.Job).Spec.Template.Spec = *objs[2].(*corev1.Pod).Spec.DeepCopy()
+		res := said(t, objs, nil, "cronjob", "settle")
+		wantClaim(t, res, model.CatJob, "the sidecar cloud-sql-proxy still runs")
+		wantWho(t, res.Who, model.SideWorkload, "sidecar")
+	})
+	t.Run("two containers that both work", func(t *testing.T) {
+		objs := cronRuns(batchv1.AllowConcurrent, 10*time.Minute, beside("second-half", 5*time.Minute))
+		objs[1].(*batchv1.Job).Spec.Template.Spec = *objs[2].(*corev1.Pod).Spec.DeepCopy()
+		if res := said(t, objs, log, "job", "settle-1"); len(res.Hypotheses) != 0 {
+			t.Errorf("blamed: %s", res.Hypotheses[0].Claim)
+		}
+	})
+	t.Run("the sidecar is about to end", func(t *testing.T) {
+		if res := said(t, cronRuns(batchv1.AllowConcurrent, 10*time.Minute, beside("istio-proxy", 5*time.Second)), log, "job", "settle-1"); len(res.Hypotheses) != 0 {
+			t.Errorf("blamed: %s", res.Hypotheses[0].Claim)
+		}
+	})
+}
+
+func TestPendingBecauseTheNodeDoesNotReport(t *testing.T) {
+	place := func(taint string, ready corev1.ConditionStatus, more ...runtime.Object) *api.InvestigationResult {
+		w := healthy("tickets")
+		w.age, w.status = 10*time.Minute, corev1.PodStatus{Phase: corev1.PodPending}
+		n := node(ready)
+		n.Status.Allocatable = amount(corev1.ResourceMemory, "4Gi")
+		n.Spec.Taints = []corev1.Taint{{Key: taint, Effect: corev1.TaintEffectNoSchedule}}
+		objs := append(adds(w, func(p *corev1.Pod) { p.Spec.NodeName = "" }), n, event("tickets-abc12-x1", "FailedScheduling", "0/1 nodes are available: 1 node(s) had untolerated taint {"+taint+": }.", 3))
+		return diagnose(t, fake.NewSimpleClientset(append(objs, more...)...), "deployment", "tickets")
+	}
+	for _, taint := range []string{"node.kubernetes.io/unreachable", "node.kubernetes.io/not-ready"} {
+		status := corev1.ConditionUnknown
+		if strings.HasSuffix(taint, "not-ready") {
+			status = corev1.ConditionFalse
+		}
+		res := place(taint, status)
+		wantTop(t, res, model.CatNodeDown, "Node node-a is not ready")
+		wantClaim(t, res, model.CatNodeDown, "since "+ago(5*time.Minute).UTC().Format("2006-01-02 15:04 UTC"))
+		wantWho(t, res.Who, model.SidePlatform, "")
+		wantNext(t, res, "node-a")
+	}
+	wantClaim(t, place("team", corev1.ConditionTrue), model.CatScheduling, "taint team")
+	wantClaim(t, place("node.kubernetes.io/disk-pressure", corev1.ConditionTrue), model.CatScheduling, "disk-pressure")
+	// Another node would do, and it is full.
+	full := node(corev1.ConditionTrue)
+	full.Name, full.Status.Allocatable = "node-b", amount(corev1.ResourceMemory, "4Gi")
+	wantClaim(t, place("node.kubernetes.io/unreachable", corev1.ConditionUnknown, full), model.CatScheduling, "")
 }

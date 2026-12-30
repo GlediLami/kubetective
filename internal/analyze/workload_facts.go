@@ -66,6 +66,21 @@ func NodeDown(o model.Observation) bool {
 	return o.Kind == "node.condition" && str(o.Payload, "type") == "Ready" && s != "" && s != "True"
 }
 
+// OnlyDownNodes reports a pod that fits no node but some that do not report. The
+// taint on them is what Kubernetes makes of that.
+func OnlyDownNodes(o model.Observation) bool {
+	open, _ := PayloadInt64(o.Payload, "open")
+	cordoned, _ := PayloadInt64(o.Payload, "cordoned")
+	candidates, _ := PayloadInt64(o.Payload, "candidates")
+	taints := PayloadMaps(o.Payload, "untolerated")
+	for _, t := range taints {
+		if name := str(t, "taint"); !strings.HasPrefix(name, "node.kubernetes.io/unreachable") && !strings.HasPrefix(name, "node.kubernetes.io/not-ready") {
+			return false
+		}
+	}
+	return o.Kind == "scheduling.nodes" && candidates > 0 && open == 0 && cordoned == 0 && len(taints) > 0
+}
+
 // LoadBalancerPending reports a load balancer that should have an address by now.
 func LoadBalancerPending(o model.Observation) bool {
 	age, _ := PayloadInt64(o.Payload, "age_seconds")

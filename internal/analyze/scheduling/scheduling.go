@@ -7,6 +7,7 @@ package scheduling
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
@@ -19,6 +20,7 @@ const (
 	weightMessage = score.WeightCorroborating
 	weightRequest = score.WeightContextual
 	weightNodes   = score.WeightStrong        // the reason, found by comparing the pod with every node
+	weightDown    = score.WeightDecisive      // contradiction: the node is down, and the taint only says so
 	weightPVC     = score.WeightCorroborating // contradiction: an unbound claim is the more specific reason to be Pending
 )
 
@@ -69,6 +71,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 	}
 	unboundPVC := map[string]bool{}
+	down := slices.ContainsFunc(in.Observations, analyze.NodeDown)
 
 	for _, o := range in.Observations {
 		key := o.Resource.String()
@@ -164,6 +167,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			}
 			evs = append(evs, eMsg)
 			terms = append(terms, score.EvidenceTerm{ID: eMsg.ID, Label: fmt.Sprintf("scheduler: %s", truncate(msg, 90)), Weight: weightMessage, Strength: 1.0, Polarity: +1})
+		}
+		if down && analyze.OnlyDownNodes(model.Observation{Kind: "scheduling.nodes", Payload: g.placement}) {
+			e := model.Evidence{ID: fmt.Sprintf("scheduling.%s.nodedown", res.Name), Claim: "the nodes that fit do not report", Weight: weightDown, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "contradicting: the only nodes that fit do not report", Weight: weightDown, Strength: 1.0, Polarity: -1})
 		}
 		why, label := cause(g.placement, msg)
 		if why != "" {

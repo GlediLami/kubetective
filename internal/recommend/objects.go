@@ -58,6 +58,9 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			return fmt.Sprintf("raise maxReplicas of hpa/%s above %s, or find out why %s needs that many pods", at.Name, m[2], m[1])
 		}
 	case model.CatPVC:
+		if a := provisioner(res, h); a != "" {
+			return a
+		}
 		if m := find(noClassRE, h.Claim); m != nil {
 			return fmt.Sprintf("create the StorageClass %s, or make the claim %s again with one that exists", m[1], at.Name)
 		} else if strings.Contains(h.Claim, "no storage class is set") {
@@ -125,9 +128,50 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 	return ""
 }
 
+var (
+	activeRE  = regexp.MustCompile(`^job/(\S+) is active since`)
+	sidecarRE = regexp.MustCompile(`^container (\S+) still runs$`)
+)
+
+// stuck is the advice for a Job that does not end.
+func stuck(res *api.InvestigationResult, at model.ResourceRef, labels map[string]string) string {
+	owner := analyze.Workload(res.Observations, at)
+	if m := find(sidecarRE, labels["sidecar"]); m != nil {
+		return fmt.Sprintf("make %s a native sidecar in %s, which is an init container with restartPolicy Always, or let it end with the work", m[1], owner)
+	} else if m := find(activeRE, labels["active"]); m != nil {
+		return read("read why the run does not end", "logs", model.ResourceRef{Namespace: at.Namespace, Name: "job/" + m[1]}) +
+			fmt.Sprintf(". Then delete job/%s, and set activeDeadlineSeconds in the job template of %s", m[1], owner)
+	} else if labels["replaced"] != "" {
+		return fmt.Sprintf("give the runs of %s more time in its schedule, or find out what makes them slow", owner)
+	}
+	return ""
+}
+
+// provisioner is the advice for a claim that waits for whoever makes its volume.
+func provisioner(res *api.InvestigationResult, h *model.Hypothesis) string {
+	labels := labelsOf(h)
+	for _, o := range res.Observations {
+		p, ok := analyze.ProvisionerOf(o)
+		if !ok || o.Resource.Name != who.Subject(res, h).Name || labels["provisioner"] == "" && labels["provisionerdown"] == "" {
+			continue
+		}
+		at := "deployment/" + p.Namespace + "/" + strings.TrimPrefix(p.Workload, "deployment/")
+		switch {
+		case p.Problem == "scaled to 0":
+			return fmt.Sprintf("scale %s in %s up again. No claim gets a volume from %s without it", p.Workload, p.Namespace, p.Name)
+		case p.Problem != "":
+			return lookAt(at, "")
+		case p.Workload != "":
+			return read("read why "+p.Workload+" makes no volume", "logs", model.ResourceRef{Namespace: p.Namespace, Name: p.Workload})
+		}
+		return fmt.Sprintf("find the pods of the provisioner %s, and check that they run: kubectl get pods -A", p.Name)
+	}
+	return ""
+}
+
 // read adds a command that only reads, when the names are safe to paste.
 func read(what, verb string, at model.ResourceRef) string {
-	if !safeRE.MatchString(strings.TrimPrefix(at.Name, "job/")) || !safeRE.MatchString(at.Namespace) {
+	if !safeRE.MatchString(strings.TrimPrefix(strings.TrimPrefix(at.Name, "job/"), "deployment/")) || !safeRE.MatchString(at.Namespace) {
 		return what
 	}
 	return fmt.Sprintf("%s: kubectl %s %s -n %s", what, verb, at.Name, at.Namespace)

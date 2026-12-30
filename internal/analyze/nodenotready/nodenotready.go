@@ -33,11 +33,16 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	var findings []model.Finding
 	var hypotheses []model.Hypothesis
 	var evidence []model.Evidence
-	pods := map[string]int{}
+	pods, waiting := map[string]int{}, map[string]int{}
 	for _, o := range in.Observations {
 		if o.Kind == "pod.state" {
 			node, _ := o.Payload["node"].(string)
 			pods[node]++
+		}
+		if o.Kind == "scheduling.nodes" && analyze.OnlyDownNodes(o) {
+			for _, n := range analyze.PayloadStrings(o.Payload, "down_nodes") {
+				waiting[n]++
+			}
 		}
 	}
 	down := map[string]model.Observation{}
@@ -62,6 +67,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		} else if reason != "" {
 			claim += " (" + reason + ")"
 		}
+		if !o.Timestamp.IsZero() {
+			claim += ", since " + o.Timestamp.UTC().Format("2006-01-02 15:04 UTC")
+		}
 		c := analyze.NewCase("nodenotready", n)
 		c.For("condition", fmt.Sprintf("node condition: Ready=%s", status), score.WeightDecisive)
 		if msg != "" {
@@ -69,6 +77,10 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if k := pods[n]; k > 0 {
 			c.For("pods", fmt.Sprintf("%d of the pods looked at run on it", k), score.WeightSupporting)
+		}
+		if k := waiting[n]; k > 0 {
+			c.For("waiting", fmt.Sprintf("%d of the pods looked at stay Pending, because no other node fits them", k), score.WeightSupporting)
+			claim += ". Pods stay Pending, because no other node fits them"
 		}
 		hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatNodeDown))
 		evidence = append(evidence, c.Evidence()...)
