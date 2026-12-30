@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/GlediLami/kubetective/internal/model"
 )
@@ -103,4 +104,58 @@ func troubles(obs []model.Observation, node string) (out []string) {
 		}
 	}
 	return out
+}
+
+// AlsoFails says that a workload fails by a limit of its own too, when the first cause is
+// its node. The node ends the loop with everything else on it, so the time counts from the
+// last failure. When the node is well again, the loop goes on.
+func AlsoFails(top *model.Hypothesis, obs []model.Observation) string {
+	if top == nil || top.Category != model.CatNodeDown && top.Category != model.CatNode || BlamesConsumer(top.Claim) {
+		return ""
+	}
+	up := ownerWorkload(obs)
+	fails, said := map[string][]Fail{}, map[string]string{}
+	var order []string
+	for _, o := range obs {
+		msg := str(o.Payload, "message")
+		if str(o.Payload, "reason") != "Evicted" || !EvictedByOwnLimit(msg) {
+			continue
+		}
+		if l, ok := LostPods(o); ok {
+			return ownLoop(l.N, o.Resource.String(), l.Last, msg)
+		}
+		ago, ok := failedAgo(o)
+		if !ok {
+			continue
+		}
+		w := up[strings.ToLower(o.Resource.Kind)+"/"+o.Resource.Namespace+"/"+o.Resource.Name]
+		if w == "" {
+			w = o.Resource.String()
+		}
+		if fails[w] == nil {
+			order, said[w] = append(order, w), msg
+		}
+		born, _ := PayloadInt64(o.Payload, "created_seconds")
+		stopped, _ := PayloadInt64(o.Payload, "stopped_seconds")
+		fails[w] = append(fails[w], Fail{Born: time.Duration(born) * time.Second, Stopped: time.Duration(stopped) * time.Second, Ago: ago})
+	}
+	for _, w := range order {
+		last := slices.MinFunc(fails[w], func(a, b Fail) int { return int(a.Ago - b.Ago) }).Ago
+		since := slices.Clone(fails[w])
+		for i := range since {
+			since[i] = Fail{since[i].Born - last, since[i].Stopped - last, since[i].Ago - last}
+		}
+		if l, yes := KeepsFailing(since); yes {
+			return ownLoop(l.N, w, last, said[w])
+		}
+	}
+	return ""
+}
+
+func ownLoop(n int, workload string, last time.Duration, message string) string {
+	when := "less than a minute"
+	if last >= time.Minute {
+		when = Age(last)
+	}
+	return fmt.Sprintf("%s also keeps failing by its own limit, and the node is not the reason for that. %d of its pods were evicted one after the other, the last one %s ago: %q", workload, n, when, strings.TrimSpace(message))
 }

@@ -55,6 +55,9 @@ func writeShort(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 	switch {
 	case top != nil:
 		say("  ", "CAUSE: %s", top.Claim)
+		if inc.Note != "" {
+			say("  ", "NOTE: %s.", strings.TrimSuffix(inc.Note, "."))
+		}
 	case len(inc.Unexplained) > 0:
 		say("  ", "CAUSE: Unknown. Something is broken, and the evidence does not say why.")
 	case inc.Status == model.StatusNoData:

@@ -230,6 +230,9 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			summary.Severity = model.SevWarning
 			summary.Note, _ = analyze.RestartNote(observations, false)
 		}
+		if summary.Note == "" {
+			summary.Note = analyze.AlsoFails(top, observations)
+		}
 	}
 	home := req.Target.Namespace
 	if home == "" && req.Target.Kind == "namespace" {
