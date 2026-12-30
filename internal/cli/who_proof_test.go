@@ -72,7 +72,7 @@ func TestLogThatDoesNotNameTheProcess(t *testing.T) {
 // The other side: these lines name the program, its settings or its files.
 func TestLogThatNamesTheProcess(t *testing.T) {
 	for _, l := range []string{
-		"panic: runtime error: invalid memory address or nil pointer dereference", "panic: SIGNING_KEY is not set", "DATABASE_URL is required", "Error: missing required environment variable PORT",
+		"panic: runtime error: invalid memory address or nil pointer dereference", "panic: SIGNING_KEY is not set", "DATABASE_URL is required", "FATAL: queue name is not set", "Error: missing required environment variable PORT",
 		"ModuleNotFoundError: No module named 'flask'", "Error: Cannot find module '/app/server.js'", "KeyError: 'API_KEY'", "SyntaxError: invalid syntax",
 		"Exception in thread \"main\" java.lang.NullPointerException", "java.lang.OutOfMemoryError: Java heap space", "Error: Could not find or load main class com.example.App",
 		"Assertion `x != NULL' failed.", "AssertionError: expected 3 workers", "nginx: [emerg] unknown directive \"servr\" in /etc/nginx/nginx.conf:3", "error: unknown flag: --prot",

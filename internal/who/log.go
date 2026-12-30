@@ -31,6 +31,7 @@ var ownRE = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	// A setting that is missing or wrong.
 	`\b(?:missing|undefined|unset|unknown|unrecogni[sz]ed|unsupported|invalid|illegal|duplicate|bad|no such|no)\b (?:\w+ ){0,3}?` + setting + `\b`,
 	`\b` + setting + `\b.{0,60}\b` + lacks + `\b`,
+	`\b(?:is|are|was|were) not (?:set|configured|specified|defined)\b`,
 	`\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b["'` + "`" + `]?:? ` + lacks + `\b`,
 	`\b(?:missing|required|must set|please set|you must (?:set|specify)|need to specify)\b.{0,20}\b(?-i:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b`,
 	`\boption is not specified\b|flag provided but not defined|invalid value .{0,60}for (?:flag|option|argument)`,
