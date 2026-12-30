@@ -162,7 +162,7 @@ func newRoot() *cobra.Command {
 			logFormat = firstNonEmptyFlag(cmd, "log-format", os.Getenv("KUBETECTIVE_LOG_FORMAT"))
 			logLevel = firstNonEmptyFlag(cmd, "log-level", os.Getenv("KUBETECTIVE_LOG_LEVEL"))
 			logging.Configure(logFormat, logLevel)
-			path := config.FirstNonEmpty(rulesPath, os.Getenv("KUBETECTIVE_RULES"), currentSettings.ForContext(config.FirstNonEmpty(os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context)).Rules)
+			path := config.FirstNonEmpty(rulesPath, os.Getenv("KUBETECTIVE_RULES"), settingsFor(cmd).Rules)
 			parent := ""
 			if cmd.Parent() != nil {
 				parent = cmd.Parent().Name()
@@ -280,13 +280,16 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 // (per-context profile, then top-level) > off. The returned clusterID tags
 // incident records for memory scoping.
 func buildLiveCollectors(kubeconfig, context, prometheusURL, gitRepo, lokiURL string) ([]collect.Collector, kubernetes.Interface, string, error) {
-	effective := currentSettings.ForContext(config.FirstNonEmpty(context, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
-	kubeconfig = config.FirstNonEmpty(kubeconfig, os.Getenv("KUBECONFIG"), effective.Kubeconfig)
-	client, cfg, err := k8scollect.Client(kubeconfig, context)
+	choice, err := chooseCluster(kubeconfig, context)
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("connect to cluster: %w", err)
 	}
-	clusterID := config.FirstNonEmpty(os.Getenv("KUBETECTIVE_CLUSTER_ID"), effective.ClusterID)
+	effective := choice.settings
+	client, cfg, err := k8scollect.Client(choice.kubeconfig, choice.context)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("connect to cluster: %w", err)
+	}
+	clusterID := choice.namedID()
 	if clusterID == "" {
 		clusterID = k8scollect.ClusterID(cfg)
 	}
@@ -355,7 +358,11 @@ func newInvestigateCmd() *cobra.Command {
 			}
 			// Settings defaults (lowest precedence): per-context profile,
 			// then top-level, for namespace + window.
-			st := currentSettings.ForContext(config.FirstNonEmpty(context, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
+			choice, err := chooseCluster(kubeconfig, context)
+			if err != nil {
+				return fmt.Errorf("connect to cluster: %w", err)
+			}
+			st := choice.settings
 			if !cmd.Flags().Changed("namespace") && st.Namespace != "" {
 				namespace = st.Namespace
 			}
@@ -449,33 +456,22 @@ type investigateOptions struct {
 	alert         *model.FiringAlert // nil when a person asked
 }
 
-// clusterName is the name the user gave the cluster: a cluster id, or the
-// context of --context. The derived id is a hash and tells a reader nothing.
-// A context from the environment or the file only selects the settings profile,
-// the connection uses the current context of the kubeconfig. Naming it could
-// send somebody to the wrong cluster.
-func clusterName(st config.Settings, context string) string {
-	return config.FirstNonEmpty(os.Getenv("KUBETECTIVE_CLUSTER_ID"), st.ClusterID, context)
-}
-
 // runInvestigationPipeline is the one live investigation path, shared by
 // `investigate` and `alert`: wire collectors -> engine -> record -> webhook
 // -> memory note. The caller renders the result (text/JSON) and may add the
 // optional AI layer on top.
 func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, since time.Duration, opts investigateOptions) (*api.InvestigationResult, error) {
-	st := currentSettings.ForContext(config.FirstNonEmpty(opts.context, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
+	choice, err := chooseCluster(opts.kubeconfig, opts.context)
+	if err != nil {
+		return nil, fmt.Errorf("connect to cluster: %w", err)
+	}
+	st := choice.settings
 	collectors, _, clusterID, err := buildLiveCollectors(opts.kubeconfig, opts.context, opts.prometheusURL, opts.gitRepo, opts.lokiURL)
 	if err != nil {
 		return nil, err
 	}
 	eng := newEngine(collectors...)
-	// A namespaced target without a namespace (bare CLI args, Slack and
-	// PagerDuty alerts) would hit ".../namespaces//deployments/x". Use the
-	// settings namespace, then the kubeconfig context namespace, like kubectl.
-	if target.Namespace == "" && target.Kind != "namespace" && target.Kind != "node" {
-		kc := config.FirstNonEmpty(opts.kubeconfig, os.Getenv("KUBECONFIG"), st.Kubeconfig)
-		target.Namespace = config.FirstNonEmpty(st.Namespace, k8scollect.ContextNamespace(kc, opts.context))
-	}
+	target = choice.withNamespace(target)
 	req := &api.InvestigationRequest{
 		Target: target,
 		Window: api.Since(since),
@@ -485,7 +481,7 @@ func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, sin
 	if err != nil {
 		return nil, err
 	}
-	res.Alert, res.Meta.Cluster = opts.alert, clusterName(st, opts.context)
+	res.Alert, res.Meta.Cluster = opts.alert, choice.name()
 	// Record every investigation (replay substrate).
 	store := record.NewDefaultStore()
 	inc := record.BuildIncident(engine.Version, req, res, clusterID)
@@ -632,9 +628,8 @@ Exits 1 when anything is broken; warnings never fail the command.
 `,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			kubeCtx = config.FirstNonEmpty(kubeCtx, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context)
-			effective := currentSettings.ForContext(kubeCtx)
-			kubeconfig = config.FirstNonEmpty(kubeconfig, effective.Kubeconfig)
+			choice, choiceErr := chooseCluster(kubeconfig, kubeCtx)
+			effective := choice.settings
 			rep := diag.Run(cmd.Context(), diag.Options{
 				Settings:        effective,
 				SettingsErr:     settingsLoadErr,
@@ -644,7 +639,10 @@ Exits 1 when anything is broken; warnings never fail the command.
 				PrometheusURL:   config.FirstNonEmpty(os.Getenv("KUBETECTIVE_PROMETHEUS"), effective.PrometheusURL),
 				LokiURL:         config.FirstNonEmpty(os.Getenv("KUBETECTIVE_LOKI_URL"), effective.LokiURL),
 				HubCheck: func(hubCtx context.Context) error {
-					client, _, err := k8scollect.Client(kubeconfig, kubeCtx)
+					if choiceErr != nil {
+						return choiceErr
+					}
+					client, _, err := k8scollect.Client(choice.kubeconfig, choice.context)
 					if err != nil {
 						return fmt.Errorf("kubeconfig: %w", err)
 					}

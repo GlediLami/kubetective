@@ -292,7 +292,7 @@ type ResultMeta struct {
 	// failed or found nothing.
 	SourcesConfigured []string `json:"sources_configured,omitempty"`
 	SourcesHit        []string `json:"sources_hit,omitempty"`
-	// Cluster is the name the user gave the cluster, empty without one.
+	// Cluster is the cluster id that the user set, or the kubeconfig context.
 	Cluster   string `json:"cluster,omitempty"`
 	RecordID  string `json:"record_id,omitempty"` // incident record for replay
 	Truncated bool   `json:"truncated,omitempty"`

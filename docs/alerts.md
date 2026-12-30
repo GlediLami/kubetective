@@ -143,7 +143,7 @@ Record: incident-1798636139-checkout
 
 - **Not checked** is a short list of sources that failed or gave nothing. The
   full list is under `EVIDENCE GAPS` in the report.
-- **Cluster** is there when you set `cluster_id` or start with `--context`.
+- **Cluster** is your `cluster_id`, or else the [context](configuration.md#which-cluster-is-used). Inside a pod without a `cluster_id` the line is missing.
 - A Slack command has no alert, so its answer starts with the target.
 
 The name of an alert is text from outside. It is cut to 80 characters, and signs that

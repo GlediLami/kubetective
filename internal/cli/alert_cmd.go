@@ -103,6 +103,11 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 			if err != nil {
 				return err
 			}
+			choice, err := chooseCluster(kubeconfig, context)
+			if err != nil {
+				return fmt.Errorf("connect to cluster: %w", err)
+			}
+			st := choice.settings
 			// Window precedence: --since flag > payload-derived (Slack
 			// command text) > settings > engine default.
 			window := since
@@ -110,7 +115,7 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 				window = p.Window
 			}
 			if window == 0 {
-				if st := currentSettings.ForContext(config.FirstNonEmpty(context, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context)); st.Since != "" {
+				if st.Since != "" {
 					if d, derr := time.ParseDuration(st.Since); derr == nil {
 						window = d
 					}
@@ -132,7 +137,6 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 				gitRepo:       gitRepo,
 				alert:         p.Firing(),
 			}
-			st := currentSettings.ForContext(config.FirstNonEmpty(context, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
 			baseURL := ""
 			if answer { // a wrong URL is found before the cluster is asked
 				if baseURL, err = st.Alerts.WithEnv().CheckedBaseURL(); err != nil {

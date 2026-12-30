@@ -21,9 +21,8 @@ import (
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
-// apiServer answers like a small cluster and returns a kubeconfig for it.
-func apiServer(t *testing.T, w workload) string {
-	t.Helper()
+// apiHandler answers like a small cluster.
+func apiHandler(w workload) http.Handler {
 	lists := map[string][]runtime.Object{}
 	single := map[string]runtime.Object{}
 	put := func(path, name string, o runtime.Object) {
@@ -44,7 +43,7 @@ func apiServer(t *testing.T, w workload) string {
 			put("/api/v1/namespaces/prod/endpoints", o.Name, o)
 		}
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/log") {
 			_, _ = rw.Write([]byte("GET /healthz 200"))
@@ -54,13 +53,21 @@ func apiServer(t *testing.T, w workload) string {
 			_ = json.NewEncoder(rw).Encode(map[string]any{"items": items})
 		} else if strings.Contains(r.URL.Path, "fluxcd") || strings.Contains(r.URL.Path, "argoproj") {
 			http.NotFound(rw, r) // what a real server says without the CRD
+		} else if r.URL.Path == "/version" {
+			_, _ = rw.Write([]byte(`{"major":"1","minor":"34"}`))
 		} else if strings.HasSuffix(r.URL.Path, "s") {
 			_, _ = rw.Write([]byte(`{"items":[]}`))
 		} else {
 			rw.WriteHeader(http.StatusNotFound)
 			_, _ = rw.Write([]byte(`{"kind":"Status","status":"Failure","reason":"NotFound","code":404,"message":"not found"}`))
 		}
-	}))
+	})
+}
+
+// apiServer starts a small cluster and returns a kubeconfig for it.
+func apiServer(t *testing.T, w workload) string {
+	t.Helper()
+	srv := httptest.NewServer(apiHandler(w))
 	t.Cleanup(srv.Close)
 	path := filepath.Join(t.TempDir(), "kubeconfig")
 	cfg := fmt.Sprintf(`{"apiVersion":"v1","kind":"Config","current-context":"test","clusters":[{"name":"c","cluster":{"server":%q}}],"contexts":[{"name":"test","context":{"cluster":"c"}}]}`, srv.URL)
@@ -76,6 +83,8 @@ func alertmanagerBody(name, deployment string) string {
 
 func isolateAlertEnv(t *testing.T) {
 	t.Setenv("KUBETECTIVE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("KUBECONFIG", "")
 	for _, k := range []string{"PROMETHEUS", "LOKI_URL", "GIT_REPO", "CLUSTER_ID", "CONTEXT", "WEBHOOK_URL", "BASE_URL", "ALERT_TOKEN", "SLACK_SIGNING_SECRET", "SLACK_TOKEN", "SLACK_CHANNEL", "PAGERDUTY_TOKEN"} {
 		t.Setenv("KUBETECTIVE_"+k, "")
 	}

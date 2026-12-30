@@ -684,7 +684,7 @@ components:
         duration: { type: integer, format: int64, description: Nanoseconds. }
         sources_configured: { type: array, items: { type: string }, description: 'Collectors that took part, also those that failed or found nothing.' }
         sources_hit: { type: array, items: { type: string } }
-        cluster: { type: string, description: 'The name the user gave the cluster. The CLI sets it, the REST API does not.' }
+        cluster: { type: string, description: 'The cluster id of the user, or else the kubeconfig context. The CLI sets it, the REST API does not.' }
         record_id: { type: string, description: 'Incident record id — replay it with `kubetective replay <id>`.' }
         truncated: { type: boolean }
 

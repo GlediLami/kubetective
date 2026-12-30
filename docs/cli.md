@@ -19,7 +19,7 @@ Run `kubetective <command> --help` for every flag.
 | `kubetective alert <alertmanager\|pagerduty\|grafana\|slack>` | Investigate from a webhook alert payload (stdin or `--file`; `--reply` answers in the thread, `--exit-code`) |
 | `kubetective rules check <file>` | Check [your own rules](rules.md). `rules kinds` lists the facts they can use |
 | `kubetective doctor` | Health check (version, config file, calibration, cluster connectivity, incident store, Prometheus/Loki reachability); exits non-zero on any failure |
-| `kubetective action <incident-id>` | Preview remediation actions (read-only; `--apply <id> --yes` to execute with approval) |
+| `kubetective action <incident-id>` | Preview remediation actions (read-only; `--apply <id> --yes` to execute with approval). Names the cluster, and refuses to change another one than the incident was recorded on |
 | `kubetective benchmark [suite]` | Run the scenario suite gate. Exits 1 on any regression. `--filter oom` runs a part of it, `--verbose` prints the evidence |
 | `kubetective evaluate [suite]` | Markdown evaluation report (per-category accuracy, calibration, FP check) |
 | `kubetective serve --listen 127.0.0.1:8080` | Web console and REST API server, and alert webhooks when a token is set (see [alerts](alerts.md)). Set `KUBETECTIVE_SERVER_TOKEN` for a [login](api.md#login-and-limits). `--rate-limit` sets the investigations and scans per minute and address |
@@ -28,6 +28,10 @@ Run `kubetective <command> --help` for every flag.
 | `kubetective version` | Print the engine version |
 
 `--rules FILE` loads [your own rules](rules.md) for any command that investigates.
+
+Commands that connect take `--context` and `--kubeconfig`. Without them they use
+`KUBETECTIVE_CONTEXT`, then the settings file, then the current context. An unknown
+context is an error. See [which cluster is used](configuration.md#which-cluster-is-used).
 
 Exit codes: 0 on success, 1 on an error. With `--exit-code`: 2 when the verdict
 reaches the severity, 3 when there is no verdict because the cluster or the
