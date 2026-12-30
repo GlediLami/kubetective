@@ -187,6 +187,7 @@ The repeat of that test found more:
 | Scenario | What is wrong | First run |
 |---|---|---|
 | `live-ready-after-failed-scheduling` | Nothing. The pod waited for a node for a few seconds, and runs since then. | said that the pod cannot be scheduled |
+| `live-liveness-port-closed` | The probe asks a port that the application never opens. | said that the application starts slowly |
 
 **From the fake cluster (14).** `upstream-dependency`, `upstream-two-hops`,
 `init-waits-for-dead-service`, `missing-configmap-key`,

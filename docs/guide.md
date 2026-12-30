@@ -233,7 +233,8 @@ the rights that are needed.
 There are 33 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
-  readiness probes, applications that need longer to start than a probe allows, CPU
+  readiness probes, applications that need longer to start than a probe allows (only when
+  the log stops in the middle of some work, else a closed port is named as the other reason), CPU
   throttling, failed Jobs and CronJobs, Jobs that their queue can never admit. Some causes are named from the log: a denied
   permission (RBAC), a program for another CPU, and a GPU that is missing or full.
 - **Pods that do not start:** image pulls, missing Secrets and ConfigMaps, blocked
