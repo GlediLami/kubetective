@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: status-page}
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata: {name: status-page, namespace: flux-system}
+spec: {interval: 1m, url: "https://github.com/stefanprodan/podinfo", ref: {tag: 6.16.0}}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: status-page, namespace: flux-system}
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 2m
+  prune: true
+  wait: true
+  path: ./kustomize
+  targetNamespace: status-page
+  sourceRef: {kind: GitRepository, name: status-page}
+  patches:
+  - target: {kind: HorizontalPodAutoscaler}
+    patch: |
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata: {name: podinfo}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: incident-feed, namespace: status-page}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: incident-feed}}
+  template:
+    metadata: {labels: {app: incident-feed}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}

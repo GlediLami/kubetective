@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: fx}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: rates, namespace: fx}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: rates}}
+  template:
+    metadata: {labels: {app: rates}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          while true; do
+            if nc -w 5 "$PARTNER_HOST" "$PARTNER_PORT" </dev/null >/dev/null 2>&1; then
+              touch /tmp/ok
+            else
+              echo "rates: connect to partner $PARTNER_HOST:$PARTNER_PORT failed after 5s: i/o timeout"
+              rm -f /tmp/ok
+            fi
+            sleep 5
+          done
+        env: [{name: PARTNER_HOST, value: 203.0.113.25}, {name: PARTNER_PORT, value: "443"}]
+        readinessProbe: {exec: {command: [test, -f, /tmp/ok]}, periodSeconds: 5}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: rates, namespace: fx}
+spec: {selector: {app: rates}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ledger-view, namespace: fx}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: ledger-view}}
+  template:
+    metadata: {labels: {app: ledger-view}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}

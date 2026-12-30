@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: loyalty}
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata: {name: loyalty, namespace: loyalty}
+spec: {interval: 30m, url: "https://github.com/stefanprodan/podinfo", ref: {tag: 6.16.0}}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: loyalty, namespace: loyalty}
+spec:
+  interval: 5m
+  retryInterval: 1m
+  timeout: 2m
+  prune: true
+  wait: true
+  path: ./kustomize
+  targetNamespace: loyalty
+  sourceRef: {kind: GitRepository, name: loyalty}
+  patches:
+  - target: {kind: HorizontalPodAutoscaler}
+    patch: |
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata: {name: podinfo}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: points-export, namespace: loyalty}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: points-export}}
+  template:
+    metadata: {labels: {app: points-export}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
