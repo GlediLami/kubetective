@@ -1,0 +1,19 @@
+name: node-gpu-not-listed
+description: >-
+  A pod on the node holds 2 GPUs, and the node does not list the device any more. Nothing in the status of the node looks wrong.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_nodes_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The node does not list a device that its pods hold.
+  top_hypothesis_category: node-unusable
+  min_score: 0.8
+  expected_finding_analyzers: [nodeunusable]
+  expected_status: NODENOTUSABLE
+  who: platform
+mutations:
+  - name: without-the-node-state
+    reason: >-
+      Only the node says which devices it has.
+    remove_kinds: [node.state]
+    expect_category: "-"

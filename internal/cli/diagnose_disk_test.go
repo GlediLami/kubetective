@@ -145,16 +145,66 @@ func TestNotAFullDisk(t *testing.T) {
 	}
 }
 
-// Another error after the line can be the reason, or follow from it. So the
-// answer is less sure and says so.
+// A later line that names another reason takes the blame away from the disk. What
+// follows from a full disk, or names nothing, does not.
 func TestDiskFullAndThenAnotherError(t *testing.T) {
-	const log = "write /data/a: no space left on device"
-	sure, less := topHypothesis(diagnoseLog(t, store("app:1"), log)), diagnoseLog(t, store("app:1"), log+"\nERROR: cannot parse config: unexpected token")
-	if top := topHypothesis(less); top.Score.Score >= sure.Score.Score {
-		t.Errorf("%.2f is not below %.2f", top.Score.Score, sure.Score.Score)
+	const log = "write /data/a: no space left on device\n"
+	sure := topHypothesis(diagnoseLog(t, store("app:1"), log)).Score.Score
+	for name, later := range map[string]string{
+		"a setting":                 "ERROR: cannot parse config: unexpected token",
+		"a connection":              "ERROR: could not write to broker: connection refused",
+		"a denied file":             "fatal: failed to write /etc/app.conf: permission denied",
+		"a setting, then a goodbye": "Error: DB_URL is not set\nfatal: startup failed, exiting",
+		"a setting, then the disk":  "Error: DB_URL is not set\nerror: failed to save state",
+		"a reason after a start":    "Error: failed to start server: DB_URL is not set",
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := diagnoseLog(t, store("app:1"), log+later)
+			wantTop(t, res, model.CatCrashLoop, "")
+			if res.Who.Side != model.SideUnclear {
+				t.Errorf("who = %+v", res.Who)
+			}
+			if b, _ := json.Marshal(res.Evidence); !strings.Contains(string(b), "a later error in the log names another reason") {
+				t.Errorf("not said: %s", b)
+			}
+		})
 	}
-	if b, _ := json.Marshal(less.Evidence); !strings.Contains(string(b), "the log goes on, with another error") {
-		t.Errorf("not said: %s", b)
+	for name, later := range map[string]string{
+		"it cannot save":      "ERROR: failed to save state",
+		"the same file":       "ERROR: /data/a failed",
+		"it cannot start":     "Error: failed to start server",
+		"a server goes down":  "FATAL:  the database system is shutting down",
+		"a goodbye":           "fatal: exiting",
+		"no error at all":     "listening on :8080",
+		"an error of nothing": "Unhandled exception",
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := diagnoseLog(t, store("app:1"), log+later)
+			wantTop(t, res, model.CatStorage, "The volume of PersistentVolumeClaim store-data (10Gi) is full")
+			if got := topHypothesis(res).Score.Score; got != sure {
+				t.Errorf("%.2f, and %.2f without that line", got, sure)
+			}
+		})
+	}
+}
+
+// The error before the line is not the last word.
+func TestAnotherErrorAndThenDiskFull(t *testing.T) {
+	wantTop(t, diagnoseLog(t, store("app:1"), "ERROR: cannot parse config: unexpected token\nwrite /data/a: no space left on device"), model.CatStorage, "store-data")
+}
+
+// Only a size in the spec, or a mount that is not there, says whose turn it is.
+func TestWhoActsOnAMemoryVolume(t *testing.T) {
+	w := store("app:1")
+	for i := range w.spec.Volumes {
+		if d := w.spec.Volumes[i].EmptyDir; d != nil {
+			d.SizeLimit = nil
+		}
+	}
+	res := diagnoseLog(t, w, "write /data/cache/a: no space left on device")
+	wantTop(t, res, model.CatStorage, "It has no sizeLimit")
+	if a := advice(t, res); res.Who.Side != model.SideUnclear || strings.Contains(a, "raise the sizeLimit") {
+		t.Errorf("who = %+v, next = %s", res.Who, a)
 	}
 }
 
@@ -208,9 +258,32 @@ func TestDiskUsageFromPrometheus(t *testing.T) {
 		t.Errorf("%.2f after %.2f: %s", score(full), score(plain), b)
 	}
 	wantTop(t, diagnoseLog(t, store("app:1"), log, prometheus(t, 40, 100)), model.CatStorage, "has no inodes left. It holds too many files")
-	if roomy := diagnoseLog(t, store("app:1"), log, prometheus(t, 40, 3)); score(roomy) >= score(plain) {
-		t.Errorf("a volume with room scores %.2f, and %.2f without the metric", score(roomy), score(plain))
+	wantTop(t, diagnoseLog(t, store("app:1"), log, prometheus(t, 95, 3)), model.CatStorage, "store-data (10Gi) is full")
+	var roomy *api.InvestigationResult
+	t.Run("a volume with room", func(t *testing.T) { roomy = diagnoseLog(t, store("app:1"), log, prometheus(t, 40, 3)) })
+	wantTop(t, roomy, model.CatCrashLoop, "")
+	if b, _ := json.Marshal(roomy.Evidence); !strings.Contains(string(b), "Prometheus: at most 40% of the volume and 3% of its inodes were used") {
+		t.Errorf("not said: %s", b)
 	}
+	// Without the inodes, too many files can still be the reason.
+	part := diagnoseLog(t, store("app:1"), log, prometheus(t, 40, -1))
+	wantTop(t, part, model.CatStorage, "store-data (10Gi)")
+	if score(part) >= score(plain) {
+		t.Errorf("%.2f with much space left, and %.2f without the metric", score(part), score(plain))
+	}
+	// These limits do not depend on the room that the volume has.
+	for image, line := range map[string]string{
+		"app:1":                         "Error: ENOSPC: System limit for number of file watchers reached, watch '/data'",
+		"app:2":                         "write /data/a: disk quota exceeded",
+		"registry.k8s.io/etcd:3.5.21-0": "etcdserver: mvcc: database space exceeded",
+	} {
+		w := onlyData(store(image))
+		if a, b := diagnoseLog(t, w, line), diagnoseLog(t, w, line, prometheus(t, 40, 3)); topHypothesis(b).Category != model.CatStorage || score(a) != score(b) {
+			t.Errorf("%s: %+v", line, topHypothesis(b))
+		}
+	}
+	// The measured volume is not the one in the log.
+	wantTop(t, diagnoseLog(t, store("app:1"), "write /scratch/a: no space left on device", prometheus(t, 40, 3)), model.CatStorage, "emptyDir volume scratch")
 }
 
 // The class is only read for a claim that a log is about.

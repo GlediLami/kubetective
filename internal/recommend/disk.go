@@ -29,6 +29,8 @@ func diskFull(res *api.InvestigationResult, at model.ResourceRef, labels map[str
 	}
 	dir := dirRE.FindStringSubmatch(labels["memorydir"])
 	switch {
+	case dir != nil && strings.Contains(labels["memorydir"], "no sizeLimit"):
+		return fmt.Sprintf("make the application write less to volume %s, or give the pod more memory. What is in it counts as memory of the pod", dir[1])
 	case dir != nil:
 		return fmt.Sprintf("raise the sizeLimit of volume %s, or make the application write less. What is in it counts as memory of the pod", dir[1])
 	case labels["shm"] != "":

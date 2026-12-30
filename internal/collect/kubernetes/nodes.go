@@ -130,13 +130,23 @@ func nodeResources(n *corev1.Node, pods []*corev1.Pod, podsKnown bool) []map[str
 			names = append(names, string(name))
 		}
 	}
+	// A device that is gone from the list shows only in what the pods ask for.
+	for name := range asked {
+		if _, listed := n.Status.Capacity[name]; extended(name) && !listed {
+			names = append(names, string(name))
+		}
+	}
 	sort.Strings(names)
 	out := []map[string]any{}
 	for _, s := range names {
 		name := corev1.ResourceName(s)
-		has, offers, want := n.Status.Capacity[name], n.Status.Allocatable[name], asked[name]
+		has, listed := n.Status.Capacity[name]
+		offers, want := n.Status.Allocatable[name], asked[name]
 		r := map[string]any{"name": s, "capacity": has.String(), "allocatable": offers.String(), "less": extended(name) && offers.Cmp(has) < 0}
-		if podsKnown {
+		if extended(name) && has.IsZero() && !want.IsZero() {
+			r["gone"], r["listed"] = true, listed
+		}
+		if podsKnown || r["gone"] == true { // some of the pods are enough to say that
 			r["requested"] = want.String()
 			r["percent"] = percentOf(want, offers)
 		}

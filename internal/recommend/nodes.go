@@ -39,6 +39,9 @@ func nodeDown(res *api.InvestigationResult, h *model.Hypothesis, at model.Resour
 	return "check " + what + closer(res, at.Name)
 }
 
+// goneRE finds the device that pods hold and the node does not list.
+var goneRE = regexp.MustCompile(`ask for \S+ (\S+), and the node lists none`)
+
 func nodeUnusable(res *api.InvestigationResult, h *model.Hypothesis, node string) string {
 	kind, _, _ := strings.Cut(h.ID, ".")
 	labels := labelsOf(h)
@@ -55,6 +58,9 @@ func nodeUnusable(res *api.InvestigationResult, h *model.Hypothesis, node string
 			}
 		}
 	case "nodedevice":
+		if m := goneRE.FindStringSubmatch(h.Claim); m != nil {
+			return fmt.Sprintf("find out why node %s does not list %s: kubectl describe node %s", node, m[1], node)
+		}
 		name, _, _ := strings.Cut(labels["capacity"], ":")
 		return fmt.Sprintf("check the device plugin for %s and the driver on node %s: kubectl get pods -A --field-selector spec.nodeName=%s", name, node, node)
 	case "nodeversion":

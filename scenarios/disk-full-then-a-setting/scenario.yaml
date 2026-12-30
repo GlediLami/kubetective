@@ -1,0 +1,13 @@
+name: disk-full-then-a-setting
+description: >-
+  A program logs that no space is left, goes on, and ends with an error about its config. The disk did not end it.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_disk_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The program cannot read its config.
+  top_hypothesis_category: crashloop
+  min_score: 0.6
+  expected_finding_analyzers: [crashloop]
+  expected_status: CRASHLOOPBACKOFF
+  who: unclear

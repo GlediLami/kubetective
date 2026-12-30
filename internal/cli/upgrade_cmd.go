@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -56,6 +58,10 @@ With --exit-code it returns 2 when something blocks (or hurts, with
 				opt.Node = name
 			}
 			err := func() error {
+				choice, err := chooseCluster(kubeconfig, kubeCtx)
+				if err != nil {
+					return fmt.Errorf("connect to cluster: %w", err)
+				}
 				_, client, _, err := buildLiveCollectors(kubeconfig, kubeCtx, "", "", "")
 				if err != nil {
 					return err
@@ -63,9 +69,9 @@ With --exit-code it returns 2 when something blocks (or hurts, with
 				opt.Metrics = upgrade.APIMetrics(client)
 				res, err := upgrade.Run(cmd.Context(), client, opt)
 				if err != nil {
-					return err
+					return choice.inError(err)
 				}
-				if err := renderUpgrade(cmd, format, res); err != nil {
+				if err := renderUpgrade(cmd.OutOrStdout(), format, choice, res); err != nil {
 					return err
 				}
 				return upgradeExit(res, level)
@@ -87,15 +93,16 @@ With --exit-code it returns 2 when something blocks (or hurts, with
 	return cmd
 }
 
-func renderUpgrade(cmd *cobra.Command, format string, res *upgrade.Result) error {
-	w := cmd.OutOrStdout()
+func renderUpgrade(w io.Writer, format string, choice clusterChoice, res *upgrade.Result) error {
 	switch format {
 	case "json":
 		return renderJSON(w, res)
 	case "markdown":
 		res.Markdown(w, report.Escape)
 	default:
-		res.Text(w)
+		var text bytes.Buffer
+		res.Text(&text)
+		fmt.Fprint(w, choice.inCommands(text.String()))
 	}
 	return nil
 }

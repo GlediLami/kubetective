@@ -12,7 +12,7 @@ import (
 )
 
 // commandRE finds the commands in our own texts that talk to a cluster.
-var commandRE = regexp.MustCompile(`\b(?:kubectl (?:api-resources|describe|get|logs|rollout)|kubetective (?:action|doctor|investigate|scan))\b`)
+var commandRE = regexp.MustCompile(`\b(?:kubectl (?:api-resources|describe|get|logs|rollout|top|uncordon)|kubetective (?:action|doctor|investigate|scan|upgrade-check))\b`)
 
 // flags are what a printed command needs to reach this cluster. They are empty when
 // a plain kubectl reaches it too. A command without them would ask the wrong

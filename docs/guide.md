@@ -434,6 +434,10 @@ pool. `--to 1.36` names the version after the upgrade. Without it that is the ne
 - It does not play the upgrade through. The last line of the answer lists what it never checks. No
   finding is no promise.
 - `who acts` is `unclear` more often than in an investigation, because nothing is broken yet.
+- `who acts` names the workload owner only for what is in the objects of the workload, such as the
+  numbers of its budget or a missing controller.
+- The commands in the text carry `--context` or `--kubeconfig` when a plain one would ask another
+  cluster. JSON and Markdown keep the plain commands.
 - Two levels stand in full in the text. The notes are one line for each kind, and `--format=json`
   has all of them.
 
@@ -676,6 +680,7 @@ NOT CHECKED: the log of the kubelet and the host
 | Cordoned | `spec.unschedulable`, and which client set it when | platform |
 | Being removed, or not set up yet | Taints of the cloud controller, the cluster autoscaler, Karpenter and agents | platform |
 | A device is gone | Capacity against allocatable, for devices such as GPUs | platform |
+| A device that the node does not list | Running pods on the node ask for it, and its capacity is 0 or it is not in the list | platform |
 | Versions that do not fit | The kubelet is newer than the API server, or more than 3 minor versions older (2 before v1.25) | platform |
 | Full | 98% of the CPU or memory is asked for, the most pods, or the most volumes that a driver allows | unclear |
 | A volume that cannot be attached, or that does not detach for more than 6 minutes | VolumeAttachments | unclear |
@@ -693,6 +698,9 @@ NOTE: node/node-a has the taint
   keep workloads off the control plane.
 ```
 
+- When a node lost a device from its capacity too, the API does not say what was there before. Only
+  the pods that still ask for it show the difference. Without such a pod this is not detected. The
+  report states the fact and gives no reason, because the API has none.
 - A lease that looks old on a ready node is no cause. The clock of your machine can be wrong.
 - The log of the kubelet and the host are not in the API of Kubernetes. The report says so, and the
   next step is `journalctl -u kubelet` on the machine. KubeTective never asks for `nodes/proxy`,
@@ -741,10 +749,18 @@ CHECK: kubectl rollout status deployment/store -n prod
   it. If the class does not allow it, the report says so.
 - The kubelet can be the one without space, while it pulls an image or makes the sandbox of a pod.
   Then the report names the disk of the node, and not the registry or the network.
+- `who acts` is the workload owner only when the pod sets the size itself: an emptyDir in memory with
+  a `sizeLimit`, or no volume at `/dev/shm`. For a claim or the disk of a node it is unclear.
+- If a later error in the log names another reason, such as a setting or a connection, the disk is
+  not the cause any more. The report shows the crash loop then, and `--details` has both. An error
+  that only follows, such as "failed to save state", does not change the answer. A later line without
+  a word like "error" or "failed" is not noticed.
 - With `--prometheus-url` the report also says how full the claim was. It asks for
   `kubelet_volume_stats_used_bytes`, `kubelet_volume_stats_inodes_used` and their limits, only for
-  the claims that the log is about. A volume without inodes has too many files. If the metric shows
-  a volume with room, the cause gets a lower score.
+  the claims that the log is about. A volume without inodes has too many files. If less than
+  90% of the space and of the inodes was used, the volume is not named as the cause, and
+  `--details` shows the measured values. If the inodes are not known, it stays the cause with a lower
+  score.
 - Without the log there is no such cause. With logs from Loki only, the volume is not named.
 - Other limits of the kernel, such as semaphores and eBPF maps, give the same error. They are not
   reported as a full disk.
@@ -1050,10 +1066,10 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 The scenario suite runs on every commit:
 
 ```
-121/121 scenarios passed
-mutation gate: 97/97 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    121/121 verdicts held under 500 irrelevant observations
-calibration:   115 ground-truth points (0 incorrect), accuracy 100%
+125/125 scenarios passed
+mutation gate: 100/100 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    125/125 verdicts held under 500 irrelevant observations
+calibration:   119 ground-truth points (0 incorrect), accuracy 100%
 ```
 
 67 scenarios were recorded on a real cluster, with faults put there on purpose. The

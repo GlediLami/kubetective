@@ -348,10 +348,12 @@ func storage(v *view) answer {
 // diskFull names a side only when the pod itself sets the size.
 func diskFull(v *view) answer {
 	switch {
+	case strings.Contains(v.labels["memorydir"], "no sizeLimit"):
+		return unclear("The volume has no size of its own. The memory limit of the pod or the memory of the node bounds it.")
 	case v.has("memorydir"):
-		return workload("The volume is part of the pod, and the pod sets its size.")
+		return workload("The pod sets the sizeLimit of this volume, and the volume is full.")
 	case v.has("shm"):
-		return workload("The pod can mount a larger volume at /dev/shm.")
+		return workload("The pod mounts nothing at /dev/shm, so it has the default size.")
 	case v.has("fixedsize"):
 		return unclear("The owner can free space. Only whoever runs the storage can let the claim grow.")
 	case v.has("claim"):
@@ -649,6 +651,9 @@ func nodeUnusable(v *view) answer {
 	case "nodetaint":
 		return platform("The taint is about the node itself and not about one workload.")
 	case "nodedevice":
+		if v.has("gone") {
+			return platform("The node says which devices it has, and no pod can change that.")
+		}
 		return platform("The device, its driver and its plugin belong to the node.")
 	case "nodeversion":
 		return platform("Whoever updates the cluster sets both versions.")

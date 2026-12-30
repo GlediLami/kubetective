@@ -240,6 +240,7 @@ var traceRules = map[string]traceRule{
 	"nodetaint.taint":      {onSelf, kind("node.state")},
 	"nodetaint.effect":     {onSelf, kind("node.state")},
 	"nodedevice.capacity":  {onSelf, kind("node.state")},
+	"nodedevice.gone":      {onSelf, kind("node.state")},
 	"nodedevice.plugin":    {onSelf, kind("node.state")},
 	"nodedevice.asked":     {onSelf, kind("node.state")},
 	"nodeoom.event":        {onSelf, event("SystemOOM")},

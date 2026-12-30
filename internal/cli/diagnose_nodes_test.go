@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,6 +226,44 @@ func TestNodeNotUsable(t *testing.T) {
 			}
 			wantWho(t, res.Who, tc.side, "")
 			wantShort(t, res, tc.fact, "NEXT: "+tc.next, "CHECK: kubectl get node node-a", "the log of the kubelet and the host")
+		})
+	}
+}
+
+// A node that lost a device from its capacity too shows nothing by itself. Only the
+// pods that hold it do.
+func TestDeviceThatTheNodeNoLongerLists(t *testing.T) {
+	const gpu = "nvidia.com/gpu"
+	train := healthy("train")
+	train.spec.Containers[0].Resources = corev1.ResourceRequirements{Limits: resources(gpu, "2"), Requests: resources(gpu, "2")}
+	lists := func(n string) func(*corev1.Node) {
+		return func(node *corev1.Node) {
+			if n != "" {
+				node.Status.Capacity[gpu], node.Status.Allocatable[gpu] = resource.MustParse(n), resource.MustParse(n)
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		has, fact string
+	}{"capacity 0": {"0", "the node lists nvidia.com/gpu with capacity 0"}, "not in the list": {"", "the node does not list nvidia.com/gpu"}} {
+		t.Run(name, func(t *testing.T) {
+			res := diagnoseNode(t, "node-a", []runtime.Object{goodNode("node-a", lists(tc.has)), lease("node-a", time.Second)}, train)
+			wantTop(t, res, model.CatNodeUnusable, "Pods on node node-a ask for 2 nvidia.com/gpu, and the node lists none")
+			wantWho(t, res.Who, model.SidePlatform, "")
+			wantShort(t, res, tc.fact, "NEXT: find out why node node-a does not list nvidia.com/gpu")
+			if b, _ := json.Marshal(res.Evidence); strings.Contains(string(b), "plugin calls it healthy") {
+				t.Errorf("guesses the reason: %s", b)
+			}
+		})
+	}
+	for name, tc := range map[string]struct {
+		has string
+		w   workload
+	}{"nobody asks": {"0", healthy("api")}, "enough of them": {"8", train}} {
+		t.Run(name, func(t *testing.T) {
+			if res := diagnoseNode(t, "node-a", []runtime.Object{goodNode("node-a", lists(tc.has)), lease("node-a", time.Second)}, tc.w); len(res.Hypotheses) != 0 {
+				t.Errorf("a cause: %+v", res.Hypotheses[0].Claim)
+			}
 		})
 	}
 }

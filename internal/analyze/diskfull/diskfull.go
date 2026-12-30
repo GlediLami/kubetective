@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
-	"github.com/GlediLami/kubetective/internal/analyze/logcause"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/score"
 )
@@ -89,17 +88,30 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		} else {
 			lines := analyze.PayloadStrings(o.Payload, "lines")
 			sign, at := analyze.LastDiskLine(lines)
-			c.For("line", fmt.Sprintf("log: %q", analyze.CleanLine(strings.TrimSpace(lines[at]))), score.WeightDecisive)
+			later, mount := otherReason(lines[at+1:], sign.Paths), f.mountOf(o, sign)
+			room, all := f.room(o, sign, mount)
+			// Then the line stays a fact, but it does not explain the exit.
+			doubt := later != "" || all
+			weight := score.WeightDecisive
+			if doubt {
+				weight = score.WeightContextual
+			}
+			c.For("line", fmt.Sprintf("log: %q", analyze.CleanLine(strings.TrimSpace(lines[at]))), weight)
 			c.HasLog()
-			if n := f.exits[key]; n != 0 && kills[key] == 0 && !oom[key] {
+			if n := f.exits[key]; n != 0 && !doubt && kills[key] == 0 && !oom[key] {
 				c.For("exit", fmt.Sprintf("the container ends with exit code %d", n), score.WeightPrimary)
 			} else {
 				c.For("broken", "the pod is not ready", score.WeightCorroborating)
 			}
-			claim = f.explain(c, o, sign)
-			if later := logcause.Later(lines[at+1:]); later != "" {
-				c.Against("later", fmt.Sprintf("the log goes on, with another error: %q", analyze.CleanLine(later)), score.WeightStrong)
+			claim = f.explain(c, o, sign, mount)
+			if later != "" {
+				c.Against("later", fmt.Sprintf("a later error in the log names another reason: %q", analyze.CleanLine(later)), score.WeightDecisive)
 				c.HasLog()
+			}
+			if room != "" && doubt {
+				c.Against("roomy", room, score.WeightDecisive)
+			} else if room != "" {
+				c.Against("roomy", room, score.WeightSupporting)
 			}
 		}
 		if oom[key] {
@@ -132,10 +144,10 @@ var servers = map[string]struct {
 }
 
 // explain names the disk, or the limit, that the line is about.
-func (f facts) explain(c *analyze.Case, o model.Observation, sign analyze.DiskSign) string {
-	m := f.mounts[o.Resource.String()+"/"+text(o, "container")]
+func (f facts) explain(c *analyze.Case, o model.Observation, sign analyze.DiskSign, mount map[string]any) string {
+	m := f.mountsOf(o)
 	db, database := servers[sign.Kind]
-	server := database && db.image.MatchString(text(m, "image"))
+	server := fromServer(sign, m)
 	switch sign.Kind {
 	case analyze.DiskEtcd:
 		c.For("dbquota", "etcd stops writes at its size limit (--quota-backend-bytes), whatever the disk has left", score.WeightStrong)
@@ -151,19 +163,9 @@ func (f facts) explain(c *analyze.Case, o model.Observation, sign analyze.DiskSi
 		c.For("elsewhere", fmt.Sprintf("the message comes from a %s server, and the image of this container is none", db.name), score.WeightStrong)
 		return fmt.Sprintf("The %s server that the application uses has no space left. The disk of this pod is not the problem", db.name)
 	}
-	mounts := analyze.PayloadMaps(m.Payload, "mounts")
-	var mount map[string]any
-	for _, v := range mounts {
-		if v["written"] == true {
-			mount = v
-		}
-	}
-	if len(sign.Paths) == 0 && server {
-		mount = onlyClaim(mounts)
-	}
 	path := str(mount, "mount_path")
 	switch {
-	case sign.Kind == analyze.DiskShm && mount == nil:
+	case sign.Kind == analyze.DiskShm && mount == nil && m.Kind != "":
 		c.For("shm", "the path is /dev/shm, and the pod mounts nothing there", score.WeightStrong)
 		return "The shared memory of the container (/dev/shm) is full. It has 64 MiB unless the pod mounts a volume there. This is no disk"
 	case mount != nil:
@@ -179,6 +181,54 @@ func (f facts) explain(c *analyze.Case, o model.Observation, sign analyze.DiskSi
 		return "The application may write no more, because a quota of its storage is used up. The log does not say on which volume"
 	}
 	return "The application has no space left to write. The log does not say on which volume"
+}
+
+func (f facts) mountsOf(o model.Observation) model.Observation {
+	return f.mounts[o.Resource.String()+"/"+text(o, "container")]
+}
+
+// fromServer reports a message of a database server in the log of that server.
+func fromServer(sign analyze.DiskSign, m model.Observation) bool {
+	db, ok := servers[sign.Kind]
+	return ok && db.image.MatchString(text(m, "image"))
+}
+
+// mountOf returns the mount that the line is about, or nil.
+func (f facts) mountOf(o model.Observation, sign analyze.DiskSign) (mount map[string]any) {
+	m := f.mountsOf(o)
+	mounts := analyze.PayloadMaps(m.Payload, "mounts")
+	if len(sign.Paths) == 0 && fromServer(sign, m) {
+		return onlyClaim(mounts)
+	}
+	for _, v := range mounts {
+		if v["written"] == true {
+			mount = v
+		}
+	}
+	return mount
+}
+
+// room says that the measured volume was not full. all is set when its inodes were
+// measured too, because without them it can hold too many files.
+func (f facts) room(o model.Observation, sign analyze.DiskSign, mount map[string]any) (fact string, all bool) {
+	switch sign.Kind {
+	case analyze.DiskFull, analyze.DiskPostgres, analyze.DiskMySQL:
+	default:
+		return "", false // a limit that has nothing to do with the room on the volume
+	}
+	if str(mount, "backing") != "claim" {
+		return "", false
+	}
+	u, ok := f.usage[model.ResourceRef{Kind: "pvc", Namespace: o.Resource.Namespace, Name: str(mount, "claim")}.String()]
+	used, _ := analyze.PayloadFloat(u.Payload, "used_percent")
+	inodes, known := analyze.PayloadFloat(u.Payload, "inodes_percent")
+	switch {
+	case !ok || used >= roomyAt || inodes >= roomyAt:
+		return "", false
+	case !known:
+		return fmt.Sprintf("Prometheus: at most %.0f%% of the volume was used. How many inodes is not known", used), false
+	}
+	return fmt.Sprintf("Prometheus: at most %.0f%% of the volume and %.0f%% of its inodes were used", used, inodes), true
 }
 
 func str(m map[string]any, key string) string { s, _ := m[key].(string); return s }
@@ -204,7 +254,11 @@ func (f facts) volume(c *analyze.Case, o model.Observation, m map[string]any, pa
 	case "emptydir":
 		size := str(m, "size_limit")
 		if m["memory"] == true {
-			c.For("memorydir", fmt.Sprintf("%s is the emptyDir volume %s, which is in memory", path, name), score.WeightStrong)
+			limit := "no sizeLimit"
+			if size != "" {
+				limit = "sizeLimit " + size
+			}
+			c.For("memorydir", fmt.Sprintf("%s is the emptyDir volume %s, which is in memory and has %s", path, name, limit), score.WeightStrong)
 			if size == "" {
 				return fmt.Sprintf("The emptyDir volume %s in memory is full. It has no sizeLimit, so the memory of the pod or of the node bounds it", name)
 			}
@@ -253,8 +307,6 @@ func (f facts) claim(c *analyze.Case, o model.Observation, name, path string, qu
 	case inodes >= fullAt:
 		c.For("usage", fmt.Sprintf("Prometheus: %.0f%% of its inodes were used, and %.0f%% of its space", inodes, used), score.WeightPrimary)
 		claim = fmt.Sprintf("The volume of PersistentVolumeClaim %s%s has no inodes left. It holds too many files", name, size)
-	case used < roomyAt && inodes < roomyAt:
-		c.Against("roomy", fmt.Sprintf("Prometheus: at most %.0f%% of the volume was used", used), score.WeightStrong)
 	}
 	return claim
 }

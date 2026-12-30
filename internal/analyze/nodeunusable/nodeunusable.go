@@ -154,6 +154,10 @@ func removal(f *found, o model.Observation) bool {
 func devices(f *found, o model.Observation) {
 	for _, r := range analyze.PayloadMaps(o.Payload, "resources") {
 		name := text(r, "name")
+		if r["gone"] == true {
+			gone(f, o, r)
+			return
+		}
 		if r["less"] != true {
 			continue
 		}
@@ -170,6 +174,19 @@ func devices(f *found, o model.Observation) {
 		f.add(c, o, claim, model.CatNodeUnusable, model.SevHigh)
 		return
 	}
+}
+
+// gone says that pods ask for a device that the node does not list. Why it does not
+// is not in the API.
+func gone(f *found, o model.Observation, r map[string]any) {
+	name, fact := text(r, "name"), "the node does not list %s at all"
+	if r["listed"] == true {
+		fact = "the node lists %s with capacity 0"
+	}
+	c := analyze.NewCase("nodedevice", o.Resource.Name)
+	c.For("gone", fmt.Sprintf(fact, name), score.WeightDecisive)
+	c.For("asked", fmt.Sprintf("the pods on the node ask for %s %s", text(r, "requested"), name), score.WeightPrimary)
+	f.add(c, o, fmt.Sprintf("Pods on node %s ask for %s %s, and the node lists none", o.Resource.Name, text(r, "requested"), name), model.CatNodeUnusable, model.SevHigh)
 }
 
 func outOfMemory(f *found, o model.Observation, events []model.Observation) {
