@@ -466,7 +466,7 @@ func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, sin
 		return nil, fmt.Errorf("connect to cluster: %w", err)
 	}
 	st := choice.settings
-	collectors, _, clusterID, err := buildLiveCollectors(opts.kubeconfig, opts.context, opts.prometheusURL, opts.gitRepo, opts.lokiURL)
+	collectors, client, clusterID, err := buildLiveCollectors(opts.kubeconfig, opts.context, opts.prometheusURL, opts.gitRepo, opts.lokiURL)
 	if err != nil {
 		return nil, err
 	}
@@ -485,6 +485,7 @@ func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, sin
 	// Record every investigation (replay substrate).
 	store := record.NewDefaultStore()
 	inc := record.BuildIncident(engine.Version, req, res, clusterID)
+	inc.Meta.ClusterUID = k8scollect.ClusterUID(ctx, client)
 	if path, serr := store.Save(inc); serr == nil {
 		res.Meta.RecordID = path
 	}

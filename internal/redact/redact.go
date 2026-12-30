@@ -329,6 +329,9 @@ func (r *Redactor) Incident(inc *model.Incident) (*model.Incident, Report) {
 	if out.Meta.ClusterID != "" {
 		out.Meta.ClusterID = "cluster-1"
 	}
+	if out.Meta.ClusterUID != "" {
+		out.Meta.ClusterUID = "cluster-uid-1"
+	}
 
 	out.Observations = make([]model.Observation, 0, len(inc.Observations))
 	for _, o := range inc.Observations {

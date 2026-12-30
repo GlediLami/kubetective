@@ -29,10 +29,20 @@ KubeTective never uses another cluster instead. Inside a pod it uses the cluster
 pod only if nobody named a context and there is no kubeconfig.
 
 `kubetective action <id>` names the cluster it would change. `--apply` compares it with
-the cluster of the incident and refuses if they differ. Some incidents cannot be
-compared, and then you see a note: old records without a cluster id, and records with a
-`cluster_id` that you set yourself. Set `cluster_id` per cluster under `clusters:`. At the
-top level all clusters share it.
+the cluster of the incident and refuses if they differ. It compares two things:
+
+- the address of the API server, or the `cluster_id` that you set yourself
+- the UID of the namespace `kube-system`, which every cluster has its own of. Two clusters
+  behind the same address, such as `https://127.0.0.1:6443`, differ in it.
+
+The UID is missing in records of older versions, and when your account may not read that
+namespace. Then only the first point is compared. You see a note if that is not enough: the
+record has no cluster id, you set the `cluster_id` yourself, the address is a local one, or
+the kubeconfig sets a `tls-server-name` or a `proxy-url`.
+
+The UID is kept only in the record on your machine. `sanitize` and `report` replace it, and
+the REST API and MCP do not return it. Set `cluster_id` per cluster under `clusters:`. At
+the top level all clusters share it.
 
 ## Settings file
 
