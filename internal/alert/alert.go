@@ -82,11 +82,15 @@ func Parse(kind Kind, body []byte) (*Payload, error) {
 }
 
 func (p *Payload) validate() error {
-	if (p.Target == model.ResourceRef{}) {
+	if !isName(p.Target.Name) || p.Target.Namespace != "" && !isName(p.Target.Namespace) {
 		return ErrNoTarget
 	}
 	return nil
 }
+
+// isName reports whether a Kubernetes object can have this name. A target goes
+// to a terminal and into chats, and whoever raises an alert chooses it.
+func isName(s string) bool { return nameRE.MatchString(s) }
 
 // --- Alertmanager -----------------------------------------------------------
 //
@@ -445,6 +449,9 @@ func targetFromLabels(labels map[string]any) (model.ResourceRef, bool) {
 			ns, _ = labels[k].(string)
 		}
 	}
+	if ns != "" && !isName(ns) {
+		return model.ResourceRef{}, false // without it, another namespace would be investigated
+	}
 	exporter := false
 	if s, _ := labels["exported_namespace"].(string); s != "" {
 		exporter = true
@@ -460,7 +467,7 @@ func targetFromLabels(labels map[string]any) (model.ResourceRef, bool) {
 		if k.typ == "namespace" || (k.key == "pod" && exporter) {
 			continue
 		}
-		if s, ok := labels[k.key].(string); ok && s != "" {
+		if s, ok := labels[k.key].(string); ok && isName(s) {
 			return model.ResourceRef{Kind: k.typ, Namespace: ns, Name: s}, true
 		}
 	}

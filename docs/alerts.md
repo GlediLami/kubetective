@@ -194,7 +194,10 @@ workloads, images and services are not. Post only to channels that may see them.
 | PagerDuty | The incident title, for example `deployment/checkout in namespace prod`, then the service name |
 | Slack | The command text: `deployment/checkout ns=prod since=2h` |
 
-A payload that names no Kubernetes target is refused with a message.
+A payload that names no Kubernetes target is refused with a message. A label counts only if
+its value can be the name of a Kubernetes object: small letters, digits, dots and dashes.
+Otherwise the next label is used. An alert with such a namespace is not investigated, because
+the target would be searched in the wrong place.
 
 ## Without alerts: a scheduled scan
 

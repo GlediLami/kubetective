@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/redact"
@@ -215,7 +216,7 @@ func Plain(res *api.InvestigationResult) string {
 	if id := recordName(res.Meta.RecordID); id != "" {
 		line("Record: %s", id)
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return Visible(strings.TrimRight(b.String(), "\n"))
 }
 
 // Past describes one earlier incident in a sentence.
@@ -291,10 +292,21 @@ func clusterName(meta model.ResultMeta) string {
 	return ""
 }
 
+// Visible drops the characters that a terminal or a chat acts on instead of
+// showing: escape sequences, and marks that turn the text around.
+func Visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 // clean scrubs secrets and folds the text to one line.
 func clean(s string) string {
 	indent := s[:len(s)-len(strings.TrimLeft(s, " "))]
-	return indent + strings.Join(strings.Fields(redact.Scrub(s)), " ")
+	return indent + Visible(strings.Join(strings.Fields(redact.Scrub(s)), " "))
 }
 
 var mdEscaper = strings.NewReplacer(
