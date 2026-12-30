@@ -265,8 +265,9 @@ const (
 
 // Categories of evidence gaps that other packages look for.
 const (
-	GapPermission = "permission" // Expected holds what may not be read
-	GapNotFound   = "not-found"  // the target does not exist
+	GapPermission = "permission"  // Expected holds what may not be read
+	GapNotFound   = "not-found"   // the target does not exist
+	GapReadFailed = "read-failed" // Expected holds what could not be read
 )
 
 // StatusUnknown is the status of an incident that is real and unexplained.

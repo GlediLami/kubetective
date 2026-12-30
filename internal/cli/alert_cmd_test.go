@@ -9,26 +9,35 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/scheme"
 
 	"github.com/GlediLami/kubetective/internal/alert"
 	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
+var noCRD = regexp.MustCompile(`fluxcd|argoproj|gateway\.networking|cert-manager`)
+
 // apiHandler answers like a small cluster.
 func apiHandler(w workload) http.Handler {
 	lists := map[string][]runtime.Object{}
 	single := map[string]runtime.Object{}
 	put := func(path, name string, o runtime.Object) {
+		if kinds, _, err := scheme.Scheme.ObjectKinds(o); err == nil {
+			o.GetObjectKind().SetGroupVersionKind(kinds[0]) // the dynamic client needs it
+		}
 		lists[path] = append(lists[path], o)
 		single[path+"/"+name] = o
 	}
+	single["/api/v1/namespaces/prod"] = &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "prod"}}
 	for _, o := range w.objects() {
 		switch o := o.(type) {
 		case *appsv1.Deployment:
@@ -51,8 +60,10 @@ func apiHandler(w workload) http.Handler {
 			_ = json.NewEncoder(rw).Encode(o)
 		} else if items, ok := lists[r.URL.Path]; ok {
 			_ = json.NewEncoder(rw).Encode(map[string]any{"items": items})
-		} else if strings.Contains(r.URL.Path, "fluxcd") || strings.Contains(r.URL.Path, "argoproj") {
+		} else if noCRD.MatchString(r.URL.Path) {
 			http.NotFound(rw, r) // what a real server says without the CRD
+		} else if strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews") {
+			_, _ = rw.Write([]byte(`{"kind":"SelfSubjectAccessReview","apiVersion":"authorization.k8s.io/v1","status":{"allowed":true}}`))
 		} else if r.URL.Path == "/version" {
 			_, _ = rw.Write([]byte(`{"major":"1","minor":"34"}`))
 		} else if strings.HasSuffix(r.URL.Path, "s") {
@@ -108,7 +119,7 @@ func TestAlertReplies(t *testing.T) {
 			[]string{"KubeDeploymentReplicasMismatch is firing.\ndeployment/prod/checkout: ", "\nCause (", "Not checked: Prometheus (access denied)\n"}},
 		{"does not fit", "CPUThrottlingHigh", brokenImage("checkout"), investigateOptions{}, []string{"CPUThrottlingHigh is firing.", "\nFound on the same workload and may not be why the alert fires ("}},
 		{"unknown name", "HighLatency", brokenImage("checkout"), investigateOptions{}, []string{"\nFound on the same workload ("}},
-		{"no such target", "HighLatency", healthy("other"), investigateOptions{}, []string{"HighLatency is firing.\n", "no verdict", "Not checked: Kubernetes (not found)"}},
+		{"no such target", "HighLatency", healthy("other"), investigateOptions{}, []string{"HighLatency is firing.\ndeployment/checkout does not exist in namespace prod\n", "Cluster: prod-eu\n"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p, err := alert.Parse(alert.Alertmanager, []byte(alertmanagerBody(c.alert, "checkout")))

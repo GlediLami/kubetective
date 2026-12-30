@@ -40,7 +40,11 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
 
 	if text := NotFound(res); text != "" {
-		_, err := fmt.Fprintf(w, "**%s**\n", esc(text))
+		if res.Alert != nil {
+			p("%s\n\n", esc(Firing(res.Alert)))
+		}
+		p("**%s**\n", esc(text))
+		_, err := io.WriteString(w, b.String())
 		return err
 	}
 	inc := res.Incident
@@ -153,7 +157,7 @@ func Plain(res *api.InvestigationResult) string {
 	line := func(format string, args ...any) {
 		b.WriteString(clean(fmt.Sprintf(format, args...)) + "\n")
 	}
-	top := score.Top(res.Hypotheses)
+	top, missing := score.Top(res.Hypotheses), NotFound(res)
 	if res.Alert != nil && !quiet(res) {
 		b.WriteString(Firing(res.Alert) + "\n")
 	}
@@ -183,6 +187,8 @@ func Plain(res *api.InvestigationResult) string {
 			}
 			line("  - %s", u)
 		}
+	case missing != "":
+		line("%s", missing)
 	case inc.Status == model.StatusNoData:
 		line("%s: no verdict, the target could not be read", inc.Target)
 	case res.Alert != nil:
@@ -190,7 +196,7 @@ func Plain(res *api.InvestigationResult) string {
 	default:
 		line("%s: no Kubernetes fault found", inc.Target)
 	}
-	if n := NotChecked(res); n != "" {
+	if n := NotChecked(res); n != "" && missing == "" {
 		b.WriteString("Not checked: " + n + "\n")
 	}
 	if len(res.SeenBefore) > 0 {

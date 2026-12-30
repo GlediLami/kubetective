@@ -25,6 +25,9 @@ import (
 func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Explanation) error {
 	inc := res.Incident
 	if text := report.NotFound(res); text != "" {
+		if res.Alert != nil {
+			fmt.Fprintln(w, report.Firing(res.Alert))
+		}
 		fmt.Fprintln(w, text)
 		return nil
 	}

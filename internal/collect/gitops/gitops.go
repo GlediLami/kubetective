@@ -7,7 +7,7 @@
 // runs the apps of many teams, and a broken one next door explains nothing.
 //
 // The collector is failure-tolerant: missing CRDs are silent, and a refused read
-// becomes a gitops.unread observation, which the engine reports as a gap.
+// becomes a read.failed observation, which the engine reports as a gap.
 package gitops
 
 import (
@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	"github.com/GlediLami/kubetective/internal/collect"
+	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
 )
 
@@ -63,8 +64,8 @@ func (c *Collector) ID() string { return "gitops" }
 type run struct {
 	*Collector
 	objects   []*object
-	installed bool              // some GitOps API answered or exists
-	unread    map[string]string // what could not be read: the error, or "" if refused
+	installed bool // some GitOps API answered or exists
+	unread    k8scollect.Unread
 	obs       []model.Observation
 	refs      []model.SourceRef
 }
@@ -73,31 +74,23 @@ func (c *Collector) Collect(ctx context.Context, scope *collect.ScopePlan) ([]mo
 	if c.dyn == nil || len(scope.Targets) == 0 {
 		return nil, nil, nil
 	}
-	r := &run{Collector: c, unread: map[string]string{}}
+	r := &run{Collector: c}
 	r.objects = r.objectsOf(ctx, scope)
 	if len(r.objects) == 0 {
 		return nil, nil, nil
 	}
-	r.flux(ctx, fluxKustomizationGVR, "Flux Kustomizations")
-	r.flux(ctx, fluxHelmReleaseGVR, "Flux HelmReleases")
+	r.flux(ctx, fluxKustomizationGVR)
+	r.flux(ctx, fluxHelmReleaseGVR)
 	r.argocd(ctx)
 	if !r.installed {
 		return nil, nil, nil // without GitOps, nothing is missing
 	}
-	for _, what := range sortedKeys(r.unread) {
-		payload := map[string]any{"what": what, "refused": r.unread[what] == ""}
-		if msg := r.unread[what]; msg != "" {
-			payload["message"] = msg
-		}
-		r.obs = append(r.obs, collect.NewObservation("gitops.unread", model.SourceRef{System: "gitops", Query: "read " + what},
-			scope.Now, scope.Targets[0], payload, 1.0))
-	}
-	return r.obs, r.refs, nil
+	return append(r.obs, r.unread.Observations("gitops", scope.Targets[0])...), r.refs, nil
 }
 
 // flux follows the labels that Flux puts on what it applies. They name one
 // object, in any namespace. Only without them are the usual namespaces listed.
-func (r *run) flux(ctx context.Context, gvr schema.GroupVersionResource, what string) {
+func (r *run) flux(ctx context.Context, gvr schema.GroupVersionResource) {
 	seen := map[string]bool{}
 	for _, o := range r.objects {
 		ns, name := o.labels[gvr.Group+"/namespace"], o.labels[gvr.Group+"/name"]
@@ -106,7 +99,7 @@ func (r *run) flux(ctx context.Context, gvr schema.GroupVersionResource, what st
 		}
 		seen[ns+"/"+name] = true
 		u, err := r.dyn.Resource(gvr).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
-		if r.failed(gvr, what, err) || otherCluster(u) {
+		if r.failed(gvr, ns, err) || otherCluster(u) {
 			continue
 		}
 		r.addFlux(u, match{by: "labels", objects: []*object{o}})
@@ -116,7 +109,7 @@ func (r *run) flux(ctx context.Context, gvr schema.GroupVersionResource, what st
 	}
 	for _, ns := range r.fluxNamespaces() {
 		list, err := r.dyn.Resource(gvr).Namespace(ns).List(ctx, metav1.ListOptions{})
-		if r.failed(gvr, what, err) {
+		if r.failed(gvr, ns, err) {
 			continue
 		}
 		for i := range list.Items {
@@ -142,7 +135,7 @@ func (r *run) fluxNamespaces() []string {
 // workload says in which one.
 func (r *run) argocd(ctx context.Context) {
 	list, err := r.dyn.Resource(argocdAppGVR).List(ctx, metav1.ListOptions{})
-	if r.failed(argocdAppGVR, "Argo CD applications", err) {
+	if r.failed(argocdAppGVR, "", err) {
 		return
 	}
 	for i := range list.Items {
@@ -154,17 +147,16 @@ func (r *run) argocd(ctx context.Context) {
 
 // failed notes why a read brought nothing. A missing CRD is a normal, silent
 // condition for clusters without Flux or Argo CD.
-func (r *run) failed(gvr schema.GroupVersionResource, what string, err error) bool {
+func (r *run) failed(gvr schema.GroupVersionResource, ns string, err error) bool {
 	switch {
 	case err == nil:
 		r.installed = true
 		return false
 	case apierrors.IsNotFound(err) || meta.IsNoMatchError(err):
 	case !r.served(gvr):
-	case apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err):
-		r.installed, r.unread[what] = true, ""
 	default:
-		r.installed, r.unread[what] = true, truncate(err.Error(), 160)
+		r.installed = true
+		r.unread.Note(err, gvr, ns)
 	}
 	return true
 }

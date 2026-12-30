@@ -210,10 +210,10 @@ func TestRefusedReads(t *testing.T) {
 	unread := func(c *Collector) string {
 		var out []string
 		for _, o := range collected(t, c, "deployment", "api") {
-			if o.Kind != "gitops.unread" || o.Payload["refused"] != true {
+			if o.Kind != "read.failed" || o.Payload["refused"] != true {
 				t.Errorf("got %+v", o)
 			}
-			out = append(out, str(o.Payload, "what"))
+			out = append(out, str(o.Payload, "resource"))
 		}
 		return strings.Join(out, ", ")
 	}
@@ -224,17 +224,21 @@ func TestRefusedReads(t *testing.T) {
 	if got := unread(New(refuse(nil)).WithDiscovery(served{"argoproj.io/v1alpha1": "rollouts"})); got != "" {
 		t.Errorf("only Argo Rollouts, got %q", got)
 	}
-	if got := unread(New(refuse(nil)).WithDiscovery(served{"argoproj.io/v1alpha1": "applications"})); got != "Argo CD applications, the labels of deployments" {
+	if got := unread(New(refuse(nil)).WithDiscovery(served{"argoproj.io/v1alpha1": "applications"})); got != "applications.argoproj.io, deployments" {
 		t.Errorf("got %q", got)
 	}
-	if got := unread(New(refuse(nil))); !strings.Contains(got, "Flux HelmReleases, Flux Kustomizations") {
+	if got := unread(New(refuse(nil))); !strings.Contains(got, "helmreleases.helm.toolkit.fluxcd.io, kustomizations.kustomize.toolkit.fluxcd.io") {
 		t.Errorf("got %q", got)
 	}
 	if got := unread(New(refuse(apierrors.NewNotFound(schema.GroupResource{}, "x")))); got != "" {
 		t.Errorf("missing CRDs, got %q", got)
 	}
 	obs := collected(t, New(refuse(errors.New("timeout"))), "deployment", "api")
-	if len(obs) != 4 || obs[0].Payload["refused"] != false || obs[0].Payload["message"] != "timeout" {
+	kinds := map[string]bool{} // Flux is read in two namespaces
+	for _, o := range obs {
+		kinds[str(o.Payload, "resource")] = true
+	}
+	if len(kinds) != 4 || obs[0].Payload["refused"] != false || obs[0].Payload["reason"] != "no answer" {
 		t.Errorf("got %+v", obs)
 	}
 }

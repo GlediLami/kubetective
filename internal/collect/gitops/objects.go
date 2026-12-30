@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -130,11 +129,7 @@ func (r *run) objectsOf(ctx context.Context, scope *collect.ScopePlan) []*object
 func (r *run) read(ctx context.Context, gvr schema.GroupVersionResource, o *object, set *objectSet) {
 	u, err := r.dyn.Resource(gvr).Namespace(o.namespace).Get(ctx, o.name, metav1.GetOptions{})
 	if err != nil {
-		if apierrors.IsForbidden(err) {
-			r.unread["the labels of "+gvr.Resource] = ""
-		} else if !apierrors.IsNotFound(err) {
-			r.unread["the labels of "+gvr.Resource] = truncate(err.Error(), 160)
-		}
+		r.unread.NoteFor(err, gvr, o.namespace, "the labels that Flux and Argo CD set")
 		return
 	}
 	o.labels, o.annotations = u.GetLabels(), u.GetAnnotations()

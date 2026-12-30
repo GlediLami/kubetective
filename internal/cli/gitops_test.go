@@ -200,7 +200,7 @@ func TestRefusedGitOpsIsAGap(t *testing.T) {
 	if err := renderText(&out, res, nil); err != nil {
 		t.Fatal(err)
 	}
-	const want = "may not read Argo CD applications, so a GitOps change behind this could be missed"
+	const want = "no permission to read applications.argoproj.io. Not checked: changes by Argo CD"
 	if n := strings.Count(out.String(), want); n != 1 || strings.Contains(out.String(), "collector gitops failed") {
 		t.Errorf("gap shown %d times:\n%s", n, out.String())
 	}

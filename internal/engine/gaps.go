@@ -54,7 +54,10 @@ func unreadGaps(obs []model.Observation, home string, broken bool) []model.Evide
 			where[l] = append(where[l], ns)
 		}
 	}
-	var out []model.EvidenceGap
+	// One kind can be read for several reasons. It is still one missing right.
+	type kind struct{ what, reason string }
+	var kinds []kind
+	lost := map[kind][]string{}
 	for _, l := range order {
 		what := l.resource
 		if ns := where[l]; !slices.Equal(ns, []string{home}) && !slices.Equal(ns, []string{""}) {
@@ -62,11 +65,20 @@ func unreadGaps(obs []model.Observation, home string, broken bool) []model.Evide
 		} else if ns[0] == "" && strings.HasPrefix(l.resource, "pods") || ns[0] == "" && l.resource == "deployments" {
 			what += " in all namespaces"
 		}
-		g := model.EvidenceGap{Category: model.GapPermission, Expected: what,
-			Description: fmt.Sprintf("no permission to read %s. Not checked: %s", what, l.lost)}
-		if l.reason != "" {
-			g.Category = "read-failed"
-			g.Description = fmt.Sprintf("could not read %s (%s). Not checked: %s", what, l.reason, l.lost)
+		k := kind{what, l.reason}
+		if lost[k] == nil {
+			kinds = append(kinds, k)
+		}
+		lost[k] = append(lost[k], l.lost)
+	}
+	var out []model.EvidenceGap
+	for _, k := range kinds {
+		hidden := strings.Join(lost[k], ", ")
+		g := model.EvidenceGap{Category: model.GapPermission, Expected: k.what,
+			Description: fmt.Sprintf("no permission to read %s. Not checked: %s", k.what, hidden)}
+		if k.reason != "" {
+			g.Category = model.GapReadFailed
+			g.Description = fmt.Sprintf("could not read %s (%s). Not checked: %s", k.what, k.reason, hidden)
 		}
 		out = append(out, g)
 	}

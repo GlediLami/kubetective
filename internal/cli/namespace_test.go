@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
+	gitopscollect "github.com/GlediLami/kubetective/internal/collect/gitops"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/diag"
 	"github.com/GlediLami/kubetective/internal/engine"
@@ -292,16 +294,27 @@ func TestEveryReadIsOnTheList(t *testing.T) {
 	bad := brokenImage("web")
 	bad.spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "cfg"}}}}
 	bad.spec.Volumes = []corev1.Volume{{Name: "v", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "data"}}}}
-	c := cluster([]runtime.Object{pendingPod(func(*corev1.Pod) {})}, bad, healthy("db"))
+	zero := int32(0)
+	c := cluster([]runtime.Object{pendingPod(func(*corev1.Pod) {}), suspendedJob(nil),
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "zero", Namespace: "prod"}, Spec: appsv1.DeploymentSpec{Replicas: &zero}}}, bad, healthy("db"))
+	c.Resources = append(c.Resources, &metav1.APIResourceList{GroupVersion: "keda.sh/v1alpha1"})
+	// The Flux labels make it read one object by name.
+	labelled := customObj("apps/v1", "Deployment", "prod", "web", nil)
+	labelled.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": "apps", "kustomize.toolkit.fluxcd.io/namespace": "flux-system", "helm.toolkit.fluxcd.io/name": "web", "helm.toolkit.fluxcd.io/namespace": "flux-system"})
 	ext := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gateways"}:             "GatewayList",
 		{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"}:           "HTTPRouteList",
 		{Group: "cert-manager.io", Version: "v1", Resource: "certificates"}:                   "CertificateList",
 		{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}: "CustomResourceDefinitionList",
-	})
-	eng := newEngine(k8scollect.New(c).WithDynamic(ext))
+		{Group: "kueue.x-k8s.io", Version: "v1beta2", Resource: "workloads"}:                  "WorkloadList",
+		{Group: "keda.sh", Version: "v1alpha1", Resource: "scaledobjects"}:                    "ScaledObjectList",
+		{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}:                 "ApplicationList",
+		{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Resource: "kustomizations"}:     "KustomizationList",
+		{Group: "helm.toolkit.fluxcd.io", Version: "v2", Resource: "helmreleases"}:            "HelmReleaseList",
+	}, labelled)
+	eng := newEngine(k8scollect.New(c).WithDynamic(ext), gitopscollect.New(ext))
 	for _, kind := range []string{"pod", "deployment", "statefulset", "daemonset", "service", "job", "cronjob", "ingress", "httproute", "gateway", "namespace"} {
-		for _, name := range []string{"web", "prod", "train-1"} {
+		for _, name := range []string{"web", "prod", "train-1", "train", "zero"} {
 			if _, err := eng.Investigate(context.Background(), &api.InvestigationRequest{Target: model.ResourceRef{Kind: kind, Namespace: "prod", Name: name}, Window: api.Since(time.Hour), Scope: api.ScopeOptions{Logs: true}}); err != nil {
 				t.Fatal(err)
 			}
@@ -316,14 +329,19 @@ func TestEveryReadIsOnTheList(t *testing.T) {
 		if a.GetSubresource() != "" {
 			r += "/" + a.GetSubresource()
 		}
-		seen[r] = true
+		seen[r], seen[a.GetVerb()+" "+r] = true, true
 		if r != "resource" && !slices.ContainsFunc(k8scollect.Reads, func(x k8scollect.Read) bool {
 			return x.Resource == r && x.Group == a.GetResource().Group && slices.Contains(x.Verbs, a.GetVerb())
 		}) {
 			t.Errorf("%s %s is read and not on the list", a.GetVerb(), r)
 		}
 	}
-	if len(seen) < 20 {
+	for _, r := range []string{"list workloads", "list scaledobjects", "list applications", "list kustomizations", "get kustomizations", "list helmreleases", "get helmreleases"} {
+		if !seen[r] {
+			t.Errorf("nothing did %s, so this test does not cover it", r)
+		}
+	}
+	if len(seen) < 40 {
 		t.Errorf("only %d kinds were read, so this test shows little", len(seen))
 	}
 }

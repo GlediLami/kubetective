@@ -27,6 +27,10 @@ const (
 
 type blindSpot struct{ resource, namespace, lost, need, reason string }
 
+// Unread are the reads that failed. The collector for Flux and Argo CD uses it
+// too, so that a report has one way to say this.
+type Unread []blindSpot
+
 func refused(err error) bool { return apierrors.IsForbidden(err) }
 
 // unread notes a read that failed. Something that does not exist is an answer.
@@ -35,6 +39,20 @@ func (c *run) unread(err error, resource, ns string) {
 }
 
 func (c *run) unreadFor(err error, resource, ns, lost, need string) {
+	c.blind.note(err, resource, ns, lost, need)
+}
+
+// Note adds a read that failed, with what the Reads list says about its kind.
+func (u *Unread) Note(err error, gvr schema.GroupVersionResource, ns string) {
+	u.NoteFor(err, gvr, ns, lost(nameOf(gvr)))
+}
+
+// NoteFor is Note with its own text for what the failure hides.
+func (u *Unread) NoteFor(err error, gvr schema.GroupVersionResource, ns, lost string) {
+	u.note(err, nameOf(gvr), ns, lost, "")
+}
+
+func (u *Unread) note(err error, resource, ns, lost, need string) {
 	if err == nil || apierrors.IsNotFound(err) || errors.Is(err, context.Canceled) {
 		return
 	}
@@ -45,25 +63,25 @@ func (c *run) unreadFor(err error, resource, ns, lost, need string) {
 			b.reason = "no answer"
 		}
 	}
-	for i, have := range c.blind {
+	for i, have := range *u {
 		if have.resource == resource && have.namespace == ns && have.lost == lost {
 			if need == "" {
-				c.blind[i].need = ""
+				(*u)[i].need = ""
 			}
 			return
 		}
 	}
-	c.blind = append(c.blind, b)
+	*u = append(*u, b)
 }
 
-// blindObservations carry no time, so they stay out of the timeline.
-func (c *run) blindObservations(target model.ResourceRef) []model.Observation {
-	sort.Slice(c.blind, func(i, j int) bool {
-		a, b := c.blind[i], c.blind[j]
+// Observations carry no time, so they stay out of the timeline.
+func (u Unread) Observations(system string, target model.ResourceRef) []model.Observation {
+	sort.Slice(u, func(i, j int) bool {
+		a, b := u[i], u[j]
 		return a.resource+"/"+a.namespace+"/"+a.lost < b.resource+"/"+b.namespace+"/"+b.lost
 	})
 	var out []model.Observation
-	for _, b := range c.blind {
+	for _, b := range u {
 		p := map[string]any{"resource": b.resource, "in_namespace": b.namespace, "lost": b.lost, "refused": b.reason == ""}
 		if b.reason != "" {
 			p["reason"] = b.reason
@@ -71,7 +89,7 @@ func (c *run) blindObservations(target model.ResourceRef) []model.Observation {
 		if b.need != "" {
 			p["need"] = b.need
 		}
-		out = append(out, collect.NewObservation("read.failed", model.SourceRef{System: "k8s", Query: "read " + b.resource}, time.Time{}, target, p, 1.0))
+		out = append(out, collect.NewObservation("read.failed", model.SourceRef{System: system, Query: "read " + b.resource}, time.Time{}, target, p, 1.0))
 	}
 	return out
 }

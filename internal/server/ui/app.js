@@ -103,7 +103,7 @@ function say(o) {
   switch (o.kind) {
     case "git.commit": return `Commit ${p.sha}: ${(p.message || "").split("\n")[0]}`;
     case "gitops.state": return `${p.controller || "GitOps"} reports ${[p.health, p.sync, p.condition].filter(Boolean).join(", ") || "its state"}`;
-    case "gitops.unread": return `${p.refused ? "May" : "Could"} not read ${p.what}`;
+    case "read.failed": return `${p.refused ? "May" : "Could"} not read ${p.resource}`;
     case "container.terminated": return `${p.container} ended: ${p.reason || "no reason"}, exit code ${p.exit_code}`;
     case "container.waiting": return `${p.container} waits: ${p.reason || "no reason"}${p.last_reason ? `, last ended with ${p.last_reason}` : ""}`;
     case "container.running": return `${p.container} runs${p.ready === false ? ", not ready" : ""}${p.restarts ? `, ${count(p.restarts, "restart")}` : ""}`;

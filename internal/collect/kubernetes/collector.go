@@ -75,9 +75,9 @@ type run struct {
 	nodePods        map[string][]corev1.Pod // pods by node
 	sizes           map[string][]workloadSize
 	revisions       map[string][]appsv1.ControllerRevision
-	keda            *bool       // whether the cluster has KEDA, nil until asked
-	blind           []blindSpot // reads that failed
-	crds            *crdCache   // the only cache that outlives a run
+	keda            *bool     // whether the cluster has KEDA, nil until asked
+	blind           Unread    // reads that failed
+	crds            *crdCache // the only cache that outlives a run
 }
 
 type podList struct {
@@ -196,7 +196,7 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		obs = append(obs, collect.NewObservation(o.Kind, ref, o.Timestamp, res, o.Payload, 1.0))
 	}
 	if len(scope.Targets) > 0 {
-		obs = append(obs, c.blindObservations(scope.Targets[0])...)
+		obs = append(obs, c.blind.Observations("k8s", scope.Targets[0])...)
 	}
 	// Dedup at the boundary: overlapping scope expansion (e.g. deployment
 	// state fetched both directly and via the pod owner chain) emits the same

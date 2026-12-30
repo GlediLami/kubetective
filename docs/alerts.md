@@ -135,14 +135,24 @@ target could not be read, there is no verdict:
 
 ```
 HighLatency is firing.
-deployment/prod/checkout: no verdict, the target could not be read
-Not checked: Kubernetes (not found)
+deployment/payments/a: no verdict, the target could not be read
+Not checked: deployments (access denied), pods (access denied), services (access denied), 1 more
 Cluster: prod-eu
-Record: incident-1798636139-checkout
+Record: incident-1798636979-a
 ```
 
-- **Not checked** is a short list of sources that failed or gave nothing. The
-  full list is under `EVIDENCE GAPS` in the report.
+If the target does not exist, the answer is only that:
+
+```
+HighLatency is firing.
+deployment/checkout does not exist in namespace prod
+Cluster: prod-eu
+Record: incident-1798636968-checkout
+```
+
+- **Not checked** is a short list of sources that failed or gave nothing, and of what
+  [your account may not read](guide.md#with-access-to-one-namespace), such as
+  `Argo CD (access denied)`. The full list is under `EVIDENCE GAPS` in the report.
 - **Cluster** is your `cluster_id`, or else the [context](configuration.md#which-cluster-is-used). Inside a pod without a `cluster_id` the line is missing.
 - A Slack command has no alert, so its answer starts with the target.
 

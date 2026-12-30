@@ -223,7 +223,8 @@ func silentGaps(res *api.InvestigationResult, open bool) []string {
 	if !configured("prometheus") {
 		out = append(out, "Prometheus (not configured)")
 	}
-	if pods && !logs {
+	unread := slices.ContainsFunc(res.EvidenceGaps, func(g model.EvidenceGap) bool { return strings.HasPrefix(g.Expected, "pods/log") })
+	if pods && !logs && !unread {
 		out = append(out, "container logs (none read)")
 	}
 	if configured("loki") && !loki {
@@ -264,6 +265,12 @@ func shortGap(g model.EvidenceGap, open bool) string {
 		}
 		return clean(name + " (" + failure(m[3]) + ")")
 	}
+	if g.Category == model.GapPermission && g.Expected != "" {
+		return clean(kindName(g.Expected) + " (access denied)")
+	}
+	if g.Category == model.GapReadFailed && g.Expected != "" {
+		return clean(kindName(g.Expected) + " (" + failure(g.Description) + ")")
+	}
 	s := g.Expected
 	if s == "" {
 		s = g.Description
@@ -275,6 +282,25 @@ func shortGap(g model.EvidenceGap, open bool) string {
 	return s
 }
 
+// plainNames are what people call these kinds.
+var plainNames = map[string]string{
+	"pods/log":                 "container logs",
+	"applications.argoproj.io": "Argo CD",
+	"kustomizations.kustomize.toolkit.fluxcd.io": "Flux Kustomizations",
+	"helmreleases.helm.toolkit.fluxcd.io":        "Flux HelmReleases",
+	"workloads.kueue.x-k8s.io":                   "Kueue",
+	"scaledobjects.keda.sh":                      "KEDA",
+}
+
+// kindName shortens what a gap names, such as "pods in kube-system".
+func kindName(what string) string {
+	kind, _, _ := strings.Cut(what, " ")
+	if name := plainNames[kind]; name != "" {
+		return name
+	}
+	return what
+}
+
 // failure sorts an error into a word. Quoted parts are names and URLs, which
 // can hold any of these words.
 func failure(msg string) string {
@@ -284,7 +310,7 @@ func failure(msg string) string {
 		{"forbidden", "access denied"}, {"(403)", "access denied"},
 		{"unauthorized", "login refused"}, {"(401)", "login refused"},
 		{"not found", "not found"}, {"(404)", "not found"},
-		{"connection refused", "not reachable"}, {"no such host", "not reachable"}, {"no route to host", "not reachable"},
+		{"no answer", "no answer"}, {"connection refused", "not reachable"}, {"no such host", "not reachable"}, {"no route to host", "not reachable"},
 	} {
 		if strings.Contains(msg, c.word) {
 			return c.says

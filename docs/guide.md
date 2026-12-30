@@ -173,7 +173,7 @@ check of Flux fails for the same reason. The report blames a change, so it looks
 If the account may not read these objects, the report says so under EVIDENCE GAPS:
 
 ```
-! may not read Argo CD applications, so a GitOps change behind this could be missed [gitops-unread]
+! no permission to read applications.argoproj.io. Not checked: changes by Argo CD [permission]
 ```
 
 A cluster without Flux and Argo CD shows nothing. The [cluster role](../deploy/rbac.yaml) has

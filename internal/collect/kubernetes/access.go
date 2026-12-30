@@ -65,9 +65,9 @@ var Reads = []Read{
 	{Group: certificateGVR.Group, Resource: "certificates", Verbs: []string{"list"}, Lost: "TLS certificates that expired or were not issued", Optional: true},
 	{Group: kueueWorkloadGVR.Group, Resource: "workloads", Verbs: []string{"list"}, Lost: "what a Job in a Kueue queue waits for", Optional: true, Qualified: true},
 	{Group: scaledObjectGVR.Group, Resource: "scaledobjects", Verbs: []string{"list"}, Lost: "workloads that KEDA scaled to 0 on purpose", Optional: true, Qualified: true},
-	{Group: "kustomize.toolkit.fluxcd.io", Resource: "kustomizations", Verbs: []string{"list"}, Lost: "the state of Flux Kustomizations", Optional: true},
-	{Group: "helm.toolkit.fluxcd.io", Resource: "helmreleases", Verbs: []string{"list"}, Lost: "the state of Flux HelmReleases", Optional: true},
-	{Group: "argoproj.io", Resource: "applications", Verbs: []string{"list"}, Lost: "the state of Argo CD Applications", Cluster: true, Optional: true},
+	{Group: "kustomize.toolkit.fluxcd.io", Resource: "kustomizations", Verbs: []string{"get", "list"}, Lost: "changes by Flux Kustomizations", Optional: true, Qualified: true},
+	{Group: "helm.toolkit.fluxcd.io", Resource: "helmreleases", Verbs: []string{"get", "list"}, Lost: "changes by Flux HelmReleases", Optional: true, Qualified: true},
+	{Group: "argoproj.io", Resource: "applications", Verbs: []string{"list"}, Lost: "changes by Argo CD", Cluster: true, Optional: true, Qualified: true},
 }
 
 func nameOf(gvr schema.GroupVersionResource) string {

@@ -104,6 +104,21 @@ func TestNotChecked(t *testing.T) {
 			r.EvidenceGaps = []model.EvidenceGap{gap("collector prometheus failed: prometheus collector: no pod targets in prior observations")}
 			return r
 		}, ""},
+		{"reads that failed", func() *api.InvestigationResult {
+			r := withCause(live("prometheus"), "KubePodCrashLooping", model.CatMemory)
+			r.EvidenceGaps = []model.EvidenceGap{
+				{Category: model.GapPermission, Expected: "applications.argoproj.io", Description: "no permission to read applications.argoproj.io. Not checked: changes by Argo CD"},
+				{Category: model.GapPermission, Expected: "pods in kube-system", Description: "x"},
+				{Category: model.GapReadFailed, Expected: "helmreleases.helm.toolkit.fluxcd.io in flux-system, prod", Description: "could not read y (Timeout). Not checked: z"}}
+			r.Observations = append(r.Observations, series)
+			return r
+		}, "Argo CD (access denied), pods in kube-system (access denied), Flux HelmReleases (timeout)"},
+		{"refused logs are named once", func() *api.InvestigationResult {
+			r := live("prometheus")
+			r.Observations = append(r.Observations[:1:1], series)
+			r.EvidenceGaps = []model.EvidenceGap{{Category: model.GapPermission, Expected: "pods/log", Description: "x"}}
+			return r
+		}, "container logs (access denied), application metrics"},
 		{"a replay", func() *api.InvestigationResult {
 			r := live()
 			r.Meta.SourcesConfigured = []string{"replay"}
