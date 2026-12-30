@@ -1068,7 +1068,9 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
   listed as a hint, because declaring a port is optional. It is a cause when a second fact says the
   same: a probe of the pod passes on another port, or a caller logs a refused connection.
 - When a password is refused, the report names the Secret and the key on both sides, as far as the
-  specs name them. It never reads the Secret, so it cannot say which side is wrong.
+  specs name them. It never reads the Secret, so it cannot say which side is wrong. It names a service
+  of the cluster only when the log names it, or when it is the only one the pod calls that is this kind
+  of server, by its image or its name. When the log names another host, no service is named.
 - What sends a SIGKILL from outside of a container is not in the API. The report names the node.
 - A commit is linked by time and by what it changed. That is strong evidence, not proof.
   The report shows both, and you decide.
@@ -1113,7 +1115,8 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 - A provisioner is found by the arguments and the name of its Deployment. One that runs as a
   DaemonSet or outside of the cluster is not found, and then the report only names it.
 - A mounted ConfigMap is linked to a log line by the path of the file. A program that does not log
-  the path gives no link.
+  the path gives no link. The line with the path has to be the error, or the next line has to give a
+  place in the file, such as "line 4".
 - A workload that is ready and loses a pod less often than every 10 minutes can be missed. See
   [pods that failed earlier](#pods-that-failed-earlier).
 - A CronJob with `Forbid` is reported from the second skipped run on, and only when the run takes

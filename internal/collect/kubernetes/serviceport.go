@@ -173,7 +173,7 @@ func (c *run) whoIsRefused(ctx context.Context, svc model.ResourceRef) (out []st
 			}
 			continue
 		}
-		if analyze.RefusedBy(strings.Split(string(raw), "\n"), svc.Name, ip) {
+		if analyze.RefusedBy(strings.Split(string(raw), "\n"), svc.Name, svc.Namespace, ip) {
 			out = append(out, name)
 		}
 	}

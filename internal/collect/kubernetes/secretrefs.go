@@ -51,6 +51,10 @@ func (c *run) behindService(ctx context.Context, svc *corev1.Service, payload ma
 		if len(p.OwnerReferences) > 0 {
 			payload["backend_kind"], payload["backend"] = workloadKind(p), WorkloadName(p)
 		}
+		// The image says what kind of server it is.
+		if len(p.Spec.Containers) > 0 {
+			payload["backend_image"] = p.Spec.Containers[0].Image
+		}
 		if len(refs) > 0 {
 			payload["backend_secrets"] = refs
 		}

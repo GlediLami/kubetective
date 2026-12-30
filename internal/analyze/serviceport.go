@@ -23,14 +23,15 @@ var (
 	listensRE     = regexp.MustCompile(`(?i)\b(?:listen(?:ing)?|serving|started|running)\b.*?[:\s](\d{2,5})\b`)
 )
 
-// RefusedBy reports a log whose last failed call was refused by this Service.
-func RefusedBy(lines []string, service, ip string) bool {
+// RefusedBy reports a log whose last failed call was refused by this Service. The caller
+// is in the same namespace.
+func RefusedBy(lines []string, service, ns, ip string) bool {
 	line, _ := lastUnreached(lines)
 	if line == "" || !refusedCallRE.MatchString(line) {
 		return false
 	}
 	host := Unreached{Target: targetOf(line, false)}.Host()
-	return strings.Split(host, ".")[0] == service || ip != "" && ip != "None" && (host == ip || strings.Contains(line, "("+ip+")"))
+	return IsService(host, service, ns, ns) || ip != "" && ip != "None" && (host == ip || strings.Contains(line, "("+ip+")"))
 }
 
 // ListensElsewhere finds these Services. A log line of a pod that names the port as open
