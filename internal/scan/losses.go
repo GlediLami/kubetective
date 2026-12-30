@@ -53,11 +53,19 @@ func lostByController(ctx context.Context, client kubernetes.Interface, groups m
 		}
 		events = append(events, list...)
 	}
-	if len(owners) == 0 {
-		return true
-	}
+	// The controller of a StatefulSet can delete the failed pod without an event of its
+	// own (seen with Kubernetes 1.36), so those of the kubelet count too.
 	evicted, err := read(k8scollect.ReasonEvicted)
 	events = append(events, evicted...)
+	for k, g := range groups {
+		kind := map[string]string{"statefulset": "StatefulSet", "daemonset": "DaemonSet"}[g.Target.Kind]
+		if kind != "" && g.now == 0 && slices.ContainsFunc(evicted, func(e corev1.Event) bool {
+			o := e.InvolvedObject
+			return o.Kind == "Pod" && o.Namespace == g.Target.Namespace && k8scollect.OwnsByName(kind, g.Target.Name, o.Name)
+		}) {
+			owners[k] = corev1.ObjectReference{Kind: kind, Namespace: g.Target.Namespace, Name: g.Target.Name}
+		}
+	}
 	for k, o := range owners {
 		if l := k8scollect.LostPods(events, o.Kind, o.Namespace, o.Name, versionSince(ctx, client, o), opt.Now); l != nil {
 			g := groups[k]

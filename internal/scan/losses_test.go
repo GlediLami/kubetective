@@ -2,6 +2,7 @@ package scan
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,10 +76,17 @@ func TestPodsThatTheirControllerDeletes(t *testing.T) {
 		}
 		return objs
 	}
+	// Kubernetes 1.36 on kind had no event of the controller about the failed pod.
+	kubeletOnly := func(objs []runtime.Object) []runtime.Object {
+		return slices.DeleteFunc(objs, func(o runtime.Object) bool { e, ok := o.(*corev1.Event); return ok && e.Reason != "Evicted" })
+	}
 	for name, c := range map[string]struct {
 		objs []runtime.Object
 		want string // empty when it is quiet
 	}{
+		"only the kubelet says so":      {kubeletOnly(setWith(29*time.Minute, 75*time.Second, 20, own)), "20 pods of statefulset/prod/db failed like this"},
+		"only the kubelet, two waves":   {kubeletOnly(waves(2, "db-0", "db-1", "db-2")), ""},
+		"only the kubelet, three waves": {kubeletOnly(waves(3, "db-0", "db-1", "db-2")), "9 pods of statefulset/prod/db failed like this"},
 		"evicted 20 times":              {setWith(29*time.Minute, 75*time.Second, 20, own), "20 pods of statefulset/prod/db failed like this"},
 		"no event says why":             {setWith(29*time.Minute, 75*time.Second, 20, ""), "20 pods of statefulset/prod/db failed like this"},
 		"one node again and again":      {daemon("a", "a", "a", "a"), "4 pods of daemonset/prod/agent failed like this"},

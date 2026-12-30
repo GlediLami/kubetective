@@ -55,7 +55,7 @@ func LostPods(events []corev1.Event, kind, ns, name string, after, now time.Time
 		}
 		slot := ""
 		switch {
-		case e.Reason == ReasonEvicted && o.Kind == "Pod" && ownsByName(kind, name, o.Name):
+		case e.Reason == ReasonEvicted && o.Kind == "Pod" && OwnsByName(kind, name, o.Name):
 			if slot = o.Name; kind == "DaemonSet" && e.Source.Host != "" {
 				slot = e.Source.Host
 			}
@@ -139,8 +139,8 @@ func firstMatch(re *regexp.Regexp, s string) string {
 	return ""
 }
 
-// ownsByName tells by its name whose pod it was, because the pod is gone.
-func ownsByName(kind, name, pod string) bool {
+// OwnsByName tells by its name whose pod it was, because the pod is gone.
+func OwnsByName(kind, name, pod string) bool {
 	rest, ok := strings.CutPrefix(pod, name+"-")
 	if !ok || rest == "" {
 		return false
