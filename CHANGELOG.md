@@ -71,6 +71,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
   pod go, cannot count its pods, or is not counted at all. Now each of these has its own step.
 - After about ten similar events Kubernetes puts words before their message. Rules that read how a message begins
   missed those.
+- `investigate` took 20 seconds and more for a workload with 80 failed pods, such as evicted ones. It asked the API
+  server about each pod again. Now it reads what the pods share once, and only the newest 3 failed pods in full.
 - Alerts that waited when `serve` stopped were lost without a word. Now it answers them first, for up to 25 seconds,
   and logs the rest.
 

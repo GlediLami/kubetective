@@ -521,23 +521,6 @@ func since(p *corev1.Pod) time.Time {
 	return p.CreationTimestamp.Time
 }
 
-// failedAt is when a failed pod stopped. An evicted pod may have no container
-// statuses left, but its conditions changed when it was evicted.
-func failedAt(p *corev1.Pod) time.Time {
-	at := p.CreationTimestamp.Time
-	for _, c := range p.Status.Conditions {
-		if c.LastTransitionTime.After(at) {
-			at = c.LastTransitionTime.Time
-		}
-	}
-	for _, s := range p.Status.ContainerStatuses {
-		if t := s.State.Terminated; t != nil && t.FinishedAt.After(at) {
-			at = t.FinishedAt.Time
-		}
-	}
-	return at
-}
-
 func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) {
 	var res *api.InvestigationResult
 	defer func() {
@@ -866,3 +849,5 @@ func sentences(parts []string) string {
 	}
 	return strings.Join(parts, ". ")
 }
+
+var failedAt = k8scollect.FailedAt

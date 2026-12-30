@@ -27,6 +27,14 @@ func ShareLists(ctx context.Context) context.Context {
 	return context.WithValue(ctx, listsKey{}, &lists{m: map[string]*answer{}})
 }
 
+// ShareReads does the same for one investigation, and keeps what a scan shares already.
+func ShareReads(ctx context.Context) context.Context {
+	if ctx.Value(listsKey{}) != nil {
+		return ctx
+	}
+	return ShareLists(ctx)
+}
+
 // List calls read, or returns the answer of an earlier call with the same key.
 // Whoever asks while the first call runs waits for it, until ctx ends.
 //

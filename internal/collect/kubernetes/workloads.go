@@ -41,15 +41,8 @@ func (c *run) collectJob(ctx context.Context, scope *collect.ScopePlan, ns, name
 	if err != nil {
 		return obs, refs, fmt.Errorf("list pods in namespace %s: %w", ns, err)
 	}
-	for i := range pods {
-		if !ownedBy(pods[i].OwnerReferences, "Job", job.UID) {
-			continue
-		}
-		if o, r, perr := c.collectPod(ctx, scope, ns, pods[i].Name); perr == nil {
-			obs, refs = append(obs, o...), append(refs, r...)
-		}
-	}
-	return obs, refs, nil
+	o, r := c.collectPods(ctx, scope, ownedPods(pods, "Job", job.UID))
+	return append(obs, o...), append(refs, r...), nil
 }
 
 func jobRef(ns, name string) model.SourceRef {
