@@ -1,0 +1,66 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: edge-tools}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: store, labels: {proxy: enabled}}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: injector, namespace: edge-tools}
+spec:
+  secretName: injector-tls
+  dnsNames: [injector.edge-tools.svc]
+  issuerRef: {kind: ClusterIssuer, name: corp-ca-2026}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: injector, namespace: edge-tools}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: injector}}
+  template:
+    metadata: {labels: {app: injector}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      volumes: [{name: tls, secret: {secretName: injector-tls}}]
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        volumeMounts: [{name: tls, mountPath: /tls}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: injector, namespace: edge-tools}
+spec: {selector: {app: injector}, ports: [{port: 443, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: store, namespace: store}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: store}}
+  template:
+    metadata: {labels: {app: store}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: store, namespace: store}
+spec: {selector: {app: store}, ports: [{port: 80, targetPort: 8080}]}

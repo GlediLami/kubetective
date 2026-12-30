@@ -161,6 +161,21 @@ var traceRules = map[string]traceRule{
 	"crashloop.probekill": {onSelf, func(o model.Observation, _ string) bool { return probeKill(o) }},
 	"probe.kill":          {onSelf, func(o model.Observation, _ string) bool { return probeKill(o) }},
 
+	"crashloop.dnsdown":     {anywhere, coreDNS},
+	"crashloop.configfile":  {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"crashloop.missingfile": {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"crashloop.readonly":    {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"crashloop.denied":      {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"job.configfile":        {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"job.missingfile":       {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"job.readonly":          {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"job.denied":            {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"unreached.call":        {onSelf, kind("log.snippet")},
+	"unreached.probe":       {onSelf, event("Unhealthy")},
+	"unreached.young":       {onSelf, kind("pod.state")},
+	"unreached.broken":      {onSelf, kind("container.running", "pod.state")},
+	"probe.unreached":       {onSelf, kind("log.snippet")},
+
 	"probe.event":    {onSelf, event("Unhealthy")},
 	"probe.message":  {onSelf, quoted(event("Unhealthy"))},
 	"probe.restart":  {onSelf, hasRestarts},
@@ -212,9 +227,11 @@ var traceRules = map[string]traceRule{
 	"scheduling.requests": {onSelf, kind("container.spec")},
 	"scheduling.pvc":      {anywhere, kind("pvc.state")},
 
-	"pvc.pending": {onSelf, kind("pvc.state")},
-	"pvc.request": {onSelf, kind("pvc.state")},
-	"pvc.event":   {onSelf, quoted(kind("event.recorded"))},
+	"pvc.pending":         {onSelf, kind("pvc.state")},
+	"pvc.request":         {onSelf, kind("pvc.state")},
+	"pvc.provisioner":     {onSelf, kind("pvc.state")},
+	"pvc.provisionerdown": {onSelf, kind("pvc.state")},
+	"pvc.event":           {onSelf, quoted(kind("event.recorded"))},
 
 	"service.noendpoints": {onSelf, kind("service.state")},
 	"service.selector":    {onSelf, kind("service.state")},
@@ -230,6 +247,16 @@ var traceRules = map[string]traceRule{
 
 	"nodenotready.condition": {onSelf, nodeDown},
 	"nodenotready.message":   {onSelf, nodeDown},
+	"nodenotready.waiting":   {anywhere, kind("scheduling.nodes")},
+	"scheduling.nodedown":    {anywhere, nodeDown},
+	"stuckrun.active":        {onSelf, kind("cronjob.state")},
+	"stuckrun.skipped":       {onSelf, kind("cronjob.state")},
+	"stuckrun.usual":         {onSelf, kind("cronjob.state")},
+	"stuckrun.replaced":      {onSelf, kind("cronjob.state")},
+	"stuckrun.policy":        {onSelf, kind("cronjob.state")},
+	"stuckrun.log":           {onWorkload, kind("log.snippet")},
+	"stuckrun.ended":         {onWorkload, kind("container.terminated")},
+	"stuckrun.sidecar":       {onWorkload, kind("container.running")},
 	"nodenotready.pods":      {anywhere, kind("pod.state")},
 	"nodenotready.lease":     {onSelf, kind("node.state")},
 	"nodenotready.event":     {onSelf, quoted(func(o model.Observation, _ string) bool { return NodeTrouble(o) })},
@@ -377,7 +404,8 @@ var traceRules = map[string]traceRule{
 
 	"dns.events":  {anywhere, dnsEvent},
 	"dns.coredns": {anywhere, coreDNS},
-	"dns.symptom": {onSelf, anyOf(crash, waiting)},
+	"dns.lookup":  {onSelf, kind("log.snippet")},
+	"dns.symptom": {onSelf, anyOf(crash, waiting, event("Unhealthy"), kind("log.snippet"))},
 	"dns.oom":     {onSelf, oomKill},
 }
 
@@ -397,7 +425,7 @@ func createRefused(o model.Observation, _ string) bool {
 func nodeDown(o model.Observation, _ string) bool { return NodeDown(o) }
 
 func coreDNS(o model.Observation, _ string) bool {
-	return o.Kind == "deployment.state" && (strings.Contains(o.Resource.Name, "coredns") || strings.Contains(o.Resource.Name, "kube-dns"))
+	return o.Kind == "dns.state" || o.Kind == "deployment.state" && (strings.Contains(o.Resource.Name, "coredns") || strings.Contains(o.Resource.Name, "kube-dns"))
 }
 
 func dnsEvent(o model.Observation, _ string) bool {

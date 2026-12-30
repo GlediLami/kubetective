@@ -1,0 +1,16 @@
+name: live-config-file-broken
+description: >-
+  RECORDED LIVE. A process ends because it cannot parse its config file. A rollout before it changed
+  only RELEASE. The mount of the ConfigMap was added by hand, because the version that
+  recorded it did not read mounts.
+
+ground_truth:
+  root_cause: >-
+    The value of cacheTTL in the ConfigMap is a string, and the program wants a number.
+  who: workload
+  top_hypothesis_category: crashloop
+  min_score: 0.85
+  expected_finding_analyzers: [crashloop]
+  expected_status: CRASHLOOPBACKOFF
+  names: key container-1.json of ConfigMap
+  never_names: [RELEASE]

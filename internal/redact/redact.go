@@ -433,9 +433,10 @@ var identityKeys = map[string]string{
 	"configmap":                 "workload",
 	"missing_gateways":          "workload",
 	"cordoned_nodes":            "node",
+	"down_nodes":                "node",
+	"active_job":                "workload",
 	"holders":                   "workload",
 	"port_holders":              "workload",
-	"scaled_to_zero":            "workload",
 	"queue":                     "workload",
 	"managed_by":                "workload",
 	"held_by":                   "workload",
@@ -444,6 +445,8 @@ var identityKeys = map[string]string{
 	"cr_name":                   "workload",
 	"claim":                     "workload",
 	"volume":                    "workload",
+	"by_name":                   "workload",
+	"object_name":               "workload",
 	"workloads":                 "workload",
 	"pull_secrets":              "workload",
 	"failing_pull_secrets":      "workload",
@@ -457,8 +460,8 @@ var structuralKeys = map[string]bool{
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
 	"health": true, "sync": true, "controller": true, "workload_health": true, "workload_sync": true,
 	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "root_failing_reason": true, "field": true, "blocked_direction": true,
-	"queue_state": true, "queue_reason": true, "held_by_kind": true, "held_by_group": true, "object_group": true, "scaled_down_by": true, "scaled_down_until": true,
-	"resource": true, "lost": true, "need": true, "state": true, "backing": true,
+	"queue_state": true, "queue_reason": true, "held_by_kind": true, "held_by_group": true, "object_group": true, "by_kind": true, "object_kind": true, "workload_kind": true, "unset_resources": true, "scaled_down_by": true, "scaled_down_until": true,
+	"resource": true, "lost": true, "need": true, "state": true, "backing": true, "issuer_state": true,
 }
 
 // refInText is how messages of Flux name an object: Deployment/prod/api,
@@ -603,7 +606,12 @@ func (r *Redactor) payloadString(key, val string) string {
 		return val
 	case "namespace_selector", "object_selector", "match_conditions":
 		return "<redacted>"
-	case "similar", "used_by", "backed_by", "source_object", "waits_for":
+	case "similar", "used_by", "backed_by", "provisioner_workload", "scaled_down", "source_object", "waits_for", "issuer":
+		return r.resourceString(val)
+	case "scaled_to_zero": // records of v1.6 and older hold only a name
+		if !strings.Contains(val, "/") {
+			return r.workloads.get(val)
+		}
 		return r.resourceString(val)
 	case "taint_key", "node_taint": // a taint of your own can name a team
 		if commonTaintRE.MatchString(val) {

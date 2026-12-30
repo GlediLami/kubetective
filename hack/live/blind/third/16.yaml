@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: argocd}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: billing}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: billing-api, namespace: billing}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: billing-api}}
+  template:
+    metadata: {labels: {app: billing-api}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: billing-api, namespace: billing}
+spec: {selector: {app: billing-api}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: billing-schema
+  namespace: billing
+  annotations: {argocd.argoproj.io/hook: PreSync}
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command: [sh, -c, "echo applying 0042_invoice_lines.sql; echo 'ERROR: relation \"invoice_lines\" already exists'; exit 1"]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: billing, namespace: argocd}
+spec:
+  project: default
+  source: {repoURL: "https://git.example.com/shop/deploy.git", path: billing, targetRevision: main}
+  destination: {server: "https://kubernetes.default.svc", namespace: billing}
+  syncPolicy: {automated: {prune: true, selfHeal: true}}
+status:
+  reconciledAt: "@NOW@"
+  health: {status: Healthy}
+  sync:
+    status: OutOfSync
+    revision: 7c1e0b94d2a85f6e3b7790c41d5a2e8f60b3c9d1
+    comparedTo:
+      source: {repoURL: "https://git.example.com/shop/deploy.git", path: billing, targetRevision: main}
+      destination: {server: "https://kubernetes.default.svc", namespace: billing}
+  conditions:
+  - type: SyncError
+    message: "Failed last sync attempt to 7c1e0b94d2a85f6e3b7790c41d5a2e8f60b3c9d1: one or more synchronization tasks completed unsuccessfully (retried 2 times)."
+    lastTransitionTime: "@AGO1M@"
+  history:
+  - id: 11
+    revision: 2f9ad6b7710c4e58a3cb0e9f7d1846253ea0bb7c
+    deployStartedAt: "@AGO2D@"
+    deployedAt: "@AGO2D@"
+    source: {repoURL: "https://git.example.com/shop/deploy.git", path: billing, targetRevision: main}
+  resources:
+  - {group: apps, version: v1, kind: Deployment, namespace: billing, name: billing-api, status: OutOfSync, health: {status: Healthy}}
+  - {version: v1, kind: Service, namespace: billing, name: billing-api, status: Synced, health: {status: Healthy}}
+  operationState:
+    phase: Failed
+    message: one or more synchronization tasks completed unsuccessfully (retried 2 times).
+    startedAt: "@AGO3M@"
+    finishedAt: "@AGO1M@"
+    retryCount: 2
+    operation:
+      initiatedBy: {automated: true}
+      retry: {limit: 2}
+      sync: {prune: true, revision: 7c1e0b94d2a85f6e3b7790c41d5a2e8f60b3c9d1}
+    syncResult:
+      revision: 7c1e0b94d2a85f6e3b7790c41d5a2e8f60b3c9d1
+      source: {repoURL: "https://git.example.com/shop/deploy.git", path: billing, targetRevision: main}
+      resources:
+      - group: batch
+        version: v1
+        kind: Job
+        namespace: billing
+        name: billing-schema
+        hookType: PreSync
+        hookPhase: Failed
+        syncPhase: PreSync
+        message: Job has reached the specified backoff limit

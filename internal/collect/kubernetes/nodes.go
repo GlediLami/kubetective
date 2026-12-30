@@ -48,7 +48,7 @@ func (c *run) collectNode(ctx context.Context, scope *collect.ScopePlan, name st
 	res := model.ResourceRef{Kind: "node", Name: name}
 	pods, podsKnown := c.podsOn(ctx, name)
 	obs := nodeObservations(node, refs[0])
-	state := c.nodeState(ctx, node, pods, podsKnown)
+	state := c.nodeState(ctx, node, pods, podsKnown, scope.Window.Start)
 	volumes, detaching := c.volumesOf(ctx, node, res)
 	if len(detaching) > 0 {
 		state["detaching"] = detaching
@@ -89,7 +89,7 @@ func ended(p *corev1.Pod) bool {
 	return p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed
 }
 
-func (c *run) nodeState(ctx context.Context, n *corev1.Node, pods []*corev1.Pod, podsKnown bool) map[string]any {
+func (c *run) nodeState(ctx context.Context, n *corev1.Node, pods []*corev1.Pod, podsKnown bool, since time.Time) map[string]any {
 	info := n.Status.NodeInfo
 	p := map[string]any{"kubelet_version": info.KubeletVersion, "runtime_version": info.ContainerRuntimeVersion, "cordoned": n.Spec.Unschedulable}
 	v, err := c.client.Discovery().ServerVersion()
@@ -103,6 +103,7 @@ func (c *run) nodeState(ctx context.Context, n *corev1.Node, pods []*corev1.Pod,
 	if young := c.youngPods(pods); len(young) > 0 {
 		p["young_pods"] = young
 	}
+	c.recordRestart(n, pods, since, p)
 	if n.Spec.Unschedulable {
 		if by, at := lastSetBy(n.ManagedFields, "f:spec", "f:unschedulable"); by != "" {
 			p["cordoned_by"], p["cordoned_seconds"] = by, secondsSince(at, c.now)
@@ -130,6 +131,24 @@ func (c *run) nodeState(ctx context.Context, n *corev1.Node, pods []*corev1.Pod,
 		p["lease_missing"] = true
 	}
 	return p
+}
+
+// recordRestart says that the node went down and came back since then.
+func (c *run) recordRestart(n *corev1.Node, pods []*corev1.Pod, since time.Time, p map[string]any) {
+	var lost []LostPod
+	for _, pod := range pods {
+		if l, ok := LostOf(pod, since); ok {
+			lost = append(lost, l)
+		}
+	}
+	at, ready, ok := NodeRestart(n, lost)
+	if !ok {
+		return
+	}
+	p["restarted_pods"], p["restarted_seconds"], p["restarted_at"] = int64(len(lost)), secondsSince(at, c.now), at.UTC().Format(time.RFC3339)
+	if !ready.IsZero() {
+		p["restarted_ready_at"] = ready.UTC().Format(time.RFC3339)
+	}
 }
 
 // youngPods are the ones that failingHere leaves out.

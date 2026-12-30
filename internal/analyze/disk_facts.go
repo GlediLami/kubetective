@@ -38,9 +38,9 @@ var (
 	watchesRE = regexp.MustCompile(`(?i)inotify|fsnotify|file ?watch|\bwatch(?:er|ers|es)?\b`)
 	// otherRE are kernel tables that answer with ENOSPC too. No disk is full then,
 	// and the line does not say enough to name a cause.
-	otherRE  = regexp.MustCompile(`(?i)semaphore|semget|netlink|\be?bpf|\bmap\b|cgroup|/sys/|/proc/|ipset|iptables|nf_tables|nftables|conntrack|\bVF\b`)
-	pathRE   = regexp.MustCompile(`(?:^|[\s"'=:(\[,` + "`" + `])(/[A-Za-z0-9._@%+~][A-Za-z0-9._@%+~/-]*)`)
-	sourceRE = regexp.MustCompile(`\.(?:m?js|cjs|ts|go|py|rb|java|php|rs|c|cc|cpp)$`)
+	otherRE      = regexp.MustCompile(`(?i)semaphore|semget|netlink|\be?bpf|\bmap\b|cgroup|/sys/|/proc/|ipset|iptables|nf_tables|nftables|conntrack|\bVF\b`)
+	diskPathRE   = regexp.MustCompile(`(?:^|[\s"'=:(\[,` + "`" + `])(/[A-Za-z0-9._@%+~][A-Za-z0-9._@%+~/-]*)`)
+	diskSourceRE = regexp.MustCompile(`\.(?:m?js|cjs|ts|go|py|rb|java|php|rs|c|cc|cpp)$`)
 )
 
 // DiskLine reads a log line about a disk that is full, or that only looks so.
@@ -67,8 +67,8 @@ func DiskLine(line string) (DiskSign, bool) {
 	default:
 		return s, false
 	}
-	for _, m := range pathRE.FindAllStringSubmatch(line, -1) {
-		if p := strings.TrimRight(m[1], ".:/"); p != "" && !sourceRE.MatchString(p) {
+	for _, m := range diskPathRE.FindAllStringSubmatch(line, -1) {
+		if p := strings.TrimRight(m[1], ".:/"); p != "" && !diskSourceRE.MatchString(p) {
 			s.Paths = append(s.Paths, p)
 		}
 	}

@@ -27,7 +27,9 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/sandbox"
 	"github.com/GlediLami/kubetective/internal/analyze/scheduling"
 	"github.com/GlediLami/kubetective/internal/analyze/service"
+	"github.com/GlediLami/kubetective/internal/analyze/stuckrun"
 	"github.com/GlediLami/kubetective/internal/analyze/terminating"
+	"github.com/GlediLami/kubetective/internal/analyze/unreached"
 	"github.com/GlediLami/kubetective/internal/analyze/upstream"
 	"github.com/GlediLami/kubetective/internal/analyze/volumeattach"
 	"github.com/GlediLami/kubetective/internal/collect"
@@ -55,6 +57,7 @@ func contractFactory(cs ...collect.Collector) api.Investigator {
 		createblocked.New(), nodenotready.New(), loadbalancer.New(), volumeattach.New(),
 		sandbox.New(), containerstart.New(), job.New(), terminating.New(),
 		netpolicy.New(), route.New(), certificate.New(), failedupdate.New(),
+		unreached.New(), stuckrun.New(),
 	} {
 		areg.Register(a)
 	}

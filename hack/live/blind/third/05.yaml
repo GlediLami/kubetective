@@ -1,0 +1,70 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: partner}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: portal, namespace: partner}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: portal}}
+  template:
+    metadata: {labels: {app: portal}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      volumes: [{name: state, emptyDir: {}}]
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          if [ ! -f /state/started ]; then
+            touch /state/started
+            echo "legacy-db is not reachable yet, giving up"
+            exit 1
+          fi
+          mkdir -p /w
+          echo ok >/w/index.html
+          echo listening on 8080
+          exec httpd -f -p 8080 -h /w
+        volumeMounts: [{name: state, mountPath: /state}]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: portal, namespace: partner}
+spec: {selector: {app: portal}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: legacy-db, namespace: partner}
+spec: {ports: [{name: pg, port: 5432, targetPort: 5432}]}
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata: {name: legacy-db-1, namespace: partner, labels: {kubernetes.io/service-name: legacy-db}}
+addressType: IPv4
+endpoints: [{addresses: [203.0.113.60], conditions: {ready: true}}]
+ports: [{name: pg, port: 5432, protocol: TCP}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: mail, namespace: partner}
+spec: {type: ExternalName, externalName: smtp.example.com}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: import-2026-12, namespace: partner}
+spec:
+  backoffLimit: 4
+  template:
+    spec:
+      restartPolicy: OnFailure
+      volumes: [{name: state, emptyDir: {}}]
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command: [sh, -c, "if [ -f /state/tried ]; then echo imported 4211 rows; exit 0; fi; touch /state/tried; echo connection reset by peer; exit 1"]
+        volumeMounts: [{name: state, mountPath: /state}]

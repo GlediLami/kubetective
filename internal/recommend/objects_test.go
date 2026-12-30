@@ -50,7 +50,7 @@ func TestAdviceNamesTheObject(t *testing.T) {
 		"a name in the logs": {model.CatDNS, "x", label("log", "no such host"), "check the name that the log cannot resolve"},
 		"pods not ready":     {model.CatService, "Service x has no ready endpoints", nil, "fix the service selector"},
 		// The sentence is unknown, so the advice of the table stays.
-		"unknown sentence": {model.CatHPA, "something new", nil, "raise maxReplicas or fix the workload"},
+		"unknown sentence": {model.CatHPA, "something new", nil, "raise maxReplicas or fix pod/api-1"},
 	} {
 		res := result(tc.cat, tc.claim, tc.labels, on("node-1"))
 		recs := For(res)
@@ -82,7 +82,7 @@ func TestAdviceHasNoUnsafeCommand(t *testing.T) {
 func TestAdviceForAFailedJob(t *testing.T) {
 	res := result(model.CatJob, "Job backup failed: its container exits with code 3", nil)
 	res.Hypotheses[0].ID, res.Incident.Target = "job-failure.backup", model.ResourceRef{Kind: "job", Namespace: "prod", Name: "backup"}
-	if got, want := For(res)[0].Action, "read why it exits: kubectl logs job/backup -n prod. Then fix it, then create the Job again"; got != want {
+	if got, want := For(res)[0].Action, "read why job/backup exits: kubectl logs job/backup -n prod. Then fix it, then create the Job again"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
 }

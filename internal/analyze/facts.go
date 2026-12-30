@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
@@ -18,6 +19,9 @@ import (
 // StartupGrace is how long a pod may stay not-ready before that counts as a
 // symptom. Every healthy rollout passes through these states.
 const StartupGrace = 60
+
+// RunStuckAfter is how long, in seconds, a run has to go on before it counts as stuck.
+const RunStuckAfter = 180
 
 // str reads a string payload field.
 func str(p map[string]any, key string) string {
@@ -615,4 +619,38 @@ func PullSecrets(obs []model.Observation, pod model.ResourceRef) ([]string, bool
 		}
 	}
 	return nil, false
+}
+
+// TooEarly names a pod that is not ready and had no time to get there, or is empty. It
+// is also empty when another pod had that time, or when one crashed already.
+func TooEarly(obs []model.Observation) string {
+	down := map[string]bool{}
+	for _, o := range obs {
+		switch o.Kind {
+		case "pod.state":
+			down[o.Resource.String()] = down[o.Resource.String()] || str(o.Payload, "phase") == "Pending"
+		case "container.running", "container.waiting":
+			if o.Payload["ready"] != true && o.Payload["init"] != true {
+				down[o.Resource.String()] = true
+			}
+		case "container.terminated":
+			if str(o.Payload, "reason") != "Completed" {
+				return ""
+			}
+		}
+	}
+	first := ""
+	for _, o := range obs {
+		if o.Kind != "pod.state" || !down[o.Resource.String()] {
+			continue
+		}
+		age, ok := PayloadInt64(o.Payload, "age_seconds")
+		if !ok || age >= StartupGrace {
+			return ""
+		}
+		if first == "" {
+			first = fmt.Sprintf("%s began to start %s ago", o.Resource, Moments(time.Duration(age)*time.Second))
+		}
+	}
+	return first
 }

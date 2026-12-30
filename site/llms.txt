@@ -18,7 +18,7 @@ Canonical project: KubeTective, source at https://github.com/GlediLami/kubetecti
 
 - Continuous monitoring in seconds. There is no operator. `kubetective scan` runs when asked, or on a schedule as a CronJob that posts only new problems to Slack (v1.3.0 or later).
 - Proof that a commit caused a failure. The link is a match in time and in what the commit changed (the diff is read since v1.4.0). Helm templates are not read.
-- Problems outside its 36 analyzers. The verdict is then "Unknown", with a list of what is visibly broken. Versions before 1.1.0 could name "a change" without evidence instead.
+- Problems outside its 38 analyzers. The verdict is then "Unknown", with a list of what is visibly broken. Versions before 1.1.0 could name "a change" without evidence instead.
 
 ## Install
 

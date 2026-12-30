@@ -23,6 +23,23 @@ func TestCredentials(t *testing.T) {
 
 		`{"user":"app","password":"hunter2","port":5432}`: `{"user":"app","password":"<redacted>","port":5432}`,
 
+		// Passwords with characters that should have been escaped.
+		"dial postgres://app:hun/ter2x@db:5432/app: refused": "dial postgres://<redacted>@db:5432/app: refused",
+		"dial postgres://app:hun@ter2x@db:5432/app: refused": "dial postgres://<redacted>@db:5432/app: refused",
+		"amqp://app:hun#ter2x@mq/v":                          "amqp://<redacted>@mq/v",
+		"mongodb://app:hunter2x@a:27017,b:27017/x":           "mongodb://<redacted>@a:27017,b:27017/x",
+		// The message was cut inside of the password.
+		"cannot fetch https://deploy:hunter2xhun…":   "cannot fetch https://<redacted>",
+		"cannot fetch https://deploy:hunter2xhun...": "cannot fetch https://<redacted>",
+
+		"root:hunter2x@tcp(db:3306)/x":                         "root:<redacted>@tcp(db:3306)/x",
+		"--password hunter2x --user app":                       "--password <redacted> --user app",
+		"password: hunter2x":                                   "password: <redacted>",
+		"Authorization: Basic YTpodW50":                        "Authorization: Basic <redacted>",
+		"X-Api-Key: hunter2xhunter2x":                          "X-Api-Key: <redacted>",
+		"AccountKey=hunter2x/hunter2x==;Suffix=x":              "AccountKey=<redacted>;Suffix=x",
+		"key sk_" + "live_hunter2xhunter2xhunter is not valid": "key <redacted> is not valid",
+
 		// The rules read these, so they have to stay as they are.
 		"ssh://git@github.com/org/repo":                                  "",
 		"git@github.com:org/repo.git":                                    "",
@@ -36,6 +53,19 @@ func TestCredentials(t *testing.T) {
 		"dial tcp 10.0.0.1:5432: connect: connection refused":            "",
 		"invalid bearer token":                                           "",
 		"https://prometheus.example.com/graph?g0.expr=up&token_type=jwt": "",
+		"https://host:8080/a/b@c":                                        "",
+		"https://host:8080/x?mail=somebody@example.com":                  "",
+		"connect to http://api:8080":                                     "",
+		"connect to http://api:8080: refused":                            "",
+		"connect to http://api:8080.":                                    "",
+		"Get \"http://[::1]:8080/x\": refused":                           "",
+		"kafka://a:9092,b:9092":                                          "",
+		`parse "http://api:http": invalid port ":http" after host`:       "",
+		"image registry:5000/shop/api@sha256:0123 not found":             "",
+		"flag --token required":                                          "",
+		"unknown flag: --password":                                       "",
+		"--token-file /var/run/secrets/token1":                           "",
+		"password: wrong":                                                "",
 		"max_tokens=100 tokens=5":                                        "",
 	} {
 		if want == "" {

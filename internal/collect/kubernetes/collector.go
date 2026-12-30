@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -84,12 +85,17 @@ type run struct {
 	unready         map[string][]customObject
 	unreadCRDs      map[string][]string // kinds that this account may not list
 	operatorsRead   bool
+	deploymentsRead bool
+	deployments     []appsv1.Deployment
+	deploymentsErr  error
 	downDeployments []*appsv1.Deployment
 	nodePods        map[string][]corev1.Pod // pods by node
 	sizes           map[string][]workloadSize
 	revisions       map[string][]appsv1.ControllerRevision
-	keda            *bool     // whether the cluster has KEDA, nil until asked
-	blind           Unread    // reads that failed
+	keda            *bool  // whether the cluster has KEDA, nil until asked
+	blind           Unread // reads that failed
+	templates       map[string]*corev1.PodTemplateSpec
+	limitRanges     map[string][]corev1.LimitRange
 	crds            *crdCache // the only cache that outlives a run
 
 	ownerKeys   []string
@@ -140,6 +146,7 @@ func (c *Collector) newRun(now time.Time) *run {
 		owned:   map[string]ownedWorkload{},
 		unready: map[string][]customObject{}, unreadCRDs: map[string][]string{}, nodePods: map[string][]corev1.Pod{},
 		sizes: map[string][]workloadSize{}, revisions: map[string][]appsv1.ControllerRevision{}, crds: &c.crds,
+		templates: map[string]*corev1.PodTemplateSpec{}, limitRanges: map[string][]corev1.LimitRange{},
 		ownerKeys: c.ownerKeys, ownerChosen: c.ownerChosen, certPercent: c.certPercent, owners: map[model.ResourceRef]bool{},
 	}
 	if r.now.IsZero() {
@@ -231,6 +238,7 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		o.Payload["context"] = true
 		obs = append(obs, collect.NewObservation(o.Kind, ref, o.Timestamp, res, o.Payload, 1.0))
 	}
+	obs = append(obs, c.clusterDNS(ctx, obs, scope.Logs || scope.WantsHint("logs"))...)
 	if len(scope.Targets) > 0 {
 		obs = append(obs, c.blind.Observations("k8s", scope.Targets[0])...)
 	}
@@ -270,7 +278,12 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 	}}
 	c.noteOwner("pod", ns, name, pod.ObjectMeta)
 	res := model.ResourceRef{Kind: "pod", Namespace: ns, Name: name}
-	obs := []model.Observation{podStateObservation(pod, res, refs[0], c.now)}
+	state := podStateObservation(pod, res, refs[0], c.now)
+	if l := c.injectedRefs(ctx, pod); len(l) > 0 {
+		state.Payload["injected_refs"] = l
+		state = collect.NewObservation(state.Kind, state.Source, state.Timestamp, res, state.Payload, 1.0)
+	}
+	obs := []model.Observation{state}
 	// Owner chain: emit one resource.owner observation per hop so the graph
 	// builder can link Pod ← ReplicaSet ← Deployment (or Pod ← Deployment).
 	obs = append(obs, c.ownerChainObservations(ctx, pod, res, refs[0])...)
@@ -296,13 +309,13 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 	// Container specs + states.
 	for i := range pod.Spec.Containers {
 		ctr := &pod.Spec.Containers[i]
-		obs = append(obs, containerSpecObservation(pod, ctr, res, refs[0], false))
+		obs = append(obs, c.containerSpec(ctx, pod, ctr, res, refs[0], false))
 		obs = append(obs, containerStateObservation(pod, ctr, res, refs[0], false, c.now))
 		obs = append(obs, previousTermination(pod, ctr.Name, res, refs[0], scope.Window)...)
 	}
 	for i := range pod.Spec.InitContainers {
 		ctr := &pod.Spec.InitContainers[i]
-		obs = append(obs, containerSpecObservation(pod, ctr, res, refs[0], true))
+		obs = append(obs, c.containerSpec(ctx, pod, ctr, res, refs[0], true))
 		obs = append(obs, containerStateObservation(pod, ctr, res, refs[0], true, c.now))
 	}
 
@@ -564,22 +577,28 @@ func (c *run) pvcObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 			continue
 		}
 		pvcRes := model.ResourceRef{Kind: "pvc", Namespace: pod.Namespace, Name: name}
+		evs, everr := c.eventsFor(ctx, pod.Namespace, "PersistentVolumeClaim", name, api.Window{})
+		payload := map[string]any{
+			"phase":       string(pvc.Status.Phase),
+			"requested":   pvc.Spec.Resources.Requests.Storage().String(),
+			"capacity":    pvc.Status.Capacity.Storage().String(),
+			"volume_name": pvc.Spec.VolumeName,
+			"pod":         pod.Name,
+		}
+		if pvc.Status.Phase == corev1.ClaimPending {
+			payload["age_seconds"] = secondsSince(pvc.CreationTimestamp.Time, c.now)
+			c.recordProvisioner(ctx, provisionerOf(pvc, evs), payload)
+		}
 		obs = append(obs, collect.NewObservation(
 			"pvc.state",
 			ref,
 			pvc.CreationTimestamp.Time,
 			pvcRes,
-			map[string]any{
-				"phase":       string(pvc.Status.Phase),
-				"requested":   pvc.Spec.Resources.Requests.Storage().String(),
-				"capacity":    pvc.Status.Capacity.Storage().String(),
-				"volume_name": pvc.Spec.VolumeName,
-				"pod":         pod.Name,
-			},
+			payload,
 			1.0,
 		))
 		// Binding failures arrive as events on the PVC itself.
-		if evs, err := c.eventsFor(ctx, pod.Namespace, "PersistentVolumeClaim", name, api.Window{}); err == nil {
+		if everr == nil {
 			obs = append(obs, evs...)
 		}
 	}
@@ -686,18 +705,19 @@ func (c *run) hpaObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 	return obs
 }
 
+// HPAGrace is how long an autoscaler may be without a reading.
+const HPAGrace = 3 * time.Minute
+
 // HPAProblem returns the condition that keeps an autoscaler from working, or nil.
 // A new one has no metrics for the first minute, and one that is switched off by
 // zero replicas is not broken.
-const hpaGrace = 3 * time.Minute
-
 func HPAProblem(hpa *autoscalingv2.HorizontalPodAutoscaler, now time.Time) *autoscalingv2.HorizontalPodAutoscalerCondition {
 	if now.Sub(hpa.CreationTimestamp.Time) < time.Minute {
 		return nil
 	}
 	for i := range hpa.Status.Conditions {
 		cond := &hpa.Status.Conditions[i]
-		if now.Sub(cond.LastTransitionTime.Time) < hpaGrace {
+		if now.Sub(cond.LastTransitionTime.Time) < HPAGrace {
 			continue // one missed reading is normal
 		}
 		if cond.Status == corev1.ConditionFalse && cond.Reason != "ScalingDisabled" &&
@@ -1036,7 +1056,7 @@ func closedGates(pod *corev1.Pod) (out []string, why string) {
 	return out, why
 }
 
-func containerSpecObservation(pod *corev1.Pod, ctr *corev1.Container, res model.ResourceRef, ref model.SourceRef, init bool) model.Observation {
+func (c *run) containerSpec(ctx context.Context, pod *corev1.Pod, ctr *corev1.Container, res model.ResourceRef, ref model.SourceRef, init bool) model.Observation {
 	ts := pod.CreationTimestamp.Time
 	if pod.Status.StartTime != nil {
 		ts = pod.Status.StartTime.Time
@@ -1052,6 +1072,18 @@ func containerSpecObservation(pod *corev1.Pod, ctr *corev1.Container, res model.
 	}
 	if p := probeFacts(ctr); len(p) > 0 {
 		payload["probes"] = p
+	}
+	if l := c.injections(ctx, pod, ctr); len(l) > 0 {
+		payload["injected"] = l
+	}
+	if l := c.configMounts(ctx, pod, ctr); len(l) > 0 {
+		payload["config_mounts"] = l
+	}
+	if readOnlyRoot(ctr) {
+		payload["read_only_root"] = true
+		if l := volumePaths(pod, ctr); len(l) > 0 {
+			payload["volume_paths"] = l
+		}
 	}
 	return collect.NewObservation("container.spec", ref, ts, res, payload, 1.0)
 }
@@ -1104,6 +1136,9 @@ func containerStateObservation(pod *corev1.Pod, ctr *corev1.Container, res model
 			if ts.IsZero() {
 				ts = pod.CreationTimestamp.Time
 			}
+			if t.Reason == "Completed" {
+				base["finished_seconds"] = secondsSince(ts, now)
+			}
 			kind := "container.terminated"
 			if init && t.ExitCode == 0 {
 				// The normal end of an init container is not a termination
@@ -1148,11 +1183,16 @@ func containerStateObservation(pod *corev1.Pod, ctr *corev1.Container, res model
 // previousTermination records how the container ended before its last restart.
 // A container is in the terminated state only for a moment. After that it waits
 // or runs again, and the kill that matters is in lastState alone. Only a
-// termination inside the window counts, or an old one would be reported forever.
+// termination inside the window counts, or an old one would be reported forever. A
+// container that crashes regularly gets more time, see analyze.StillCounts.
 func previousTermination(pod *corev1.Pod, container string, res model.ResourceRef, ref model.SourceRef, window api.Window) []model.Observation {
 	for _, st := range pod.Status.ContainerStatuses {
 		t := st.LastTerminationState.Terminated
-		if st.Name != container || t == nil || st.State.Terminated != nil || t.FinishedAt.IsZero() || !window.Contains(t.FinishedAt.Time) {
+		if st.Name != container || t == nil || st.State.Terminated != nil || t.FinishedAt.IsZero() {
+			continue
+		}
+		age := window.End.Sub(pod.CreationTimestamp.Time)
+		if !window.Contains(t.FinishedAt.Time) && !analyze.StillCounts(int64(st.RestartCount), window.End.Sub(t.FinishedAt.Time), age, 0) {
 			continue
 		}
 		if t.ExitCode == 0 && t.Reason != "OOMKilled" {
@@ -1165,6 +1205,8 @@ func previousTermination(pod *corev1.Pod, container string, res model.ResourceRe
 			"message":   t.Message,
 			"restarts":  st.RestartCount,
 			"previous":  true,
+
+			"pod_age_seconds": int64(max(age, 0).Seconds()),
 		}, 1.0)}
 	}
 	return nil

@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/pager"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect/gitops"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -61,7 +62,7 @@ const (
 // Group is what several broken workloads have in common.
 type Group struct {
 	ID    string `json:"id"`   // kind/name
-	Kind  string `json:"kind"` // service | registry | image | admission | volume | node | zone | node-pool | storage-class | deploy
+	Kind  string `json:"kind"` // service | registry | image | admission | volume | provisioner | node | zone | node-pool | storage-class | deploy
 	Name  string `json:"name"`
 	Basis string `json:"basis"` // verdict | comparison
 	Text  string `json:"text"`
@@ -99,9 +100,11 @@ type podFact struct {
 	images   []string
 	created  time.Time
 	broken   bool
-	// restarted is a pod that crashed once and is fine since then. It is no broken
-	// one, and no sign that all is well where it runs.
+	// restarted is a pod that crashed and is ready again. It is no broken one, and no
+	// sign that all is well where it runs.
 	restarted bool
+	// early is a pod that nobody can judge yet, so it counts for no side.
+	early bool
 }
 
 // seen collects what the parts of a scan read, so that the grouping compares the
@@ -110,15 +113,18 @@ type seen struct {
 	pods      []podFact
 	workloads []gitops.Workload
 	deploys   []gitops.Deploy // newest first, after byDeploy
+	// restarts are the nodes that went down and came back, see nodeRestarts.
+	restarts map[string]*nodeRestart
 }
 
-func (s *seen) pod(p *corev1.Pod, w model.ResourceRef, reason string) {
+func (s *seen) pod(p *corev1.Pod, w model.ResourceRef, reason string, back bool) {
 	if s == nil {
 		return
 	}
 	f := podFact{workload: w.String(), node: p.Spec.NodeName, created: p.CreationTimestamp.Time}
-	f.restarted = strings.HasPrefix(reason, restartedOnce)
-	f.broken = reason != "" && !f.restarted
+	f.early = strings.HasPrefix(reason, startingAt)
+	f.broken = reason != "" && !f.early
+	f.restarted = back && !f.broken
 	for _, v := range p.Spec.Volumes {
 		if v.PersistentVolumeClaim != nil {
 			f.claims = append(f.claims, p.Namespace+"/"+v.PersistentVolumeClaim.ClaimName)
@@ -184,7 +190,11 @@ type grouping struct {
 	verdict map[string]Item // investigated workloads
 	order   []string        // of the verdicts
 	broken  map[string]bool // all broken workloads
+	early   map[string]bool // workloads that the scan holds back
 	nodes   map[string]*corev1.Node
+	// restarts are the nodes that went down and came back.
+	restarts map[string]*nodeRestart
+	now      time.Time
 }
 
 // trait is one value that pods can share, such as a node.
@@ -212,7 +222,12 @@ func keys[V any](m map[string]V) []string {
 // workloads of the cluster, items the ones that were investigated.
 func findGroups(ctx context.Context, client kubernetes.Interface, opt Options, all, items []Item, res *Result) []Group {
 	out := []Group{} // never null in JSON
-	g := &grouping{pods: opt.seen.pods, verdict: map[string]Item{}, broken: map[string]bool{}}
+	g := &grouping{pods: opt.seen.pods, verdict: map[string]Item{}, broken: map[string]bool{}, early: map[string]bool{}, restarts: opt.seen.restarts, now: opt.Now}
+	for _, it := range res.TooEarly {
+		if it.Type == TypeWorkload {
+			g.early[it.Target.String()] = true
+		}
+	}
 	for _, it := range all {
 		g.broken[it.Target.String()] = true
 	}
@@ -286,6 +301,12 @@ func (g *grouping) byVerdict(opt Options) []Group {
 				x.Facts = append(x.Facts, "behind it is "+x.Root+", which is broken too")
 			}
 			x.Facts = append(x.Facts, "healthy workloads that call it are not counted, because a scan does not look into them")
+		case together.Provisioner:
+			if g.broken[c.Name] {
+				x.Root = c.Name
+				x.Facts = append(x.Facts, c.Name+" is broken too")
+			}
+			x.Facts = append(x.Facts, "healthy workloads are not counted, because their volumes exist already")
 		case together.Volume:
 			x.Facts = append(x.Facts, "healthy workloads that mount it are not counted, because they may only read")
 		case together.Admission:
@@ -298,6 +319,7 @@ func (g *grouping) byVerdict(opt Options) []Group {
 			} else {
 				x.Facts = append(x.Facts, fmt.Sprintf("%d of %d healthy pods that were made since %s use %s", x.Counts.Healthy, x.Counts.HealthyTotal, since, c.Name))
 			}
+			x.Facts = append(x.Facts, g.heldBack(func(p podFact) bool { return slices.ContainsFunc(p.images, func(i string) bool { return uses(c, i) }) })...)
 			if x.Counts.Healthy > 0 && c.Problem == "registry" {
 				x.Facts = append(x.Facts, "so the registry answers some nodes, or they had the image already")
 			}
@@ -322,12 +344,6 @@ func (g *grouping) behind(service string) string {
 // pull, so older ones say nothing.
 func (g *grouping) pulls(c *together.Cause, list []string, opt Options) *Counts {
 	n := &Counts{Of: "pods"}
-	uses := func(image string) bool {
-		if c.Kind == together.Registry {
-			return together.RegistryOf(image) == c.Name
-		}
-		return image == c.Name
-	}
 	for _, p := range g.pods {
 		if p.broken {
 			n.BrokenTotal++
@@ -336,15 +352,41 @@ func (g *grouping) pulls(c *together.Cause, list []string, opt Options) *Counts 
 			}
 			continue
 		}
-		if p.created.Before(opt.Now.Add(-opt.Since)) {
+		if p.early || p.created.Before(opt.Now.Add(-opt.Since)) {
 			continue
 		}
 		n.HealthyTotal++
-		if slices.ContainsFunc(p.images, uses) {
+		if slices.ContainsFunc(p.images, func(i string) bool { return uses(c, i) }) {
 			n.Healthy++
 		}
 	}
 	return n
+}
+
+func uses(c *together.Cause, image string) bool {
+	if c.Kind == together.Registry {
+		return together.RegistryOf(image) == c.Name
+	}
+	return image == c.Name
+}
+
+// heldBack names the workloads that share what a group shares, and that nobody can
+// judge yet. They are no members and no healthy ones.
+func (g *grouping) heldBack(shares func(podFact) bool) []string {
+	names := map[string]bool{}
+	for _, p := range g.pods {
+		if p.early && g.early[p.workload] && shares(p) {
+			names[p.workload] = true
+		}
+	}
+	return heldBack(keys(names))
+}
+
+func heldBack(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("%s for %d more, which count for neither side: %s", tooEarlyText, len(names), some(names, maxExamples))}
 }
 
 // poolLabels name the node pool at the usual providers.
@@ -424,6 +466,11 @@ func (g *grouping) byTrait(ctx context.Context, client kubernetes.Interface, opt
 			break
 		}
 		x := g.group(best)
+		for _, d := range dims {
+			if d.kind == x.Kind {
+				x.Facts = append(x.Facts, g.heldBack(func(p podFact) bool { return slices.Contains(d.of(p), x.Name) })...)
+			}
+		}
 		for _, w := range x.Workloads {
 			done[w] = true
 		}
@@ -457,7 +504,7 @@ func (g *grouping) compare(kind string, of func(podFact) []string, done map[stri
 	values := map[string]map[string]bool{}
 	var brokenPods, healthyPods int
 	for _, p := range g.pods {
-		if p.restarted {
+		if p.restarted || p.early {
 			continue
 		}
 		if p.broken {
@@ -582,6 +629,9 @@ func (g *grouping) saidOfNode(members map[string]bool, node string) []string {
 	}
 	var out []string
 	for text, k := range n {
+		if since := g.nodeSince(node); since != "" {
+			text = strings.TrimSuffix(text, ", since "+since) // the group says it already
+		}
 		out = append(out, fmt.Sprintf("the facts of %d of these workloads say: %s", k, text))
 	}
 	sort.Strings(out)
@@ -645,7 +695,10 @@ func (g *grouping) group(best []trait) Group {
 		}
 		x.Facts = append(g.saidOfNode(t.members, t.name), x.Facts...)
 		if k := len(g.restartedOn(t.name)); k > 0 {
-			x.Facts = append(x.Facts, fmt.Sprintf("%d more workload(s) there restarted once and are ready again", k))
+			x.Facts = append(x.Facts, fmt.Sprintf("%d more workload(s) there restarted and are ready again", k))
+		}
+		if r := g.restarts[t.name]; r != nil {
+			x.Facts = append([]string{analyze.NodeRestarted("the node", r.at, r.ready, g.now)}, x.Facts...)
 		}
 		if s := notReady(n); s != "" {
 			x.Facts = append([]string{"the node is not ready since " + s}, x.Facts...)
@@ -678,8 +731,8 @@ func (g *grouping) group(best []trait) Group {
 	return x
 }
 
-// restartedOn are the workloads with a pod on the node that crashed once and is fine
-// since then, without those that are broken elsewhere.
+// restartedOn are the workloads with a pod on the node that crashed and is ready
+// again, without those that are broken elsewhere.
 func (g *grouping) restartedOn(node string) []string {
 	on := map[string]bool{}
 	for _, p := range g.pods {
@@ -690,14 +743,15 @@ func (g *grouping) restartedOn(node string) []string {
 	return keys(on)
 }
 
-// restartsOnNode finds a node where more workloads restarted once than chance
-// explains. Nothing is broken there now, so it is a note and no group.
+// restartsOnNode finds a node where more workloads restarted than chance
+// explains. Nothing is broken there now, so it is a note and no group. A node that has
+// a line already gets no second one.
 func restartsOnNode(opt Options, listed []Item, groups []Group, notes []string) []string {
 	g := &grouping{pods: opt.seen.pods}
 	at, on := map[string]map[string]bool{}, map[string]map[string]bool{} // node, workload
 	restarted, all := 0, 0
 	for _, p := range g.pods {
-		if p.node == "" || p.broken {
+		if p.node == "" || p.broken || p.early {
 			continue
 		}
 		if at[p.node] == nil {
@@ -721,7 +775,7 @@ func restartsOnNode(opt Options, listed []Item, groups []Group, notes []string) 
 		if k < groupMin || !news || named || chance(k, n, restarted, all)*float64(len(at)) > groupChance {
 			continue
 		}
-		out = append(out, fmt.Sprintf("%d of the %d workloads that restarted once run on node %s, and %d of the %d others, so look at the node: %s. Next: kubetective investigate node/%s",
+		out = append(out, fmt.Sprintf("%d of the %d workloads that restarted and are ready again run on node %s, and %d of the %d others, so look at the node: %s. Next: kubetective investigate node/%s",
 			k, restarted, node, n-k, all-restarted, some(keys(on[node]), maxExamples), node))
 	}
 	return out
@@ -789,9 +843,10 @@ func (g *grouping) byDeploy(opt Options, taken map[string]bool) []Group {
 	healthy := 0
 	var brokenOnes []gitops.Workload
 	for _, w := range opt.seen.workloads {
-		if g.broken[w.String()] {
+		switch {
+		case g.broken[w.String()]:
 			brokenOnes = append(brokenOnes, w)
-		} else {
+		case !g.early[w.String()]:
 			healthy++
 		}
 	}
@@ -815,8 +870,13 @@ func (g *grouping) byDeploy(opt Options, taken map[string]bool) []Group {
 		if n.Broken = len(list); n.Broken < groupMin {
 			continue
 		}
+		var early []string
 		for _, w := range opt.seen.workloads {
-			if !g.broken[w.String()] && d.Manages(w) {
+			switch {
+			case g.broken[w.String()] || !d.Manages(w):
+			case g.early[w.String()]:
+				early = append(early, w.String())
+			default:
 				n.Healthy++
 			}
 		}
@@ -829,7 +889,7 @@ func (g *grouping) byDeploy(opt Options, taken map[string]bool) []Group {
 		}
 		sort.Strings(list)
 		what := d.Ref.String()
-		x := Group{ID: GroupDeploy + "/" + what, Kind: GroupDeploy, Name: what, Basis: BasisComparison, Counts: n, Workloads: list, Next: "read what this deploy changed, and compare it with the causes below"}
+		x := Group{ID: GroupDeploy + "/" + what, Kind: GroupDeploy, Name: what, Basis: BasisComparison, Counts: n, Workloads: list, Next: "read what " + what + " changed at that time, and compare it with the cause of each workload"}
 		x.Text = fmt.Sprintf("%d of %d broken workloads belong to %s, and %d of %d healthy ones", n.Broken, n.BrokenTotal, what, n.Healthy, n.HealthyTotal)
 		fact := "it was deployed at " + d.Finished.UTC().Format("2006-01-02 15:04 UTC")
 		if d.Revision != "" {
@@ -839,6 +899,7 @@ func (g *grouping) byDeploy(opt Options, taken map[string]bool) []Group {
 		if n.OtherReason > 0 {
 			x.Facts = append(x.Facts, fmt.Sprintf("%d more broken workload(s) of it have another reason", n.OtherReason))
 		}
+		x.Facts = append(x.Facts, heldBack(early)...)
 		for _, w := range list {
 			if _, ok := g.verdict[w]; !ok {
 				x.NotInvestigated++

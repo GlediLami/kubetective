@@ -26,6 +26,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/collect"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/redact"
 )
 
 var (
@@ -280,6 +281,7 @@ func nestedString(u *unstructured.Unstructured, fields ...string) string {
 }
 
 func truncate(s string, n int) string {
+	s = redact.Credentials(s) // before the cut, which can hide what a password looks like
 	if len(s) <= n {
 		return s
 	}

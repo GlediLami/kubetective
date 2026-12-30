@@ -27,6 +27,13 @@ func (a *Analyzer) Supports(o model.Observation) bool {
 	return o.Kind == "event.recorded" && o.Payload["reason"] == "Unhealthy"
 }
 
+func commaAfter(note string) string {
+	if note != "" {
+		note += ","
+	}
+	return note
+}
+
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
 	starved := analyze.CPUStarved(in.Observations)
 	var findings []model.Finding
@@ -40,7 +47,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			continue
 		}
 		done[key] = true
-		claim := fmt.Sprintf("CPU starvation: container %s is limited to %s CPU and its probes time out", s.Container, s.Limit)
+		claim := fmt.Sprintf("CPU starvation: container %s is limited to %s CPU%s and its probes time out", s.Container, s.Limit, commaAfter(analyze.InjectedNote(in.Observations, o.Resource, s.Container, "cpu limit")))
 
 		c := analyze.NewCase("cputhrottle", o.Resource.Name)
 		c.For("timeouts", fmt.Sprintf("probe timed out ×%d", s.Timeouts), score.WeightCorroborating)

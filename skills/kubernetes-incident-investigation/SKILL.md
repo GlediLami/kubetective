@@ -59,8 +59,9 @@ that is broken:
 kubetective scan --format=json          # add -n <namespace> to narrow it
 ```
 
-An empty list is not proof that all is well. Tell the user what `notice`, `unchecked` and
-`not_covered` say.
+An empty list is not proof that all is well. Tell the user what `too_early`, `notice`,
+`unchecked` and `not_covered` say. `too_early` lists what began to fail a moment ago. Scan again after
+some minutes.
 
 Before a node is drained or a cluster is upgraded, use `kubetective upgrade-check --format=json` (1.8.0
 or later). `blocks` stops the drain, `hurts` loses something. Tell the user what `unchecked` and

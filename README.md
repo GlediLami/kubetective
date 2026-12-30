@@ -53,7 +53,7 @@ Access to one namespace is enough. `scan` then covers that namespace and says so
 
 ## What it does
 
-- **Finds the cause.** 36 analyzers for crashes, memory, images, probes, scheduling, GPUs,
+- **Finds the cause.** 38 analyzers for crashes, memory, images, probes, scheduling, GPUs,
   storage, nodes, rollouts, autoscalers, services, certificates, network policies and the
   custom resources of operators.
 - **Looks at one node.** `kubetective investigate node/worker-1` says why a node is not ready or
@@ -106,10 +106,18 @@ or a binary (Linux, macOS, and Windows from 1.6.0 on), package or container imag
 
 ## How good is it
 
-On 21 incidents it had never seen, version 1.6 named the cause of 15. In 4 it was partly right
-and in 2 it found nothing. That is the number to go by. The answers were
-[written down first](hack/live/blind/second/answers.md), and the misses are fixed since then.
-126 recorded incidents, 68 of them from a real cluster, also run on every commit. All pass, but
+Two tests used incidents that it had never seen. The answers were written down first, for [1.6](hack/live/blind/second/answers.md) and for
+[1.7](hack/live/blind/third/answers.md).
+
+| Version | New incidents | Right | Partly | Wrong |
+|---|---|---|---|---|
+| 1.6 | 21 | 15 | 4 | 2 |
+| 1.7 | 24, mostly in what is new in 1.7 | 13 | 4 | 7 |
+
+So 1.7 named the cause in about half of them, and that is the number to go by for the new parts.
+In one of the 24 it named the wrong side under WHO ACTS. [What was missed](hack/live/blind/third/results.md)
+was worked on after the test, so these incidents cannot show whether it is better now.
+133 recorded incidents, 75 of them from a real cluster, also run on every commit. All pass, but
 the rules were written with them in view, so they only show that known bugs stay fixed. The
 [scenario notes](scenarios/README.md) list each one, and the [guide](docs/guide.md#known-limits)
 lists the limits.

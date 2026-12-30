@@ -32,17 +32,22 @@ var offText = map[string]string{
 	offSpace:  "not enough free CPU, memory or devices",
 }
 
+// others are the nodes that can take the pods of a node.
+func (c *check) others(node string) (out []*corev1.Node) {
+	for _, o := range c.nodes {
+		if o.Name != node && !o.Spec.Unschedulable && readiness(o) == corev1.ConditionTrue {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 // checkRoom asks for every pod whether another node could take it now. The other
 // nodes are the ones that are ready and not cordoned.
 func (c *check) checkRoom(ctx context.Context) {
 	c.index = c.newIndex()
 	for i, n := range c.targets {
-		var others []*corev1.Node
-		for _, o := range c.nodes {
-			if o.Name != n.Name && !o.Spec.Unschedulable && readiness(o) == corev1.ConditionTrue {
-				others = append(others, o)
-			}
-		}
+		others := c.others(n.Name)
 		pods := c.moved(n.Name)
 		if len(pods) == 0 {
 			continue

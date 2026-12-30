@@ -16,6 +16,7 @@ import (
 const (
 	weightPending = score.WeightPrimary
 	weightEvent   = score.WeightCorroborating // FailedBinding / FailedMount event
+	weightDown    = score.WeightStrong        // what has to make the volume does not run
 	weightRequest = score.WeightContextual    // requested storage
 )
 
@@ -140,6 +141,19 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		claimText := fmt.Sprintf("PersistentVolumeClaim %s cannot bind", res.Name)
 		if msg != "" {
 			claimText += ": " + msg
+		}
+		if p, ok := analyze.ProvisionerOf(c.state); ok && (p.Problem != "" || msg == "" && p.Age >= analyze.StartupGrace) {
+			key, weight := "provisioner", weightEvent
+			if p.Problem != "" {
+				key, weight = "provisionerdown", weightDown
+			}
+			if msg == "" {
+				claimText = fmt.Sprintf("PersistentVolumeClaim %s has no volume", res.Name)
+			}
+			claimText += ". " + p.Text()
+			e := model.Evidence{ID: fmt.Sprintf("pvc.%s.%s", res.Name, key), Claim: "who has to make the volume", Weight: weight, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: p.Text(), Weight: weight, Strength: 1.0, Polarity: +1})
 		}
 		h := model.Hypothesis{
 			ID:       fmt.Sprintf("pvc.%s", res.Name),

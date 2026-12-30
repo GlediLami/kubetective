@@ -117,11 +117,57 @@ func Span(seconds int64) string {
 	return fmt.Sprintf("%d days", int(d.Hours()/24))
 }
 
+// Moments is an age for something that just began.
+func Moments(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "less than a minute"
+	case d < 2*time.Minute:
+		return "1 minute"
+	}
+	return Age(d)
+}
+
+// NodeRestarted says when a node went down and came back. The pods show the same when
+// only the container runtime did. ready is zero when the node does not say.
+func NodeRestarted(node string, at, ready, now time.Time) string {
+	s := fmt.Sprintf("%s, or only its container runtime, restarted at %s (%s ago)", node, at.UTC().Format("2006-01-02 15:04 UTC"), Moments(now.Sub(at)))
+	if !ready.IsZero() {
+		s += ". It is ready again since " + ready.UTC().Format("15:04 UTC")
+	}
+	return s
+}
+
 // Note says something about the target that is no fault, or returns "".
 func Note(target model.ResourceRef, obs []model.Observation) string {
 	if target.Kind != "node" {
 		return AtZero(target, obs)
 	}
+	var notes []string
+	for _, s := range []string{restartNote(target, obs), taintNote(target, obs)} {
+		if s != "" {
+			notes = append(notes, strings.TrimSuffix(s, "."))
+		}
+	}
+	return strings.Join(notes, ". ")
+}
+
+// restartNote says that a node went down and came back, in the words of a scan.
+func restartNote(target model.ResourceRef, obs []model.Observation) string {
+	for _, o := range obs {
+		at, err := time.Parse(time.RFC3339, str(o.Payload, "restarted_at"))
+		if o.Kind != "node.state" || o.Resource != target || err != nil {
+			continue
+		}
+		ready, _ := time.Parse(time.RFC3339, str(o.Payload, "restarted_ready_at"))
+		n, _ := PayloadInt64(o.Payload, "restarted_pods")
+		ago, _ := PayloadInt64(o.Payload, "restarted_seconds")
+		return fmt.Sprintf("%s. %d pod(s) on it restarted with it", NodeRestarted("node "+target.Name, at, ready, at.Add(time.Duration(ago)*time.Second)), n)
+	}
+	return ""
+}
+
+func taintNote(target model.ResourceRef, obs []model.Observation) string {
 	for _, o := range obs {
 		if o.Kind != "node.state" || o.Resource != target {
 			continue

@@ -6,6 +6,130 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+<!-- v1.8.0. The section of v1.7.0 follows below. Give it its heading `## [1.7.0]` when it is released. -->
+
+### Action needed
+
+- **Apply `deploy/rbac.yaml` again.** The read role has new rights. Without them a report names what it could
+  not read. They are:
+  - `get` on `leases` in `coordination.k8s.io`, `list` on `volumeattachments` and `get` on `csinodes`, for
+    `investigate node/NAME`
+  - `get` on `storageclasses`, to say whether a full claim can grow
+  - `list` on `persistentvolumes`, for `upgrade-check`
+  - `list` on `resourcequotas`, for `changes`. This one is in `deploy/rbac-namespace.yaml` too
+- `upgrade-check` can also read which old API versions are still used. That needs `get` on the path `/metrics`.
+  The rule is a comment in `deploy/rbac.yaml`, so it is off until you want it.
+- **Alerts:** a notification of Alertmanager or Grafana gets one answer for all of its alerts. If a script reads
+  the JSON of `kubetective alert`, look at the new field `alert_group`. The rest is still about the first target.
+- `serve` logs its warnings to stderr without a setting.
+
+### Added
+
+- **Nodes:** `kubetective investigate node/worker-1` says why a node is not ready or takes no pods. Examples are a
+  silent kubelet, a cordon, a taint, a GPU that is gone, no room, and a volume that does not detach.
+- **Before an upgrade:** `kubetective upgrade-check` lists what stops a drain and what gets lost. It looks at
+  budgets, webhooks, volumes, single pods and the room on other nodes. It drains nothing. `--exit-code` is for pipelines.
+- **What changed:** `kubetective changes` lists new versions, rollbacks, syncs, scaling, nodes, webhooks and policies
+  in a time window. It says what it cannot see. It blames nothing.
+- **What they have in common:** when many workloads are broken, `scan` names what they share. That can be a node, a
+  zone, a node pool, a storage class, a service, a registry, a provisioner of volumes or a deploy. It gives the
+  numbers of the healthy pods too.
+- **Many alerts, one answer:** the answer names the common cause, the alerts that it explains, and the ones that it
+  does not explain. For 15 minutes after that, an alert with the same cause gets a short answer.
+- **The disk that is full:** the report says which one it is. It can be a claim, a volume in memory, the disk of the
+  node, a quota, or no disk at all. It says whether the claim can grow.
+- Alerts about a node lead to the node, also those of the node exporter.
+- The console has pages for the upgrade check and for the changes. The API has `/v1/upgrade-check` and
+  `/v1/changes`. MCP has the tools `upgrade_check` and `changes`.
+
+### Changed
+
+- The next step for a workload on a bad node is `kubetective investigate node/NAME`, and no longer
+  `kubectl describe node`.
+- When many workloads share a problem, each of them has the answer and the next step of the group.
+- An eviction because of a storage limit names the LimitRange that set the limit.
+
+### Fixed
+
+- `serve` looked only at the first alert of a notification. Now it looks at every target, at most ten for one answer.
+- A second alert on the same target was ignored for ten minutes. Now it is looked at when it is another alert, when
+  its severity went up, or when it was resolved in between.
+- An alert about a machine led to the pod of the exporter that reported it.
+- Alerts that waited when `serve` stopped were lost without a word. Now it answers them first, for up to 25 seconds,
+  and logs the rest.
+
+### Action needed
+
+- **Apply `deploy/rbac.yaml` again.** The read role has new rights. Without them a report names what it could
+  not read. They are:
+  - `list` on `limitranges`
+  - `list` on `validatingwebhookconfigurations` and `mutatingwebhookconfigurations`
+  - `list` on `certificaterequests`, and `get` on `issuers` and `clusterissuers` of cert-manager
+  - `get` and `list` on the sources of Flux: `gitrepositories`, `ocirepositories`, `helmrepositories`,
+    `helmcharts` and `buckets`
+- **The write role has its own file.** `deploy/rbac.yaml` only reads now. The role `kubetective-actions` for
+  `action --apply` is in `deploy/rbac-actions.yaml`.
+  - `kubectl apply` keeps the old role. If you do not want it, delete it:
+    `kubectl -n prod delete rolebinding,role kubetective-actions`.
+  - Argo CD and Flux with prune delete it. If you use the actions, add the new file first.
+- **MCP:** `investigate` returns a short answer by default. Ask for the whole result with `"detail": "full"`.
+- **The text report is short.** `--details` prints everything, as before. `--format=json` still has the whole
+  result. If a script reads the text, add `--details` or use JSON.
+- **More kinds of items in a scan:** the JSON of `scan` and `/v1/scan` can list updates and custom resources
+  next to workloads. The new field `type` tells them apart.
+- The first scan with a `--state` file of v1.6 counts old failed updates, custom resources and risks as known.
+  It posts one line with their number.
+
+### Added
+
+- **Who acts:** each cause says who has to do something. The answer is the workload owner, the cluster setup,
+  the platform or unclear, with a reason. It is in reports, scans, alerts, the console, the API and MCP. Your
+  own rules can set it with `who`.
+- The name of an owner from labels and annotations. Chats, pull requests and MCP show it only when you set
+  `owner_keys`.
+- **A command to check the fix** in each report, when there is something to ask for. It only reads.
+- **Failed updates:** `scan` lists objects of Flux and Argo CD that did not go in, also while the old pods still
+  run. `investigate` takes `kustomization`, `helmrelease`, `application` and the Flux sources.
+- **Custom resources:** `scan` lists those that their operator calls not ready. The settings under `scan`
+  change what counts. `deploy/rbac-custom-resources.yaml` is an example of the rights.
+- **Risks:** `scan` lists webhooks that cannot answer and can stop new pods, and cert-manager certificates that
+  are not renewed. They are apart from what is broken. `--slack` posts new ones.
+- `investigate certificate/web` explains one certificate. An issuer that is gone or does not work is named.
+- **Too early to say:** `scan` names what began to fail a moment ago, and does not call it broken yet.
+- `deploy/rbac-namespace.yaml` gives the reads for one namespace, with a Role.
+- **Values that the workload did not set:** the report names the LimitRange that set a limit, and says when a
+  webhook changed an image or added a sidecar.
+- New causes:
+  - a run of a CronJob that does not end, and a Job that a sidecar keeps alive
+  - a volume whose provisioner does not run
+  - a connection that the log names, when a probe fails without a message
+  - a cluster DNS without ready pods
+  - a config file that the program cannot read, and a write to a read-only root file system
+  - a pod that waits, because the nodes that fit do not report
+
+### Changed
+
+- **The next step names the object** with its kind and name, and the thing to change when the facts name it. If Flux
+  or Argo CD manages the workload, it says to change it in Git.
+- **Restarts:** a container that restarted and is ready since then is no longer listed as broken. It has a line of
+  its own. A crash loop that pauses gets a warning there.
+- The restart of a node is one line, and not one for each of its pods. A node that is still not ready is a
+  problem.
+- Commands in the terminal have `--context` or `--kubeconfig` when you chose another one than the current.
+- A scan of a big cluster asks for a list that fails only once. Requests have a time limit, and the scan names
+  what is missing.
+- `benchmark` fails when a scenario names the wrong side for who acts.
+
+### Fixed
+
+- A deploy or a commit that is linked to a failure by time only no longer decides who has to act.
+- A connection that failed once at the start and works now is not named as the cause.
+- `scan` no longer says that nothing is broken while something is held back or crashed more than once.
+- **Passwords and tokens:** more kinds are removed from logs and messages, such as passwords with a slash or an at
+  sign, flags of commands, and messages that are cut.
+- Control characters from the cluster do not reach the terminal in any command.
+- `sanitize` keeps the kind of an object that a fact names, and replaces its name.
+
 ## [1.6.1] - 2026-12-30
 
 Apply `deploy/rbac.yaml` again after the upgrade. The role has two new read rights: `workloads` of Kueue

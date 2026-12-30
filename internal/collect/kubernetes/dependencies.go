@@ -285,7 +285,13 @@ func (c *run) configMap(ctx context.Context, ns, name string) map[string]string 
 	}
 	var data map[string]string
 	if cm, err := c.client.CoreV1().ConfigMaps(ns).Get(ctx, name, metav1.GetOptions{}); err == nil {
-		data = cm.Data
+		data = map[string]string{}
+		for k := range cm.BinaryData {
+			data[k] = "" // the file is there, and it holds no text
+		}
+		for k, v := range cm.Data {
+			data[k] = v
+		}
 	} else {
 		c.unreadFor(err, "configmaps", ns, lost("configmaps"), needTrouble)
 	}

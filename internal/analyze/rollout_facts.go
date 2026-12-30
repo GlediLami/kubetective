@@ -86,6 +86,53 @@ func NewVersion(obs []model.Observation) map[string]Rollout {
 	return out
 }
 
+// inertRE matches the variables that only say which release it is.
+var inertRE = regexp.MustCompile(`(?i)^(?:\w+_)?(?:RELEASE|VERSION|REVISION|REV|BUILD|COMMIT|SHA|TAG|DEPLOY\w*|RESTART\w*|ROLLOUT\w*|CHANGE_?CAUSE|TIMESTAMP)(?:_\w+)?$`)
+
+var addressEnvRE = regexp.MustCompile(`(?i)host|addr|url|uri|endpoint|server|upstream|backend|dsn|broker|port|proxy`)
+
+// Explains reports whether something that the rollout changed can be behind the
+// failure. line is what the log or the probe says, and it is empty when nothing says
+// why. Being the last change is no link.
+func (r Rollout) Explains(line string, probe bool) bool {
+	for _, c := range PayloadMaps(r.Observation.Payload, "changes") {
+		if linked(c, line, probe) {
+			return true
+		}
+	}
+	return false
+}
+
+func linked(c map[string]any, line string, probe bool) bool {
+	unreached := LookupRE.MatchString(line) || unreachedRE.MatchString(line)
+	switch str(c, "field") {
+	case "image", "command or arguments", "container added", "container removed":
+		return true
+	case "env":
+		name := str(c, "env")
+		switch {
+		case strings.Contains(line, name):
+			return true
+		case inertRE.MatchString(name):
+			return false
+		}
+		return line == "" || unreached && addressEnvRE.MatchString(name)
+	case "env sources", "volumes", "volume mounts", "config key":
+		return !unreached
+	case "security context":
+		return line == "" || readOnlyRE.MatchString(line) || deniedRE.MatchString(line)
+	case "service account":
+		return line == "" || rightsRE.MatchString(line)
+	case "probes", "ports", "cpu limit", "cpu request":
+		return probe
+	case "memory limit":
+		return line == ""
+	}
+	return false
+}
+
+var rightsRE = regexp.MustCompile(`(?i)forbidden|unauthorized|denied|credential|not authorized`)
+
 // OtherVersionWorks reports a ready pod of the same workload that runs another
 // version than this one. Then the new version is what makes the difference.
 func OtherVersionWorks(obs []model.Observation, pod model.ResourceRef) bool {

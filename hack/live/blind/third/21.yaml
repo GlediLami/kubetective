@@ -1,0 +1,86 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: seasonal}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gift-cards, namespace: seasonal}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: gift-cards}}
+  template:
+    metadata: {labels: {app: gift-cards}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: landing, namespace: seasonal}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: landing}}
+  template:
+    metadata: {labels: {app: landing}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata: {name: gift-cards, namespace: seasonal}
+spec: {interval: 10m, suspend: true, url: "https://git.example.com/shop/gift-cards.git", ref: {branch: main}}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: gift-cards, namespace: seasonal}
+spec:
+  interval: 10m
+  suspend: true
+  prune: false
+  path: ./deploy
+  sourceRef: {kind: GitRepository, name: gift-cards}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: landing, namespace: seasonal}
+spec:
+  project: default
+  source: {repoURL: "https://git.example.com/shop/deploy.git", path: landing, targetRevision: main}
+  destination: {server: "https://kubernetes.default.svc", namespace: seasonal}
+status:
+  reconciledAt: "@NOW@"
+  health: {status: Healthy}
+  sync:
+    status: OutOfSync
+    revision: 91d0c5be7e3f42a6b8c1f0d29e57a4b36c8d1e02
+    comparedTo:
+      source: {repoURL: "https://git.example.com/shop/deploy.git", path: landing, targetRevision: main}
+      destination: {server: "https://kubernetes.default.svc", namespace: seasonal}
+  resources:
+  - {group: apps, version: v1, kind: Deployment, namespace: seasonal, name: landing, status: OutOfSync, health: {status: Healthy}}
+  operationState:
+    phase: Succeeded
+    message: successfully synced (all tasks run)
+    startedAt: "@AGO2D@"
+    finishedAt: "@AGO2D@"
+    operation: {sync: {revision: 4be2f7a90c6d13858f1a7be04c92d6e5f3a80b17}}
+    syncResult:
+      revision: 4be2f7a90c6d13858f1a7be04c92d6e5f3a80b17
+      source: {repoURL: "https://git.example.com/shop/deploy.git", path: landing, targetRevision: main}

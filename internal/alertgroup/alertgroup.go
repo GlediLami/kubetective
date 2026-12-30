@@ -19,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GlediLami/kubetective/internal/alert"
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/report"
@@ -184,6 +185,11 @@ func group(p *alert.Payload, units []*unit) *model.AlertGroup {
 		if c.Kind == together.Service {
 			behind[key] = serving(units, c.Name)
 		}
+		if i := slices.IndexFunc(units, func(u *unit) bool {
+			return c.Kind == together.Provisioner && u.res != nil && u.target.String() == c.Name
+		}); i >= 0 {
+			behind[key] = units[i]
+		}
 		if len(list) < 2 && behind[key] == nil {
 			continue
 		}
@@ -295,6 +301,8 @@ func own(u *unit, target model.ResourceRef) string {
 		return "the target does not exist"
 	case inc.Status == model.StatusNoData:
 		return "the target could not be read"
+	case score.Top(u.res.Hypotheses) == nil && analyze.TooEarly(u.res.Observations) != "":
+		return where + "too early to say: " + analyze.TooEarly(u.res.Observations) + unread(u.res)
 	case score.Top(u.res.Hypotheses) == nil && len(inc.Unexplained) > 0:
 		return where + "it is broken, and the cause is unknown" + unread(u.res)
 	case score.Top(u.res.Hypotheses) == nil:

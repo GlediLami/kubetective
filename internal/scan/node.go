@@ -28,7 +28,7 @@ func sharesTrait(g *Group) bool { return g != nil && kindWords[g.Kind] != "" }
 // shareNode takes the owner out of the answer for workloads whose symptom can come
 // from what they share. A group answers for its members. For two workloads on one
 // node that are in no group it returns a note.
-// A workload that restarted once counts too: a node that was slow for a minute shows
+// A workload that restarted and is ready again counts too: a node that was slow for a minute shows
 // only in such restarts.
 func shareNode(items []*Item, groups []Group) []string {
 	of, nodes := map[string]*Group{}, map[string]bool{}
@@ -46,11 +46,11 @@ func shareNode(items []*Item, groups []Group) []string {
 	at := map[place][]*Item{}
 	var order []place
 	for _, it := range items {
-		if it.Who == nil && it.Status != statusRestarted || !slices.Contains(nodeSymptoms, it.Category) {
+		if it.Who == nil && it.back == nil || !slices.Contains(nodeSymptoms, it.Category) {
 			continue
 		}
 		if g := of[it.Target.String()]; sharesTrait(g) {
-			it.lookFirst(g.Who.Side, groupReason(g))
+			it.lookFirst(g.Who.Side, groupReason(g), g.Next)
 		}
 		p := place{it.node, it.Category}
 		if it.node == "" {
@@ -72,7 +72,7 @@ func shareNode(items []*Item, groups []Group) []string {
 				continue
 			}
 			names = append(names, it.Target.String())
-			it.lookFirst(model.SideUnclear, fmt.Sprintf("%d workloads on node %s have the same symptom. Look at the node first.", len(at[p]), p.node))
+			it.lookFirst(model.SideUnclear, fmt.Sprintf("%d workloads on node %s have the same symptom. Look at the node first.", len(at[p]), p.node), together.NextForNode(p.node))
 		}
 		if len(names) < 2 || nodes[p.node] {
 			continue // the group says it already
@@ -91,8 +91,9 @@ func groupReason(g *Group) string {
 }
 
 // lookFirst replaces an answer that a shared problem can explain. The other sides
-// stay, because they rest on a fact of their own.
-func (it *Item) lookFirst(side model.Side, reason string) {
+// stay, because they rest on a fact of their own. The next step is that of the group:
+// work on the workload itself would be in vain.
+func (it *Item) lookFirst(side model.Side, reason, next string) {
 	if it.Who == nil { // it is fine again, so nobody has to act
 		return
 	}
@@ -102,4 +103,5 @@ func (it *Item) lookFirst(side model.Side, reason string) {
 	who := *it.Who
 	who.Side, who.Resource, who.Reason = side, "", reason
 	it.Who = &who
+	it.Next, it.nextNoLog = next, next
 }

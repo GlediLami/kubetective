@@ -35,6 +35,7 @@ var nodeEvents = map[string]string{
 	"NodeNotSchedulable": "cordoned, so no new pods go there",
 	"NodeSchedulable":    "open for pods again",
 	"RemovingNode":       "left the cluster",
+	"Rebooted":           "restarted. The kubelet reports a new boot",
 }
 
 func (r *run) events(ctx context.Context) *events {

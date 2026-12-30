@@ -53,8 +53,10 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/sandbox"
 	"github.com/GlediLami/kubetective/internal/analyze/scheduling"
 	"github.com/GlediLami/kubetective/internal/analyze/service"
+	"github.com/GlediLami/kubetective/internal/analyze/stuckrun"
 	"github.com/GlediLami/kubetective/internal/analyze/suspended"
 	"github.com/GlediLami/kubetective/internal/analyze/terminating"
+	"github.com/GlediLami/kubetective/internal/analyze/unreached"
 	"github.com/GlediLami/kubetective/internal/analyze/upstream"
 	"github.com/GlediLami/kubetective/internal/analyze/volumeattach"
 	"github.com/GlediLami/kubetective/internal/benchmark"
@@ -277,6 +279,8 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(logcause.New())
 	ar.Register(diskfull.New())
 	ar.Register(readinessgate.New())
+	ar.Register(unreached.New())
+	ar.Register(stuckrun.New())
 	ar.Register(suspended.New())
 	ar.Register(failedupdate.New())
 	for _, r := range customRules {

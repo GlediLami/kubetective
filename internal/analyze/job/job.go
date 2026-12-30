@@ -37,6 +37,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	var hypotheses []model.Hypothesis
 	var evidence []model.Evidence
 	oom := analyze.OOMKilled(in.Observations)
+	faults := analyze.SpecFaults(in.Observations)
 	seen := map[string]bool{}
 	for _, o := range in.Observations {
 		if !a.Supports(o) || seen[o.Resource.String()] {
@@ -50,6 +51,12 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			if p.Kind == "pod.state" && p.Resource.Namespace == o.Resource.Namespace && p.Payload["owner_kind"] == "Job" && p.Payload["owner_name"] == name {
 				pods[p.Resource.String()] = true
 				killed = killed || oom[p.Resource.String()]
+			}
+		}
+		var fault *analyze.SpecFault
+		for p := range pods {
+			if f, ok := faults[p]; ok {
+				fault = &f
 			}
 		}
 		code, exited, line := int64(0), false, ""
@@ -96,6 +103,10 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if line != "" {
 			c.For("log", fmt.Sprintf("log: %q", line), score.WeightContextual)
 			c.HasLog()
+		}
+		if fault != nil && !killed {
+			c.For(fault.Key, fault.Label(), score.WeightSupporting)
+			claim += ". " + fault.Claim
 		}
 		if killed {
 			c.Against("oom", "OOMKilled present (more specific explanation)", score.WeightDecisive)

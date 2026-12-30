@@ -21,6 +21,7 @@ import (
 
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/redact"
 )
 
 // maxPods caps how many pods from Prior are queried (large-cluster guard).
@@ -233,6 +234,7 @@ func unitFor(metric string) string {
 }
 
 func truncate(s string, n int) string {
+	s = redact.Credentials(s) // before the cut, which can hide what a password looks like
 	if len(s) <= n {
 		return s
 	}

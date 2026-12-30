@@ -58,6 +58,9 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			return fmt.Sprintf("raise maxReplicas of hpa/%s above %s, or find out why %s needs that many pods", at.Name, m[2], m[1])
 		}
 	case model.CatPVC:
+		if a := provisioner(res, h); a != "" {
+			return a
+		}
 		if m := find(noClassRE, h.Claim); m != nil {
 			return fmt.Sprintf("create the StorageClass %s, or make the claim %s again with one that exists", m[1], at.Name)
 		} else if strings.Contains(h.Claim, "no storage class is set") {
@@ -85,6 +88,11 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			return fmt.Sprintf("install a load balancer controller, or give Service %s another type. MetalLB is common on bare metal", at.Name)
 		}
 	case model.CatCertificate:
+		for _, o := range res.Observations {
+			if s := Issuer(o); s != "" && o.Resource.Kind == "certificate" && o.Resource.Name == at.Name {
+				return s
+			}
+		}
 		if strings.Contains(h.Claim, " expires on ") || strings.Contains(h.Claim, " expired on ") {
 			return read("read why cert-manager does not renew Certificate "+at.Name, "describe "+plural["certificate"], at)
 		}
@@ -132,12 +140,53 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 	return ""
 }
 
+var (
+	activeRE  = regexp.MustCompile(`^job/(\S+) is active since`)
+	sidecarRE = regexp.MustCompile(`^container (\S+) still runs$`)
+)
+
+// stuck is the advice for a Job that does not end.
+func stuck(res *api.InvestigationResult, at model.ResourceRef, labels map[string]string) string {
+	owner := analyze.Workload(res.Observations, at)
+	if m := find(sidecarRE, labels["sidecar"]); m != nil {
+		return fmt.Sprintf("make %s a native sidecar in %s, which is an init container with restartPolicy Always, or let it end with the work", m[1], owner)
+	} else if m := find(activeRE, labels["active"]); m != nil {
+		return read("read why the run does not end", "logs", model.ResourceRef{Namespace: at.Namespace, Name: "job/" + m[1]}) +
+			fmt.Sprintf(". Then delete job/%s, and set activeDeadlineSeconds in the job template of %s", m[1], owner)
+	} else if labels["replaced"] != "" {
+		return fmt.Sprintf("give the runs of %s more time in its schedule, or find out what makes them slow", owner)
+	}
+	return ""
+}
+
+// provisioner is the advice for a claim that waits for whoever makes its volume.
+func provisioner(res *api.InvestigationResult, h *model.Hypothesis) string {
+	labels := labelsOf(h)
+	for _, o := range res.Observations {
+		p, ok := analyze.ProvisionerOf(o)
+		if !ok || o.Resource.Name != who.Subject(res, h).Name || labels["provisioner"] == "" && labels["provisionerdown"] == "" {
+			continue
+		}
+		at := "deployment/" + p.Namespace + "/" + strings.TrimPrefix(p.Workload, "deployment/")
+		switch {
+		case p.Problem == "scaled to 0":
+			return fmt.Sprintf("scale %s in %s up again. No claim gets a volume from %s without it", p.Workload, p.Namespace, p.Name)
+		case p.Problem != "":
+			return lookAt(at, "")
+		case p.Workload != "":
+			return read("read why "+p.Workload+" makes no volume", "logs", model.ResourceRef{Namespace: p.Namespace, Name: p.Workload})
+		}
+		return fmt.Sprintf("find the pods of the provisioner %s, and check that they run: kubectl get pods -A", p.Name)
+	}
+	return ""
+}
+
 // read adds a command that only reads, when the names are safe to paste.
 func read(what, verb string, at model.ResourceRef) string {
-	if !safeRE.MatchString(strings.TrimPrefix(at.Name, "job/")) || !safeRE.MatchString(at.Namespace) {
+	if !safeRE.MatchString(strings.TrimPrefix(strings.TrimPrefix(at.Name, "job/"), "deployment/")) || at.Namespace != "" && !safeRE.MatchString(at.Namespace) {
 		return what
 	}
-	return fmt.Sprintf("%s: kubectl %s %s -n %s", what, verb, at.Name, at.Namespace)
+	return fmt.Sprintf("%s: kubectl %s %s%s", what, verb, at.Name, in(at.Namespace))
 }
 
 func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
@@ -153,25 +202,153 @@ func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		return fmt.Sprintf("fix the port of the %s, or make the application listen on it. If it starts slowly, add a startup probe", name)
 	}
 	if node := nodeOf(res, at); analyze.TimedOut(h.Claim) && safeRE.MatchString(node) {
-		return fmt.Sprintf("find out why the %s gets no answer in time: the application is slow, or its node is. Look at the node: kubectl describe node %s", name, node)
+		return fmt.Sprintf("find out why the %s gets no answer in time: the application is slow, or its node is. Look at the node: %s", name, Command(model.ResourceRef{Kind: "node", Name: node}))
 	}
 	return ""
 }
 
-func refused(h *model.Hypothesis) string {
+// logNames is the advice when the log names a setting of the pod or a failed call. That
+// comes before the last rollout, which only came first.
+func logNames(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
+	owner := analyze.Workload(res.Observations, at)
+	if f, ok := who.FaultOf(res, h); ok {
+		object := f.Kind + " " + f.Name
+		path := f.Path
+		if path == "" {
+			path = "what it writes"
+		}
+		switch f.Key {
+		case "configfile":
+			return fmt.Sprintf("correct key %s in %s in namespace %s, then restart %s", f.File, object, at.Namespace, owner)
+		case "missingfile":
+			return fmt.Sprintf("add %s to %s in namespace %s, or fix the path in %s", f.File, object, at.Namespace, owner)
+		case "readonly":
+			if f.Name != "" {
+				return fmt.Sprintf("put %s on a volume of its own in %s, for example an emptyDir. A mount of %s is always read-only", path, owner, object)
+			}
+			return fmt.Sprintf("put %s on a volume in %s, for example an emptyDir, or take readOnlyRootFilesystem back there", path, owner)
+		case "denied":
+			return fmt.Sprintf("give the process the right to use %s, or take the change of the security context back in %s", path, owner)
+		}
+	}
+	u, ok := analyze.UnreachedCalls(res.Observations)[at.String()]
+	labels := labelsOf(h)
+	if !ok || u.Target == "" || labels["call"] == "" && h.Category != model.CatCrashLoop {
+		return ""
+	}
+	if u.Lookup {
+		return fmt.Sprintf("check whether the name %s exists, and where %s gets it from", u.Target, owner)
+	}
+	if name, ns := u.Service(); name != "" {
+		return lookAt("service/"+ns+"/"+name, "")
+	}
+	if u.Outside() {
+		return fmt.Sprintf("test the connection to %s from another pod and from outside of the cluster, and ask its owner. %s cannot work without it", u.Target, owner)
+	}
+	return fmt.Sprintf("test the connection to %s from another pod, and find out what should answer there. %s cannot work without it", u.Target, owner)
+}
+
+// foreignSetting is the advice for a value that the workload does not set itself.
+func foreignSetting(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
+	i, ok := who.InjectedIn(res, h)
+	if !ok {
+		return ""
+	}
+	return ownValue(res, at, i, "raise", "")
+}
+
+// ownValue says where a value from outside of the workload can be changed. how is what
+// has to happen to the number.
+func ownValue(res *api.InvestigationResult, at model.ResourceRef, i analyze.Injection, how, why string) string {
+	owner := analyze.Workload(res.Observations, at)
+	own := fmt.Sprintf("set an own %s in %s", i.Field, owner)
+	out := ""
+	switch {
+	case i.Field == "container":
+		return fmt.Sprintf("find what adds the container %s to the pods of %s, and change it there", i.Container, owner)
+	case i.By == "LimitRange" && i.Name != "":
+		out = fmt.Sprintf("%s, or %s the default in limitrange/%s", own, how, i.Name)
+	case i.By == "LimitRange":
+		out = fmt.Sprintf("%s, or %s the default in the LimitRange of namespace %s: kubectl get limitranges%s", own, how, at.Namespace, in(at.Namespace))
+	case i.By != "":
+		out = fmt.Sprintf("%s the %s that %s allows for %s", how, i.Field, i.Source(), owner)
+	case i.Changed:
+		out = fmt.Sprintf("compare the %s of the pod with %s, and find what changes it", i.Field, owner)
+	default:
+		out = fmt.Sprintf("%s, or find the webhook that adds it", own)
+	}
+	if why != "" {
+		out += ". " + why
+	}
+	return out
+}
+
+func refused(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
 	if m := find(hookDenyRE, h.Claim); m != nil {
 		return fmt.Sprintf("change what the admission %s %s refuses, or ask its owner", m[1], m[2])
 	} else if m := find(hookDownRE, h.Claim); m != nil {
 		if m[2] != "" {
 			return fmt.Sprintf("repair the certificate of the admission webhook %s", m[1])
+		} else if a := behindHook(res, m[1]); a != "" {
+			return a + fmt.Sprintf(". The admission webhook %s needs it", m[1])
 		} else if s := find(hookSvcRE, h.Claim); s != nil {
 			return fmt.Sprintf("repair service/%s first. The admission webhook %s needs it", s[1], m[1])
 		}
 		return fmt.Sprintf("repair the service behind the admission webhook %s", m[1])
 	} else if m := find(levelRE, h.Claim); m != nil {
-		return fmt.Sprintf("make the pod fit the Pod Security level %s, or ask for another level on the namespace", m[1])
+		return fmt.Sprintf("make the pod fit the Pod Security level %s in %s, or ask for another level on the namespace", m[1], analyze.Workload(res.Observations, workloadOf(res, at)))
 	} else if m := find(priorityRE, h.Claim); m != nil {
 		return fmt.Sprintf("create the PriorityClass %s, or fix its name in the workload", m[1])
+	}
+	return ""
+}
+
+// behindHook is the advice for the workload that should answer for a webhook. Without
+// one, the Service is all there is to name.
+func behindHook(res *api.InvestigationResult, hook string) string {
+	for _, o := range res.Observations {
+		if o.Kind != "webhook.state" || o.Payload["webhook"] != hook {
+			continue
+		}
+		if a := BehindWebhook(o); a != "" {
+			return a
+		}
+	}
+	return ""
+}
+
+// BehindWebhook is the same for the state of one webhook.
+func BehindWebhook(o model.Observation) string {
+	if ref, _ := o.Payload["scaled_down"].(string); ref != "" {
+		if p := strings.Split(ref, "/"); len(p) == 3 {
+			return fmt.Sprintf("scale %s/%s in %s up again", p[0], p[2], p[1])
+		}
+	}
+	for _, ref := range analyze.PayloadStrings(o.Payload, "backed_by") {
+		if kind, _, _ := strings.Cut(ref, "/"); kind != "pod" && investigates(kind) {
+			return lookAt(ref, "")
+		}
+	}
+	return ""
+}
+
+// Issuer is the step for a certificate whose issuer is the fault, or "".
+func Issuer(o model.Observation) string {
+	issuer, _ := o.Payload["issuer"].(string)
+	_, issued := analyze.PayloadInt64(o.Payload, "seconds_left")
+	ref := strings.Split(issuer, "/")
+	switch o.Payload["issuer_state"] {
+	case "missing":
+		if ref[0] == "clusterissuer" && !issued {
+			return fmt.Sprintf("name an issuer that exists in Certificate %s, or create %s", o.Resource.Name, issuer)
+		}
+		return fmt.Sprintf("create %s again, or name an issuer that exists in Certificate %s", issuer, o.Resource.Name)
+	case "not-ready":
+		at := model.ResourceRef{Name: ref[len(ref)-1]}
+		if len(ref) == 3 {
+			at.Namespace = ref[1]
+		}
+		return read(fmt.Sprintf("repair %s. Then cert-manager tries Certificate %s again by itself. Read why it is not ready", issuer, o.Resource.Name), "describe "+ref[0]+"s.cert-manager.io", at)
 	}
 	return ""
 }
@@ -308,7 +485,17 @@ func nameLookup(res *api.InvestigationResult, h *model.Hypothesis) []model.Recom
 	r := rule{Action: "check the name that the log cannot resolve, and the DNS settings of the pod", Risk: model.RiskLow,
 		Reason: "the cluster DNS was not seen to be down"}
 	if labelsOf(h)["coredns"] != "" {
-		r = rule{Action: "repair the cluster DNS: kubectl get pods -n kube-system -l k8s-app=kube-dns", Risk: model.RiskHigh,
+		action := "repair the cluster DNS: kubectl get pods -n kube-system -l k8s-app=kube-dns"
+		if d := analyze.DNSState(res.Observations); d.Zero {
+			action = fmt.Sprintf("scale %s in %s up again. Nothing answers name lookups without it", d.Workload, d.Namespace)
+		} else if d.Workload != "" {
+			at := model.ResourceRef{Namespace: d.Namespace, Name: d.Pod}
+			if at.Name == "" {
+				at.Name = d.Workload
+			}
+			action = read(fmt.Sprintf("repair %s in %s, and read why it fails", d.Workload, d.Namespace), "logs", at)
+		}
+		r = rule{Action: action, Risk: model.RiskHigh,
 			Reason: "nothing in the cluster can resolve names without it - restarting this workload does not help"}
 	}
 	return []model.Recommendation{{ID: "rec-dns-" + res.Incident.Target.Name, Action: r.Action, Risk: r.Risk, Reason: r.Reason, Evidence: h.Evidence}}

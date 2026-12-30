@@ -258,6 +258,8 @@ paths:
                         target: { type: object, properties: { kind: { type: string }, namespace: { type: string }, name: { type: string } }, description: What to investigate. For custom resources the one that broke first. }
                         who: { $ref: '#/components/schemas/Who' }
                         group: { type: string, description: The id of the group that this workload belongs to. }
+                        next: { type: string, description: What to do now. The first step of the investigation. }
+                        hook_of: { type: string, description: 'The update that failed because this workload is its hook, such as `PreSync hook of application/argocd/billing`.' }
                         since: { type: string, format: date-time, description: When an update or a custom resource began to fail. Missing when nothing says so. }
                         affects:
                           type: array
@@ -289,7 +291,7 @@ paths:
                       required: [id, kind, name, basis, text, workloads, who, next]
                       properties:
                         id: { type: string, description: 'The kind and the name, such as node/node-7. Items name it in `group`.' }
-                        kind: { type: string, enum: [service, registry, image, admission, volume, node, zone, node-pool, storage-class, deploy] }
+                        kind: { type: string, enum: [service, registry, image, admission, volume, provisioner, node, zone, node-pool, storage-class, deploy] }
                         name: { type: string }
                         basis: { type: string, enum: [verdict, comparison], description: 'verdict means that the facts of each workload name the same object. comparison means that the broken pods share a trait that the healthy ones do not have. That is no proof of a cause.' }
                         text: { type: string }
@@ -312,9 +314,16 @@ paths:
                         next: { type: string }
                   pods_scanned: { type: integer }
                   skipped: { type: integer, description: Problems over the limit. They are not in the list. }
+                  too_early:
+                    type: array
+                    description: What began to fail or to start a moment ago, so nobody can say yet whether it is broken. Missing when there is nothing. An empty `items` does not mean that nothing is broken while this is there.
+                    items:
+                      type: object
+                      additionalProperties: true
+                      required: [target, cause]
                   restarted:
                     type: array
-                    description: Workloads that restarted once and are fine since then. They are not broken. At most five.
+                    description: 'Workloads that restarted and are ready since then. They are not broken. The status is RESTARTED, RECOVERED or RECURRING, and the last two can fail again. At most five.'
                     items:
                       type: object
                       additionalProperties: true
@@ -962,7 +971,7 @@ components:
             required: [id, kind, name, text, confidence, who, next, explains, possible]
             properties:
               id: { type: string }
-              kind: { type: string, enum: [service, registry, image, admission, volume, node] }
+              kind: { type: string, enum: [service, registry, image, admission, volume, provisioner, node] }
               name: { type: string }
               text: { type: string }
               confidence: { type: number, description: The lowest of the verdicts. }

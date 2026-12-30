@@ -18,13 +18,14 @@
 #
 # What it reads:
 #   pods + logs, nodes, events, pvcs, services, endpoints, hpas,
-#   ingresses, ingress classes and network policies, ConfigMaps,
+#   ingresses, ingress classes and network policies, ConfigMaps, limit ranges,
 #   disruption budgets, leases of nodes, volume attachments, CSI nodes, volumes, storage classes,
 #   API services, custom resource definitions,
 #   validating and mutating webhook configurations,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
 #   plus CRDs: Flux Kustomization/HelmRelease and the Flux sources, ArgoCD
-#   Application, Gateway API Gateway/HTTPRoute, cert-manager Certificate, Kueue Workload, KEDA
+#   Application, Gateway API Gateway/HTTPRoute, cert-manager Certificate,
+#   CertificateRequest, Issuer and ClusterIssuer, Kueue Workload, KEDA
 #   ScaledObject.
 #
 # The namespace kube-system is read for its UID, which tells two clusters apart.
@@ -64,7 +65,7 @@ rules:
       ["events", "persistentvolumeclaims", "services", "endpoints"]
     verbs: ["get", "list"]
   - apiGroups: [""]
-    resources: ["resourcequotas"] # for kubetective changes
+    resources: ["limitranges", "resourcequotas"] # which one set a limit that the workload does not have, and for kubetective changes
     verbs: ["list"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
@@ -130,6 +131,12 @@ rules:
   - apiGroups: ["cert-manager.io"]
     resources: ["certificates"]
     verbs: ["get", "list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificaterequests"] # why a certificate is not issued. It holds no private key
+    verbs: ["list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["issuers", "clusterissuers"] # an issuer that is gone or does not work
+    verbs: ["get"]
   - apiGroups: ["kustomize.toolkit.fluxcd.io"]
     resources: ["kustomizations"]
     verbs: ["get", "list"]

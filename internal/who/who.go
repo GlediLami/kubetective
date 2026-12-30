@@ -226,6 +226,11 @@ func decide(v *view) answer {
 	if a.side == model.SideUnclear {
 		return a
 	}
+	if a.side == model.SideWorkload && a.resource == "" {
+		if b, ok := v.added(); ok {
+			return b
+		}
+	}
 	if kind := v.unread(r.needs...); kind != "" {
 		return unclear("KubeTective could not read %s, and that can change the answer.", kind)
 	}

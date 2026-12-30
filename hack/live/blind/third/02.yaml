@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: events}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: dispatcher, namespace: events}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: dispatcher}}
+  template:
+    metadata: {labels: {app: dispatcher}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: dispatcher, namespace: events}
+spec: {selector: {app: dispatcher}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: messaging.acme.example/v1
+kind: Broker
+metadata: {name: events, namespace: events}
+spec: {version: "3.13", replicas: 3}
+---
+apiVersion: messaging.acme.example/v1
+kind: Broker
+metadata: {name: audit, namespace: events}
+spec: {version: "3.11", replicas: 1}

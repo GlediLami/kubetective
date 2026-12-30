@@ -87,6 +87,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	for _, key := range order {
 		g := groups[key]
 		claim, cat, named := explain(g.msg)
+		if strings.HasSuffix(claim, ownLimit) {
+			claim += analyze.InjectedNote(in.Observations, g.first, containerOf(g.msg), "ephemeral-storage limit")
+		}
 
 		c := analyze.NewCase("eviction", g.first.Name)
 		c.For("evicted", "kubelet evicted the pod", score.WeightPrimary)
@@ -112,6 +115,18 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	return findings, hypotheses, evidence, nil
 }
 
+// ownLimit is the claim about the limit in the pod spec, which can come from elsewhere.
+const ownLimit = "the pod used more ephemeral storage than its limit and was evicted"
+
+var containerRE = regexp.MustCompile(`^Container (\S+) exceeded`)
+
+func containerOf(msg string) string {
+	if m := containerRE.FindStringSubmatch(msg); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // explain turns the kubelet's message into a claim. named is false when the
 // message does not say what ran out.
 func explain(msg string) (claim string, cat model.HypothesisCategory, named bool) {
@@ -122,7 +137,7 @@ func explain(msg string) (claim string, cat model.HypothesisCategory, named bool
 		return fmt.Sprintf("Node ran out of %s and evicted the pod", g[1]), model.CatNode, true
 	}
 	if ephemeralRE.MatchString(msg) {
-		return "Storage limit exceeded: the pod used more ephemeral storage than its limit and was evicted", model.CatStorage, true
+		return "Storage limit exceeded: " + ownLimit, model.CatStorage, true
 	}
 	return "The kubelet evicted the pod", model.CatStorage, false
 }

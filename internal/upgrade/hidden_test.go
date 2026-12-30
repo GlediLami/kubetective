@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -188,6 +189,54 @@ func TestReplicasThatGoTogether(t *testing.T) {
 	res, err := Run(context.Background(), c, Options{Now: now})
 	if err != nil || len(res.Findings) != 0 || !strings.Contains(res.verdict(), "not complete. Not checked: poddisruptionbudgets") {
 		t.Errorf("%v %s", err, text(res))
+	}
+}
+
+// With no other node, only-node says for all of them that they are down.
+func TestReplicasOnTheOnlyNode(t *testing.T) {
+	pods := []runtime.Object{pod("web", "aaaaa", "node-a"), pod("web", "bbbbb", "node-a"), pod("api", "aaaaa", "node-a"), pod("api", "bbbbb", "node-a")}
+	for name, tc := range map[string]struct {
+		nodes []runtime.Object
+		want  string // the kinds that are about the replicas
+	}{
+		"one node":                  {[]runtime.Object{node("node-a")}, "only-node"},
+		"the other one is cordoned": {[]runtime.Object{node("node-a"), node("node-b", func(n *corev1.Node) { n.Spec.Unschedulable = true })}, "only-node"},
+		"two nodes":                 {[]runtime.Object{node("node-a"), node("node-b")}, "all-on-one-node all-on-one-node"},
+	} {
+		res := run(t, Options{Node: "node-a"}, append(slices.Clone(pods), tc.nodes...)...)
+		var got []string
+		for _, f := range res.Findings {
+			if f.Kind == "only-node" || f.Kind == "all-on-one-node" {
+				got = append(got, f.Kind)
+			}
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Errorf("%s: %v\n%s", name, got, text(res))
+		}
+	}
+}
+
+// Kubernetes asks for v1 Endpoints itself, so every new cluster has this metric.
+func TestDeprecatedVersionThatKubernetesUses(t *testing.T) {
+	const line = `apiserver_requested_deprecated_apis{group="%s",removed_release="%s",resource="%s",subresource="",version="v1"} 1` + "\n"
+	ask := func(group, gone, resource string) *Finding {
+		res := run(t, Options{To: "1.40", Metrics: func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(fmt.Sprintf(line, group, gone, resource))), nil
+		}}, node("node-a"))
+		inTheGuide(t, guide(t), res)
+		return find(res, "deprecated-api")
+	}
+	if f := ask("", "", "endpoints"); f == nil || f.Level != Note || strings.Contains(f.Text, "Somebody") || !strings.Contains(f.Text, "Kubernetes itself asks for endpoints") || !strings.Contains(f.Next, "nothing to do") || strings.Contains(f.Next, "find the client") {
+		t.Errorf("endpoints: %+v", f)
+	}
+	if f := ask("", "", "componentstatuses"); f == nil || !strings.Contains(f.Next, "find the client") {
+		t.Errorf("componentstatuses: %+v", f)
+	}
+	if f := ask("", "1.39", "endpoints"); f == nil || f.Level != Hurts || !strings.Contains(f.Next, "find the client") {
+		t.Errorf("a version that goes: %+v", f)
+	}
+	if f := ask("example.com", "", "endpoints"); f == nil || !strings.Contains(f.Next, "find the client") {
+		t.Errorf("another group: %+v", f)
 	}
 }
 

@@ -27,7 +27,7 @@ func TestRestartedPodsAndGroups(t *testing.T) {
 		groups, fact string
 		notes        int
 	}{
-		"broken and restarted":      {[]string{"node-7", "node-7", "node-7", "node-7"}, []string{"node-7", "node-7", "node-7", "node-7"}, "node/node-7 comparison 4/4 4/36 bad-0,bad-1,bad-2,bad-3", "4 more workload(s) there restarted once and are ready again", 0},
+		"broken and restarted":      {[]string{"node-7", "node-7", "node-7", "node-7"}, []string{"node-7", "node-7", "node-7", "node-7"}, "node/node-7 comparison 4/4 4/36 bad-0,bad-1,bad-2,bad-3", "4 more workload(s) there restarted and are ready again", 0},
 		"too few broken ones":       {[]string{"node-7"}, []string{"node-7", "node-7", "node-3"}, "", "", 0},
 		"restarted only":            {nil, []string{"node-7", "node-7", "node-7", "node-7"}, "", "", 1},
 		"three can be chance":       {nil, []string{"node-7", "node-7", "node-7"}, "", "", 0},
@@ -55,7 +55,7 @@ func TestRestartedPodsAndGroups(t *testing.T) {
 				t.Errorf("no %q in\n%s", c.fact, text)
 			}
 			notes := strings.Join(res.Notes, "\n")
-			if strings.Count(notes, note) != c.notes || c.notes > 0 && !strings.Contains(notes, "4 of the 4 workloads that restarted once run on node node-7, and 4 of the 36 others") {
+			if strings.Count(notes, note) != c.notes || c.notes > 0 && !strings.Contains(notes, "4 of the 4 workloads that restarted and are ready again run on node node-7, and 4 of the 36 others") {
 				t.Errorf("notes %q", res.Notes)
 			}
 		})

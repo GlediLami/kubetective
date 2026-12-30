@@ -75,7 +75,14 @@ func (c *check) readMetrics(r io.Reader) error {
 			Who:   unclear("The metric does not say which client asks."),
 			Next:  "find the client in the audit log (annotation k8s.io/deprecated), and move it to the newer version",
 			Check: "kubectl get --raw /metrics | grep apiserver_requested_deprecated_apis"}
-		if gone := l["removed_release"]; gone != "" {
+		gone := l["removed_release"]
+		if name+" "+l["resource"] == "v1 endpoints" && gone == "" {
+			// Every cluster since 1.33 has it, and the metric cannot tell who else asks.
+			f.Text = "The version v1 of endpoints is deprecated, and Kubernetes itself asks for endpoints in it. No release removes it"
+			f.Who = unclear("The metric does not say whether another client asks too.")
+			f.Next = "nothing to do for this upgrade"
+		}
+		if gone != "" {
 			f.Text += ". Kubernetes " + gone + " removes it"
 			if m, ok := nodeunusable.Minor(gone); ok && c.to > 0 && m <= c.to {
 				f.Level = Hurts

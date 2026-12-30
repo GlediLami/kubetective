@@ -23,6 +23,8 @@ const (
 	Admission = "admission"
 	Node      = "node"
 	Volume    = "volume"
+	// Provisioner is the program that has to make the volumes of claims.
+	Provisioner = "provisioner"
 )
 
 // MinScore is how sure a verdict must be before others are compared with it.
@@ -77,6 +79,8 @@ func Of(res *api.InvestigationResult) *Cause {
 		}
 	case model.CatStorage:
 		return fullDisk(top.Claim, res.Incident.Target.Namespace)
+	case model.CatPVC:
+		return provisioner(res.Observations, top)
 	case model.CatCreateBlocked:
 		return admission(top.Claim, res.Incident.Target.Namespace)
 	case model.CatImage:
@@ -119,6 +123,26 @@ func fullDisk(claim, ns string) *Cause {
 	if g := volumeRE.FindStringSubmatch(claim); g != nil && ns != "" {
 		return &Cause{Kind: Volume, Name: ns + "/" + g[1], Text: sentence(claim),
 			Next: "free space in it, or let it grow if its storage class allows that: kubectl describe pvc " + g[1] + " -n " + ns}
+	}
+	return nil
+}
+
+// provisioner blames the program that makes the volumes only when it does not run. One
+// that runs can refuse one claim for a reason of that claim.
+func provisioner(obs []model.Observation, top *model.Hypothesis) *Cause {
+	for _, o := range obs {
+		p, ok := analyze.ProvisionerOf(o)
+		if !ok || p.Problem == "" || "pvc."+o.Resource.Name != top.ID {
+			continue
+		}
+		kind, name, _ := strings.Cut(p.Workload, "/")
+		at := model.ResourceRef{Kind: kind, Namespace: p.Namespace, Name: name}
+		why := "does not run (" + p.Problem + ")"
+		if p.Problem == "scaled to 0" {
+			why = "is " + p.Problem
+		}
+		return &Cause{Kind: Provisioner, Name: at.String(), Text: "the provisioner " + p.Name + " has to make their volumes, and " + at.String() + " " + why,
+			Next: "look at " + at.String() + " first: kubetective investigate " + p.Workload + " -n " + p.Namespace}
 	}
 	return nil
 }

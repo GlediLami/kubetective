@@ -51,12 +51,16 @@ type Failing struct {
 // Updates is what a scan learns from Flux and Argo CD.
 type Updates struct {
 	Failing []Failing
+	// Early began to fail a moment ago, and can pass. Or it goes in right now.
+	Early []Failing
 	// Degraded apps are synced. They are for whoever finds the broken workload.
 	Degraded []Update
 	// Suspended, Drifted, Held and Unused are no faults, only worth knowing. Held
 	// apps have automated sync, and it does not start.
 	Suspended, Drifted, Unused []model.ResourceRef
-	Held                       []Update
+	// Unsure are broken sources whose users could not all be read.
+	Unsure []model.ResourceRef
+	Held   []Update
 	// Missed are the kinds that could not be read.
 	Missed []string
 
@@ -100,7 +104,7 @@ func List(ctx context.Context, dyn dynamic.Interface, serves Serves, ns string, 
 			found[u.Ref] = &u
 		}
 	}
-	out.sort(order, found, now)
+	out.sort(order, found, ns, now)
 	return out, nil
 }
 
@@ -172,7 +176,7 @@ func touches(u *unstructured.Unstructured, ns string) bool {
 }
 
 // sort decides what each object that is not fine means for the others.
-func (us *Updates) sort(order []model.ResourceRef, found map[model.ResourceRef]*Update, now time.Time) {
+func (us *Updates) sort(order []model.ResourceRef, found map[model.ResourceRef]*Update, ns string, now time.Time) {
 	users := map[model.ResourceRef][]*Update{} // source to what takes from it
 	use := func(source model.ResourceRef, u *Update) {
 		if source.Name != "" && !slices.Contains(users[source], u) {
@@ -198,21 +202,31 @@ func (us *Updates) sort(order []model.ResourceRef, found map[model.ResourceRef]*
 	covered := map[model.ResourceRef]bool{}
 	for _, ref := range order {
 		s := found[ref]
-		if !isSource(ref.Kind) || ref.Kind == "helmchart" || !s.Overdue(now) {
+		if !isSource(ref.Kind) || ref.Kind == "helmchart" || !s.Broken() {
 			continue
 		}
 		if len(users[ref]) == 0 {
-			us.Unused = append(us.Unused, ref)
+			// In a scan of one namespace the users can be in another one.
+			switch {
+			case ns == "" && !slices.ContainsFunc(us.Missed, readsSource):
+				us.Unused = append(us.Unused, ref)
+			case ns == "" || ref.Namespace == ns:
+				us.Unsure = append(us.Unsure, ref)
+			}
 			continue
 		}
-		f := Failing{Update: *s}
+		f, overdue := Failing{Update: *s}, s.Overdue(now)
 		for _, u := range users[ref] {
 			f.Affects = append(f.Affects, u.Ref)
-			if u.State == StateFailed && ofSource(u.Reason) {
+			if u.State == StateFailed && ofSource(u.Reason) && (overdue || !u.Overdue(now)) {
 				covered[u.Ref] = true
 			}
 		}
-		us.Failing = append(us.Failing, f)
+		if overdue {
+			us.Failing = append(us.Failing, f)
+		} else {
+			us.Early = append(us.Early, f)
+		}
 	}
 	for _, ref := range order {
 		u := found[ref]
@@ -228,6 +242,8 @@ func (us *Updates) sort(order []model.ResourceRef, found map[model.ResourceRef]*
 			us.Degraded = append(us.Degraded, *u)
 		case u.Overdue(now):
 			us.Failing = append(us.Failing, Failing{Update: *u})
+		case u.Broken() || u.State == StateProgressing:
+			us.Early = append(us.Early, Failing{Update: *u})
 		}
 	}
 	sort.SliceStable(us.Failing, func(i, j int) bool {
@@ -237,6 +253,12 @@ func (us *Updates) sort(order []model.ResourceRef, found map[model.ResourceRef]*
 		}
 		return len(a.Affects) > len(b.Affects)
 	})
+}
+
+// readsSource reports a kind, as in Missed, whose objects take from a source.
+func readsSource(missed string) bool {
+	kind, _, _ := strings.Cut(missed, ".")
+	return kind == fluxKustomizationGVR.Resource || kind == fluxHelmReleaseGVR.Resource
 }
 
 func isSource(kind string) bool { return updateResources[kind].Group == sourceGroup }

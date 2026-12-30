@@ -400,9 +400,9 @@ func podCalls(pod *corev1.Pod, name string) bool {
 func (c *run) brokenOperator(ctx context.Context, o customObject) (name, problem string) {
 	if !c.operatorsRead {
 		c.operatorsRead = true
-		if list, err := c.client.AppsV1().Deployments("").List(ctx, metav1.ListOptions{Limit: podListCap}); err == nil {
-			for i := range list.Items {
-				if d := &list.Items[i]; d.Status.AvailableReplicas == 0 {
+		if list, err := c.allDeployments(ctx); err == nil {
+			for i := range list {
+				if d := &list[i]; d.Status.AvailableReplicas == 0 {
 					c.downDeployments = append(c.downDeployments, d)
 				}
 			}

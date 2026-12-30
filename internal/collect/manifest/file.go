@@ -266,6 +266,7 @@ func shown(m map[string]string, p string) string {
 	if !ok {
 		return "none"
 	}
+	v = redact.Credentials(v) // before the cut, which can hide what a password looks like
 	if r := []rune(v); len(r) > 80 {
 		v = string(r[:80]) + "…"
 	}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
@@ -70,6 +71,27 @@ func why(msg string) string {
 	return "the API server refuses them"
 }
 
+var askedRE = regexp.MustCompile(`(limits|requests)\.(memory|cpu|ephemeral-storage)=|(?:maximum|minimum) (cpu|memory|ephemeral-storage) usage per (?:Container|Pod) is [^,.]+(?:, but (limit|request))?`)
+
+// defaulted names the limit or request in a refusal that the workload does not set
+// itself. A LimitRange or a webhook put it into the pod.
+func defaulted(o model.Observation, msg string) string {
+	unset := analyze.PayloadStrings(o.Payload, "unset_resources")
+	if g := quotaRE.FindStringSubmatch(msg); g != nil {
+		msg = g[2] + "=" // only what the pod asked for
+	}
+	for _, m := range askedRE.FindAllStringSubmatch(msg, -1) {
+		field := m[2] + " " + strings.TrimSuffix(m[1], "s")
+		if m[3] != "" {
+			field = m[3] + " " + m[4]
+		}
+		if slices.Contains(unset, field) {
+			return field
+		}
+	}
+	return ""
+}
+
 func (a *Analyzer) Supports(o model.Observation) bool {
 	return o.Payload["reason"] == "FailedCreate" && o.Kind == "event.recorded" || o.Kind == "deployment.state" && analyze.ReplicaFailure(o) != nil
 }
@@ -119,6 +141,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			} else if s := fromMessage(msg); s != "" {
 				reason += ": " + s
 			}
+		}
+		if unset := defaulted(o, msg); unset != "" {
+			reason += ", and the workload sets no " + unset + ", so the number comes from a default"
 		}
 		claim := fmt.Sprintf("Pods of %s cannot be created: %s", o.Resource, reason)
 		c := analyze.NewCase("createblocked", o.Resource.Name)

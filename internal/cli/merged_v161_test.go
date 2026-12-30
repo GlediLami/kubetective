@@ -51,7 +51,7 @@ func TestNoteOfAWorkloadAtZeroInTheShortReport(t *testing.T) {
 func TestAdviceForAGitWorkloadKeepsWhatItNames(t *testing.T) {
 	short := shortText(t, replayScenario(t, "live-flux-later-commit"))
 	flat := strings.Join(strings.Fields(short), " ")
-	if !strings.Contains(flat, `NEXT: fix what the log names: "FATAL: disk table corrupt". If the fix is in the workload, change it in Git`) {
+	if !strings.Contains(flat, `log says: "FATAL: disk table corrupt"`) || !strings.Contains(flat, `NEXT: fix what that line of the log of deployment/workload-1 names. If the fix is in deployment/workload-1, change it in Git`) {
 		t.Error(short)
 	}
 	flat = strings.Join(strings.Fields(shortText(t, replayScenario(t, "live-flux-change-not-applied"))), " ")

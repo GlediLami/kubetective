@@ -88,6 +88,9 @@ func unreadGaps(obs []model.Observation, home string, broken bool) []model.Evide
 // namesDNS reports a fact that points at name resolution.
 func namesDNS(o model.Observation) bool {
 	if o.Kind == "log.snippet" {
+		if slices.ContainsFunc(analyze.PayloadStrings(o.Payload, "lines"), analyze.LookupFailed) {
+			return true
+		}
 		o.Payload = map[string]any{"message": strings.Join(analyze.PayloadStrings(o.Payload, "lines"), "\n")}
 	}
 	return (o.Kind == "log.snippet" || o.Kind == "event.recorded") && analyze.DNSFlavored(o)

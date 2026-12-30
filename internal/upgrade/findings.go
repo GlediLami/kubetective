@@ -263,6 +263,8 @@ func (c *check) checkReplicas() {
 			f.Kind, f.Level = "no-budget", Note
 			f.Text = fmt.Sprintf("All %d ready pods of %s are on nodes that are drained, and no budget holds them. Nothing waits until a moved pod is ready, so all of them can be down at once", len(g.ready), w)
 			f.Next = "give it a budget with maxUnavailable 1"
+		} else if len(c.others(node)) == 0 {
+			continue // only-node says for all workloads that they are down
 		}
 		for _, p := range g.ready {
 			c.add(f, p.Spec.NodeName, p)

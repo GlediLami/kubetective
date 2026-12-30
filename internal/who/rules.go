@@ -65,10 +65,10 @@ var rules = map[model.HypothesisCategory]rule{
 	// Facts that do not name one owner.
 	model.CatScheduling:     {side: model.SideUnclear, why: "The pod can ask for too much, and the cluster can have too little.", symptom: true, decide: scheduling},
 	model.CatNode:           {side: model.SideUnclear, why: "The node runs out of something. It can be too small, or a pod on it can use too much."},
-	model.CatPVC:            {side: model.SideUnclear, why: "The claim can ask for the wrong storage, or the cluster can lack it.", control: true},
+	model.CatPVC:            {side: model.SideUnclear, why: "The claim can ask for the wrong storage, or the cluster can lack it.", control: true, decide: claim},
 	model.CatVolumeAttach:   {side: model.SideUnclear, why: "The volume is not at the node. The storage system, the old node or the update strategy of the workload can cause that.", control: true},
 	model.CatInit:           {side: model.SideUnclear, why: "The init container still runs. What it waits for was not recorded.", symptom: true},
-	model.CatCertificate:    {side: model.SideUnclear, why: "The certificate can name the wrong issuer, or the issuer can be missing or broken."},
+	model.CatCertificate:    {side: model.SideUnclear, why: "The certificate can name the wrong issuer, or the issuer can be missing or broken.", decide: ofCertificate},
 	model.CatCustomResource: {side: model.SideUnclear, why: "The custom resource is not ready. Its own settings or its operator can be the reason.", control: true},
 	model.CatReadinessGate:  {side: model.SideUnclear, why: "The controller that sets the readiness gate did not set it. Who runs that controller was not recorded.", control: true},
 	model.CatTerminating:    {side: model.SideUnclear, why: "The deletion waits for something. Who runs the controller for it was not recorded.", control: true, decide: terminating},
@@ -94,11 +94,66 @@ func memory(v *view) answer {
 	return unclear("The container was killed for memory, and no memory limit was recorded. The node can be short of memory too.")
 }
 
+// ofTheSpec answers when the log names a setting of the pod.
+func ofTheSpec(v *view) (answer, bool) {
+	f, ok := FaultOf(v.res, v.h)
+	if !ok {
+		return answer{}, false
+	}
+	obs, owner := v.res.Observations, analyze.Workload(v.res.Observations, v.at)
+	switch {
+	case f.Name != "" && analyze.InjectedRef(obs, v.at, f.Kind, f.Name):
+		return setup("%s does not ask for the %s %s. Something in the cluster adds it to the pods.", owner, f.Kind, f.Name), true
+	case f.Key == "readonly" && f.Name == "":
+		if i, ok := analyze.Injected(obs, v.at, f.Container, "readOnlyRootFilesystem"); ok {
+			return fromInjection(i, owner), true
+		}
+	}
+	return workload("%s.", f.Claim), true
+}
+
+// FaultOf is the setting of the pod that the log behind a cause names. The evidence of
+// the cause has to hold it.
+func FaultOf(res *api.InvestigationResult, h *model.Hypothesis) (analyze.SpecFault, bool) {
+	v := look(res, h)
+	for pod, f := range analyze.SpecFaults(res.Observations) {
+		if v.has(f.Key) && (pod == v.at.String() || h.Category == model.CatJob && strings.Contains(pod, "/"+v.at.Name+"-")) {
+			return f, true
+		}
+	}
+	return analyze.SpecFault{}, false
+}
+
 func crash(v *view) answer {
+	if a, ok := ofTheSpec(v); ok {
+		return a
+	}
 	return ended(v, exitCode(v), v.about("log.snippet"))
 }
 
+var stillRE = regexp.MustCompile(`^container (\S+) still runs$`)
+
 func job(v *view) answer {
+	if a, ok := ofTheSpec(v); ok {
+		return a
+	}
+	switch {
+	case v.has("sidecar"):
+		m := stillRE.FindStringSubmatch(v.labels["sidecar"])
+		for _, o := range v.res.Observations {
+			if m == nil || o.Kind != "container.running" || o.Payload["container"] != m[1] {
+				continue
+			}
+			if i, ok := analyze.Injected(v.res.Observations, o.Resource, m[1]); ok {
+				return fromInjection(i, analyze.Workload(v.res.Observations, o.Resource))
+			}
+		}
+		return workload("The work is done, and a sidecar of the Job itself keeps its pod alive.")
+	case v.has("active"):
+		return unclear("An earlier run does not end. What it waits for was not recorded.")
+	case v.has("replaced"):
+		return unclear("No run is fast enough for the schedule. The runs can be too slow, or something that they wait for.")
+	}
 	if strings.Contains(v.h.Claim, "activeDeadlineSeconds") {
 		return unclear("The Job did not finish in the time that its own activeDeadlineSeconds allows. What took so long was not recorded.")
 	}
@@ -406,6 +461,15 @@ func Upstream(res *api.InvestigationResult, h *model.Hypothesis) (model.Resource
 
 func upstream(v *view) answer {
 	switch {
+	case v.has("call"):
+		u := analyze.UnreachedCalls(v.res.Observations)[v.at.String()]
+		switch {
+		case u.Lookup:
+			return unclear("The log names a host that cannot be resolved, and the cluster DNS was not seen to be down. The name can be wrong, or its owner took it away.")
+		case u.Outside():
+			return unclear("The connection goes to an address outside of the cluster. The other side, the way to it or the address itself can be the reason.")
+		}
+		return unclear("The log names a connection that fails. The other side, the network or the address itself can be the reason.")
 	case v.has("noanswer"):
 		return unclear("The probe asks another address and gets no answer. What is behind it was not recorded.")
 	case v.has("port"):
@@ -497,6 +561,13 @@ func drain(v *view) answer {
 		return unclear("The budget has no room because some of its pods are not healthy. Look at those pods first.")
 	}
 	return setup("The PodDisruptionBudget %s allows no eviction, so the drain cannot finish.", v.at.Name)
+}
+
+func claim(v *view) answer {
+	if v.has("provisionerdown") {
+		return platform("%s.", v.labels["provisionerdown"])
+	}
+	return answer{side: model.SideUnclear}
 }
 
 func suspended(v *view) answer {
@@ -608,6 +679,12 @@ func scheduling(v *view) answer {
 		case autoscaled:
 			return unclear("The pod asks for %v of %s, and the largest node has %v. An autoscaler looks after the nodes, and it gave the pod none.", r["request"], name, r["largest"])
 		default:
+			largest, _ := r["largest"].(string)
+			if i, ok := analyze.InjectedRequest(v.res.Observations, v.at, name, largest); ok {
+				a := fromInjection(i, analyze.Workload(v.res.Observations, v.at))
+				a.reason += " The largest node has " + largest + "."
+				return a
+			}
 			return workload("The pod asks for %v of %s, and the largest node has %v.", r["request"], name, r["largest"])
 		}
 	}
@@ -615,6 +692,9 @@ func scheduling(v *view) answer {
 		return unclear("No node is large enough for all requests of the pod together. An autoscaler looks after the nodes, and it gave the pod none.")
 	}
 	if num("candidates") == 0 {
+		if i, ok := analyze.Injected(v.res.Observations, v.at, "", "memory request", "cpu request", "ephemeral-storage request"); ok {
+			return unclear("No node is large enough for all requests of the pod together, and %s does not set its own %s.", analyze.Workload(v.res.Observations, v.at), i.Field)
+		}
 		return workload("No node is large enough for all requests of the pod together.")
 	}
 	if num("open") == 0 {

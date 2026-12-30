@@ -211,11 +211,11 @@ Record: incident-1798643364-db
 - **Maybe explained** means that the target has this cause, but the alert can mean something else.
   This is so for your own alerts, for an alert that names only a namespace, and for a pod that
   is ready again.
-- **Not explained** has a reason for each alert: another cause, no fault, or a target that could not
-  be read.
+- **Not explained** has a reason for each alert: another cause, no fault, a target that could not
+  be read, or a pod that just started, so it is too early to say.
 
 A common cause is a service that is down, a registry that does not answer, an image, an admission
-webhook, a policy, a quota, a volume that is full or a node. For a node the text is the one of
+webhook, a policy, a quota, a volume that is full, a provisioner of volumes that does not run, or a node. For a node the text is the one of
 [`investigate node`](guide.md#nodes). Two targets have to name it, or one target and the
 workload behind the service.
 
@@ -359,7 +359,8 @@ the target would be searched in the wrong place.
 [deploy/scheduled-scan.yaml](../deploy/scheduled-scan.yaml) scans the cluster every
 ten minutes and posts new problems to a Slack channel. Each problem is posted once.
 If it was gone for an hour and comes back, it is posted again. New [risks](guide.md#risks) are
-posted too, in a list of their own. The scan runs with `-A`, so
+posted too, in a list of their own. A failure that began [a moment ago](guide.md#too-early-to-say) is
+posted when it is old enough and still there. The scan runs with `-A`, so
 the Job fails when it may not read all namespaces. Without `-A` it would scan one namespace
 and stay silent about the others.
 
