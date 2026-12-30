@@ -34,9 +34,9 @@ var (
 	scaledObjectGVR  = schema.GroupVersionResource{Group: "keda.sh", Version: "v1alpha1", Resource: "scaledobjects"}
 )
 
-// refused reports a read that did not work, and what is not known
+// refusedRead reports a read that did not work, and what is not known
 // without it. It has no time, so it stays out of the timeline.
-func refused(gvr schema.GroupVersionResource, res model.ResourceRef, unknown string) model.Observation {
+func refusedRead(gvr schema.GroupVersionResource, res model.ResourceRef, unknown string) model.Observation {
 	name := gvr.Resource + "." + gvr.Group
 	return collect.NewObservation("read.refused", model.SourceRef{System: "k8s", Query: "list " + name}, time.Time{}, res,
 		map[string]any{"refused_api": name, "refused_for": unknown}, 1.0)
@@ -209,5 +209,5 @@ func (c *run) unreadPauseObservations(target model.ResourceRef) []model.Observat
 	if len(c.unreadPauses) == 0 {
 		return nil
 	}
-	return []model.Observation{refused(scaledObjectGVR, target, "pause")}
+	return []model.Observation{refusedRead(scaledObjectGVR, target, "pause")}
 }

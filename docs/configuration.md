@@ -71,7 +71,8 @@ Precedence is CLI flag > environment variable > per-context profile
 | `KUBETECTIVE_CONFIG` | Config file path (default `~/.kubetective/config.json`) |
 
 Run `kubetective doctor` to check the whole wiring: engine version, config file,
-calibration state, cluster connectivity, incident store, and Prometheus/Loki
+calibration state, cluster connectivity,
+[permissions](guide.md#with-access-to-one-namespace), incident store, and Prometheus/Loki
 reachability. It exits non-zero if anything fails, so it works in CI.
 
 The calibrated scoring temperature is persisted to `~/.kubetective/config.json` by

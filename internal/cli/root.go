@@ -448,6 +448,14 @@ type investigateOptions struct {
 	gitRepo       string
 }
 
+// homeNamespace is the namespace to use when none is given: the one in the
+// settings, then the one of the kubeconfig context, like kubectl.
+func homeNamespace(kubeconfig, context string) string {
+	st := currentSettings.ForContext(config.FirstNonEmpty(context, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
+	kc := config.FirstNonEmpty(kubeconfig, os.Getenv("KUBECONFIG"), st.Kubeconfig)
+	return config.FirstNonEmpty(st.Namespace, k8scollect.ContextNamespace(kc, context))
+}
+
 // runInvestigationPipeline is the one live investigation path, shared by
 // `investigate` and `alert`: wire collectors -> engine -> record -> webhook
 // -> memory note. The caller renders the result (text/JSON) and may add the
@@ -463,8 +471,7 @@ func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, sin
 	// PagerDuty alerts) would hit ".../namespaces//deployments/x". Use the
 	// settings namespace, then the kubeconfig context namespace, like kubectl.
 	if target.Namespace == "" && target.Kind != "namespace" && target.Kind != "node" {
-		kc := config.FirstNonEmpty(opts.kubeconfig, os.Getenv("KUBECONFIG"), st.Kubeconfig)
-		target.Namespace = config.FirstNonEmpty(st.Namespace, k8scollect.ContextNamespace(kc, opts.context))
+		target.Namespace = homeNamespace(opts.kubeconfig, opts.context)
 	}
 	req := &api.InvestigationRequest{
 		Target: target,
@@ -606,6 +613,7 @@ func newDoctorCmd() *cobra.Command {
 	var (
 		kubeconfig string
 		kubeCtx    string
+		namespace  string
 	)
 	cmd := &cobra.Command{
 		Use:   "doctor",
@@ -614,6 +622,7 @@ func newDoctorCmd() *cobra.Command {
   settings   kubetective.yaml parses
   calibration adopted temperature (config.json)
   cluster    kubeconfig resolves and the API is reachable
+  access     what this account may read, in all namespaces or in one
   store      incident store readable
   prometheus / loki  optional evidence sources reachable
 
@@ -642,12 +651,20 @@ Exits 1 when anything is broken; warnings never fail the command.
 					}
 					return nil
 				},
+				Access: func(ctx context.Context) (diag.Level, string) {
+					client, _, err := k8scollect.Client(kubeconfig, kubeCtx)
+					if err != nil {
+						return diag.FAIL, err.Error()
+					}
+					return diag.Access(ctx, client, config.FirstNonEmpty(namespace, homeNamespace(kubeconfig, kubeCtx)))
+				},
 			})
 			return renderDoctor(&rep)
 		},
 	}
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "kubeconfig path to check (default: KUBECONFIG or ~/.kube/config)")
 	cmd.Flags().StringVar(&kubeCtx, "context", "", "kubeconfig context to check")
+	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "namespace to check when this account may not read all of them (default: the one of the context)")
 	return cmd
 }
 

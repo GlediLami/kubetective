@@ -13,6 +13,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -34,10 +35,13 @@ const (
 type Options struct {
 	// Dynamic reads the Gateway API and cert-manager. Without it they are skipped.
 	Dynamic   dynamic.Interface
-	Namespace string        // empty means every namespace
-	Since     time.Duration // window for restarts, events and investigations
-	Max       int           // most workloads to investigate
-	Now       time.Time
+	Namespace string // empty means every namespace
+	// Fallback is scanned instead when Namespace is empty and this account may
+	// not list pods in every namespace. When it is empty, that is an error.
+	Fallback string
+	Since    time.Duration // window for restarts, events and investigations
+	Max      int           // most workloads to investigate
+	Now      time.Time
 	// State remembers what was reported before. With it, a scan investigates and
 	// returns only what is new.
 	State *State
@@ -57,7 +61,8 @@ type Item struct {
 	Dependents int                      `json:"dependents,omitempty"`
 	Error      string                   `json:"error,omitempty"`
 
-	pod model.ResourceRef
+	pod    model.ResourceRef
+	unread []string // what its investigation was not allowed to read
 }
 
 // Result is a ranked scan.
@@ -68,8 +73,14 @@ type Result struct {
 	Skipped int `json:"skipped,omitempty"`
 	// Known counts broken workloads that an earlier scan reported (Options.State).
 	Known int `json:"known,omitempty"`
+	// Namespace is the one that was scanned. Empty means all of them.
+	Namespace string `json:"namespace,omitempty"`
+	// Notice says that the scan covers less than was asked for.
+	Notice string `json:"notice,omitempty"`
 	// Unchecked names the kinds this identity may not list.
 	Unchecked []string `json:"unchecked,omitempty"`
+	// NotCovered names the areas that no scan looks at.
+	NotCovered []string `json:"not_covered"`
 }
 
 // Run scans the cluster. It only reads.
@@ -84,15 +95,35 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 		opt.Since = 30 * time.Minute
 	}
 	items, total, err := broken(ctx, client, opt)
+	notice := ""
+	if apierrors.IsForbidden(err) && opt.Namespace == "" && opt.Fallback != "" {
+		opt.Namespace = opt.Fallback
+		if items, total, err = broken(ctx, client, opt); apierrors.IsForbidden(err) {
+			return nil, fmt.Errorf("this account may not list pods in all namespaces, and not in namespace %s either. Name one that you may read: kubetective scan -n <namespace>. To see what is missing: kubetective doctor -n <namespace> (%w)", opt.Namespace, err)
+		}
+		notice = narrowedTo(opt.Namespace)
+	}
+	if apierrors.IsForbidden(err) {
+		if opt.Namespace == "" {
+			return nil, fmt.Errorf("this account may not list pods in all namespaces. Scan one namespace with kubetective scan -n <namespace>, or ask for the cluster role in deploy/rbac.yaml (%w)", err)
+		}
+		return nil, fmt.Errorf("this account may not list pods in namespace %s. Check the name and the context. To see what is missing: kubetective doctor -n %s (%w)", opt.Namespace, opt.Namespace, err)
+	}
 	if err != nil {
 		return nil, err
+	}
+	if total == 0 && opt.Namespace != "" {
+		// An empty list is also what a namespace that does not exist gives.
+		if _, err := client.CoreV1().Namespaces().Get(ctx, opt.Namespace, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("namespace %s does not exist", opt.Namespace)
+		}
 	}
 	more, unchecked, err := withoutPods(ctx, client, opt, items)
 	if err != nil {
 		return nil, err
 	}
 	items = append(items, more...)
-	res := &Result{PodsScanned: total, Unchecked: unchecked}
+	res := &Result{PodsScanned: total, Unchecked: unchecked, Namespace: opt.Namespace, Notice: notice, NotCovered: NotCovered}
 	if opt.State != nil {
 		items, res.Known = opt.State.fresh(items, opt.Now)
 	}
@@ -115,6 +146,9 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	for i := range res.Items {
+		res.uncheck(res.Items[i].unread...)
 	}
 	rank(res.Items)
 	if opt.State != nil {
@@ -311,6 +345,11 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 		return
 	}
 	it.Dependents = len(res.Dependents)
+	for _, g := range res.EvidenceGaps {
+		if g.Category == model.GapPermission && g.Expected != "" {
+			it.unread = append(it.unread, g.Expected)
+		}
+	}
 	if top := score.Top(res.Hypotheses); top != nil {
 		it.Status, it.Severity = res.Incident.Status, res.Incident.Severity
 		it.Confidence, it.Category = top.Score.Score, top.Category
@@ -343,6 +382,7 @@ func rank(items []Item) {
 
 // Text writes the ranking for a terminal.
 func (r *Result) Text(w io.Writer) {
+	r.head(w, "%s\n")
 	if len(r.Items) == 0 {
 		if r.Known > 0 {
 			fmt.Fprintf(w, "nothing new (%d known problem(s), %d pods checked)\n", r.Known, r.PodsScanned)
@@ -367,6 +407,7 @@ func (r *Result) Text(w io.Writer) {
 	if r.Known > 0 {
 		fmt.Fprintf(w, "\n%d known problem(s) not shown\n", r.Known)
 	}
+	fmt.Fprintln(w)
 	r.notes(w)
 }
 
@@ -376,13 +417,6 @@ func (r *Result) fresh() string {
 		return "new "
 	}
 	return ""
-}
-
-// notes says what the scan could not see. Silence would read as good health.
-func (r *Result) notes(w io.Writer) {
-	if len(r.Unchecked) > 0 {
-		fmt.Fprintf(w, "\nnot checked, because they could not be listed: %s\n", strings.Join(r.Unchecked, ", "))
-	}
 }
 
 // pods formats the pod counts, or nothing for a problem without pods.
@@ -418,13 +452,15 @@ func (it Item) command() string {
 // Markdown writes the ranking as a table. esc must make a string safe for a
 // table cell.
 func (r *Result) Markdown(w io.Writer, esc func(string) string) {
+	r.head(w, "**%s.**\n\n")
 	if len(r.Items) == 0 {
 		if r.Known > 0 {
 			fmt.Fprintf(w, "Nothing new (%d known problem(s), %d pods checked).\n", r.Known, r.PodsScanned)
 		} else {
 			fmt.Fprintf(w, "Nothing is broken (%d pods checked).\n", r.PodsScanned)
 		}
-		r.notes(w)
+		fmt.Fprintln(w)
+		r.mdNotes(w)
 		return
 	}
 	fmt.Fprintf(w, "## %d %sbroken workload(s)\n\n| # | Workload | Severity | Pods failing | Cause |\n|---|---|---|---|---|\n", len(r.Items)+r.Skipped, r.fresh())
@@ -434,5 +470,6 @@ func (r *Result) Markdown(w io.Writer, esc func(string) string) {
 	if r.Skipped > 0 {
 		fmt.Fprintf(w, "\n%d more not investigated.\n", r.Skipped)
 	}
-	r.notes(w)
+	fmt.Fprintln(w)
+	r.mdNotes(w)
 }

@@ -105,7 +105,7 @@ debugging - only enable when you need a profile).`,
 				live := newEngine(collectors...)
 				rest = &server.REST{Inv: live, Store: record.NewDefaultStore(), ClusterID: clusterID, Replay: replay}
 				rest.Scan = func(ctx contextPkg.Context, namespace string) (any, error) {
-					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Since: 30 * time.Minute})
+					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: homeNamespace(kubeconfig, kubeCtx), Since: 30 * time.Minute})
 				}
 				rest.Alerts = alertEndpoint(ctx, kubeconfig, kubeCtx)
 			}
@@ -335,7 +335,7 @@ func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
 		if err := connect(); err != nil {
 			return nil, err
 		}
-		return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Since: 30 * time.Minute})
+		return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: homeNamespace(kubeconfig, kubeCtx), Since: 30 * time.Minute})
 	}
 	return mcp
 }

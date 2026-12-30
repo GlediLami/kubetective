@@ -43,6 +43,9 @@ func Signature(inc *model.Incident) string {
 func kindsOf(inc *model.Incident) []string {
 	seen := map[string]bool{}
 	for _, o := range inc.Observations {
+		if o.Kind == "read.failed" || o.Kind == "target.unread" || o.Kind == "target.missing" {
+			continue // about the account that looked, not about the incident
+		}
 		seen[o.Kind] = true
 	}
 	out := make([]string, 0, len(seen))

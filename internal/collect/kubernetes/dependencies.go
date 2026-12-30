@@ -285,6 +285,8 @@ func (c *run) configMap(ctx context.Context, ns, name string) map[string]string 
 	var data map[string]string
 	if cm, err := c.client.CoreV1().ConfigMaps(ns).Get(ctx, name, metav1.GetOptions{}); err == nil {
 		data = cm.Data
+	} else {
+		c.unreadFor(err, "configmaps", ns, lost("configmaps"), needTrouble)
 	}
 	c.configMaps[k] = data
 	return data
@@ -312,7 +314,10 @@ func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res m
 			if svc == nil {
 				continue
 			}
-			ready, total := c.endpointsCount(ctx, svc)
+			ready, total, known := c.endpointsCount(ctx, svc)
+			if !known {
+				continue
+			}
 			payload["ready_endpoints"], payload["total_endpoints"] = ready, total
 			if names, dir := c.serviceBlocked(ctx, pod, svc); len(names) > 0 {
 				payload["blocked_by"], payload["blocked_direction"] = names, dir
@@ -362,7 +367,7 @@ func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]
 		if svc == nil {
 			continue
 		}
-		if ready, _ := c.endpointsCount(ctx, svc); ready > 0 {
+		if ready, _, known := c.endpointsCount(ctx, svc); ready > 0 || !known {
 			continue
 		}
 		if bad, _ := c.failingPodBehind(ctx, svc); bad != nil {
@@ -523,6 +528,13 @@ func (c *run) service(ctx context.Context, ns, name string) *corev1.Service {
 
 // podsInNamespace lists a namespace's pods once per collection, sorted by name.
 func (c *run) podsInNamespace(ctx context.Context, ns string) ([]corev1.Pod, error) {
+	pods, err := c.listPods(ctx, ns)
+	c.unread(err, "pods", ns)
+	return pods, err
+}
+
+// listPods is podsInNamespace for a caller that judges a refusal itself.
+func (c *run) listPods(ctx context.Context, ns string) ([]corev1.Pod, error) {
 	if l, ok := c.pods[ns]; ok {
 		return l.items, l.err
 	}

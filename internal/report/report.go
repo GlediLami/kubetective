@@ -25,12 +25,24 @@ const (
 	maxEdges    = 8
 )
 
+// NotFound says that the target does not exist, or is empty when it does.
+func NotFound(res *api.InvestigationResult) string {
+	if len(res.EvidenceGaps) > 0 && res.EvidenceGaps[0].Category == model.GapNotFound && res.Incident != nil && res.Incident.Status == model.StatusNoData {
+		return res.EvidenceGaps[0].Description
+	}
+	return ""
+}
+
 // Markdown writes the report as GitHub-flavored markdown, in the section order
 // of the terminal report.
 func Markdown(w io.Writer, res *api.InvestigationResult) error {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
 
+	if text := NotFound(res); text != "" {
+		_, err := fmt.Fprintf(w, "**%s**\n", esc(text))
+		return err
+	}
 	inc := res.Incident
 	if inc == nil {
 		inc = &model.IncidentSummary{}

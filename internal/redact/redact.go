@@ -415,6 +415,7 @@ var structuralKeys = map[string]bool{
 	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "field": true, "blocked_direction": true,
 	"queue_state": true, "queue_reason": true, "scaled_down_by": true, "scaled_down_until": true,
 	"refused_api": true, "refused_for": true,
+	"resource": true, "lost": true, "need": true,
 }
 
 func (r *Redactor) payload(p map[string]any) map[string]any {
@@ -501,6 +502,12 @@ func sortedStringKeys(m map[string]string) []string {
 func (r *Redactor) payloadString(key, val string) string {
 	if structuralKeys[key] {
 		return val
+	}
+	switch key {
+	case "in_namespace":
+		return r.namespaces.get(val)
+	case "similar":
+		return r.resourceString(val)
 	}
 	switch key {
 	case "image", "image_from", "image_to":

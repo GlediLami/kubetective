@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
@@ -75,6 +77,7 @@ type run struct {
 	revisions       map[string][]appsv1.ControllerRevision
 	keda            *bool           // whether the cluster has KEDA, nil until asked
 	unreadPauses    map[string]bool // namespaces whose ScaledObjects could not be read
+	blind           []blindSpot     // reads that failed
 	crds            *crdCache       // the only cache that outlives a run
 }
 
@@ -164,11 +167,18 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		default:
 			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway or namespace)", t.Kind)
 		}
-		if err != nil {
-			return obs, refs, err
-		}
 		obs = append(obs, o...)
 		refs = append(refs, r...)
+		switch {
+		case apierrors.IsNotFound(err) && !apiMissing(err):
+			obs = append(obs, c.missingTarget(ctx, t))
+			continue
+		case refused(err) || refused(c.pods[t.Namespace].err) && !hasPod(o):
+			// What was refused is noted where it was read.
+			obs = append(obs, collect.NewObservation("target.unread", model.SourceRef{System: "k8s", Query: "read the target"}, time.Time{}, t, map[string]any{}, 1.0))
+		case err != nil:
+			return obs, refs, err
+		}
 		obs = append(obs, c.blastRadius(ctx, t, o)...)
 		obs = append(obs, c.unreadPauseObservations(t)...)
 	}
@@ -177,7 +187,8 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 	for _, name := range []string{"coredns", "kube-dns"} {
 		dep, err := c.client.AppsV1().Deployments("kube-system").Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			continue // not found or no RBAC - the DNS analyzer reports a gap-free lower score
+			c.unreadFor(err, "deployments", "kube-system", "whether the cluster DNS runs", needDNS)
+			continue
 		}
 		res := model.ResourceRef{Kind: "deployment", Namespace: "kube-system", Name: dep.Name}
 		ref := model.SourceRef{System: "k8s", Query: "GET deployments/" + name}
@@ -187,10 +198,17 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		o.Payload["context"] = true
 		obs = append(obs, collect.NewObservation(o.Kind, ref, o.Timestamp, res, o.Payload, 1.0))
 	}
+	if len(scope.Targets) > 0 {
+		obs = append(obs, c.blindObservations(scope.Targets[0])...)
+	}
 	// Dedup at the boundary: overlapping scope expansion (e.g. deployment
 	// state fetched both directly and via the pod owner chain) emits the same
 	// content-hashed observation twice - collapse before handing over.
 	return dedupObservations(obs), refs, nil
+}
+
+func hasPod(obs []model.Observation) bool {
+	return slices.ContainsFunc(obs, func(o model.Observation) bool { return o.Kind == "pod.state" })
 }
 
 // dedupObservations keeps the first observation per content-hashed ID.
@@ -210,6 +228,7 @@ func dedupObservations(obs []model.Observation) []model.Observation {
 func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name string) ([]model.Observation, []model.SourceRef, error) {
 	pod, err := c.client.CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
+		c.unread(err, "pods", ns)
 		return nil, nil, fmt.Errorf("get pod %s/%s: %w", ns, name, err)
 	}
 	refs := []model.SourceRef{{
@@ -267,6 +286,7 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 		if nerr == nil {
 			obs = append(obs, nodeObservations(node, refs[0])...)
 		}
+		c.unread(nerr, "nodes", "")
 	}
 
 	// Logs: Stage B, on demand, capped.
@@ -279,6 +299,7 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 func (c *run) collectDeployment(ctx context.Context, scope *collect.ScopePlan, ns, name string) ([]model.Observation, []model.SourceRef, error) {
 	dep, err := c.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
+		c.unread(err, "deployments", ns)
 		return nil, nil, fmt.Errorf("get deployment %s/%s: %w", ns, name, err)
 	}
 	refs := []model.SourceRef{{
@@ -320,6 +341,16 @@ func (c *run) collectDeployment(ctx context.Context, scope *collect.ScopePlan, n
 				refs = append(refs, podRefs...)
 			}
 		}
+		return obs, refs, nil
+	}
+	// Without the ReplicaSets, the names of the pods still tell whose they are.
+	pods, _ := c.podsInNamespace(ctx, ns)
+	for i := range pods {
+		if p := &pods[i]; len(p.OwnerReferences) > 0 && p.OwnerReferences[0].Kind == "ReplicaSet" && WorkloadName(p) == name {
+			if o, r, perr := c.collectPod(ctx, scope, ns, p.Name); perr == nil {
+				obs, refs = append(obs, o...), append(refs, r...)
+			}
+		}
 	}
 	return obs, refs, nil
 }
@@ -329,6 +360,7 @@ func (c *run) collectOwned(ctx context.Context, scope *collect.ScopePlan, kind, 
 	w := c.ownedState(ctx, kind, ns, name, scope.Window)
 	lower := strings.ToLower(kind)
 	if w.err != nil {
+		c.unread(w.err, lower+"s", ns)
 		return nil, nil, fmt.Errorf("get %s %s/%s: %w", lower, ns, name, w.err)
 	}
 	refs := []model.SourceRef{{System: "k8s", Query: fmt.Sprintf("GET /apis/apps/v1/namespaces/%s/%ss/%s", ns, lower, name)}}
@@ -339,7 +371,7 @@ func (c *run) collectOwned(ctx context.Context, scope *collect.ScopePlan, kind, 
 	obs = append(obs, w.obs...)
 	pods, err := c.podsInNamespace(ctx, ns)
 	if err != nil {
-		return nil, refs, fmt.Errorf("list pods in namespace %s: %w", ns, err)
+		return obs, refs, fmt.Errorf("list pods in namespace %s: %w", ns, err)
 	}
 	for i := range pods {
 		if !ownedBy(pods[i].OwnerReferences, kind, w.uid) {
@@ -357,6 +389,7 @@ func (c *run) collectOwned(ctx context.Context, scope *collect.ScopePlan, kind, 
 func (c *run) collectService(ctx context.Context, scope *collect.ScopePlan, ns, name string) ([]model.Observation, []model.SourceRef, error) {
 	svc, err := c.client.CoreV1().Services(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
+		c.unread(err, "services", ns)
 		return nil, nil, fmt.Errorf("get service %s/%s: %w", ns, name, err)
 	}
 	refs := []model.SourceRef{{System: "k8s", Query: fmt.Sprintf("GET /api/v1/namespaces/%s/services/%s", ns, name)}}
@@ -376,7 +409,7 @@ func (c *run) collectService(ctx context.Context, scope *collect.ScopePlan, ns, 
 	// A service without a selector gets its endpoints from somewhere else, so
 	// "no matching pods" says nothing about it.
 	if len(svc.Spec.Selector) > 0 && svc.Spec.Type != corev1.ServiceTypeExternalName {
-		obs = append(obs, c.serviceState(ctx, svc, refs[0]))
+		obs = append(obs, c.serviceState(ctx, svc, refs[0])...)
 	}
 	return obs, refs, nil
 }
@@ -407,6 +440,7 @@ func (c *run) blastRadius(ctx context.Context, t model.ResourceRef, obs []model.
 func (c *run) collectNamespace(ctx context.Context, scope *collect.ScopePlan, ns string) ([]model.Observation, []model.SourceRef, error) {
 	pods, err := c.client.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{Limit: namespacePodCap})
 	if err != nil {
+		c.unread(err, "pods", ns)
 		return nil, nil, fmt.Errorf("list pods in namespace %s: %w", ns, err)
 	}
 	var refs []model.SourceRef
@@ -417,6 +451,12 @@ func (c *run) collectNamespace(ctx context.Context, scope *collect.ScopePlan, ns
 	if list, lerr := c.servicesInNamespace(ctx, ns); lerr == nil {
 		for i := range list {
 			c.fronted[ns+"/"+list[i].Name] = true
+		}
+	}
+	if len(pods.Items)+len(obs) == 0 && ns != "" {
+		// An empty list is also what a namespace that does not exist gives.
+		if _, err := c.client.CoreV1().Namespaces().Get(ctx, ns, metav1.GetOptions{}); apierrors.IsNotFound(err) {
+			return nil, nil, fmt.Errorf("get namespace %s: %w", ns, err)
 		}
 	}
 	for i := range pods.Items {
@@ -449,6 +489,7 @@ func (c *run) ownerChainObservations(ctx context.Context, pod *corev1.Pod, res m
 		if owner.Kind == "ReplicaSet" {
 			rs, err := c.client.AppsV1().ReplicaSets(pod.Namespace).Get(ctx, owner.Name, metav1.GetOptions{})
 			if err != nil {
+				c.unread(err, "replicasets", pod.Namespace)
 				continue
 			}
 			for _, rsOwner := range rs.OwnerReferences {
@@ -481,6 +522,7 @@ func (c *run) pvcObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 		name := vol.PersistentVolumeClaim.ClaimName
 		pvc, err := c.client.CoreV1().PersistentVolumeClaims(pod.Namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
+			c.unread(err, "persistentvolumeclaims", pod.Namespace)
 			continue
 		}
 		pvcRes := model.ResourceRef{Kind: "pvc", Namespace: pod.Namespace, Name: name}
@@ -522,15 +564,21 @@ func (c *run) serviceObservations(ctx context.Context, pod *corev1.Pod, res mode
 		if !labelsMatch(svc.Spec.Selector, pod.Labels) {
 			continue
 		}
-		obs = append(obs, c.serviceState(ctx, svc, ref))
+		obs = append(obs, c.serviceState(ctx, svc, ref)...)
 		obs = append(obs, c.inFront(ctx, svc)...)
 	}
 	return obs
 }
 
-func (c *run) serviceState(ctx context.Context, svc *corev1.Service, ref model.SourceRef) model.Observation {
-	ready, total := c.endpointsCount(ctx, svc)
+// serviceState is empty when the endpoints are not known. "0 ready" would blame
+// a service that may be fine.
+func (c *run) serviceState(ctx context.Context, svc *corev1.Service, ref model.SourceRef) []model.Observation {
+	ready, total, known := c.endpointsCount(ctx, svc)
+	if !known {
+		return nil
+	}
 	pods := c.podsSelectedBy(ctx, svc)
+	_, unlisted := c.podsInNamespace(ctx, svc.Namespace)
 	payload := map[string]any{
 		"selector":        svc.Spec.Selector,
 		"matching_pods":   len(pods),
@@ -541,17 +589,19 @@ func (c *run) serviceState(ctx context.Context, svc *corev1.Service, ref model.S
 	if named, numbers := unmatchedPorts(svc, pods); len(named)+len(numbers) > 0 {
 		payload["missing_port_names"], payload["undeclared_ports"] = named, numbers
 	}
-	if len(pods) == 0 {
+	if unlisted != nil {
+		delete(payload, "matching_pods")
+	} else if len(pods) == 0 {
 		c.scaledToZero(ctx, svc.Namespace, svc.Spec.Selector, payload)
 	}
-	return collect.NewObservation(
+	return []model.Observation{collect.NewObservation(
 		"service.state",
 		ref,
 		svc.CreationTimestamp.Time,
 		model.ResourceRef{Kind: "service", Namespace: svc.Namespace, Name: svc.Name},
 		payload,
 		1.0,
-	)
+	)}
 }
 
 // hpaObservations finds the HorizontalPodAutoscaler managing the pod's
@@ -563,6 +613,7 @@ func (c *run) hpaObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 	}
 	hpas, err := c.client.AutoscalingV2().HorizontalPodAutoscalers(pod.Namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
+		c.unread(err, "horizontalpodautoscalers", pod.Namespace)
 		return nil
 	}
 	var obs []model.Observation
@@ -624,23 +675,51 @@ func (c *run) servicesInNamespace(ctx context.Context, ns string) ([]corev1.Serv
 	}
 	list, err := c.client.CoreV1().Services(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
+		c.unread(err, "services", ns)
 		return nil, err
 	}
 	c.services[ns] = list.Items
 	return list.Items, nil
 }
 
-// endpointsCount reads the Endpoints object matching a Service.
-func (c *run) endpointsCount(ctx context.Context, svc *corev1.Service) (ready, total int) {
+// endpointsCount reads the Endpoints object matching a Service. When that is
+// refused, the pods behind the service are counted, which gives the same numbers.
+// known is false when those cannot be listed either.
+func (c *run) endpointsCount(ctx context.Context, svc *corev1.Service) (ready, total int, known bool) {
 	ep, err := c.client.CoreV1().Endpoints(svc.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return 0, 0, true
+	}
 	if err != nil {
-		return 0, 0
+		c.unread(err, "endpoints", svc.Namespace)
+		if _, lerr := c.podsInNamespace(ctx, svc.Namespace); lerr != nil || len(svc.Spec.Selector) == 0 {
+			return 0, 0, false
+		}
+		for _, p := range c.podsSelectedBy(ctx, svc) {
+			if p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed || p.DeletionTimestamp != nil {
+				continue
+			}
+			total++
+			if podReady(p) || svc.Spec.PublishNotReadyAddresses {
+				ready++
+			}
+		}
+		return ready, total, true
 	}
 	for _, subset := range ep.Subsets {
 		ready += len(subset.Addresses)
 		total += len(subset.Addresses) + len(subset.NotReadyAddresses)
 	}
-	return ready, total
+	return ready, total, true
+}
+
+func podReady(p *corev1.Pod) bool {
+	for _, cond := range p.Status.Conditions {
+		if cond.Type == corev1.PodReady {
+			return cond.Status == corev1.ConditionTrue
+		}
+	}
+	return p.Status.Phase == corev1.PodRunning && PodProblem(p) == ""
 }
 
 // topControllerName walks the owner chain to the top-level controller name
@@ -655,6 +734,7 @@ func (c *run) topControllerName(pod *corev1.Pod) string {
 		case "ReplicaSet":
 			rs, err := c.client.AppsV1().ReplicaSets(pod.Namespace).Get(context.Background(), owner.Name, metav1.GetOptions{})
 			if err != nil || len(rs.OwnerReferences) == 0 {
+				c.unread(err, "replicasets", pod.Namespace)
 				return ""
 			}
 			owner = rs.OwnerReferences[0]
@@ -690,12 +770,14 @@ func (c *run) controllerStateObservation(ctx context.Context, pod *corev1.Pod, r
 		case "ReplicaSet":
 			rs, err := c.client.AppsV1().ReplicaSets(ns).Get(ctx, owner.Name, metav1.GetOptions{})
 			if err != nil || len(rs.OwnerReferences) == 0 {
+				c.unread(err, "replicasets", ns)
 				return nil
 			}
 			owner = rs.OwnerReferences[0]
 		case "Deployment":
 			dep, err := c.client.AppsV1().Deployments(ns).Get(ctx, owner.Name, metav1.GetOptions{})
 			if err != nil {
+				c.unread(err, "deployments", ns)
 				return nil
 			}
 			depRes := model.ResourceRef{Kind: "deployment", Namespace: ns, Name: owner.Name}
@@ -704,7 +786,9 @@ func (c *run) controllerStateObservation(ctx context.Context, pod *corev1.Pod, r
 		case "Job":
 			return c.jobObservations(ctx, ns, owner.Name, window)
 		case "StatefulSet", "DaemonSet":
-			return c.ownedState(ctx, owner.Kind, ns, owner.Name, window).obs
+			w := c.ownedState(ctx, owner.Kind, ns, owner.Name, window)
+			c.unread(w.err, strings.ToLower(owner.Kind)+"s", ns)
+			return w.obs
 		default:
 			return nil
 		}
@@ -718,6 +802,7 @@ func (c *run) eventsFor(ctx context.Context, ns, kind, name string, w api.Window
 	if !ok {
 		list, lerr := c.client.CoreV1().Events(ns).List(ctx, metav1.ListOptions{})
 		events.err = lerr
+		c.unread(lerr, "events", ns)
 		if lerr == nil {
 			events.items = list.Items
 		}
@@ -792,7 +877,11 @@ func (c *run) logSnippets(ctx context.Context, scope *collect.ScopePlan, pod *co
 				Do(ctx).Raw()
 		}
 		if err != nil {
-			continue // logs unavailable → evidence gap, never fatal
+			// A container that has not started has no log. That is no gap.
+			if !apierrors.IsBadRequest(err) {
+				c.unreadFor(err, "pods/log", pod.Namespace, lost("pods/log"), needTrouble)
+			}
+			continue
 		}
 		text := strings.TrimSpace(string(lines))
 		if text == "" {

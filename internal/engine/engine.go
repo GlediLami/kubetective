@@ -178,7 +178,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			if summary.Severity == model.SevInfo {
 				summary.Severity = model.SevHigh
 			}
-		} else if clusterUnread(gaps, observations) {
+		} else if clusterUnread(gaps, observations) || targetUnread(observations) {
 			// No access is not good health. Without this, a typo in the name
 			// or a missing permission reads as "nothing found".
 			summary.Status = model.StatusNoData
@@ -187,6 +187,14 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		summary.Confidence = top.Score.Score
 		// Deterministic, risk-leveled recommendations (Phase 2, read-only).
 		res.Recommendations = recommend.ForTop(top, req.Target)
+	}
+	home := req.Target.Namespace
+	if home == "" && req.Target.Kind == "namespace" {
+		home = req.Target.Name
+	}
+	res.EvidenceGaps = uniqueGaps(append(res.EvidenceGaps, unreadGaps(observations, home, len(hypotheses)+len(summary.Unexplained) > 0)...))
+	if g := missingTarget(observations); g != nil {
+		res.EvidenceGaps = append([]model.EvidenceGap{*g}, res.EvidenceGaps...)
 	}
 	return res, nil
 }
@@ -206,6 +214,16 @@ func clusterUnread(gaps []model.EvidenceGap, obs []model.Observation) bool {
 	}
 	for _, g := range gaps {
 		if g.Category == "collector-down" && strings.Contains(g.Description, "collector kubernetes ") {
+			return true
+		}
+	}
+	return false
+}
+
+// targetUnread reports whether the target does not exist or was refused.
+func targetUnread(obs []model.Observation) bool {
+	for _, o := range obs {
+		if o.Kind == "target.missing" || o.Kind == "target.unread" {
 			return true
 		}
 	}
