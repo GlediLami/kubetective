@@ -23,9 +23,12 @@ and `scaledobjects` of KEDA. If you use `deploy/scheduled-scan.yaml`, apply that
 - **Paused on purpose:** the advice for a Job that waits in a Kueue queue or belongs to another controller is
   no longer to resume it. The advice for a workload that KEDA or a downscaler set to 0 is no longer to scale
   it up.
+- **Kueue:** a Job whose queue does not exist, or that asks for more than the queue can ever give, is no
+  longer told to wait. `scan` finds such Jobs.
 - **Refused reads:** when the account may not read endpoints or pods, a healthy service or a network policy
   is no longer blamed. The report lists what could not be read.
 - Flux objects in another namespace than the workload, such as `flux-system`, are found.
+- Advice for a namespace names the workload that it is about.
 - A Flux object without a status no longer stops the investigation.
 - Names in alert labels are checked, and control characters are not printed.
 
@@ -43,6 +46,7 @@ and `scaledobjects` of KEDA. If you use `deploy/scheduled-scan.yaml`, apply that
 - The queue that holds a Job, and the reason that Kueue gives.
 - The report names the application, the revision and the minutes between the deploy and the failure.
 - A target that does not exist gives names that are similar.
+- A workload with 0 replicas gets a note that says so, and who did that when a mark shows it.
 
 ### Changed
 

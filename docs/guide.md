@@ -397,9 +397,9 @@ the change. It runs only with `--apply <action-id> --yes`.
 The scenario suite runs on every commit:
 
 ```
-93/93 scenarios passed
-mutation gate: 72/72 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    93/93 verdicts held under 500 irrelevant observations
+95/95 scenarios passed
+mutation gate: 74/74 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    95/95 verdicts held under 500 irrelevant observations
 calibration:   91 ground-truth points (0 incorrect), accuracy 100%
 ```
 
