@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -254,7 +253,7 @@ func (c *card) row(label, value string) {
 
 // renderJSON emits the complete InvestigationResult for scripting.
 func renderJSON(w io.Writer, res any) error {
-	enc := json.NewEncoder(w)
+	enc := json.NewEncoder(raw(w))
 	enc.SetIndent("", "  ")
 	return enc.Encode(res)
 }
@@ -293,8 +292,7 @@ func renderEvidence(w io.Writer, suite *benchmark.SuiteResult) {
 	}
 }
 
-func renderBenchmark(suite *benchmark.SuiteResult, adopt bool) error {
-	w := os.Stdout
+func renderBenchmark(w io.Writer, suite *benchmark.SuiteResult, adopt bool) error {
 	results := suite.Results
 	fmt.Fprintf(w, "%-28s %-8s %-9s %-7s %s\n", "SCENARIO", "STATUS", "SCORE", "TIME", "FAILURES")
 	total, passed, gateFailures := 0, 0, 0
@@ -423,14 +421,8 @@ func adoptCalibration(w io.Writer, suite *benchmark.SuiteResult, persist bool) {
 	fmt.Fprintf(w, "adopted calibrated temperature T=%.1f (persisted to %s)\n", l.Temperature, config.Path())
 }
 
-// renderDoctor prints the doctor report; exits non-zero only on failures.
-func renderDoctor(rep *diag.Report) error {
-	return renderDoctorReport(os.Stdout, rep)
-}
-
-// renderDoctorReport is the testable core: exit behavior is a returned
-// error, output goes to the given writer.
-func renderDoctorReport(w *os.File, rep *diag.Report) error {
+// renderDoctorReport prints the doctor report. Only a failure is an error.
+func renderDoctorReport(w io.Writer, rep *diag.Report) error {
 	fmt.Fprintf(w, "kubetective %s\n", rep.EngineVersion)
 	n := 0
 	for _, c := range rep.Checks {

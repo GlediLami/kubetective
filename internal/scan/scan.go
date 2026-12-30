@@ -24,6 +24,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/recommend"
 	"github.com/GlediLami/kubetective/internal/redact"
+	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/internal/score"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
@@ -459,8 +460,15 @@ func (r *Result) WithoutLogs() *Result {
 	return &out
 }
 
-// Text writes the ranking for a terminal.
+// Text writes the ranking for a terminal. Operators write reasons and messages, so
+// nothing in it can be what a terminal acts on.
 func (r *Result) Text(w io.Writer) {
+	var b strings.Builder
+	r.text(&b)
+	_, _ = io.WriteString(w, report.Visible(b.String()))
+}
+
+func (r *Result) text(w io.Writer) {
 	r.head(w, "%s\n")
 	if len(r.Items) == 0 {
 		if r.Known > 0 {
@@ -569,10 +577,11 @@ func (it Item) line() string {
 	if it.Error != "" {
 		return "could not be investigated: " + it.Error
 	}
+	cause := strings.Join(strings.Fields(it.Cause), " ") // a line break could look like the next item
 	if it.Confidence > 0 {
-		return fmt.Sprintf("%s (%.0f%%)", it.Cause, it.Confidence*100)
+		return fmt.Sprintf("%s (%.0f%%)", cause, it.Confidence*100)
 	}
-	return it.Cause
+	return cause
 }
 
 // who is who has to act, in a few words, or "" when the investigation failed.
@@ -608,6 +617,12 @@ func (it Item) command() string {
 // Markdown writes the ranking as a table. esc must make a string safe for a
 // table cell.
 func (r *Result) Markdown(w io.Writer, esc func(string) string) {
+	var b strings.Builder
+	r.markdown(&b, esc)
+	_, _ = io.WriteString(w, report.Visible(b.String()))
+}
+
+func (r *Result) markdown(w io.Writer, esc func(string) string) {
 	r.head(w, "**%s.**\n\n")
 	if len(r.Items) == 0 {
 		if r.Known > 0 {

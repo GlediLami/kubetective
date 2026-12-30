@@ -249,7 +249,7 @@ func withLogging(next http.Handler) http.Handler {
 			)
 			return
 		}
-		fmt.Printf("%s %s %s (%s)\n", r.Method, r.URL.Path, r.RemoteAddr, dur.Round(time.Millisecond))
+		fmt.Printf("%s %s %s (%s)\n", r.Method, r.URL.EscapedPath(), r.RemoteAddr, dur.Round(time.Millisecond))
 	})
 }
 

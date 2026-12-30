@@ -61,8 +61,8 @@ analysis a live investigation runs, not a stored answer.
 				return err
 			}
 			// Notes go to stderr, so --format=json stays valid JSON.
-			fmt.Fprintf(cmd.ErrOrStderr(), "Demo: %s.\n\n", d.about)
-			if err := render(cmd.OutOrStdout(), format, details, res); err != nil {
+			fmt.Fprintf(textErr(cmd), "Demo: %s.\n\n", d.about)
+			if err := render(textOut(cmd), format, details, res); err != nil {
 				return err
 			}
 			var others []string
@@ -72,9 +72,9 @@ analysis a live investigation runs, not a stored answer.
 				}
 			}
 			if !details && format == "text" {
-				fmt.Fprintf(cmd.ErrOrStderr(), "\nAll the evidence: kubetective demo %s --details", d.name)
+				fmt.Fprintf(textErr(cmd), "\nAll the evidence: kubetective demo %s --details", d.name)
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "\nMore: %s\nYour cluster (read-only): kubetective scan\n", strings.Join(others, ", "))
+			fmt.Fprintf(textErr(cmd), "\nMore: %s\nYour cluster (read-only): kubetective scan\n", strings.Join(others, ", "))
 			return nil
 		},
 	}

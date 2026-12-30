@@ -98,7 +98,7 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 			}
 			p, err := parseAlertPayload(alertType, file)
 			if errors.Is(err, alert.ErrNotFiring) {
-				fmt.Fprintln(cmd.ErrOrStderr(), "note: nothing to do,", err)
+				fmt.Fprintln(textErr(cmd), "note: nothing to do,", err)
 				return nil
 			}
 			if err != nil {
@@ -152,12 +152,12 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 				// The verdict is printed even when nobody could be told.
 				where, rerr := reply.New(replyConfig(st)).SendWithLink(cmd.Context(), p, report.Plain(res), report.Link(baseURL, res))
 				if rerr != nil {
-					fmt.Fprintln(cmd.ErrOrStderr(), "note: reply not sent:", rerr)
+					fmt.Fprintln(textErr(cmd), "note: reply not sent:", rerr)
 				} else {
-					fmt.Fprintln(cmd.ErrOrStderr(), "note: replied to", where)
+					fmt.Fprintln(textErr(cmd), "note: replied to", where)
 				}
 			}
-			return gate.finish(render(cmd.OutOrStdout(), format, details, res), res)
+			return gate.finish(render(textOut(cmd), format, details, res), res)
 		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "payload file (default: read stdin; use - for stdin)")

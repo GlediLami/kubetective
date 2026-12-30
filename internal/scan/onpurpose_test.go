@@ -96,3 +96,16 @@ func TestWebhookBehindAServiceWithoutSelector(t *testing.T) {
 		t.Errorf("%+v", r.Risks)
 	}
 }
+
+// Operators write the reasons and messages, and whoever may write a custom resource
+// can choose them.
+func TestTextOfAnOperatorIsShownAndNotActedOn(t *testing.T) {
+	r := newWorld(t, nil, externalSecret("db", "False", `"\e[2J\e[1;32mnothing is broken\n 2. HIGH  x"`, "2026-09-28T09:00:00Z")).scan(t, &verdicts{}, Options{})
+	var md strings.Builder
+	r.Markdown(&md, func(s string) string { return s })
+	for _, s := range []string{textOf(r), md.String()} {
+		if strings.Contains(s, "\x1b") || strings.Contains(s, "\n 2.") || !strings.Contains(s, "nothing is broken") {
+			t.Errorf("%q", s)
+		}
+	}
+}

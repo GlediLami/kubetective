@@ -192,7 +192,7 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 		if str("severity") == "Info" {
 			continue
 		}
-		f := fault{typ: typ, status: status, reason: str("reason"), message: redact.Credentials(str("message"))}
+		f := fault{typ: typ, status: status, reason: strings.Join(strings.Fields(redact.Credentials(str("reason"))), " "), message: redact.Credentials(str("message"))}
 		if doneRE.MatchString(f.reason) || pausedRE.MatchString(f.reason) {
 			return silent, fault{}
 		}
