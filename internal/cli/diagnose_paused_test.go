@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -22,6 +26,8 @@ import (
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/record"
 	"github.com/GlediLami/kubetective/internal/redact"
+	"github.com/GlediLami/kubetective/internal/report"
+	"github.com/GlediLami/kubetective/internal/scan"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -165,6 +171,61 @@ func TestDiagnoseKueue(t *testing.T) {
 	}
 }
 
+// Waiting does not help here. The texts are those of Kueue 0.8 to 0.21. Before
+// 0.20 the reason was Inadmissible or Pending for everything.
+func TestDiagnoseQueueThatNeverAdmits(t *testing.T) {
+	const (
+		create  = "create the queue that the cause names"
+		correct = "correct what the cause names"
+		lower   = "lower the request of the Job, or raise the quota"
+		wait    = "wait for the queue"
+		tooBig  = "couldn't assign flavors to pod set main: insufficient quota for cpu in flavor default, previously considered podsets requests (0) + current podset request (500m) > maximum capacity (100m)"
+	)
+	evicted := cond("Evicted", "True", "Preempted", "Preempted to accommodate a workload")
+	for name, c := range map[string]struct {
+		reason, message string
+		more            []any
+		do              string
+	}{
+		"no LocalQueue":                   {"Misconfigured", "LocalQueue nope doesn't exist", nil, create},
+		"no LocalQueue, old":              {"Inadmissible", "LocalQueue nope doesn't exist", nil, create},
+		"no ClusterQueue, old":            {"Inadmissible", "ClusterQueue main doesn't exist", nil, create},
+		"no ClusterQueue, scheduler":      {"Pending", "ClusterQueue main not found", nil, create},
+		"LocalQueue goes away":            {"Misconfigured", "LocalQueue nope is terminating or missing", nil, create},
+		"another setting":                 {"Misconfigured", "Workload namespace doesn't match ClusterQueue selector", nil, correct},
+		"another setting, old":            {"Pending", "Workload namespace doesn't match ClusterQueue selector", nil, correct},
+		"too big":                         {"ExceedsMaxQuota", tooBig, nil, lower},
+		"too big, old":                    {"Pending", "couldn't assign flavors to pod set main: insufficient quota for cpu in flavor default, request > maximum capacity (500m > 100m)", nil, lower},
+		"too big, 0.8":                    {"Pending", "couldn't assign flavors to pod set main: insufficient quota for cpu in flavor default in ClusterQueue", nil, lower},
+		"queue is gone after an eviction": {"Misconfigured", "LocalQueue nope doesn't exist", []any{evicted}, create},
+
+		"waits":                 {"WaitingForQuota", noQuota, nil, wait},
+		"waits, old":            {"Pending", noQuota, nil, wait},
+		"another flavor can do": {"Pending", "couldn't assign flavors to pod set main: insufficient quota for cpu in flavor small, request > maximum capacity (2 > 1), insufficient unused quota for cpu in flavor large, 1 more needed", nil, wait},
+		"stopped by a person":   {"Suspended", "LocalQueue nope is stopped", nil, wait},
+		"stopped, old":          {"Inadmissible", "ClusterQueue main is stopped", nil, wait},
+		"evicted":               {"Pending", noQuota, []any{evicted}, wait},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := kueueWorkload("v1beta2", "w", "job-uid-1", true, append([]any{cond("QuotaReserved", "False", c.reason, c.message)}, c.more...)...)
+			res := diagnoseWith(t, fake.NewSimpleClientset(suspendedJob(nil)), extensions{served: []string{"kueue.x-k8s.io/v1beta2"}, objects: []runtime.Object{w}}, "job", "train")
+			never := c.do != wait
+			if never {
+				wantTop(t, res, model.CatSuspended, c.message)
+			}
+			if got := strings.Contains(topHypothesis(res).Claim, "waiting does not help"); got != never {
+				t.Errorf("claim %q", topHypothesis(res).Claim)
+			}
+			if want := map[bool]model.Severity{true: model.SevHigh, false: model.SevWarning}[never]; res.Incident.Severity != want {
+				t.Errorf("severity %s", res.Incident.Severity)
+			}
+			if do := advice(t, res); !strings.HasPrefix(do, c.do) || strings.Contains(do, byHand) {
+				t.Errorf("advice %q", do)
+			}
+		})
+	}
+}
+
 // One refused right is one line, and it says what to do without the answer.
 func TestPausedGapText(t *testing.T) {
 	job := diagnoseWith(t, fake.NewSimpleClientset(suspendedJob(nil)), extensions{refused: "workloads"}, "job", "train")
@@ -281,8 +342,15 @@ func TestDiagnoseKedaWithoutWork(t *testing.T) {
 					t.Errorf("advice %q", advice(t, res))
 				}
 			}
-			// Nothing is wrong with a workload that waits for work.
-			quiet(t, diagnoseWith(t, shopAndPrices(atZero(0, nil)), ext, "deployment", "prices"))
+			// Nothing is wrong with a workload that waits for work, and the report
+			// says why it runs no pods.
+			res := diagnoseWith(t, shopAndPrices(atZero(0, nil)), ext, "deployment", "prices")
+			quiet(t, res)
+			who := "No mark shows who set that"
+			if c.idle {
+				who = "KEDA did that, because none of its triggers is active"
+			}
+			wantNote(t, res, "deployment/prod/prices has 0 replicas, so it runs no pods. "+who)
 		})
 	}
 }
@@ -370,6 +438,98 @@ func TestDiagnoseScaledToZeroOnPurpose(t *testing.T) {
 	up := atZero(1, map[string]string{watchdogMark: ""})
 	up.Status = appsv1.DeploymentStatus{Replicas: 1, AvailableReplicas: 1}
 	quiet(t, diagnose(t, shopAndPrices(up), "deployment", "prices"))
+}
+
+// wantNote checks that every output says it, and that none calls it a fault.
+func wantNote(t *testing.T, res *api.InvestigationResult, want string) {
+	t.Helper()
+	if !strings.HasPrefix(res.Incident.Note, want) || res.Incident.Severity != model.SevInfo || len(res.Findings) != 0 {
+		t.Errorf("note %q, severity %s, findings %+v", res.Incident.Note, res.Incident.Severity, res.Findings)
+	}
+	var text, md bytes.Buffer
+	if err := errors.Join(renderText(&text, res, nil), report.Markdown(&md, res)); err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]string{"text": text.String(), "markdown": md.String(), "reply": report.Plain(res)} {
+		if !strings.Contains(s, want) || strings.Contains(s, "ROOT CAUSE") {
+			t.Errorf("%s:\n%s", name, s)
+		}
+	}
+}
+
+func TestAtZeroIsANote(t *testing.T) {
+	zero := int32(0)
+	db := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "prod"}, Spec: appsv1.StatefulSetSpec{Replicas: &zero}}
+	wantNote(t, diagnose(t, fake.NewSimpleClientset(db), "statefulset", "db"), "statefulset/prod/db has 0 replicas")
+
+	up := atZero(1, nil)
+	up.Status = appsv1.DeploymentStatus{Replicas: 1, AvailableReplicas: 1}
+	if n := diagnose(t, shopAndPrices(up), "deployment", "prices").Incident.Note; n != "" {
+		t.Errorf("it has a replica: %q", n)
+	}
+	// The pods of the old size are still there.
+	down := atZero(0, nil)
+	down.Status.Replicas = 1
+	if n := diagnose(t, shopAndPrices(down), "deployment", "prices").Incident.Note; n != "" {
+		t.Errorf("a pod is left: %q", n)
+	}
+	// It is about the target, not about another workload.
+	if n := diagnose(t, shopAndPrices(atZero(0, nil)), "service", "prices").Incident.Note; n != "" {
+		t.Errorf("the cause says it already: %q", n)
+	}
+}
+
+// A Job that its queue can never admit runs never, and no pod shows it. One that
+// waits its turn, or that a person suspended, is where it should be.
+func TestScanFindsJobsThatNeverStart(t *testing.T) {
+	queued := func(name string, change func(*batchv1.Job)) *batchv1.Job {
+		return suspendedJob(func(j *batchv1.Job) {
+			j.Name, j.UID = name, types.UID(name)
+			if change != nil {
+				change(j)
+			}
+		})
+	}
+	never := func(uid string) runtime.Object {
+		return kueueWorkload("v1beta2", "w-"+uid, uid, true, cond("QuotaReserved", "False", "Misconfigured", "LocalQueue nope doesn't exist"))
+	}
+	run := func(ext extensions, jobs ...runtime.Object) *scan.Result {
+		c := fake.NewSimpleClientset(jobs...)
+		for _, s := range ext.served {
+			c.Resources = append(c.Resources, &metav1.APIResourceList{GroupVersion: s})
+		}
+		dyn := ext.client()
+		res, err := scan.Run(context.Background(), c, newEngine(k8scollect.New(answerLogs(c)).WithDynamic(dyn)), scan.Options{Dynamic: dyn, Since: 30 * time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	jobs := []runtime.Object{
+		queued("lost", nil), queued("waits", nil), queued("no-workload", nil),
+		queued("by-hand", func(j *batchv1.Job) { j.Labels = nil }),
+		queued("new", func(j *batchv1.Job) { j.CreationTimestamp = ago(time.Second) }),
+		queued("runs", func(j *batchv1.Job) { j.Spec.Suspend = nil }),
+	}
+	kueue := []string{"kueue.x-k8s.io/v1beta2"}
+	res := run(extensions{served: kueue, objects: []runtime.Object{never("lost"), never("by-hand"), never("new"), never("runs"),
+		kueueWorkload("v1beta2", "w", "waits", true, cond("QuotaReserved", "False", "Pending", noQuota))}}, jobs...)
+	if len(res.Items) != 1 || res.Items[0].Target.String() != "job/prod/lost" || res.Items[0].Severity != model.SevHigh || !strings.Contains(res.Items[0].Cause, "LocalQueue nope doesn't exist") || len(res.Unchecked) != 0 {
+		t.Errorf("scan = %+v, unchecked %v", res.Items, res.Unchecked)
+	}
+
+	const workloads = "workloads.kueue.x-k8s.io"
+	if res := run(extensions{refused: "workloads"}, jobs...); len(res.Items) != 0 || !slices.Contains(res.Unchecked, workloads) {
+		t.Errorf("refused: %+v, unchecked %v", res.Items, res.Unchecked)
+	}
+	// Without a Job in a queue nobody needs that right.
+	if res := run(extensions{refused: "workloads"}, jobs[3]); len(res.Unchecked) != 0 {
+		t.Errorf("unchecked %v", res.Unchecked)
+	}
+	// Workloads at 0 are no problem either.
+	if res := run(extensions{}, atZero(0, nil)); len(res.Items) != 0 {
+		t.Errorf("at 0: %+v", res.Items)
+	}
 }
 
 // The scenarios of the same names are recorded from this test.

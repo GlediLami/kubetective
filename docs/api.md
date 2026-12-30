@@ -49,7 +49,7 @@ The `scan` tool of the MCP server returns the same.
 |---|---|
 | `namespace` | The namespace that was scanned. Missing when all were |
 | `notice` | Set when all namespaces were asked for and only one could be read. A sentence for people |
-| `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error |
+| `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error. Kinds behind `not_covered` are left out |
 | `not_covered` | Areas that no scan looks at. Always there |
 | `risks` | [Risks](guide.md#risks), apart from `items`. Always there, and empty when there are none |
 
@@ -192,8 +192,8 @@ Tools: `investigate`, `scan`, `replay`, `list_incidents`, `read_incident`,
 
 `investigate` returns a short answer since v1.7.0: `target`, `status`, `severity`, `cause`,
 `confidence`, up to 5 `facts`, `hint`, `who`, `next`, `check` and `not_checked`. `hint` names a
-deploy shortly before the failure that nothing proves to be the cause. `note` says why there is
-no cause. `record_id` is there when the result was recorded. Up to v1.6 it returned the
+deploy shortly before the failure that nothing proves to be the cause. It can also be a change that
+Flux could not apply. `note` says why there is no cause, for example that the workload has 0 replicas. `record_id` is there when the result was recorded. Up to v1.6 it returned the
 [whole result](#the-result-shape). Ask for that with `detail`:
 
 ```json
@@ -205,6 +205,8 @@ no cause. `record_id` is there when the result was recorded. Up to v1.6 it retur
 The answers go to a model provider. So no tool returns the
 [name of an owner](guide.md#the-name-of-the-owner) unless you set `owner_keys` or
 `KUBETECTIVE_OWNER_KEYS`.
+
+A rollback in `action_preview` has a `warning` when Flux or Argo CD can undo it.
 
 There is deliberately no apply tool. An agent can investigate, read history, and
 see what a remediation *would* do; executing it requires a human at a terminal.

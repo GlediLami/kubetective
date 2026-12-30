@@ -6,30 +6,36 @@ package recommend
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/model"
 )
 
 // ForTop returns recommendations for the top hypothesis. Evidence links are
-// attached so every action is traceable to the observations behind it.
+// attached so every action is traceable to the observations behind it. target is
+// the workload that the hypothesis is about, see subject.
 func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendation {
 	if h == nil || h.Score == nil {
 		return nil
 	}
+	name := target.String()
+	if target.Kind == "namespace" {
+		name = "the workload named in the cause"
+	}
 	table := map[model.HypothesisCategory]rule{
 		model.CatMemory: {
-			Action: fmt.Sprintf("roll back %s to the last known-good revision", target.String()),
+			Action: fmt.Sprintf("roll back %s to the last known-good revision", name),
 			Risk:   model.RiskMedium,
 			Reason: "memory exhaustion after a change - rollback reverts the configuration that grew memory past the limit",
 		},
 		model.CatConfig: {
-			Action: fmt.Sprintf("roll back %s - a commit/change immediately preceded the failure", target.String()),
+			Action: fmt.Sprintf("roll back %s - a commit/change immediately preceded the failure", name),
 			Risk:   model.RiskMedium,
 			Reason: "configuration regression: the change is temporally correlated with the incident onset",
 		},
 		model.CatCrashLoop: {
-			Action: fmt.Sprintf("inspect %s container logs, then fix or roll back the crashing revision", target.String()),
+			Action: fmt.Sprintf("inspect %s container logs, then fix or roll back the crashing revision", name),
 			Risk:   model.RiskMedium,
 			Reason: "application exits repeatedly - logs (already captured in the record) show the exit cause",
 		},
@@ -218,6 +224,57 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 	}}
 }
 
+// InGit fits the advice to a workload that Flux or Argo CD applies: a change in the
+// cluster does not last there. manager is the name of that object, and revision the
+// change that broke the workload, or empty when it is not certain. An advice that
+// names the thing to change (named) is kept.
+func InGit(rec *model.Recommendation, h *model.Hypothesis, target model.ResourceRef, manager, revision string, named bool) {
+	if h.Action != "" {
+		return
+	}
+	change := "the change"
+	if revision != "" {
+		change = "revision " + revision
+	}
+	const pause = " can undo a rollback in the cluster, so pause its sync first if you need one"
+	inGit := fmt.Sprintf(". Change the workload in Git, because %s can undo a change in the cluster", manager)
+	if _, held := onPurpose(h); held {
+		if neverAdmitted(h) {
+			rec.Action += inGit
+		}
+		return
+	}
+	switch h.Category {
+	case model.CatConfig:
+		if named {
+			rec.Action += ". " + manager + pause
+			return
+		}
+		rec.Action = fmt.Sprintf("revert %s in Git, from where %s applies it. It%s", change, manager, pause)
+	case model.CatMemory:
+		if named {
+			rec.Action += inGit
+			return
+		}
+		rec.Action = fmt.Sprintf("revert %s in Git, from where %s applies it. It%s", change, manager, pause)
+	case model.CatCrashLoop:
+		if named {
+			rec.Action += fmt.Sprintf(". If the fix is in the workload, change it in Git, because %s can undo a change in the cluster", manager)
+			return
+		}
+		rec.Action = fmt.Sprintf("inspect %s container logs, then fix it or revert %s in Git. %s%s", target, change, manager, pause)
+	case model.CatImage, model.CatProbe, model.CatCPU, model.CatStorage, model.CatContainerStart, model.CatScaledDown, model.CatScheduling, model.CatSuspended, model.CatJob:
+		rec.Action += inGit
+	}
+}
+
+// neverAdmitted reports a Job whose own settings can keep it out of its queue.
+func neverAdmitted(h *model.Hypothesis) bool {
+	return slices.ContainsFunc(h.Evidence, func(id string) bool {
+		return strings.HasSuffix(id, ".missing") || strings.HasSuffix(id, ".misconfigured") || strings.HasSuffix(id, ".toobig")
+	})
+}
+
 // onPurpose replaces the advice when the evidence says that a queue or a
 // controller holds the workload back. Starting it by hand is wrong then. So is a
 // rollback when no change is known.
@@ -230,6 +287,21 @@ func onPurpose(h *model.Hypothesis) (rule, bool) {
 			Action: "fix what the cause names, then set spec.active of its Kueue Workload to true. Do not change spec.suspend of the Job",
 			Risk:   model.RiskLow,
 			Reason: "Kueue does not queue a deactivated Workload again on its own",
+		}},
+		{"missing", rule{
+			Action: "create the queue that the cause names, or name one that exists in the label kueue.x-k8s.io/queue-name of the Job. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "Kueue starts the Job on its own once the queue exists",
+		}},
+		{"misconfigured", rule{
+			Action: "correct what the cause names, in the Job or in its queue. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "Kueue cannot admit the Job with these settings, however long it waits",
+		}},
+		{"toobig", rule{
+			Action: "lower the request of the Job, or raise the quota of its ClusterQueue. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "the Job asks for more than the whole queue can give, so it does not fit even when the queue is empty",
 		}},
 		{"queue", rule{
 			Action: "wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job",

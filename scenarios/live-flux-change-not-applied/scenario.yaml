@@ -1,0 +1,11 @@
+name: live-flux-change-not-applied
+description: >-
+  RECORDED LIVE. The workload is healthy. Flux could not apply the newest commit,
+  because a Service in it is not valid. That is no incident, but the report says it.
+ground_truth:
+  root_cause: >-
+    Nothing is broken. The newest commit did not reach the cluster.
+  expect_no_findings: true
+  expected_status: INVESTIGATED
+  who: none
+  names: the newest change of Flux Kustomization workload-2 failed

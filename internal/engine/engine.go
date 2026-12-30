@@ -181,6 +181,8 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			// No access is not good health. Without this, a typo in the name
 			// or a missing permission reads as "nothing found".
 			summary.Status = model.StatusNoData
+		} else {
+			summary.Note = analyze.AtZero(req.Target, observations)
 		}
 	} else {
 		summary.Confidence = top.Score.Score

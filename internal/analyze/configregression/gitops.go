@@ -2,6 +2,7 @@ package configregression
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -36,11 +37,9 @@ func readGitOps(obs []model.Observation, g model.Observation) *gitopsFact {
 	own := ofWorkloads(obs, workloads)
 	onset := timeline.FirstFailure(own)
 
-	for _, d := range deploysBefore(g, onset) {
-		if d.changed(obs, own, workloads) {
-			what := name + " deployed " + d.revision + " " + minutes(onset.Sub(d.started)) + " before the failure"
-			return &gitopsFact{label: what, claim: changePreceded + ". " + what, weight: weightGitOps, before: true, proven: true}
-		}
+	if d := changedBy(obs, g); d != nil {
+		what := name + " " + d.text() + " " + minutes(onset.Sub(d.started)) + " before the failure"
+		return &gitopsFact{label: what, claim: changePreceded + ". " + what, weight: weightGitOps, before: true, proven: true}
 	}
 	switch g.Payload["workload_sync"] {
 	case "SyncFailed":
@@ -77,23 +76,14 @@ func readOldGitOps(g model.Observation) *gitopsFact {
 
 // ofWorkloads keeps the facts about the pods of the managed workloads.
 func ofWorkloads(obs []model.Observation, workloads []string) []model.Observation {
-	pods := map[string]bool{}
-	for changed := true; changed; { // pod, ReplicaSet, Deployment
-		changed = false
-		for _, o := range obs {
-			owner, _ := o.Payload["owner_name"].(string)
-			if o.Kind == "resource.owner" && !pods[o.Resource.Name] && (pods[owner] || contains(workloads, owner)) {
-				pods[o.Resource.Name], changed = true, true
-			}
-		}
-	}
+	pods := podsOf(obs, workloads)
 	var out, all []model.Observation
 	for _, o := range obs {
 		if o.Resource.Kind == "pod" {
 			all = append(all, o)
-		}
-		if o.Resource.Kind == "pod" && (pods[o.Resource.Name] || contains(workloads, o.Resource.Name)) {
-			out = append(out, o)
+			if pods[o.Resource.Name] {
+				out = append(out, o)
+			}
 		}
 	}
 	// The owner chain ends early for a CronJob or the custom resource of an
@@ -104,83 +94,154 @@ func ofWorkloads(obs []model.Observation, workloads []string) []model.Observatio
 	return out
 }
 
+// podsOf returns the workloads and everything that they own.
+func podsOf(obs []model.Observation, workloads []string) map[string]bool {
+	owned := map[string]bool{}
+	for _, w := range workloads {
+		owned[w] = true
+	}
+	for changed := true; changed; { // pod, ReplicaSet, Deployment
+		changed = false
+		for _, o := range obs {
+			owner, _ := o.Payload["owner_name"].(string)
+			if o.Kind == "resource.owner" && !owned[o.Resource.Name] && owned[owner] {
+				owned[o.Resource.Name], changed = true, true
+			}
+		}
+	}
+	return owned
+}
+
 type deploy struct {
 	started, ended time.Time
-	revision       string
+	revision       string // short, and empty when it is not certain
+}
+
+func (d deploy) text() string {
+	if d.revision == "" {
+		return "deployed a change"
+	}
+	return "deployed revision " + d.revision
+}
+
+// near says that the deploy ended at most maxRegressionAge before the failure.
+func (d deploy) near(onset time.Time) bool {
+	return !onset.IsZero() && !d.started.After(onset.Add(clockSkew)) && onset.Sub(d.ended) <= maxRegressionAge
 }
 
 // helmTakes is how long Helm may need to apply a release. It keeps only the start,
 // and hooks run first. Five minutes is its default timeout.
 const helmTakes = 5 * time.Minute
 
-// deploysBefore lists the deploys that ended at most maxRegressionAge before the
-// failure, newest first.
-func deploysBefore(g model.Observation, onset time.Time) []deploy {
-	if onset.IsZero() {
-		return nil
-	}
+// deploysOf lists the deploys, the one that started last first.
+func deploysOf(g model.Observation, onset time.Time) []deploy {
 	var out []deploy
 	for _, m := range analyze.PayloadMaps(g.Payload, "deploys") {
-		text := func(k string) string { s, _ := m[k].(string); return s }
-		started, err := time.Parse(time.RFC3339, text("started"))
-		if err != nil || started.After(onset.Add(clockSkew)) {
+		started, ended := timeOf(m, "started"), timeOf(m, "finished")
+		if started.IsZero() {
 			continue
 		}
-		ended, err := time.Parse(time.RFC3339, text("finished"))
-		if err != nil {
+		if ended.IsZero() {
 			ended = onset // it still runs
 		}
 		if g.Payload["kind"] == "HelmRelease" {
 			ended = started.Add(helmTakes)
 		}
-		if onset.Sub(ended) > maxRegressionAge {
-			continue
-		}
-		rev := "a new revision"
-		if r := text("revision"); r != "" {
-			rev = "revision " + analyze.Short(r, 40)
-		}
-		out = append(out, deploy{started, ended, rev})
+		rev, _ := m["revision"].(string)
+		out = append(out, deploy{started, ended, analyze.ShortRevision(rev)})
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].started.After(out[j].started) })
 	return out
 }
 
-// changed asks the workload itself for proof: a broken pod runs a version that was
-// made during the deploy. That a pod is new proves nothing. A drain, a scale-up
-// and every run of a CronJob make one.
-func (d deploy) changed(obs, own []model.Observation, workloads []string) bool {
+func timeOf(m map[string]any, key string) time.Time {
+	s, _ := m[key].(string)
+	t, _ := time.Parse(time.RFC3339, s)
+	return t
+}
+
+// changedBy asks the workload itself for proof: a broken pod runs a version that
+// was made during a deploy. That a pod is new proves nothing. A drain, a scale-up
+// and every run of a CronJob make one. It returns nil without proof, or when the
+// deploy was not shortly before the failure.
+func changedBy(obs []model.Observation, g model.Observation) *deploy {
+	workloads := analyze.PayloadStrings(g.Payload, "workloads")
+	own := ofWorkloads(obs, workloads)
+	onset := timeline.FirstFailure(own)
+	deploys := deploysOf(g, onset)
 	hashes, jobs := brokenVersions(obs, own)
-	during := func(o model.Observation, key string) bool {
-		s, _ := o.Payload[key].(string)
-		t, err := time.Parse(time.RFC3339, s)
-		return err == nil && !t.Before(d.started.Add(-clockSkew)) && !t.After(d.ended.Add(clockSkew))
-	}
 	for _, o := range obs {
+		var d *deploy
 		switch o.Kind {
 		case "deployment.state", "workload.state":
 			hash, _ := o.Payload["revision_hash"].(string)
-			if o.Payload["context"] != true && contains(workloads, o.Resource.Name) && hashes[hash] && during(o, "version_created") {
-				return true
+			if o.Payload["context"] != true && contains(workloads, o.Resource.Name) && hashes[hash] {
+				d = madeDuring(deploys, timeOf(o.Payload, "version_created"))
 			}
 		case "job.state":
 			if !jobs[o.Resource.Name] {
 				continue
 			}
-			if contains(workloads, o.Resource.Name) && during(o, "created") {
-				return true
+			created := timeOf(o.Payload, "created")
+			if contains(workloads, o.Resource.Name) {
+				d = madeDuring(deploys, created)
 			}
-			// A run of a CronJob that differs from the run before it. The change
-			// came between the two, and so did the deploy.
-			last, _ := o.Payload["changed_after"].(string)
-			made, _ := o.Payload["created"].(string)
-			from, errFrom := time.Parse(time.RFC3339, last)
-			to, errTo := time.Parse(time.RFC3339, made)
-			if errFrom == nil && errTo == nil && d.ended.After(from) && d.started.Before(to) {
-				return true
+			if after := timeOf(o.Payload, "changed_after"); d == nil && !after.IsZero() {
+				d = between(deploys, after, created)
 			}
 		}
+		if d != nil && d.near(onset) {
+			return d
+		}
 	}
-	return false
+	return nil
+}
+
+// madeDuring finds the deploy that made a version: the last one that started
+// before it. Syncs can follow each other within seconds, and a later one that
+// changed something else must not be named.
+func madeDuring(deploys []deploy, made time.Time) *deploy {
+	if made.IsZero() {
+		return nil
+	}
+	for i, d := range deploys {
+		if d.started.After(made) {
+			continue
+		}
+		if made.After(d.ended.Add(clockSkew)) {
+			break
+		}
+		if i+1 < len(deploys) && deploys[i+1].started.Equal(d.started) && deploys[i+1].revision != d.revision {
+			d.revision = "" // one of the two
+		}
+		return &d
+	}
+	// The clocks of the tool and of the API server can differ. The deploy before
+	// this one can be missing from the list, so the revision is not certain.
+	for i := len(deploys) - 1; i >= 0; i-- {
+		if d := deploys[i]; d.started.After(made) && !d.started.After(made.Add(clockSkew)) {
+			d.revision = ""
+			return &d
+		}
+	}
+	return nil
+}
+
+// between finds the deploy between two runs of a CronJob that differ. With more
+// than one, nothing says which of them made the change.
+func between(deploys []deploy, from, to time.Time) *deploy {
+	var found *deploy
+	for _, d := range deploys {
+		if !d.ended.After(from) || !d.started.Before(to) {
+			continue
+		}
+		if found != nil {
+			found.revision = ""
+			return found
+		}
+		found = &d
+	}
+	return found
 }
 
 // brokenVersions returns the versions and the Jobs that the broken pods belong to.
@@ -205,36 +266,89 @@ func brokenVersions(obs, own []model.Observation) (hashes, jobs map[string]bool)
 	return hashes, jobs
 }
 
-// Hints names a deploy shortly before the failure that nothing proves to have
-// changed the workload. It can still be the cause: a ConfigMap, a Secret or a
-// rollback leaves no new version behind. That is for the reader to check, so it is
-// no hypothesis and gets no advice to roll back.
+// Hints names what may matter and is not proven to be a cause.
 func (a *Analyzer) Hints(obs []model.Observation) []model.EvidenceGap {
-	if !hasSymptom(obs) {
-		return nil
-	}
+	broken := hasSymptom(obs)
 	var out []model.EvidenceGap
 	for _, g := range obs {
 		if g.Kind != "gitops.state" || g.Payload["match"] == nil || g.Payload["context"] == true {
 			continue
 		}
-		workloads := analyze.PayloadStrings(g.Payload, "workloads")
-		own := ofWorkloads(obs, workloads)
-		onset := timeline.FirstFailure(own)
-		near := deploysBefore(g, onset)
-		if f := readGitOps(obs, g); len(near) == 0 || f != nil && f.before {
+		fact := readGitOps(obs, g)
+		if h := unprovenDeploy(obs, g); broken && h != nil && (fact == nil || !fact.before) {
+			out = append(out, *h)
+		}
+		if h := notApplied(g); h != nil && (!broken || fact == nil) {
+			out = append(out, *h)
+		}
+	}
+	return out
+}
+
+// unprovenDeploy names a deploy shortly before the failure that nothing proves to
+// have changed the workload. It can still be the cause: a ConfigMap, a Secret or a
+// rollback leaves no new version behind. That is for the reader to check, so it is
+// no hypothesis and gets no advice to roll back.
+func unprovenDeploy(obs []model.Observation, g model.Observation) *model.EvidenceGap {
+	workloads := analyze.PayloadStrings(g.Payload, "workloads")
+	onset := timeline.FirstFailure(ofWorkloads(obs, workloads))
+	for _, d := range deploysOf(g, onset) {
+		if !d.near(onset) {
 			continue
 		}
-		d, what := near[0], strings.Join(workloads, ", ")
-		out = append(out, model.EvidenceGap{
+		what := strings.Join(workloads, ", ")
+		return &model.EvidenceGap{
 			Category: analyze.GapHint,
 			Expected: fmt.Sprintf("whether %s changed %s", appName(g), what),
 			// The doubt comes first, because a model gets this text shortened.
-			Description: fmt.Sprintf(analyze.HintPrefix+"%s deployed %s %s before the failure. Nothing shows that it changed %s",
-				appName(g), d.revision, minutes(onset.Sub(d.started)), what),
-		})
+			Description: fmt.Sprintf(analyze.HintPrefix+"%s %s %s before the failure. Nothing shows that it changed %s",
+				appName(g), d.text(), minutes(onset.Sub(d.started)), what),
+		}
 	}
-	return out
+	return nil
+}
+
+// notApplied says that Flux could not apply its newest change. The workload can be
+// healthy then, and still run something older than what is in Git.
+func notApplied(g model.Observation) *model.EvidenceGap {
+	cond, _ := g.Payload["condition"].(string)
+	why, failed := strings.CutPrefix(cond, "Ready:False (")
+	if g.Payload["controller"] != "flux" || !failed || strings.Contains(strings.ToLower(why), "health check failed") {
+		return nil
+	}
+	why = strings.TrimSuffix(why, ")")
+	return &model.EvidenceGap{
+		Category:    analyze.GapNotApplied,
+		Expected:    fmt.Sprintf("the newest change of %s, which failed", appName(g)),
+		Description: fmt.Sprintf("the newest change of %s failed, so what runs can be older than what is in Git: %s", appName(g), why),
+	}
+}
+
+// Manager is an object of Flux or Argo CD that can undo a change made by hand.
+type Manager struct {
+	Name     string // as a reader would look for it
+	Revision string // the one that broke the workload, when that is certain
+}
+
+// ManagerOf returns the object that manages one of the workloads or pods, or nil.
+func ManagerOf(obs []model.Observation, names ...string) *Manager {
+	for _, g := range obs {
+		if g.Kind != "gitops.state" || g.Payload["match"] == nil || g.Payload["context"] == true {
+			continue
+		}
+		owned := podsOf(obs, analyze.PayloadStrings(g.Payload, "workloads"))
+		for _, n := range names {
+			if !owned[n] && n != g.Resource.Name {
+				continue
+			}
+			m := &Manager{Name: appName(g)}
+			if d := changedBy(obs, g); d != nil {
+				m.Revision = d.revision
+			}
+			return m
+		}
+	}
+	return nil
 }
 
 // appName names the object as its tool does. The namespace tells two Argo CD

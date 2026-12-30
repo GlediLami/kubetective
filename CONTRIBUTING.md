@@ -49,7 +49,9 @@ Every new analyzer ships with a **scenario** that proves it:
      trim, or handcraft from an existing scenario),
    - `scenario.yaml` - ground truth: `root_cause`, `top_hypothesis_category`,
      `min_score`, `expected_finding_analyzers`, `expected_status`
-     (or `expect_no_findings: true` for a negative control).
+     (or `expect_no_findings: true` for a negative control). `names` is a text that the
+     first cause must have, and `never_names` lists texts that must not show up, such as a
+     commit that is not to blame.
 4. `kubetective benchmark` must pass. Only scenarios marked as advisory may fail.
 
 Weight discipline: evidence weights follow the shared scale in

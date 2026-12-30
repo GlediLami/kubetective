@@ -8,7 +8,12 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/tools/pager"
+
+	"github.com/GlediLami/kubetective/internal/analyze"
 )
 
 // What is paused on purpose: a Job that waits for a queue, and a workload that a
@@ -73,19 +78,64 @@ func (c *run) kueueWorkload(ctx context.Context, job *batchv1.Job) *unstructured
 			c.unreadFor(err, nameOf(kueueWorkloadGVR), job.Namespace, lostQueue, "")
 			return nil
 		}
-		var newest *unstructured.Unstructured
-		for i := range list.Items {
-			w := &list.Items[i]
-			if status, _, _ := workloadCondition(w, "Finished"); status == "True" {
-				continue
-			}
-			if newest == nil || newest.GetCreationTimestamp().Time.Before(w.GetCreationTimestamp().Time) {
-				newest = w
-			}
-		}
-		return newest
+		return newestWorkload(list.Items)
 	}
 	return nil
+}
+
+func newestWorkload(list []unstructured.Unstructured) *unstructured.Unstructured {
+	var newest *unstructured.Unstructured
+	for i := range list {
+		w := &list[i]
+		if status, _, _ := workloadCondition(w, "Finished"); status == "True" {
+			continue
+		}
+		if newest == nil || newest.GetCreationTimestamp().Time.Before(w.GetCreationTimestamp().Time) {
+			newest = w
+		}
+	}
+	return newest
+}
+
+// InQueue reports whether a suspended Job waits for Kueue.
+func InQueue(job *batchv1.Job) bool {
+	return job.Spec.Suspend != nil && *job.Spec.Suspend && job.Labels[kueueQueueLabel] != ""
+}
+
+// NeverAdmitted returns those of the Jobs that their queue can never admit. The
+// second result names what could not be read. Call it only with Jobs for which
+// InQueue is true, because the read is refused where Kueue is not in use.
+func NeverAdmitted(ctx context.Context, dyn dynamic.Interface, ns string, jobs []*batchv1.Job) (never []*batchv1.Job, unread string) {
+	if dyn == nil || len(jobs) == 0 {
+		return nil, ""
+	}
+	for _, v := range kueueVersions {
+		byJob := map[string][]unstructured.Unstructured{}
+		p := pager.New(func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return dyn.Resource(kueueWorkloadGVR.GroupResource().WithVersion(v)).Namespace(ns).List(ctx, o)
+		})
+		err := p.EachListItem(ctx, metav1.ListOptions{}, func(obj runtime.Object) error {
+			w := obj.(*unstructured.Unstructured)
+			uid := w.GetLabels()[kueueJobUIDLabel]
+			byJob[uid] = append(byJob[uid], *w)
+			return nil
+		})
+		if apierrors.IsNotFound(err) {
+			continue // this version is not served
+		}
+		if err != nil {
+			return nil, nameOf(kueueWorkloadGVR)
+		}
+		for _, j := range jobs {
+			if w := newestWorkload(byJob[string(j.UID)]); w != nil {
+				if state, reason, message := queueState(w); analyze.NeverAdmitted(state, reason, message) != "" {
+					never = append(never, j)
+				}
+			}
+		}
+		return never, ""
+	}
+	return nil, ""
 }
 
 // queueState reads how far a Workload is. The conditions are described in
@@ -102,6 +152,8 @@ func queueState(w *unstructured.Unstructured) (state, reason, message string) {
 		return "admitted", "", ""
 	case reserved == "True":
 		return "checks", checkReason, checkMessage
+	case analyze.NeverAdmitted("waiting", waitReason, waitMessage) != "": // also after an eviction
+		return "waiting", waitReason, waitMessage
 	case evicted == "True":
 		return "evicted", evictedReason, evictedMessage
 	}

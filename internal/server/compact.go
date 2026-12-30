@@ -24,7 +24,7 @@ type compact struct {
 	// or the target does not exist.
 	Note       string     `json:"note,omitempty"`
 	Facts      []string   `json:"facts,omitempty"`
-	Hint       string     `json:"hint,omitempty"` // a change that may be the cause, without proof
+	Hint       string     `json:"hint,omitempty"` // a change that may be the cause, without proof, or one that did not arrive
 	Who        *model.Who `json:"who,omitempty"`
 	Next       string     `json:"next,omitempty"`
 	Check      string     `json:"check,omitempty"`
@@ -71,6 +71,8 @@ func compactResult(res *api.InvestigationResult) compact {
 		out.Facts = inc.Unexplained[:min(compactFacts, len(inc.Unexplained))]
 	case inc.Status == model.StatusNoData:
 		out.Note = "The target could not be read, so this says nothing about its health."
+	case inc.Note != "":
+		out.Note = strings.TrimSuffix(inc.Note, ".") + "."
 	default:
 		out.Note = "Nothing wrong was found in what was checked."
 	}

@@ -72,7 +72,7 @@ func TestWhoAfterADeploy(t *testing.T) {
 	t.Run("the workload shows it", func(t *testing.T) {
 		res := gitopsDiagnose(t, false, "deployment", "a", shop())
 		wantWho(t, res.Who, model.SideWorkload, "Argo CD application shop deployed revision 9f2c1a7d, and the broken pods run a version from that deploy")
-		wantShort(t, res, "NEXT: roll back revision 9f2c1a7d of Argo CD application shop in Git", "CHECK: kubectl rollout status deployment/a -n prod")
+		wantShort(t, res, "NEXT: revert revision 9f2c1a7d in Git, from where Argo CD application shop applies it", "CHECK: kubectl rollout status deployment/a -n prod")
 		if strings.Contains(shortText(t, res), "HINT") {
 			t.Error("a proven deploy is no hint")
 		}

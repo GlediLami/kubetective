@@ -71,7 +71,7 @@ const whoText = (w) => (w.side === "workload" && w.resource ? `Owner of ${w.reso
 const ownerText = (w) => (w.owner?.length ? `${w.owner.map((o) => `${o.key} ${o.value}`).join(", ")} (${w.owner[0].from})` : "");
 const pct = (x) => Math.round((x || 0) * 100) + "%";
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
-const refText = (r) => (r.kind ? [r.kind, r.namespace, r.name].filter(Boolean).join("/") : "");
+const refText = (r) => (r.kind ? [r.kind, r.kind === "namespace" ? "" : r.namespace, r.name].filter(Boolean).join("/") : "");
 const zero = (t) => !t || t.startsWith("0001-");
 
 function splitTarget(t) {
@@ -295,7 +295,7 @@ function part(title, sub, body, action) {
 
 function drawCase() {
   const { report, model } = app, { r, top, causes } = model, inc = r.incident;
-  const t = splitTarget([inc.target.kind, inc.target.namespace, inc.target.name].join("/"));
+  const t = splitTarget(refText(inc.target));
   const same = causes.filter((c) => c !== top && c.claim === top?.claim), second = causes.find((c) => c !== top && c.claim !== top?.claim && c.status !== "ruled-out");
   const live = app.server.live;
   app.redraw = [];
@@ -317,7 +317,7 @@ function drawCase() {
     because = gone ? "Check the name and the namespace." : "This says nothing about the health of the workload. The missing evidence is listed below.";
   } else {
     verdict = "Nothing wrong was found";
-    because = "No rule matched, and nothing in the record looks broken.";
+    because = inc.note ? `${inc.note}.` : "No rule matched, and nothing in the record looks broken.";
   }
 
   const cell = (k, v, title) => h("div", { title }, h("dt", {}, k), h("dd", {}, v));
@@ -558,7 +558,7 @@ function drawSteps() {
   const cites = (ids) => { const all = model.lines.filter((l) => (ids || []).some((id) => (model.r.hypotheses[l.cause].score.lines[Number(l.cite.split(".")[1]) - 1] || {}).evidence_id === id)); return h("span", { class: "cites" }, all.map((l) => citeTag(l.cite))); };
   const body = [
     ...recs.map((x) => h("div", { class: "step" }, h("p", {}, h("strong", {}, x.action.charAt(0).toUpperCase() + x.action.slice(1))), h("p", { class: "why" }, `${levelText(x.risk)} risk. ${x.reason.charAt(0).toUpperCase() + x.reason.slice(1)}. `, cites(x.evidence)))),
-    ...acts.map((a) => h("div", { class: "step" }, h("p", { class: "why" }, a.type === "rollback" ? "Preview the rollback. This command changes nothing:" : "Preview the restart. This command changes nothing:"), command(a.dry_run))),
+    ...acts.map((a) => h("div", { class: "step" }, h("p", { class: "why" }, a.type === "rollback" ? "Preview the rollback. This command changes nothing:" : "Preview the restart. This command changes nothing:"), command(a.dry_run), a.warning && h("p", { class: "why" }, a.warning + "."))),
   ];
   if (model.r.check) body.push(h("div", { class: "step" }, h("p", { class: "why" }, "See whether it worked. This command only reads:"), command(model.r.check)));
   return part("What to do", null, body.length ? body : h("p", { class: "because" }, model.top ? "There is no standard step for this cause." : model.r.incident.status === "INVESTIGATED" ? "Nothing. If you still see a problem, investigate again with a longer time window: --since 6h" : "Without a cause there is no safe step to suggest. Start with the facts marked as broken."));

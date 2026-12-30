@@ -94,6 +94,9 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 	} else if res.Alert == nil {
 		p("\nNothing is wrong as far as the evidence shows.\n")
 	}
+	if inc.Note != "" {
+		p("\n### NOTE\n\n%s\n", esc(inc.Note))
+	}
 
 	if len(res.SeenBefore) > 0 {
 		p("\n### SEEN BEFORE\n\n")
@@ -215,6 +218,9 @@ func Plain(res *api.InvestigationResult) string {
 		b.WriteString(AlertLines(res)[0] + "\n")
 	default:
 		line("%s: no Kubernetes fault found", inc.Target)
+	}
+	if inc.Note != "" {
+		line("Note: %s", inc.Note)
 	}
 	if n := NotChecked(res); n != "" && missing == "" {
 		b.WriteString("Not checked: " + n + "\n")

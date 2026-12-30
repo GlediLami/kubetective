@@ -98,6 +98,11 @@ func writeText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expla
 		}
 	}
 
+	if inc != nil && inc.Note != "" {
+		fmt.Fprintln(w, "\nNOTE")
+		fmt.Fprintf(w, "  %s\n", inc.Note)
+	}
+
 	if inc != nil && inc.Status == model.StatusNoData {
 		fmt.Fprintln(w, "\nNO VERDICT")
 		fmt.Fprintln(w, "  The target could not be read, so this says nothing about its health.")

@@ -159,7 +159,7 @@ func exitCode(v *view) string {
 
 // DeployRE reads the label of a deploy that the workload itself shows: a broken pod
 // runs a version that was made during it.
-var DeployRE = regexp.MustCompile(`^(.+) deployed (a new revision|revision (\S+)) .+ before the failure$`)
+var DeployRE = regexp.MustCompile(`^(.+) deployed (a change|a new revision|revision (\S+)) .+ before the failure$`)
 
 func regression(v *view) answer {
 	commit, _, _ := strings.Cut(v.labels["commit"], ":")
@@ -442,6 +442,14 @@ func drain(v *view) answer {
 
 func suspended(v *view) answer {
 	switch {
+	case v.has("toobig"):
+		return workload("The Job asks for more than its whole Kueue queue can give, so it does not fit even when the queue is empty.")
+	case v.has("missing") && strings.Contains(v.labels["reason"], "ClusterQueue "):
+		return setup("The Kueue queue of the Job points to a ClusterQueue that does not exist.")
+	case v.has("missing"):
+		return unclear("The Job names a Kueue queue that does not exist. The name can be wrong, or nobody created the queue.")
+	case v.has("misconfigured"):
+		return unclear("Kueue cannot admit the Job with these settings. The Job or its queue can be wrong.")
 	case v.has("queue") && v.has("reason") && !v.has("deactivated") && strings.Contains(v.labels["reason"], "quota"):
 		return setup("The Job waits in a Kueue queue, and the queue has no free quota.")
 	case v.has("controller"):

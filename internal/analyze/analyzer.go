@@ -71,6 +71,8 @@ type Hinter interface {
 const (
 	GapHint    = "unverified-deploy"
 	HintPrefix = "a hint, not a proven cause: "
+	// GapNotApplied is a newest change in Git that did not reach the cluster.
+	GapNotApplied = "change-not-applied"
 )
 
 // PayloadInt64 reads an int64 field tolerating both live (int64) and

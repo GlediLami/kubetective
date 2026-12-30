@@ -16,8 +16,16 @@ func narrowedTo(ns string) string {
 	return fmt.Sprintf("only namespace %s was scanned, because this account may not list pods in all namespaces. Problems elsewhere are not visible", ns)
 }
 
+// notCoveredGroups are the API groups behind NotCovered.
+var notCoveredGroups = []string{"argoproj.io", "toolkit.fluxcd.io"}
+
+// uncheck notes what could not be read. What no scan looks at is on the other
+// list already.
 func (r *Result) uncheck(kinds ...string) {
 	for _, k := range kinds {
+		if slices.ContainsFunc(notCoveredGroups, func(g string) bool { return strings.Contains(k, g) }) {
+			continue
+		}
 		if !slices.Contains(r.Unchecked, k) {
 			r.Unchecked = append(r.Unchecked, k)
 		}

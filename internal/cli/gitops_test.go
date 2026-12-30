@@ -20,10 +20,12 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
+	"github.com/GlediLami/kubetective/internal/action"
 	gitopscollect "github.com/GlediLami/kubetective/internal/collect/gitops"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/recommend"
+	"github.com/GlediLami/kubetective/internal/scan"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -274,7 +276,7 @@ func TestNewPodIsNoProofOfAChange(t *testing.T) {
 	t.Run("server-side apply with a new ReplicaSet", func(t *testing.T) {
 		res := gitopsDiagnose(t, false, "deployment", "a", syncedNow(shop(), "deployment.apps/a serverside-applied"))
 		wantTop(t, res, model.CatConfig, "Argo CD application shop deployed revision 9f2c1a7d")
-		if !strings.HasPrefix(res.Recommendations[0].Action, "roll back") {
+		if !strings.HasPrefix(res.Recommendations[0].Action, "revert revision 9f2c1a7d in Git, from where Argo CD application shop applies it") {
 			t.Errorf("advice %q", res.Recommendations[0].Action)
 		}
 	})
@@ -321,7 +323,7 @@ func TestNewPodIsNoProofOfAChange(t *testing.T) {
 
 func fluxRevision() (k *unstructured.Unstructured, labelled func(apiVersion, kind, name string) *unstructured.Unstructured) {
 	k = customObj("kustomize.toolkit.fluxcd.io/v1", "Kustomization", "flux-system", "apps", map[string]any{"status": map[string]any{"history": []any{
-		map[string]any{"digest": "sha256:2", "firstReconciled": stamp(12 * time.Minute), "lastReconciledDuration": "5s", "metadata": map[string]any{"revision": "main@sha1:9f2c1a7d"}}}}})
+		map[string]any{"digest": "sha256:2", "firstReconciled": stamp(12 * time.Minute), "lastReconciled": stamp(12 * time.Minute), "lastReconciledDuration": "5s", "metadata": map[string]any{"revision": "main@sha1:9f2c1a7d"}}}}})
 	return k, func(apiVersion, kind, name string) *unstructured.Unstructured {
 		u := customObj(apiVersion, kind, "prod", name, nil)
 		u.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": "apps", "kustomize.toolkit.fluxcd.io/namespace": "flux-system"})
@@ -395,5 +397,150 @@ func TestNoRollbackWithoutAChange(t *testing.T) {
 	h := &model.Hypothesis{Category: model.CatConfig, Score: &model.ScoreBreakdown{}, Evidence: []string{"configregression.shop.hint"}}
 	if got := recommend.ForTop(h, model.ResourceRef{Kind: "deployment", Name: "a"}); len(got) != 1 || strings.Contains(got[0].Action, "roll back") {
 		t.Errorf("advice %+v", got)
+	}
+}
+
+const gitHash = "5cdf5240a400fac07b15062daa9ed1ea17f6cfc2"
+
+// A scan looks at one pod, and an investigation at the whole workload.
+func TestScanAgreesWithInvestigate(t *testing.T) {
+	app := argoApp("shop", "Degraded", "prod", "a")
+	_ = unstructured.SetNestedSlice(app.Object, []any{map[string]any{"revision": gitHash, "deployStartedAt": stamp(12 * time.Minute), "deployedAt": stamp(11 * time.Minute)}}, "status", "history")
+	dyn := func() *dynfake.FakeDynamicClient {
+		return dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+			{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}:             "ApplicationList",
+			{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Resource: "kustomizations"}: "KustomizationList",
+			{Group: "helm.toolkit.fluxcd.io", Version: "v2", Resource: "helmreleases"}:        "HelmReleaseList"}, app)
+	}
+	c := cluster(nil, crashing("a"))
+	eng := newEngine(k8scollect.New(c), gitopscollect.New(dyn()))
+	res, err := eng.Investigate(context.Background(), &api.InvestigationRequest{Target: model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "a"}, Window: api.Since(30 * time.Minute), Scope: api.ScopeOptions{Logs: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(noLogs bool) scan.Item {
+		out, err := scan.Run(context.Background(), c, eng, scan.Options{Namespace: "prod", NoLogs: noLogs})
+		if err != nil || len(out.Items) != 1 {
+			t.Fatalf("%+v %v", out, err)
+		}
+		return out.Items[0]
+	}
+	if top := topHypothesis(res); run(false).Cause != top.Claim || run(false).Confidence != top.Score.Score {
+		t.Errorf("scan says %q, investigate %q", run(false).Cause, top.Claim)
+	}
+	if got := run(true).Cause; !strings.Contains(got, "deployed revision 5cdf5240 2 minutes") {
+		t.Errorf("without the log: %q", got)
+	}
+}
+
+// Whatever the cause is, a rollback in the cluster does not last under GitOps.
+func TestAdviceForAManagedWorkload(t *testing.T) {
+	oom := crashing("a")
+	oom.status.ContainerStatuses[0].LastTerminationState.Terminated.Reason = "OOMKilled"
+	image := crashing("a")
+	image.status.ContainerStatuses[0] = corev1.ContainerStatus{Name: "app", State: waiting("ImagePullBackOff", "not found")}
+	for name, w := range map[string]workload{"crash": crashing("a"), "memory": oom, "image": image} {
+		for _, target := range [][2]string{{"deployment", "a"}, {"pod", "a-abc12-x1"}, {"namespace", "prod"}} {
+			app := argoApp("shop", "Degraded", "prod", "a")
+			_ = unstructured.SetNestedSlice(app.Object, []any{map[string]any{"revision": gitHash, "deployStartedAt": stamp(90 * time.Hour), "deployedAt": stamp(90 * time.Hour)}}, "status", "history")
+			res := gitopsDiagnoseWorkload(t, w, false, target[0], target[1], app)
+			if len(res.Recommendations) == 0 || !strings.Contains(res.Recommendations[0].Action, "in Git") || !strings.Contains(res.Recommendations[0].Action, "Argo CD application shop") || strings.Contains(res.Recommendations[0].Action, "5cdf") {
+				t.Errorf("%s of %s: %+v", name, target[0], res.Recommendations)
+			}
+			for _, a := range action.Plan(res) {
+				if want := "Argo CD application shop manages deployment/a and can undo this. Revert the change in Git instead, or pause the sync first"; a.Type == action.Rollback && a.Warning != want {
+					t.Errorf("%s of %s: warning %q", name, target[0], a.Warning)
+				}
+			}
+		}
+	}
+	// Without GitOps the advice stays.
+	res := gitopsDiagnose(t, false, "deployment", "a")
+	if acts := action.Plan(res); strings.Contains(res.Recommendations[0].Action, "Git") || len(acts) != 1 || acts[0].Warning != "" {
+		t.Errorf("%+v, %+v", res.Recommendations, acts)
+	}
+	// The proven change is named, also after the rollback.
+	acts := action.Plan(gitopsDiagnose(t, false, "deployment", "a", argoApp("shop", "Degraded", "prod", "a")))
+	var out strings.Builder
+	renderApplied(&out, acts[0], "rolled back deployment/a to revision 1")
+	if !strings.Contains(out.String(), "WARNING: Argo CD application shop manages deployment/a and can undo this. Revert revision 9f2c1a7d in Git") {
+		t.Errorf("after the rollback: %s", out.String())
+	}
+}
+
+func TestFluxCannotApplyAndTheWorkloadIsHealthy(t *testing.T) {
+	d := customObj("apps/v1", "Deployment", "prod", "a", nil)
+	d.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": "apps", "kustomize.toolkit.fluxcd.io/namespace": "flux-system"})
+	for _, c := range []struct{ status, reason, message, want string }{
+		{"False", "ReconciliationFailed", `Service/prod/x dry-run failed (Invalid): Service "x" is invalid`, `the newest change of Flux Kustomization apps failed, so what runs can be older than what is in Git: Service/prod/x dry-run failed (Invalid): Service "x" is invalid`},
+		{"False", "HealthCheckFailed", "health check failed after 30s: timeout waiting for: [Deployment/prod/b status: 'InProgress']", ""},
+		{"True", "ReconciliationSucceeded", "Applied revision: main@sha1:" + gitHash, ""},
+		{"Unknown", "Progressing", "Reconciliation in progress", ""},
+	} {
+		k := customObj("kustomize.toolkit.fluxcd.io/v1", "Kustomization", "flux-system", "apps", map[string]any{"status": map[string]any{
+			"conditions": []any{map[string]any{"type": "Ready", "status": c.status, "reason": c.reason, "message": c.message}}}})
+		res := gitopsDiagnoseWorkload(t, healthy("a"), false, "deployment", "a", d, k)
+		got := ""
+		for _, g := range res.EvidenceGaps {
+			if g.Category == "change-not-applied" {
+				got += g.Description
+			}
+		}
+		if got != c.want || len(res.Hypotheses) != 0 {
+			t.Errorf("%s: %q, %d causes", c.reason, got, len(res.Hypotheses))
+		}
+	}
+}
+
+// The version before crashed too, so the rollout did not bring the failure. An
+// investigation of one pod has to know that as well.
+func TestCrashOfTheVersionBefore(t *testing.T) {
+	yes, two := true, int32(1)
+	tmpl := func(image string) corev1.PodTemplateSpec {
+		return corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: image}}}}
+	}
+	set := func(hash, rev, image string, age time.Duration) *appsv1.ReplicaSet {
+		return &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "a-" + hash, Namespace: "prod", UID: types.UID(hash), CreationTimestamp: ago(age), Labels: map[string]string{"pod-template-hash": hash},
+			Annotations:     map[string]string{"deployment.kubernetes.io/revision": rev},
+			OwnerReferences: []metav1.OwnerReference{{Kind: "Deployment", Name: "a", UID: "d", Controller: &yes}}}, Spec: appsv1.ReplicaSetSpec{Template: tmpl(image)}}
+	}
+	pod := func(hash string, age time.Duration, st corev1.ContainerStatus, conds ...corev1.PodCondition) *corev1.Pod {
+		at := ago(age)
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "a-" + hash + "-x", Namespace: "prod", CreationTimestamp: at, Labels: map[string]string{"app": "a", "pod-template-hash": hash}, OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "a-" + hash, UID: types.UID(hash), Controller: &yes}}},
+			Spec: tmpl("x").Spec, Status: corev1.PodStatus{Phase: corev1.PodRunning, StartTime: &at, Conditions: conds, ContainerStatuses: []corev1.ContainerStatus{st}}}
+	}
+	crashed := crashing("a").status.ContainerStatuses[0]
+	up := corev1.ContainerStatus{Name: "app", Ready: true, State: running(true, time.Hour)}
+	unready := func(since time.Duration) corev1.PodCondition {
+		return corev1.PodCondition{Type: corev1.PodReady, Status: corev1.ConditionFalse, LastTransitionTime: ago(since)}
+	}
+	for name, c := range map[string]struct {
+		old   *corev1.Pod
+		named bool
+	}{
+		"healthy before":              {pod("old", time.Hour, up), true},
+		"gone":                        {nil, true},
+		"crashed before":              {pod("old", time.Hour, crashed), false},
+		"not ready before":            {pod("old", time.Hour, corev1.ContainerStatus{Name: "app", State: running(false, time.Hour)}, unready(50*time.Minute)), false},
+		"not ready since the rollout": {pod("old", time.Hour, corev1.ContainerStatus{Name: "app", State: running(false, time.Hour)}, unready(5*time.Minute)), true},
+	} {
+		for _, target := range [][2]string{{"deployment", "a"}, {"pod", "a-new-x"}} {
+			objs := []runtime.Object{set("old", "1", "a:1", time.Hour), set("new", "2", "a:2", 10*time.Minute), pod("new", 10*time.Minute, crashed),
+				&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "prod", UID: "d", CreationTimestamp: ago(time.Hour)}, Spec: appsv1.DeploymentSpec{Replicas: &two, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "a"}}, Template: tmpl("a:2")}}}
+			if c.old != nil {
+				objs = append(objs, c.old)
+			}
+			res := gitopsDiagnoseIn(t, answerLogs(fake.NewSimpleClientset(objs...)), false, target[0], target[1])
+			if len(res.Hypotheses) == 0 {
+				t.Fatalf("%s, %s: no cause", name, target[0])
+			}
+			named := false
+			for _, h := range res.Hypotheses {
+				named = named || strings.Contains(h.Claim, "It came with the last rollout")
+			}
+			if named != c.named {
+				t.Errorf("%s, %s: %q", name, target[0], res.Hypotheses[0].Claim)
+			}
+		}
 	}
 }

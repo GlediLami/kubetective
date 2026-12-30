@@ -1,0 +1,19 @@
+name: live-kueue-exceeds-max-quota
+description: >-
+  RECORDED LIVE. A suspended Job asks for 500m CPU, and its Kueue queue has
+  100m in all. Kueue gives the reason ExceedsMaxQuota, so waiting never helps.
+  The message is redacted.
+ground_truth:
+  root_cause: >-
+    The Job asks for more CPU than the whole queue can give.
+  top_hypothesis_category: suspended
+  min_score: 0.95
+  expected_finding_analyzers: [suspended]
+  expected_status: SUSPENDED
+  who: workload
+mutations:
+  - name: without-the-job
+    reason: >-
+      The Job is suspended, so there is no pod to look at.
+    remove_kinds: [job.state]
+    expect_category: "-"

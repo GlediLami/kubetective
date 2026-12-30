@@ -627,7 +627,7 @@ Apply:  --apply <action-id> --yes
 			if aerr != nil {
 				return fmt.Errorf("apply %s on %s: %w", chosen.ID, choice.describe(derivedID), aerr)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "✓ %s: %s\n", chosen.ID, result)
+			renderApplied(cmd.OutOrStdout(), *chosen, result)
 			fmt.Fprintf(cmd.OutOrStdout(), "cluster: %s\n", choice.describe(derivedID))
 			fmt.Fprintf(cmd.OutOrStdout(), "audit appended to incident %s\n", inc.ID)
 			return nil
@@ -639,6 +639,13 @@ Apply:  --apply <action-id> --yes
 	cmd.Flags().StringVar(&kubeCtx, "context", "", "kubeconfig context")
 	cmd.Flags().StringVar(&userName, "user", "", "operator identity for the audit record (default: OS user)")
 	return cmd
+}
+
+func renderApplied(w io.Writer, a action.Action, result string) {
+	fmt.Fprintf(w, "✓ %s: %s\n", a.ID, result)
+	if a.Warning != "" {
+		fmt.Fprintf(w, "WARNING: %s\n", a.Warning)
+	}
 }
 
 // renderActionPreview reads the kubeconfig to name the cluster, and contacts
@@ -670,6 +677,9 @@ func renderActionPreview(w io.Writer, acts []action.Action, choice clusterChoice
 		fmt.Fprintf(w, "    dry run: %s%s\n", a.DryRun, flags)
 		fmt.Fprintf(w, "    risk:    %s\n", a.Risk)
 		fmt.Fprintf(w, "    reason:  %s\n", a.Reason)
+		if a.Warning != "" {
+			fmt.Fprintf(w, "    WARNING: %s\n", a.Warning)
+		}
 		if len(a.EvidenceIDs) > 0 {
 			fmt.Fprintf(w, "    evidence:%s\n", " "+strings.Join(a.EvidenceIDs, ", "))
 		}

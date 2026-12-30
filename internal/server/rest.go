@@ -205,6 +205,9 @@ func parseRef(raw, namespace string) (model.ResourceRef, error) {
 	if ref.Kind == "" || ref.Name == "" {
 		return ref, fmt.Errorf("target %q: empty kind or name", raw)
 	}
+	if model.CanonicalKind(ref.Kind) == "namespace" {
+		ref.Kind, ref.Namespace = "namespace", ref.Name // it is in no other one
+	}
 	return ref, nil
 }
 

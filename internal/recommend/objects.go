@@ -274,7 +274,7 @@ func held(res *api.InvestigationResult, h *model.Hypothesis) string {
 		workload = m[1]
 	}
 	switch {
-	case labels["deactivated"] != "":
+	case labels["deactivated"] != "", neverAdmitted(h):
 		return ""
 	case labels["queue"] != "":
 		if _, queue, ok := strings.Cut(labels["queue"], "queue-name is "); ok {

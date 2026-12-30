@@ -17,9 +17,10 @@ import (
 //
 // What the tool does not say about the workload stays out of the payload.
 
-const maxDeploys = 3
+const maxDeploys = 10 // as many as Argo CD keeps
 
-// deploy adds one change. The times stay text, as the tool wrote them.
+// deploy adds one change. The times stay text, as the tool wrote them. The
+// revision is left out when it is not certain.
 func deploy(p map[string]any, started, finished, revision string) {
 	list, _ := p["deploys"].([]any)
 	if started == "" {
@@ -28,7 +29,10 @@ func deploy(p map[string]any, started, finished, revision string) {
 	if started == "" || len(list) == maxDeploys {
 		return
 	}
-	d := map[string]any{"started": started, "revision": revision}
+	d := map[string]any{"started": started}
+	if revision != "" {
+		d["revision"] = revision
+	}
 	if finished != "" { // else it still runs
 		d["finished"] = finished
 	}
@@ -129,7 +133,13 @@ func fluxState(u *unstructured.Unstructured, objects []*object, p map[string]any
 					}
 				}
 				meta, _ := h["metadata"].(map[string]any)
-				deploy(p, started, at, str(meta, "revision"))
+				rev := str(meta, "revision")
+				if at != str(h, "lastReconciled") {
+					// The entry stays when a newer commit has the same manifests,
+					// and only its revision and this time move on.
+					rev = ""
+				}
+				deploy(p, started, at, rev)
 			}
 		}
 	}

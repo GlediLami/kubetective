@@ -346,9 +346,9 @@ func (c *run) rolloutObservations(ctx context.Context, dep *appsv1.Deployment, r
 	if len(diff) == 0 {
 		return nil
 	}
-	return []model.Observation{collect.NewObservation("rollout.changed", ref, cur.CreationTimestamp.Time, res, map[string]any{
-		"revision": revision(cur), "previous_revision": revision(prev), "revision_hash": cur.Labels["pod-template-hash"], "changes": diff,
-	}, 1.0)}
+	payload := map[string]any{"revision": revision(cur), "previous_revision": revision(prev), "revision_hash": cur.Labels["pod-template-hash"], "changes": diff}
+	c.recordFailing(ctx, payload, prev.UID, prev.Labels["pod-template-hash"], res.Namespace, cur.CreationTimestamp.Time)
+	return []model.Observation{collect.NewObservation("rollout.changed", ref, cur.CreationTimestamp.Time, res, payload, 1.0)}
 }
 
 // unmatchedPorts compares the target ports of a service with the ports its pods

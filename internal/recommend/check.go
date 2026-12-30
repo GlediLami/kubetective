@@ -3,7 +3,6 @@ package recommend
 import (
 	"regexp"
 
-	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/score"
 	"github.com/GlediLami/kubetective/internal/who"
@@ -29,12 +28,8 @@ func Check(res *api.InvestigationResult) string {
 			at = up
 		}
 	}
-	if at.Kind == "pod" {
-		// The fix replaces the pod, so its name says nothing afterwards.
-		if up := analyze.OwnerChain(res.Observations, at); len(up) > 0 {
-			at = up[0]
-		}
-	}
+	// The fix replaces the pod, so its name says nothing afterwards.
+	at = workloadOf(res, at)
 	if !safeRE.MatchString(at.Name) || at.Namespace != "" && !safeRE.MatchString(at.Namespace) {
 		return ""
 	}

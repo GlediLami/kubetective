@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/analyze/configregression"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/score"
 	"github.com/GlediLami/kubetective/internal/who"
@@ -16,8 +17,12 @@ import (
 // to change, the action names it too. The table stays the fallback.
 func For(res *api.InvestigationResult) []model.Recommendation {
 	top := score.Top(res.Hypotheses)
-	recs := ForTop(top, res.Incident.Target)
-	if top != nil && top.Score != nil && top.Category == model.CatDNS && len(recs) == 0 {
+	if top == nil {
+		return nil
+	}
+	target := subject(res, top)
+	recs := ForTop(top, target)
+	if top.Score != nil && top.Category == model.CatDNS && len(recs) == 0 {
 		recs = nameLookup(res, top)
 	}
 	if len(recs) == 0 || top.Action != "" {
@@ -27,10 +32,58 @@ func For(res *api.InvestigationResult) []model.Recommendation {
 	if _, paused := onPurpose(top); paused {
 		name = held
 	}
-	if a := name(res, top); a != "" {
+	a := name(res, top)
+	if a != "" {
 		recs[0].Action = a
 	}
+	if m := configregression.ManagerOf(res.Observations, names(top, res.Incident.Target)...); m != nil {
+		// Only a commit says more than the sync that brought it.
+		named := a != "" && (top.Category != model.CatConfig || labelsOf(top)["commit"] != "")
+		InGit(&recs[0], top, target, m.Name, m.Revision, named)
+	}
+	if target != res.Incident.Target && !strings.Contains(recs[0].Action, target.String()) {
+		recs[0].Action = fmt.Sprintf("for %s: %s", target, recs[0].Action)
+	}
 	return recs
+}
+
+// subject is the workload to act on: the target, or for a whole namespace the
+// workload that the hypothesis is about. Without one it stays the namespace.
+func subject(res *api.InvestigationResult, h *model.Hypothesis) model.ResourceRef {
+	if res.Incident.Target.Kind != "namespace" {
+		return res.Incident.Target
+	}
+	switch at := workloadOf(res, who.Subject(res, h)); at.Kind {
+	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob":
+		return at
+	}
+	return res.Incident.Target
+}
+
+// workloadOf is the owner of a pod, and anything else as it is.
+func workloadOf(res *api.InvestigationResult, at model.ResourceRef) model.ResourceRef {
+	if at.Kind == "pod" {
+		if up := analyze.OwnerChain(res.Observations, at); len(up) > 0 {
+			return up[0]
+		}
+	}
+	return at
+}
+
+// names lists the names that a hypothesis is about: the target, unless that is a
+// namespace, and the ones in its evidence IDs, such as crashloop.<pod>.waiting.
+func names(h *model.Hypothesis, target model.ResourceRef) []string {
+	var out []string
+	if target.Kind != "namespace" {
+		out = append(out, target.Name)
+	}
+	for _, id := range h.Evidence {
+		first, last := strings.Index(id, "."), strings.LastIndex(id, ".")
+		if first >= 0 && first < last {
+			out = append(out, id[first+1:last])
+		}
+	}
+	return out
 }
 
 var (
@@ -94,7 +147,7 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 			return fmt.Sprintf("roll back revision %s of %s in Git, if what it changed explains the failure", m[3], m[1])
 		} else if m != nil {
 			return fmt.Sprintf("roll back the last deploy of %s in Git, if what it changed explains the failure", m[1])
-		} else if g := labels["gitops"]; g != "" {
+		} else if labels["gitops"] != "" {
 			return fmt.Sprintf("compare %s with Git, and correct the one that is wrong", managed(at))
 		}
 	case model.CatCrashLoop, model.CatJob:

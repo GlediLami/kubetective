@@ -58,6 +58,8 @@ func writeShort(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 		say("  ", "CAUSE: Unknown. Something is broken, and the evidence does not say why.")
 	case inc.Status == model.StatusNoData:
 		say("  ", "NO VERDICT: the target could not be read, so this says nothing about its health.")
+	case inc.Note != "":
+		say("  ", "NOTE: %s.", strings.TrimSuffix(inc.Note, "."))
 	default:
 		say("  ", "Nothing wrong was found.")
 	}

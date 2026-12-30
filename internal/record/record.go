@@ -269,6 +269,14 @@ func (s *Store) Load(id string) (*model.Incident, error) {
 	return Read(f, path)
 }
 
+// targetOf shortens the "namespace/shop/shop" of older versions.
+func targetOf(s string) string {
+	if p := strings.Split(s, "/"); len(p) == 3 && p[0] == "namespace" && p[1] == p[2] {
+		return p[0] + "/" + p[2]
+	}
+	return s
+}
+
 // Read parses an incident record. name is used for the incident id and in
 // error messages.
 func Read(rd io.Reader, path string) (*model.Incident, error) {
@@ -288,7 +296,7 @@ func Read(rd io.Reader, path string) (*model.Incident, error) {
 			if l.Meta != nil {
 				inc.Meta.RecordVersion = l.Meta.RecordVersion
 				inc.Meta.EngineVersion = l.Meta.EngineVersion
-				inc.Meta.Target = l.Meta.Target
+				inc.Meta.Target = targetOf(l.Meta.Target)
 				inc.Meta.ClusterID = l.Meta.ClusterID
 				inc.Meta.ClusterUID = l.Meta.ClusterUID
 			}

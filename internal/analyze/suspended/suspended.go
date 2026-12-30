@@ -67,13 +67,23 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		hypotheses = append(hypotheses, c.Hypothesis(claim, cat))
 		evidence = append(evidence, c.Evidence()...)
-		findings = append(findings, model.Finding{ID: "suspended." + o.Resource.Name, Analyzer: a.ID(), Severity: model.SevWarning, Title: title, Description: claim, Timestamp: o.Timestamp})
+		severity := model.SevWarning
+		if neverStarts(o) {
+			severity = model.SevHigh
+		}
+		findings = append(findings, model.Finding{ID: "suspended." + o.Resource.Name, Analyzer: a.ID(), Severity: severity, Title: title, Description: claim, Timestamp: o.Timestamp})
 	}
 	return findings, hypotheses, evidence, nil
 }
 
+func neverStarts(o model.Observation) bool {
+	text := func(key string) string { s, _ := o.Payload[key].(string); return s }
+	return analyze.NeverAdmitted(text("queue_state"), text("queue_reason"), text("queue_message")) != ""
+}
+
 // suspendedBy says who holds a Job back. The evidence keys matter: with one of
-// queue, deactivated, managedby and controller, internal/recommend does not advise to resume it.
+// queue, managedby and controller, internal/recommend does not advise to resume it.
+// deactivated, missing, misconfigured and toobig say what to do in the queue.
 func suspendedBy(o model.Observation, c *analyze.Case) (title, claim string) {
 	text := func(key string) string { s, _ := o.Payload[key].(string); return s }
 	if queue := text("queue"); queue != "" {
@@ -89,6 +99,11 @@ func suspendedBy(o model.Observation, c *analyze.Case) (title, claim string) {
 		case "evicted":
 			title, claim = "Waits in a queue", fmt.Sprintf("%s was stopped by Kueue and waits in the queue %s again", o.Resource, queue)
 		default:
+			if never := analyze.NeverAdmitted(text("queue_state"), text("queue_reason"), text("queue_message")); never != "" {
+				c.For(never, "waiting does not help", score.WeightContextual)
+				title, claim = "Never admitted by its queue", fmt.Sprintf("%s waits in the Kueue queue %s, and waiting does not help", o.Resource, queue)
+				break
+			}
 			title, claim = "Waits in a queue", fmt.Sprintf("%s waits in the Kueue queue %s", o.Resource, queue)
 		}
 		why := analyze.Short(text("queue_message"), maxMessage)

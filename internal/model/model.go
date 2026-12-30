@@ -18,7 +18,7 @@ type ResourceRef struct {
 }
 
 func (r ResourceRef) String() string {
-	if r.Namespace == "" {
+	if r.Namespace == "" || r.Kind == "namespace" { // a namespace is in no other one
 		return r.Kind + "/" + r.Name
 	}
 	return r.Kind + "/" + r.Namespace + "/" + r.Name
@@ -289,6 +289,8 @@ type IncidentSummary struct {
 	// Unexplained lists what is visibly broken when no analyzer can name a
 	// cause. Status is StatusUnknown exactly when this is set.
 	Unexplained []string `json:"unexplained,omitempty"`
+	// Note is something to know that is no fault, such as a target with 0 replicas.
+	Note string `json:"note,omitempty"`
 }
 
 // ResultMeta records how the investigation ran (auditability + performance).

@@ -26,3 +26,16 @@ func TestErrorLine(t *testing.T) {
 		}
 	}
 }
+
+func TestShortRevision(t *testing.T) {
+	for in, want := range map[string]string{
+		"5cdf5240a400fac07b15062daa9ed1ea17f6cfc2":           "5cdf5240",
+		"main@sha1:5cdf5240a400fac07b15062daa9ed1ea17f6cfc2": "main@sha1:5cdf5240",
+		"0.1.0+201392d80016":                                 "0.1.0+201392d80016",
+		"v1.2.3":                                             "v1.2.3",
+	} {
+		if got := ShortRevision(in); got != want {
+			t.Errorf("%s: %s", in, got)
+		}
+	}
+}

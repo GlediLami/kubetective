@@ -1,0 +1,24 @@
+name: live-flux-later-commit
+description: >-
+  RECORDED LIVE. Flux applied the workload, and it was broken by hand a minute later.
+  A commit with the same manifests came 15 minutes after that. Flux moved its history
+  entry to the new commit and kept the old time. The recording was made by an engine
+  that put the two together. The revision was taken out of that entry afterwards,
+  as the collector does it now.
+ground_truth:
+  root_cause: >-
+    Somebody broke the data of the application by hand. No commit did it.
+  top_hypothesis_category: crashloop
+  min_score: 0.85
+  names: disk table corrupt
+  never_names: ["0000000", "deployed revision"]
+  expected_finding_analyzers: [crashloop]
+  expected_status: CRASHLOOPBACKOFF
+  who: workload
+mutations:
+  - name: without-the-log
+    reason: >-
+      The log is what tells the crash from the deploy before it. This is why a scan
+      reads it too.
+    remove_kinds: [log.snippet]
+    expect_category: config-regression

@@ -21,6 +21,8 @@ func newScanCmd() *cobra.Command {
 		max   int
 		slack bool
 		all   bool
+
+		noLogs bool
 	)
 	cmd := &cobra.Command{
 		Use:   "scan",
@@ -73,7 +75,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			if err != nil {
 				return err
 			}
-			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Dynamic: dynamicOf(collectors), CertPercent: certPercentOf(collectors), Namespace: namespace, Fallback: fallback, Since: since, Max: max, State: state})
+			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Dynamic: dynamicOf(collectors), CertPercent: certPercentOf(collectors), Namespace: namespace, Fallback: fallback, Since: since, Max: max, NoLogs: noLogs, State: state})
 			if err != nil {
 				return err
 			}
@@ -106,6 +108,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 	cmd.MarkFlagsMutuallyExclusive("namespace", "all-namespaces")
 	cmd.Flags().DurationVar(&since, "since", 30*time.Minute, "how far back a restart or an event still counts")
 	cmd.Flags().IntVar(&max, "max", 20, "most workloads to investigate")
+	cmd.Flags().BoolVar(&noLogs, "no-logs", false, "do not read the logs of the investigated pods. The causes are less exact then")
 	cmd.Flags().StringVar(&statePath, "state", "", "report only problems that are not in this file yet, and update it")
 	cmd.Flags().BoolVar(&slack, "slack", false, "also post the result to Slack when something is broken or at risk (needs a token and a channel, see docs/alerts.md)")
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)

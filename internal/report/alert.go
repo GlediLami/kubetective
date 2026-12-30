@@ -219,7 +219,7 @@ func NotVisible(res *api.InvestigationResult) []string {
 // see. A hint has its own line.
 func NotSeen(res *api.InvestigationResult) string {
 	rest := *res
-	rest.EvidenceGaps = slices.DeleteFunc(slices.Clone(res.EvidenceGaps), func(g model.EvidenceGap) bool { return g.Category == analyze.GapHint })
+	rest.EvidenceGaps = slices.DeleteFunc(slices.Clone(res.EvidenceGaps), isHint)
 	out := NotChecked(&rest)
 	for _, s := range NotVisible(res) {
 		if (s == "nodes" || s == who.ControlPlane) && !strings.Contains(out, s) {
@@ -232,13 +232,21 @@ func NotSeen(res *api.InvestigationResult) string {
 	return out
 }
 
-// Hints names changes that may be the cause and have no proof.
+func isHint(g model.EvidenceGap) bool {
+	return g.Category == analyze.GapHint || g.Category == analyze.GapNotApplied
+}
+
+// Hints names changes that may be the cause and have no proof, and a change that
+// did not arrive.
 func Hints(res *api.InvestigationResult) []string {
 	var out []string
 	for _, g := range res.EvidenceGaps {
-		if g.Category == analyze.GapHint {
+		if isHint(g) {
 			s := strings.TrimPrefix(g.Description, analyze.HintPrefix)
-			out = append(out, clean(strings.TrimSuffix(s, "."))+".")
+			if s = clean(strings.TrimSuffix(s, ".")); !strings.HasSuffix(s, "…") {
+				s += "."
+			}
+			out = append(out, s)
 		}
 	}
 	return out
