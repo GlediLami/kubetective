@@ -92,7 +92,7 @@ rules:
     resources: ["csinodes"] # how many volumes a node can hold
     verbs: ["get"]
   - apiGroups: ["storage.k8s.io"]
-    resources: ["storageclasses"] # whether a claim that is full can grow
+    resources: ["storageclasses"] # whether a claim that is full can grow, and whether a new one waits for the scheduler
     verbs: ["get"]
   - apiGroups: [""]
     resources: ["persistentvolumes"] # for upgrade-check: volumes that exist on one node only

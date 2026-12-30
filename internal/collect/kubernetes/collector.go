@@ -627,6 +627,9 @@ func (c *run) pvcObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 		if pvc.Status.Phase == corev1.ClaimPending {
 			payload["age_seconds"] = secondsSince(pvc.CreationTimestamp.Time, c.now)
 			c.recordProvisioner(ctx, provisionerOf(pvc, evs), payload)
+			if c.unseen(pod) && c.waitsForScheduler(ctx, pvc, evs) {
+				payload["waits_for_scheduler"] = true
+			}
 		}
 		obs = append(obs, collect.NewObservation(
 			"pvc.state",

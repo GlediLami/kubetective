@@ -12,7 +12,7 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
   not read. They are:
   - `get` on `leases` in `coordination.k8s.io`, `list` on `volumeattachments` and `get` on `csinodes`, for
     `investigate node/NAME`
-  - `get` on `storageclasses`, to say whether a full claim can grow
+  - `get` on `storageclasses`, to say whether a full claim can grow, and whether a new one waits for the scheduler
   - `list` on `persistentvolumes`, for `upgrade-check`
   - `list` on `resourcequotas`, for `changes`. This one is in `deploy/rbac-namespace.yaml` too
 - `upgrade-check` can also read which old API versions are still used. That needs `get` on the path `/metrics`.

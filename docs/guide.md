@@ -126,7 +126,7 @@ always there.
        team-a: 20 of 32 reads allowed
        nodes unreadable: node causes will be missing
        leases and volumeattachments and csinodes unreadable: volumes that hang at a node, and its last sign of life will be missing
-       storageclasses unreadable: whether a full volume claim can grow will be missing
+       storageclasses unreadable: whether a full volume claim can grow, and whether a new one waits for the scheduler will be missing
        persistentvolumes unreadable: volumes that keep a pod on one node (only for upgrade-check) will be missing
        ingressclasses unreadable: ingress classes that do not exist will be missing
        networkpolicies unreadable: network policies that block traffic will be missing
@@ -1015,7 +1015,8 @@ There are 39 analyzers:
   For a pending pod it names the reason: a GPU that no node offers or that others
   use, a request larger than every node, a label, a taint, a cordoned node, a host port, a
   scheduling gate. When no scheduler has said anything about the pod for a minute, it says that,
-  names `spec.schedulerName`, and looks at the pods of kube-scheduler.
+  names `spec.schedulerName`, and looks at the pods of kube-scheduler. A volume claim that waits for the
+  first pod that uses it (`WaitForFirstConsumer`) is no cause of its own then.
 - **Rollouts:** a rollout that is paused, held by a partition or by the strategy `OnDelete`,
   or stopped by its first broken pod, for Deployments, StatefulSets and DaemonSets.
 - **Drains:** a PodDisruptionBudget that lets no pod go from a cordoned node.
