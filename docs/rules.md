@@ -72,6 +72,9 @@ if the fact is only a hint.
 | `git.commit` | `message`, `files`, `author`, `changes.field` |
 | `route.state` | `class`, `backends.service`, `backends.port` |
 
+A rule sees no warning events of a pod whose trouble is over. An example is
+`FailedMount` for a pod that runs now. The timeline of the report still shows them.
+
 To see every field, open a recording in `~/.kubetective/incidents`. It has one fact per
 line.
 

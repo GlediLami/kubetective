@@ -1,10 +1,12 @@
 package memory
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/record"
 	"github.com/GlediLami/kubetective/internal/score"
@@ -14,6 +16,8 @@ const (
 	// sameIncident is the time within which a second investigation is taken to
 	// look at the same incident, not at a new one.
 	sameIncident = time.Hour
+	// rolloutTime is how long an applied action gets before its effect is judged.
+	rolloutTime = 2 * time.Minute
 	// seenScan bounds how many records are read per investigation.
 	seenScan = 500
 	// seenMax is how many past incidents a report shows.
@@ -37,6 +41,7 @@ func SeenBefore(store *record.Store, cur *model.Incident, now time.Time) []model
 		ids = ids[:seenScan]
 	}
 	workload := workloadOf(cur)
+	later := []look{{at: now, workload: workload, cause: top.Category}}
 	var out []model.PastIncident
 	for _, id := range ids {
 		if id == normalizeID(cur.ID) {
@@ -46,22 +51,37 @@ func SeenBefore(store *record.Store, cur *model.Incident, now time.Time) []model
 		if err != nil || past.Meta.ClusterID != cur.Meta.ClusterID {
 			continue
 		}
-		at := record.Created(id)
-		if past.Resolution == nil && now.Sub(at) < sameIncident {
+		at, pt := record.Created(id), topOf(past)
+		seen := look{at: at, workload: workloadOf(past), healthy: healthy(past)}
+		if pt != nil {
+			seen.cause = pt.Category
+		}
+		if at.Before(now) {
+			later = append(later, seen)
+		}
+		if past.Resolution == nil && past.Tried == nil && now.Sub(at) < sameIncident {
 			continue
 		}
-		pt := topOf(past)
+		// Right after an action its rollout still runs. Nothing came back yet.
+		if past.Resolution == nil && past.Tried != nil && now.Sub(past.Tried.At) < rolloutTime {
+			continue
+		}
 		if pt == nil {
 			continue
 		}
-		same := pt.Category == top.Category && workloadOf(past) == workload
+		same := pt.Category == top.Category && seen.workload == workload
 		if !same && pt.Claim != top.Claim {
 			continue
 		}
-		out = append(out, model.PastIncident{
-			ID: id, At: at, Target: past.Meta.Target, Cause: pt.Claim,
-			SameWorkload: same, Resolution: past.Resolution,
-		})
+		p := model.PastIncident{ID: id, At: at, Target: past.Meta.Target, Cause: pt.Claim, SameWorkload: same, Resolution: past.Resolution}
+		switch {
+		case p.Resolution != nil || past.Tried == nil:
+		case helped(later, seen, past.Tried.At):
+			p.Resolution = past.Tried
+		default:
+			p.Tried = past.Tried
+		}
+		out = append(out, p)
 	}
 	// The same workload first, then incidents with a known fix. List is newest
 	// first, and a stable sort keeps that.
@@ -80,6 +100,39 @@ func SeenBefore(store *record.Store, cur *model.Incident, now time.Time) []model
 		out = out[:seenMax]
 	}
 	return out
+}
+
+// look is what one investigation found on a workload.
+type look struct {
+	at       time.Time
+	workload string
+	cause    model.HypothesisCategory
+	healthy  bool
+}
+
+// helped reports whether the workload was seen healthy after the action, and
+// the same cause did not return at once, as it does when GitOps undoes it.
+func helped(later []look, past look, applied time.Time) bool {
+	ok := false
+	for _, l := range later {
+		if l.workload != past.workload || !l.at.After(applied) {
+			continue
+		}
+		if l.cause == past.cause && l.at.Sub(applied) < sameIncident {
+			return false
+		}
+		ok = ok || l.healthy
+	}
+	return ok
+}
+
+// healthy reports whether an investigation saw pods, and nothing wrong. One that
+// could read nothing found nothing wrong either.
+func healthy(inc *model.Incident) bool {
+	if inc.Result == nil || len(inc.Result.Hypotheses) > 0 || len(analyze.Symptoms(inc.Observations)) > 0 {
+		return false
+	}
+	return slices.ContainsFunc(inc.Observations, func(o model.Observation) bool { return o.Kind == "pod.state" })
 }
 
 func topOf(inc *model.Incident) *model.Hypothesis {

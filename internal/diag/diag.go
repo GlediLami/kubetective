@@ -54,6 +54,18 @@ func (r *Report) Failing() bool {
 	return false
 }
 
+const accessCheck = "access"
+
+// Limited reports whether this account may not read everything, or nobody knows.
+func (r *Report) Limited() bool {
+	for _, c := range r.Checks {
+		if c.Name == accessCheck && c.Level != OK {
+			return true
+		}
+	}
+	return false
+}
+
 // Options control which checks run. Zero-ish values degrade gracefully.
 type Options struct {
 	Settings config.Settings // kubetective.yaml contents
@@ -71,6 +83,8 @@ type Options struct {
 	// HubCheck verifies kubeconfig/cluster; when nil the kubeconfig check
 	// only verifies the file exists.
 	HubCheck func(ctx context.Context) error
+	// Access says what this account may read. It runs when the cluster answers.
+	Access func(ctx context.Context) (Level, string)
 }
 
 // Run executes the check set and returns the report; exit code is the
@@ -139,6 +153,10 @@ func (r *Report) cluster(ctx context.Context, o Options) {
 		return
 	}
 	r.check("cluster", OK, "kubeconfig resolves and API is reachable")
+	if o.Access != nil {
+		level, detail := o.Access(ctx)
+		r.check(accessCheck, level, detail)
+	}
 }
 
 func (r *Report) store(o Options) {

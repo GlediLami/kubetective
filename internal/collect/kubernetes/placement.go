@@ -40,7 +40,9 @@ type nodeList struct {
 func (c *run) allNodes(ctx context.Context) ([]corev1.Node, bool) {
 	if c.nodes == nil {
 		l := &nodeList{}
-		if list, err := c.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: nodeCap}); err == nil && list.Continue == "" {
+		list, err := c.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: nodeCap})
+		c.unread(err, "nodes", "")
+		if err == nil && list.Continue == "" {
 			l.items, l.ok = list.Items, true
 			sort.Slice(l.items, func(i, j int) bool { return l.items[i].Name < l.items[j].Name })
 		}
@@ -229,6 +231,7 @@ func (c *run) holders(ctx context.Context, nodes []*corev1.Node, has func(*corev
 			if err == nil {
 				pods = l.Items
 			}
+			c.unreadFor(err, "pods", "", "which pods hold the device or port", "")
 			c.nodePods[n.Name] = pods
 		}
 		for i := range pods {
@@ -379,6 +382,8 @@ func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.O
 	if !ok {
 		if list, err := c.client.PolicyV1().PodDisruptionBudgets(pod.Namespace).List(ctx, metav1.ListOptions{}); err == nil {
 			budgets = list.Items
+		} else if c.cordoned(ctx, pod.Spec.NodeName) { // a budget matters for nothing else
+			c.unread(err, "poddisruptionbudgets", pod.Namespace)
 		}
 		c.budgets[pod.Namespace] = budgets
 	}
@@ -445,21 +450,20 @@ func (c *run) cordoned(ctx context.Context, name string) bool {
 }
 
 // DrainBlocked returns one pod per budget that has no room and guards a pod on a
-// cordoned node.
-func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []*policyv1.PodDisruptionBudget) []*corev1.Pod {
+// cordoned node. ok is false when the nodes cannot be read.
+func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []*policyv1.PodDisruptionBudget) (out []*corev1.Pod, ok bool) {
 	if len(budgets) == 0 {
-		return nil
+		return nil, true
 	}
 	c := New(client).newRun(time.Time{})
-	nodes, _ := c.allNodes(ctx)
+	nodes, ok := c.allNodes(ctx)
 	any := false
 	for i := range nodes {
 		any = any || nodes[i].Spec.Unschedulable
 	}
 	if !any {
-		return nil
+		return nil, ok
 	}
-	var out []*corev1.Pod
 	for _, b := range budgets {
 		pods, _ := c.podsInNamespace(ctx, b.Namespace)
 		for i := range pods {
@@ -469,5 +473,5 @@ func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []*p
 			}
 		}
 	}
-	return out
+	return out, ok
 }

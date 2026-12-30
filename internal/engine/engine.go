@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/analyze/configregression"
 	"github.com/GlediLami/kubetective/internal/change"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/graph"
@@ -134,6 +135,8 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			Started:       started,
 			Duration:      time.Since(started),
 			SourcesHit:    sources,
+
+			SourcesConfigured: e.sourceIDs(),
 		},
 	}
 	// Declaring a container port is optional, so an undeclared one is a hint and
@@ -142,14 +145,21 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		if ports := analyze.PayloadStrings(o.Payload, "undeclared_ports"); o.Kind == "service.state" && req.Target.Kind == "service" && o.Resource.Name == req.Target.Name && len(ports) > 0 {
 			res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{
 				Category:    "unverified-port",
+				Expected:    fmt.Sprintf("whether the application listens on port %s", strings.Join(ports, ", ")),
 				Description: fmt.Sprintf("service %s sends traffic to port %s, which no container declares. That can still work, so check that the application listens there", o.Resource.Name, strings.Join(ports, ", ")),
 			})
+		}
+	}
+	for _, a := range e.analyzers.All() {
+		if h, ok := a.(analyze.Hinter); ok {
+			res.EvidenceGaps = append(res.EvidenceGaps, h.Hints(observations)...)
 		}
 	}
 	for _, o := range observations {
 		if n, _ := analyze.PayloadInt64(o.Payload, "count"); o.Kind == "customresource.unread" && n > 0 {
 			res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{
 				Category:    "custom-resources-unread",
+				Expected:    fmt.Sprintf("%d kind(s) of custom resources", n),
 				Description: fmt.Sprintf("could not list %d kind(s) of custom resources, such as %s, because of missing rights or time. If an operator should create what is missing, its resource was not checked", n, strings.Join(analyze.PayloadStrings(o.Payload, "resources"), ", ")),
 			})
 			break // the same for every pod
@@ -167,17 +177,58 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			if summary.Severity == model.SevInfo {
 				summary.Severity = model.SevHigh
 			}
-		} else if clusterUnread(gaps, observations) {
+		} else if clusterUnread(gaps, observations) || targetUnread(observations) {
 			// No access is not good health. Without this, a typo in the name
 			// or a missing permission reads as "nothing found".
 			summary.Status = model.StatusNoData
+		} else {
+			summary.Note = analyze.AtZero(req.Target, observations)
 		}
 	} else {
 		summary.Confidence = top.Score.Score
 		// Deterministic, risk-leveled recommendations (Phase 2, read-only).
-		res.Recommendations = recommend.ForTop(top, req.Target)
+		subject := analyze.Subject(top, req.Target, evidence, observations)
+		res.Recommendations = recommend.ForTop(top, subject)
+		if m := configregression.ManagerOf(observations, about(top, req.Target)...); m != nil {
+			recommend.InGit(res.Recommendations, top, subject, m.Name, m.Revision)
+		}
+		if req.Target.Kind == "namespace" {
+			res.Recommendations = recommend.Named(res.Recommendations, top, subject)
+		}
+	}
+	home := req.Target.Namespace
+	if home == "" && req.Target.Kind == "namespace" {
+		home = req.Target.Name
+	}
+	res.EvidenceGaps = uniqueGaps(append(res.EvidenceGaps, unreadGaps(analyze.Current(observations), home, len(hypotheses)+len(summary.Unexplained) > 0)...))
+	if g := missingTarget(observations); g != nil {
+		res.EvidenceGaps = append([]model.EvidenceGap{*g}, res.EvidenceGaps...)
 	}
 	return res, nil
+}
+
+// about lists the names that a hypothesis is about: the target, unless that is a
+// namespace, and the ones in its evidence IDs, such as crashloop.<pod>.waiting.
+func about(h *model.Hypothesis, target model.ResourceRef) []string {
+	var names []string
+	if target.Kind != "namespace" {
+		names = append(names, target.Name)
+	}
+	for _, id := range h.Evidence {
+		first, last := strings.Index(id, "."), strings.LastIndex(id, ".")
+		if first >= 0 && first < last {
+			names = append(names, id[first+1:last])
+		}
+	}
+	return names
+}
+
+func (e *Engine) sourceIDs() []string {
+	var ids []string
+	for _, c := range e.collectors.All() {
+		ids = append(ids, c.ID())
+	}
+	return ids
 }
 
 // clusterUnread reports whether a collector failed and no pod was seen.
@@ -189,6 +240,16 @@ func clusterUnread(gaps []model.EvidenceGap, obs []model.Observation) bool {
 	}
 	for _, g := range gaps {
 		if g.Category == "collector-down" && strings.Contains(g.Description, "collector kubernetes ") {
+			return true
+		}
+	}
+	return false
+}
+
+// targetUnread reports whether the target does not exist or was refused.
+func targetUnread(obs []model.Observation) bool {
+	for _, o := range obs {
+		if o.Kind == "target.missing" || o.Kind == "target.unread" {
 			return true
 		}
 	}
@@ -258,6 +319,7 @@ func (e *Engine) analyzeAll(ctx context.Context, observations []model.Observatio
 	var hypotheses []model.Hypothesis
 	var evidence []model.Evidence
 	var gaps []model.EvidenceGap
+	observations = analyze.Current(observations)
 	for _, a := range e.analyzers.All() {
 		fs, hs, evs, err := a.Analyze(ctx, &analyze.AnalysisInput{
 			Observations: observations,

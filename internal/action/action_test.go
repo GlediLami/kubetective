@@ -185,3 +185,107 @@ func TestFileAuditSinkAppends(t *testing.T) {
 
 // small helpers
 func boolPtr(b bool) *bool { return &b }
+
+// revs renders the earlier revisions as the collector records them.
+func revs(list ...map[string]any) []model.Observation {
+	return []model.Observation{
+		{ID: "d", Kind: "deployment.state", Resource: checkout, Payload: map[string]any{"revisions": list}},
+		{ID: "w", Kind: "container.waiting", Resource: model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "checkout-1"}, Payload: map[string]any{"container": "c", "reason": "ImagePullBackOff"}},
+	}
+}
+
+var checkout = model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "checkout"}
+
+func rev(n, ready int, failing string, fields ...string) map[string]any {
+	var diff []map[string]any
+	for _, f := range fields {
+		diff = append(diff, map[string]any{"container": "c", "field": f})
+	}
+	return map[string]any{"revision": n, "ready_pods": ready, "failing": failing, "changes": diff}
+}
+
+func TestPlanPicksARevisionThatWorks(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		cat     model.HypothesisCategory
+		obs     []model.Observation
+		want    string // revision, or "" for no rollback
+		risk    model.Risk
+		unknown bool
+	}{
+		{"the previous one works", model.CatImage, revs(rev(3, 2, "", "image")), "3", model.RiskLow, false},
+		{"an older one works", model.CatImage, revs(rev(4, 0, "", "image"), rev(3, 1, "", "image")), "3", model.RiskLow, false},
+		{"the previous one fails too", model.CatImage, revs(rev(4, 0, "ErrImagePull", "image"), rev(3, 1, "", "image")), "3", model.RiskLow, false},
+		{"nothing is known", model.CatCrashLoop, revs(rev(3, 0, "", "env")), "3", model.RiskMedium, true},
+		{"nothing is known, memory", model.CatMemory, revs(rev(3, 0, "", "memory limit")), "3", model.RiskHigh, true},
+		{"the same image", model.CatImage, revs(rev(3, 0, "", "env")), "", "", false},
+		{"no difference", model.CatCrashLoop, revs(rev(3, 1, "")), "", "", false},
+		{"all fail", model.CatImage, revs(rev(3, 0, "ImagePullBackOff", "image")), "", "", false},
+		{"the first version", model.CatCrashLoop, revs(), "", "", false},
+		{"an old record", model.CatCrashLoop, nil, "previous", model.RiskMedium, true},
+		{"an old record of an image", model.CatImage, nil, "", "", false},
+		{"an old record of a changed image", model.CatImage, []model.Observation{{Kind: "rollout.changed", Resource: checkout, Payload: map[string]any{"changes": []map[string]any{{"container": "c", "field": "image"}}}}}, "previous", model.RiskMedium, true},
+		{"an old record, and the version before failed", model.CatCrashLoop, []model.Observation{{Kind: "rollout.changed", Resource: checkout, Payload: map[string]any{"previous_failing": "CrashLoopBackOff"}}}, "", "", false},
+	} {
+		acts := Plan(&api.InvestigationResult{
+			Incident: &model.IncidentSummary{Target: checkout}, Hypotheses: []model.Hypothesis{scored(c.cat)},
+			Changes: []model.Change{{Resource: checkout}}, Observations: c.obs,
+		})
+		if c.want == "" {
+			if len(acts) > 0 {
+				t.Errorf("%s: offers %+v", c.name, acts)
+			}
+			continue
+		}
+		if len(acts) != 1 || acts[0].Args["revision"] != c.want || acts[0].Risk != c.risk || strings.Contains(acts[0].Warning, "not known to work") != c.unknown {
+			t.Errorf("%s: %+v", c.name, acts)
+			continue
+		}
+		if c.want != "previous" && !strings.Contains(acts[0].DryRun, "--to-revision="+c.want) {
+			t.Errorf("%s: dry run %q", c.name, acts[0].DryRun)
+		}
+	}
+}
+
+// With a whole namespace as the target, only the broken deployment is changed.
+func TestPlanChangesNoOtherDeployment(t *testing.T) {
+	other := model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "cart"}
+	h := scored(model.CatCrashLoop)
+	h.Evidence = []string{"e1"}
+	acts := Plan(&api.InvestigationResult{
+		Incident: &model.IncidentSummary{Target: model.ResourceRef{Kind: "namespace", Name: "prod"}}, Hypotheses: []model.Hypothesis{h},
+		Evidence:     []model.Evidence{{ID: "e1", Facts: []string{"d"}}},
+		Changes:      []model.Change{{Resource: other}, {Resource: checkout}},
+		Observations: append(revs(rev(3, 1, "", "env")), model.Observation{ID: "o", Kind: "deployment.state", Resource: other, Payload: map[string]any{"revisions": []map[string]any{rev(7, 1, "", "env")}}}),
+	})
+	if len(acts) != 1 || acts[0].Target != checkout {
+		t.Errorf("%+v", acts)
+	}
+}
+
+func TestApplyRollbackToTheNamedRevision(t *testing.T) {
+	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "checkout", Namespace: "prod"}}
+	good := rs("prod", "checkout-good", "checkout", 1, "app:v1")
+	good.Spec.Template.Labels = map[string]string{"app": "checkout", "pod-template-hash": "good"}
+	kc := fake.NewSimpleClientset(dep, good, rs("prod", "checkout-bad", "checkout", 2, "app:nope"), rs("prod", "checkout-now", "checkout", 3, "app:v3"))
+	apply := func(n string) (string, error) {
+		return NewApplier(kc).Apply(context.Background(), Action{Type: Rollback, Target: checkout, Args: map[string]string{"revision": n}})
+	}
+	for _, n := range []string{"3", "9"} { // the current one, and one that is gone
+		if _, err := apply(n); err == nil {
+			t.Errorf("revision %s was accepted", n)
+		}
+	}
+	out, err := apply("1")
+	if err != nil || !strings.Contains(out, "to revision 1 requested") || strings.Contains(out, "rolled back") {
+		t.Errorf("%q, %v", out, err)
+	}
+	got, _ := kc.AppsV1().Deployments("prod").Get(context.Background(), "checkout", metav1.GetOptions{})
+	if got.Spec.Template.Spec.Containers[0].Image != "app:v1" {
+		t.Errorf("image = %s", got.Spec.Template.Spec.Containers[0].Image)
+	}
+	// The hash belongs to the ReplicaSet, not to the deployment.
+	if got.Spec.Template.Labels["pod-template-hash"] != "" || got.Spec.Template.Labels["app"] != "checkout" {
+		t.Errorf("labels = %v", got.Spec.Template.Labels)
+	}
+}

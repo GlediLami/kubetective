@@ -220,6 +220,7 @@ type Redactor struct {
 	nodes      *aliaser
 	containers *aliaser
 	images     *aliaser
+	revisions  map[string]int
 	report     Report
 }
 
@@ -231,6 +232,7 @@ func New(opts Options) *Redactor {
 		nodes:      newAliaser("node"),
 		containers: newAliaser("container"),
 		images:     newAliaser("image"),
+		revisions:  map[string]int{},
 		report:     Report{Scrubbed: map[string]int{}},
 	}
 }
@@ -329,6 +331,9 @@ func (r *Redactor) Incident(inc *model.Incident) (*model.Incident, Report) {
 	if out.Meta.ClusterID != "" {
 		out.Meta.ClusterID = "cluster-1"
 	}
+	if out.Meta.ClusterUID != "" {
+		out.Meta.ClusterUID = "cluster-uid-1"
+	}
 
 	out.Observations = make([]model.Observation, 0, len(inc.Observations))
 	for _, o := range inc.Observations {
@@ -399,9 +404,13 @@ var identityKeys = map[string]string{
 	"holders":          "workload",
 	"port_holders":     "workload",
 	"scaled_to_zero":   "workload",
+	"queue":            "workload",
+	"managed_by":       "workload",
+	"held_by":          "workload",
 	"operator":         "workload",
 	"link":             "workload",
 	"cr_name":          "workload",
+	"workloads":        "workload",
 }
 
 // structuralKeys carry engine semantics ("OOMKilled", "Running", "MemoryPressure").
@@ -409,8 +418,10 @@ var identityKeys = map[string]string{
 var structuralKeys = map[string]bool{
 	"reason": true, "phase": true, "status": true, "type": true,
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
-	"health": true, "sync": true, "controller": true,
+	"health": true, "sync": true, "controller": true, "workload_health": true, "workload_sync": true,
 	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "field": true, "blocked_direction": true,
+	"queue_state": true, "queue_reason": true, "held_by_kind": true, "scaled_down_by": true, "scaled_down_until": true,
+	"resource": true, "lost": true, "need": true,
 }
 
 func (r *Redactor) payload(p map[string]any) map[string]any {
@@ -494,9 +505,38 @@ func sortedStringKeys(m map[string]string) []string {
 	return out
 }
 
+var hashRE = regexp.MustCompile(`[0-9a-f]{40,64}`)
+
+func (r *Redactor) revision(val string) string {
+	if val == "" {
+		return ""
+	}
+	if h := hashRE.FindString(val); h != "" {
+		val = h // main@sha1:<hash> and <hash> are the same commit
+	}
+	n, ok := r.revisions[val]
+	if !ok {
+		n = len(r.revisions)
+		r.revisions[val] = n
+	}
+	return fmt.Sprintf("%07d", n)
+}
+
 func (r *Redactor) payloadString(key, val string) string {
 	if structuralKeys[key] {
 		return val
+	}
+	switch key {
+	case "in_namespace", "app_namespace":
+		return r.namespaces.get(val)
+	case "similar":
+		return r.resourceString(val)
+	case "queue_message": // names ClusterQueues, flavors and checks, which nothing else holds
+		if val == "" || r.opts.KeepMessages {
+			return val
+		}
+		r.report.TextFields++
+		return "<redacted>"
 	}
 	switch key {
 	case "image", "image_from", "image_to":
@@ -504,9 +544,10 @@ func (r *Redactor) payloadString(key, val string) string {
 			return val
 		}
 		return r.images.get(val)
-	case "sha", "revision":
+	case "sha", "revision", "latest_revision":
 		// A commit SHA identifies a repository as surely as its URL.
-		return "0000000"
+		// The changes of one record still have to be told apart.
+		return r.revision(val)
 	case "author", "email":
 		return "<redacted>"
 	}

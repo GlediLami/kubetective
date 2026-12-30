@@ -1,6 +1,7 @@
 package recommend
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/GlediLami/kubetective/internal/model"
@@ -82,4 +83,60 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+// The advice for what is paused on purpose depends on the evidence, and only on
+// the last part of its id.
+func TestPausedOnPurpose(t *testing.T) {
+	advice := func(cat model.HypothesisCategory, evidence ...string) string {
+		h := &model.Hypothesis{ID: "x.api", Category: cat, Score: &model.ScoreBreakdown{Score: 0.9}, Evidence: evidence}
+		return ForTop(h, model.ResourceRef{Kind: "job", Name: "api"})[0].Action
+	}
+	for _, c := range []struct {
+		cat      model.HypothesisCategory
+		evidence []string
+		want     string
+	}{
+		{model.CatSuspended, []string{"suspended.api.flag"}, "set spec.suspend to false"},
+		{model.CatSuspended, []string{"suspended.api.queue.flag"}, "set spec.suspend to false"}, // the Job is called api.queue
+		{model.CatSuspended, []string{"suspended.api.flag", "suspended.api.queue"}, "wait for the queue"},
+		{model.CatSuspended, []string{"suspended.api.flag", "suspended.api.queue", "suspended.api.deactivated"}, "spec.active"},
+		{model.CatScaledDown, []string{"service.api.scaled"}, "scale the workload up"},
+		{model.CatScaledDown, []string{"service.api.scaled", "service.api.onpurpose"}, "do not scale it up by hand"},
+		{model.CatUpstream, []string{"upstream.api.onpurpose"}, "do not scale it up by hand"},
+	} {
+		if got := advice(c.cat, c.evidence...); !strings.Contains(got, c.want) {
+			t.Errorf("%v: %q, want %q", c.evidence, got, c.want)
+		}
+	}
+}
+
+func TestNamed(t *testing.T) {
+	web := model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "web"}
+	for cat, want := range map[model.HypothesisCategory]string{
+		model.CatProbe:  "for deployment/prod/web: fix the probe",
+		model.CatMemory: "roll back deployment/prod/web to",
+		model.CatDNS:    "look at deployment/prod/web",
+		model.CatCustom: "look at deployment/prod/web",
+	} {
+		h := scored(cat)
+		got := Named(ForTop(&h, web), &h, web)
+		if len(got) != 1 || !strings.HasPrefix(got[0].Action, want) || len(got[0].Evidence) != 2 {
+			t.Errorf("%s: %+v", cat, got)
+		}
+	}
+	h := scored(model.CatRouting)
+	ns := model.ResourceRef{Kind: "namespace", Name: "prod"}
+	if got := Named(ForTop(&h, ns), &h, ns); strings.Contains(got[0].Action, "namespace") {
+		t.Errorf("a namespace is no workload: %q", got[0].Action)
+	}
+}
+
+// The key "missing" of a Certificate is not the one of a Kueue queue.
+func TestCertificateNeedsNoQueue(t *testing.T) {
+	h := scored(model.CatCertificate)
+	h.Evidence = []string{"certificate.web.missing"}
+	if got := ForTop(&h, model.ResourceRef{Kind: "namespace", Name: "prod"}); !strings.Contains(got[0].Action, "Certificate") {
+		t.Errorf("%q", got[0].Action)
+	}
 }

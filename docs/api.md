@@ -32,13 +32,27 @@ docker run -p 8081:8080 -e SWAGGER_JSON=/spec/openapi.yaml \
 | `GET` | `/v1/incidents?view=summary` | The newest 200 with status, severity and cause, analyzed by the running version |
 | `GET` | `/v1/incidents/{id}` | Read a full incident record |
 | `GET` | `/v1/incidents/{id}/report` | The record analyzed by the running version: timeline, graph, evidence with its facts, next steps |
-| `POST` | `/v1/scan` | Rank everything that is broken right now. Body: `{"namespace": ""}` |
+| `POST` | `/v1/scan` | Rank everything that is broken right now. Body: `{"namespace": ""}`. See [what a scan covers](#what-a-scan-covers) |
 | `GET` | `/v1/server` | Version, cluster id, and whether a live cluster is connected |
 | `POST` | `/v1/alerts/{provider}` | Investigate an alert and answer in its thread. Only with a token, see [alerts](alerts.md) |
 | `GET` | `/openapi.json` | Description of this API |
 | `GET` | `/healthz` | Liveness |
 | `GET` | `/metrics` | Self-telemetry (expvar counters) |
 | `GET` | `/`, `/scan`, `/incidents/{id}` | [Web console](#web-console) |
+
+### What a scan covers
+
+An empty `items` does not mean that everything is fine. These fields say what was looked at.
+The `scan` tool of the MCP server returns the same.
+
+| Field | Meaning |
+|---|---|
+| `namespace` | The namespace that was scanned. Missing when all were |
+| `notice` | Set when all namespaces were asked for and only one could be read. A sentence for people |
+| `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error. Kinds behind `not_covered` are left out |
+| `not_covered` | Areas that no scan looks at. Always there |
+
+If not even one namespace can be read, the scan is an error that says what to do.
 
 ### Login and limits
 
@@ -146,6 +160,10 @@ kubetective mcp   # JSON-RPC 2.0 over stdio
 Tools: `investigate`, `scan`, `replay`, `list_incidents`, `read_incident`,
 `action_preview`. All read-only.
 
+A rollback in `action_preview` names its revision in `args`. It has a `warning` when that
+revision is not known to work, or when Flux or Argo CD can undo the rollback. `check` is the
+command that shows whether it worked. `no_rollback` says why none is offered.
+
 There is deliberately no apply tool. An agent can investigate, read history, and
 see what a remediation *would* do; executing it requires a human at a terminal.
 
@@ -179,6 +197,7 @@ API return all of it:
 | `dependents` | The blast radius: workloads that call the target |
 | `seen_before` | Earlier incidents with the same cause, and what fixed them |
 | `evidence_gaps` | What was expected and missing — never silent |
-| `meta` | Engine version, duration, sources hit, record id |
+| `alert` | The alert that started it: `name` and `provider`. Only from `kubetective alert`, and not for a Slack command |
+| `meta` | Engine version, duration, sources configured and hit, record id, and the cluster name: your `cluster_id`, or else the context (`kubetective investigate` and `alert`) |
 
 Schemas for all of them are in [`openapi.yaml`](openapi.yaml).

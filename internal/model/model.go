@@ -18,7 +18,7 @@ type ResourceRef struct {
 }
 
 func (r ResourceRef) String() string {
-	if r.Namespace == "" {
+	if r.Namespace == "" || r.Kind == "namespace" { // a namespace is in no other one
 		return r.Kind + "/" + r.Name
 	}
 	return r.Kind + "/" + r.Namespace + "/" + r.Name
@@ -172,6 +172,7 @@ const (
 type Hypothesis struct {
 	ID             string             `json:"id"`
 	Claim          string             `json:"claim"`
+	ClaimNoLog     string             `json:"claim_without_log,omitempty"` // the claim without log text, set only when the claim has some
 	Category       HypothesisCategory `json:"category"`
 	Status         HypothesisStatus   `json:"status"`
 	Score          *ScoreBreakdown    `json:"score,omitempty"`
@@ -180,6 +181,14 @@ type Hypothesis struct {
 	Missing        []string           `json:"missing,omitempty"`        // Evidence.IDs expected but absent
 	Action         string             `json:"action,omitempty"`         // what to do, when the rule that made it says so
 	AIGenerated    bool               `json:"ai_generated,omitempty"`   // labeled, never CAUSED_BY-capable
+}
+
+// WithoutLog is the claim for a reader who must not get log text.
+func (h *Hypothesis) WithoutLog() string {
+	if h.ClaimNoLog != "" {
+		return h.ClaimNoLog
+	}
+	return h.Claim
 }
 
 // ScoreBreakdown is the explainable scoring output.
@@ -197,6 +206,7 @@ type ScoreLine struct {
 	Label      string  `json:"label"`
 	Delta      float64 `json:"delta"` // signed contribution
 	EvidenceID string  `json:"evidence_id,omitempty"`
+	Log        bool    `json:"log,omitempty"` // the label has log text in it
 }
 
 // Finding is a deterministic analyzer output, always evidence-anchored.
@@ -237,6 +247,13 @@ type EvidenceGap struct {
 	Expected    string `json:"expected,omitempty"` // what we wanted (e.g. metric memory.usage)
 }
 
+// FiringAlert is the alert that started an investigation. It fired whatever the
+// investigation finds.
+type FiringAlert struct {
+	Name     string `json:"name,omitempty"` // cleaned for display, empty when the payload has none
+	Provider string `json:"provider"`
+}
+
 // Recommendation is deterministic first (rule table); the LLM can paraphrase
 // but never invent actions outside the typed table.
 type Recommendation struct {
@@ -254,6 +271,13 @@ const (
 	RiskLow    Risk = "LOW"
 	RiskMedium Risk = "MEDIUM"
 	RiskHigh   Risk = "HIGH"
+)
+
+// Categories of evidence gaps that other packages look for.
+const (
+	GapPermission = "permission"  // Expected holds what may not be read
+	GapNotFound   = "not-found"   // the target does not exist
+	GapReadFailed = "read-failed" // Expected holds what could not be read
 )
 
 // StatusUnknown is the status of an incident that is real and unexplained.
@@ -274,6 +298,8 @@ type IncidentSummary struct {
 	// Unexplained lists what is visibly broken when no analyzer can name a
 	// cause. Status is StatusUnknown exactly when this is set.
 	Unexplained []string `json:"unexplained,omitempty"`
+	// Note is something to know that is no fault, such as a target with 0 replicas.
+	Note string `json:"note,omitempty"`
 }
 
 // ResultMeta records how the investigation ran (auditability + performance).
@@ -281,9 +307,16 @@ type ResultMeta struct {
 	EngineVersion string        `json:"engine_version"`
 	Started       time.Time     `json:"started"`
 	Duration      time.Duration `json:"duration"`
-	SourcesHit    []string      `json:"sources_hit,omitempty"`
-	RecordID      string        `json:"record_id,omitempty"` // incident record for replay
-	Truncated     bool          `json:"truncated,omitempty"`
+	// SourcesConfigured are the collectors that took part, also the ones that
+	// failed or found nothing.
+	SourcesConfigured []string `json:"sources_configured,omitempty"`
+	SourcesHit        []string `json:"sources_hit,omitempty"`
+	// Cluster is the cluster id that the user set, or the kubeconfig context.
+	Cluster string `json:"cluster,omitempty"`
+	// ClusterByContext says that Cluster is a context and no id of the user.
+	ClusterByContext bool   `json:"-"`
+	RecordID         string `json:"record_id,omitempty"` // incident record for replay
+	Truncated        bool   `json:"truncated,omitempty"`
 }
 
 // Incident is the recorded investigation — the replay and benchmark substrate.
@@ -294,10 +327,16 @@ type Incident struct {
 	Observations []Observation         `json:"observations"`
 	Result       *IncidentResultRecord `json:"result,omitempty"`
 	Resolution   *Resolution           `json:"resolution,omitempty"`
+	// Tried is the last action that `kubetective action --apply` asked for. It says
+	// nothing about its effect.
+	Tried *Resolution `json:"tried,omitempty"`
 }
 
 type IncidentMeta struct {
-	ClusterID     string `json:"cluster_id"` // anonymized
+	ClusterID string `json:"cluster_id"` // anonymized
+	// ClusterUID tells clusters behind one address apart. Only the record holds
+	// it, not what the REST API and MCP return.
+	ClusterUID    string `json:"-"`
 	K8sVersion    string `json:"k8s_version,omitempty"`
 	EngineVersion string `json:"engine_version"`
 	RecordVersion int    `json:"record_version"`
@@ -321,6 +360,8 @@ type PastIncident struct {
 	// SameWorkload is false when another workload failed for the same reason.
 	SameWorkload bool        `json:"same_workload"`
 	Resolution   *Resolution `json:"resolution,omitempty"`
+	// Tried is an action without a sign that it helped.
+	Tried *Resolution `json:"tried,omitempty"`
 }
 
 // Dependent is a workload that calls the target.

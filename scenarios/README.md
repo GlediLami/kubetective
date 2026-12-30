@@ -69,9 +69,9 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (91)
+## Current suite (102)
 
-**From a live cluster (58).** Recorded on real kind clusters with real kubelet
+**From a live cluster (67).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
 
 | Scenario | What it is | Engine 1.0 | Engine 1.1 |
@@ -168,6 +168,28 @@ of the first run.
 | `live-job-suspended` | spec.suspend is true. | wrong (1.6) |
 | `live-unrelated-custom-resource` | The variable DATABASE_URL is not set. | right (1.6) |
 
+Two are from a kind cluster with Kueue, made for version 1.6.1: `live-kueue-queue-missing` (the
+LocalQueue does not exist) and `live-kueue-exceeds-max-quota` (the Job asks for more than the whole
+queue can give). The cause was right at first, and the advice to wait for the queue was wrong.
+
+Four are from a cluster with Argo CD and Flux, recorded while version 1.6.1 was tested. Each one
+is a mistake that version made.
+
+| Scenario | What is wrong | First run |
+|---|---|---|
+| `live-argocd-two-syncs` | The first of two syncs set an image that does not exist. | named the second commit |
+| `live-flux-later-commit` | Somebody broke the data by hand, and no commit did it. | named a commit that came 15 minutes later |
+| `live-crash-before-rollout` | A setting is missing, before the last rollout and after it. | said that the rollout brought it |
+| `live-flux-change-not-applied` | Nothing. The newest commit was not applied, and the workload is healthy. | did not mention it |
+
+The repeat of that test found more:
+
+| Scenario | What is wrong | First run |
+|---|---|---|
+| `live-ready-after-failed-scheduling` | Nothing. The pod waited for a node for a few seconds, and runs since then. | said that the pod cannot be scheduled |
+| `live-liveness-port-closed` | The probe asks a port that the application never opens. | said that the application starts slowly |
+| `live-argocd-same-second` | A commit set an image that does not exist, and was synced twice within a second. | named the good commit before it |
+
 **From the fake cluster (14).** `upstream-dependency`, `upstream-two-hops`,
 `init-waits-for-dead-service`, `missing-configmap-key`,
 `service-selects-nothing` and `unexplained-not-ready` are recorded from
@@ -180,6 +202,12 @@ Eight more come from `TestWorkloadScenarios` in
 `sandbox-cni-failure`, `command-not-found`, `failed-job` and `namespace-terminating`.
 The messages in them are written after real ones. `hack/smoke-container.sh` makes the
 quota, load balancer, command, Job and namespace cases happen in a real kind cluster.
+
+Two come from `TestPausedScenarios` in `internal/cli/diagnose_paused_test.go`.
+`suspended-kueue` is a Job that waits for quota in a Kueue queue, and
+`scaled-to-zero-on-purpose` is a Deployment that the dependency-watchdog of Gardener
+scaled to 0. `live-job-suspended` and `live-service-scaled-down` are the same cases
+without a queue and without a mark. There the advice to start them is right.
 
 `unexplained-not-ready` checks that the engine says `UNKNOWN` when nothing in the
 record names a cause.

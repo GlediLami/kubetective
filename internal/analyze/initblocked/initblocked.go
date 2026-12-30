@@ -132,6 +132,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if p.lastLine != "" {
 			c.For("log", fmt.Sprintf("its last log line: %q", p.lastLine), score.WeightContextual)
+			c.HasLog()
 		}
 		if d := dead[key]; len(d) > 0 {
 			c.Against("upstream", fmt.Sprintf("service %s, which this pod waits for, is down", d[0].Service), score.WeightCorroborating)

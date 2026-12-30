@@ -8,8 +8,11 @@
 package config
 
 import (
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -33,6 +36,8 @@ type AlertSettings struct {
 	SlackChannel       string `yaml:"slack_channel,omitempty"`
 	PagerDutyToken     string `yaml:"pagerduty_token,omitempty"`
 	PagerDutyFrom      string `yaml:"pagerduty_from,omitempty"`
+	// BaseURL is where people open the web console. Replies link to it.
+	BaseURL string `yaml:"base_url,omitempty"`
 }
 
 // WithEnv overlays the environment variables. Values lose surrounding
@@ -47,6 +52,7 @@ func (a AlertSettings) WithEnv() AlertSettings {
 		SlackChannel:       env("KUBETECTIVE_SLACK_CHANNEL"),
 		PagerDutyToken:     env("KUBETECTIVE_PAGERDUTY_TOKEN"),
 		PagerDutyFrom:      env("KUBETECTIVE_PAGERDUTY_FROM"),
+		BaseURL:            env("KUBETECTIVE_BASE_URL"),
 	})
 }
 
@@ -57,7 +63,35 @@ func (a AlertSettings) merge(p AlertSettings) AlertSettings {
 	a.SlackChannel = FirstNonEmpty(p.SlackChannel, a.SlackChannel)
 	a.PagerDutyToken = FirstNonEmpty(p.PagerDutyToken, a.PagerDutyToken)
 	a.PagerDutyFrom = FirstNonEmpty(p.PagerDutyFrom, a.PagerDutyFrom)
+	a.BaseURL = FirstNonEmpty(p.BaseURL, a.BaseURL)
 	return a
+}
+
+var hostRE = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?$`)
+
+// CheckedBaseURL returns BaseURL without a slash at the end, or an error when a
+// link made from it would not work or would carry a password into a channel.
+func (a AlertSettings) CheckedBaseURL() (string, error) {
+	if a.BaseURL == "" {
+		return "", nil
+	}
+	fail := func(why string) (string, error) {
+		return "", fmt.Errorf("alerts.base_url (KUBETECTIVE_BASE_URL) %s", why)
+	}
+	u, err := url.Parse(a.BaseURL)
+	switch {
+	case err != nil:
+		return fail("is not a URL") // the error would print a password
+	case u.Scheme != "http" && u.Scheme != "https":
+		return fail("must start with http:// or https://")
+	case !hostRE.MatchString(u.Host):
+		return fail("has no valid host")
+	case u.User != nil:
+		return fail("must not hold a user or a password")
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+		return fail("must not have a query or a fragment")
+	}
+	return strings.TrimRight(u.Scheme+"://"+u.Host+u.EscapedPath(), "/"), nil
 }
 
 // Settings is the user-facing configuration schema (kubetective.yaml).

@@ -40,7 +40,7 @@ func Merge(hs []model.Hypothesis) []model.Hypothesis {
 			cur.Missing = mergeStrings(cur.Missing, h.Missing)
 			if h.Score != nil && cur.Score != nil && h.Score.Margin > cur.Score.Margin {
 				cur.Score = h.Score
-				cur.Claim = h.Claim
+				cur.Claim, cur.ClaimNoLog = h.Claim, h.ClaimNoLog
 			}
 			continue
 		}

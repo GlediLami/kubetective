@@ -46,6 +46,9 @@ EVIDENCE
 
 It only reads. A fix is a preview until you confirm it.
 
+Access to one namespace is enough. `scan` then covers that namespace and says so, and
+`kubetective doctor` lists [what your account cannot see](docs/guide.md#with-access-to-one-namespace).
+
 ## What it does
 
 - **Finds the cause.** 33 analyzers for crashes, memory, images, probes, scheduling, GPUs,
@@ -78,7 +81,7 @@ or a binary (Linux, macOS, and Windows from 1.6.0 on), package or container imag
 On 21 incidents it had never seen, version 1.6 named the cause of 15. In 4 it was partly right
 and in 2 it found nothing. That is the number to go by. The answers were
 [written down first](hack/live/blind/second/answers.md), and the misses are fixed since then.
-91 recorded incidents, 58 of them from a real cluster, also run on every commit. All pass, but
+102 recorded incidents, 67 of them from a real cluster, also run on every commit. All pass, but
 the rules were written with them in view, so they only show that known bugs stay fixed. The
 [scenario notes](scenarios/README.md) list each one, and the [guide](docs/guide.md#known-limits)
 lists the limits.

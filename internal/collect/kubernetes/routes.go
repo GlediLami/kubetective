@@ -41,8 +41,8 @@ const (
 	maxRouteBackends = 5
 )
 
-// WithDynamic adds a client for resources that are not built in: the Gateway API
-// and cert-manager. Without one, or without their CRDs, they are skipped.
+// WithDynamic adds a client for resources that are not built in: the Gateway API,
+// cert-manager, Kueue and KEDA. Without one, or without their CRDs, they are skipped.
 func (c *Collector) WithDynamic(dyn dynamic.Interface) *Collector {
 	c.dyn = dyn
 	return c
@@ -54,6 +54,11 @@ func (c *Collector) Dynamic() dynamic.Interface { return c.dyn }
 // custom lists objects of an extension API, once per collection. A cluster
 // without the API has none, which is not an error.
 func (c *run) custom(ctx context.Context, gvr schema.GroupVersionResource, ns string) ([]unstructured.Unstructured, error) {
+	return c.customFor(ctx, gvr, ns, lost(nameOf(gvr)))
+}
+
+// customFor is custom with its own text for what a failure hides.
+func (c *run) customFor(ctx context.Context, gvr schema.GroupVersionResource, ns, lost string) ([]unstructured.Unstructured, error) {
 	if c.dyn == nil {
 		return nil, nil
 	}
@@ -66,8 +71,10 @@ func (c *run) custom(ctx context.Context, gvr schema.GroupVersionResource, ns st
 	switch {
 	case err == nil:
 		l.items = list.Items
-	case !apierrors.IsNotFound(err):
+	case apierrors.IsNotFound(err), refused(err) && !c.served(gvr):
+	default:
 		l.err = err
+		c.unreadFor(err, nameOf(gvr), ns, lost, "")
 	}
 	c.extra[k] = l
 	return l.items, l.err
@@ -84,6 +91,7 @@ func (c *run) ingressesIn(ctx context.Context, ns string) ([]netv1.Ingress, erro
 	}
 	list, err := c.client.NetworkingV1().Ingresses(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
+		c.unread(err, "ingresses", ns)
 		return nil, err
 	}
 	c.ingresses[ns] = list.Items
@@ -172,6 +180,8 @@ func (c *run) ingressState(ctx context.Context, ing *netv1.Ingress, only string)
 				}
 			}
 			payload["class_exists"] = exists
+		} else if len(ing.Status.LoadBalancer.Ingress) == 0 { // with an address, somebody handles it
+			c.unread(err, "ingressclasses", "")
 		}
 	}
 	return collect.NewObservation("route.state", model.SourceRef{System: "k8s", Query: fmt.Sprintf("GET /apis/networking.k8s.io/v1/namespaces/%s/ingresses/%s", ing.Namespace, ing.Name)},
@@ -401,6 +411,7 @@ func (c *run) collectRoute(ctx context.Context, scope *collect.ScopePlan, kind, 
 	if kind == "ingress" {
 		ing, err := c.client.NetworkingV1().Ingresses(ns).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
+			c.unread(err, "ingresses", ns)
 			return nil, nil, fmt.Errorf("get ingress %s/%s: %w", ns, name, err)
 		}
 		obs = append([]model.Observation{c.ingressState(ctx, ing, "")}, c.certificates(ctx, ingressRef(ing), ingressSecrets(ing))...)
@@ -415,6 +426,7 @@ func (c *run) collectRoute(ctx context.Context, scope *collect.ScopePlan, kind, 
 		}
 		u, err := c.dyn.Resource(gvr).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
+			c.unread(err, gvr.Resource, ns)
 			return nil, nil, fmt.Errorf("get %s %s/%s: %w", kind, ns, name, err)
 		}
 		if kind == "gateway" {

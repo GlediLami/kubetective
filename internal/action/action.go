@@ -15,7 +15,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 
+	"github.com/GlediLami/kubetective/internal/analyze/configregression"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
@@ -41,13 +43,17 @@ type Action struct {
 	EvidenceIDs []string          `json:"evidence_ids,omitempty"`
 	// DryRun shows the kubectl-equivalent command (preview rendering).
 	DryRun string `json:"dry_run"`
+	// Check is the command that shows whether the change worked.
+	Check string `json:"check,omitempty"`
+	// Warning says why the change may not help or not last.
+	Warning string `json:"warning,omitempty"`
 }
 
 // Actionable categories: change/regression or crash behavior where reverting
 // or restarting is the standard first move.
 func rollbackable(cat model.HypothesisCategory) bool {
 	switch cat {
-	case model.CatMemory, model.CatConfig, model.CatCrashLoop, model.CatProbe:
+	case model.CatMemory, model.CatConfig, model.CatCrashLoop, model.CatProbe, model.CatImage:
 		return true
 	}
 	return false
@@ -65,22 +71,11 @@ func Plan(res *api.InvestigationResult) []Action {
 	// Rollback: top hypothesis is change/regression-related AND a deployment
 	// change was detected near the incident.
 	if rollbackable(top.Category) && top.Status != model.StatusRuledOut {
-		for _, ch := range res.Changes {
-			if ch.Resource.Kind != "deployment" {
-				continue
+		// one rollback per investigation
+		if dep := changedDeployment(res, &top); dep != nil {
+			if goal, ok := pickRevision(res.Observations, *dep, top.Category); ok {
+				actions = append(actions, rollbackTo(res, top, *dep, goal))
 			}
-			act := Action{
-				Type:        Rollback,
-				Target:      ch.Resource,
-				Args:        map[string]string{"revision": "previous"},
-				Reason:      fmt.Sprintf("%s after a change - reverting the configuration that preceded the failure", top.Claim),
-				Risk:        riskFor(top.Category),
-				EvidenceIDs: evidenceIDs(top),
-				DryRun:      fmt.Sprintf("kubectl rollout undo deployment/%s%s --dry-run=client", ch.Resource.Name, nsFlag(ch.Resource.Namespace)),
-			}
-			act.ID = idOf(act)
-			actions = append(actions, act)
-			break // one rollback per investigation
 		}
 	}
 
@@ -95,12 +90,67 @@ func Plan(res *api.InvestigationResult) []Action {
 				Risk:        model.RiskLow,
 				EvidenceIDs: evidenceIDs(top),
 				DryRun:      fmt.Sprintf("kubectl delete pod/%s%s --dry-run=client", res.Incident.Target.Name, nsFlag(res.Incident.Target.Namespace)),
+				Check:       "kubectl get pods" + nsFlag(res.Incident.Target.Namespace),
 			}
 			act.ID = idOf(act)
 			actions = append(actions, act)
 		}
 	}
 	return actions
+}
+
+func rollbackTo(res *api.InvestigationResult, top model.Hypothesis, dep model.ResourceRef, goal goal) Action {
+	act := Action{
+		Type:        Rollback,
+		Target:      dep,
+		Args:        map[string]string{"revision": goal.revision},
+		Reason:      fmt.Sprintf("%s after a change - reverting the configuration that preceded the failure", top.Claim),
+		Risk:        riskFor(top.Category),
+		EvidenceIDs: evidenceIDs(top),
+		Check:       fmt.Sprintf("kubectl rollout status deployment/%s%s", dep.Name, nsFlag(dep.Namespace)),
+	}
+	to, warnings := "", []string{}
+	if goal.revision != previous {
+		to = " --to-revision=" + goal.revision
+	}
+	act.DryRun = fmt.Sprintf("kubectl rollout undo deployment/%s%s%s --dry-run=client", dep.Name, nsFlag(dep.Namespace), to)
+	if goal.ready > 0 {
+		act.Reason += fmt.Sprintf(". Revision %s has %d ready pod(s) now", goal.revision, goal.ready)
+	} else {
+		act.Risk = higher(act.Risk)
+		name := "revision " + goal.revision
+		if goal.revision == previous {
+			name = "the previous revision"
+		}
+		warnings = append(warnings, name+" is not known to work. It has no ready pod on record, and Kubernetes does not keep whether it ever had one. Check its image and settings first")
+	}
+	if w := undone(res, dep); w != "" {
+		warnings = append(warnings, w)
+	}
+	act.Warning = strings.Join(warnings, ". ")
+	act.ID = idOf(act)
+	return act
+}
+
+func higher(r model.Risk) model.Risk {
+	if r == model.RiskLow {
+		return model.RiskMedium
+	}
+	return model.RiskHigh
+}
+
+// undone warns when Flux or Argo CD manages the workload: with self-heal, or at
+// the next change in Git, a rollback in the cluster is gone again.
+func undone(res *api.InvestigationResult, target model.ResourceRef) string {
+	m := configregression.ManagerOf(res.Observations, target.Name)
+	if m == nil {
+		return ""
+	}
+	change := "the change"
+	if m.Revision != "" {
+		change = "revision " + m.Revision
+	}
+	return fmt.Sprintf("%s manages %s/%s and can undo this. Revert %s in Git instead, or pause the sync first", m.Name, target.Kind, target.Name, change)
 }
 
 // nsFlag renders " -n <ns>" for the printed kubectl hint, so a copy-paste

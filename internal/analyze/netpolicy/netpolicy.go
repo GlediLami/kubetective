@@ -62,6 +62,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			c.For("dns", fmt.Sprintf("policy %s selects the pod and has no egress rule for DNS", p), score.WeightPrimary)
 			if line := said(in.Observations, o.Resource, analyze.LookupRE); line != "" {
 				c.For("log", "log: "+line, score.WeightStrong)
+				c.HasLog()
 			}
 		} else {
 			b := strongest(blocked[pod])
@@ -79,8 +80,10 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			}
 			if line := said(in.Observations, o.Resource, timeoutRE); line != "" {
 				c.For("log", "a dropped connection shows as a timeout: "+line, score.WeightCorroborating)
+				c.HasLog()
 			} else if line := otherError(in.Observations, o.Resource); line != "" {
 				c.Against("log", "the log shows a different error: "+line, score.WeightCorroborating)
+				c.HasLog()
 			}
 		}
 		if oom[pod] {

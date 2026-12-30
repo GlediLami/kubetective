@@ -119,6 +119,10 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			c := analyze.NewCase("service", res.Name)
 			c.For("scaled", off+" has the labels of the service and 0 replicas", weightNoEndpoints+weightMismatch)
 			c.For("noendpoints", "0 ready endpoints", weightPods)
+			if why := analyze.OnPurpose(s.obs); why != "" {
+				claim += ". " + why
+				c.For(analyze.ZeroKey(analyze.Idle(s.obs)), why, weightPods)
+			}
 			hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatScaledDown))
 			evidence = append(evidence, c.Evidence()...)
 			findings = append(findings, model.Finding{ID: "service." + res.Name, Analyzer: a.ID(), Severity: model.SevWarning, Title: "The workload behind the service is scaled to 0", Description: claim, Timestamp: s.obs.Timestamp})

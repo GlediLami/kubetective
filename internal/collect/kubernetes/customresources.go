@@ -281,7 +281,7 @@ func (c *run) customObservations(ctx context.Context, pod *corev1.Pod, res model
 		} else if len(o.name) > 2 && podCalls(pod, o.name) {
 			// A service of that name that answers is all the pod needs.
 			if svc := c.service(ctx, pod.Namespace, o.name); svc != nil {
-				if ready, _ := c.endpointsCount(ctx, svc); ready > 0 {
+				if ready, _, _ := c.endpointsCount(ctx, svc); ready > 0 {
 					continue
 				}
 			}
@@ -362,6 +362,17 @@ func podObjectRefs(pod *corev1.Pod) []objectRef {
 	return out
 }
 
+// ConfigMapsOf lists the ConfigMaps a pod cannot start without.
+func ConfigMapsOf(spec corev1.PodSpec) []string {
+	var out []string
+	for _, r := range podObjectRefs(&corev1.Pod{Spec: spec}) {
+		if r.kind == "ConfigMap" {
+			out = append(out, r.name)
+		}
+	}
+	return out
+}
+
 // podCalls reports whether a pod uses name as a host.
 func podCalls(pod *corev1.Pod, name string) bool {
 	hit := false
@@ -395,6 +406,8 @@ func (c *run) brokenOperator(ctx context.Context, o customObject) (name, problem
 					c.downDeployments = append(c.downDeployments, d)
 				}
 			}
+		} else {
+			c.unreadFor(err, "deployments", "", "whether the operator of a custom resource runs", "")
 		}
 	}
 	for _, d := range c.downDeployments {
@@ -402,10 +415,14 @@ func (c *run) brokenOperator(ctx context.Context, o customObject) (name, problem
 			continue
 		}
 		if d.Spec.Replicas != nil && *d.Spec.Replicas == 0 {
+			if m := c.onPurpose(ctx, "deployment", d.Namespace, d.Name, d.Annotations); m != nil {
+				return d.Namespace + "/" + d.Name, "scaled to 0 on purpose by " + m.tool
+			}
 			return d.Namespace + "/" + d.Name, "scaled to 0"
 		}
 		problem = "no pod is available"
-		pods, _ := c.podsInNamespace(ctx, d.Namespace)
+		pods, err := c.listPods(ctx, d.Namespace)
+		c.unreadFor(err, "pods", d.Namespace, "why the operator of a custom resource is down", "")
 		for i := range pods {
 			if labelsMatch(d.Spec.Template.Labels, pods[i].Labels) {
 				if r := PodProblem(&pods[i]); r != "" {

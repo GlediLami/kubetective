@@ -69,8 +69,123 @@ the alert and answers below it. If it finds none, it posts to the channel.
 The same settings can be in `kubetective.yaml` under `alerts:`, see
 [configuration](configuration.md).
 
+### What the answer says
+
+The first line names the alert. An alert that fires is never answered with "nothing
+is wrong". If all pods are healthy, the answer says what was found and what was not
+checked:
+
+```
+HighLatency is firing. No Kubernetes fault found on deployment/prod/checkout.
+Not checked: Prometheus (access denied), application metrics
+Cluster: prod-eu
+Record: incident-1798636139-checkout
+```
+
+KubeTective reads the memory and CPU of containers. It does not read latency, error
+rates or traces, so application metrics are always in this list.
+
+If the cause fits the alert, the answer calls it the cause:
+
+```
+KubeDeploymentReplicasMismatch is firing.
+deployment/prod/checkout: IMAGEPULLBACKOFF
+Cause (89%): Image pull failure: ImagePullBackOff (Back-off pulling image)
+  + image pull failure (ImagePullBackOff)
+  + error: Back-off pulling image
+  + image: registry.invalid/checkout:v9
+Not checked: Prometheus (access denied)
+Next: verify the image tag exists and registry credentials are valid
+Cluster: prod-eu
+Record: incident-1798636139-checkout
+```
+
+If the problem is of another kind than the alert, the answer says so:
+
+```
+CPUThrottlingHigh is firing.
+deployment/prod/checkout: IMAGEPULLBACKOFF
+Found on the same workload and may not be why the alert fires (89%): Image pull failure: ImagePullBackOff (Back-off pulling image)
+  + image pull failure (ImagePullBackOff)
+  + error: Back-off pulling image
+  + image: registry.invalid/checkout:v9
+Next: verify the image tag exists and registry credentials are valid
+Cluster: prod-eu
+Record: incident-1798636139-checkout
+```
+
+This works for the common workload alerts of kube-prometheus, such as
+`KubePodCrashLooping`, `KubePodNotReady`, `KubeJobFailed` and `CPUThrottlingHigh`.
+KubeTective cannot know what your own alerts mean. For them the answer stays neutral:
+
+```
+HighLatency is firing.
+deployment/prod/checkout: IMAGEPULLBACKOFF
+Found on the same workload (89%): Image pull failure: ImagePullBackOff (Back-off pulling image)
+  + image pull failure (ImagePullBackOff)
+  + error: Back-off pulling image
+  + image: registry.invalid/checkout:v9
+Next: verify the image tag exists and registry credentials are valid
+Cluster: prod-eu
+Record: incident-1798636139-checkout
+```
+
+An alert that names only a namespace gets "Found in the same namespace". If the
+target could not be read, there is no verdict:
+
+```
+HighLatency is firing.
+deployment/payments/a: no verdict, the target could not be read
+Not checked: deployments (access denied), pods (access denied), services (access denied), 1 more
+Cluster: prod-eu
+Record: incident-1798636979-a
+```
+
+If the target does not exist, the answer is only that:
+
+```
+HighLatency is firing.
+deployment/checkout does not exist in namespace prod
+Cluster: prod-eu
+Record: incident-1798636968-checkout
+```
+
+- **Not checked** is a short list of sources that failed or gave nothing, and of what
+  [your account may not read](guide.md#with-access-to-one-namespace), such as
+  `Argo CD (access denied)`. The full list is under `EVIDENCE GAPS` in the report.
+- **Cluster** is your `cluster_id`, or else the [context](configuration.md#which-cluster-is-used). The
+  name of a context can hold a user, an account number, a project or an address. So it is
+  shown only when it is one plain word, such as `prod-eu`. From the context of an EKS or GKE
+  cluster only the name of the cluster is shown. In all other cases, and inside a pod, the
+  line is missing. Set [`cluster_id`](configuration.md#settings-file) or
+  `KUBETECTIVE_CLUSTER_ID` to choose the name. It is shown as you wrote it.
+- A Slack command has no alert, so its answer starts with the target.
+
+The name of an alert is text from outside. It is cut to 80 characters, and signs that
+could make a link or a mention are removed.
+
+### Link to the console
+
+Set `KUBETECTIVE_BASE_URL` (or `alerts.base_url`) to the address where people open the
+[web console](api.md#web-console). The answer then ends with a link to the incident:
+
+```sh
+export KUBETECTIVE_BASE_URL=https://kubetective.example.com
+```
+
+In Slack the link is below the text. In PagerDuty it is the last line, for example
+`Report: https://kubetective.example.com/incidents/incident-1798636139-checkout`.
+The URL must start with `http://` or `https://`. It must not hold a password, a query
+or a fragment. With a wrong URL, `serve` does not start and `alert --reply` stops.
+
+The console finds the incident only if it reads the same records. That is so for
+answers from `serve`. For `alert --reply` on another machine, leave the setting out.
+
+### What leaves the cluster
+
 Secrets, tokens, URLs and IP addresses are removed from the answer. Names of
-workloads, images and services are not. Post only to channels that may see them.
+workloads, images and services are not. The cause can quote a line of the application log,
+after the same filter. Post only to channels that may see them.
 
 ## How the target is found
 
@@ -80,13 +195,18 @@ workloads, images and services are not. Post only to channels that may see them.
 | PagerDuty | The incident title, for example `deployment/checkout in namespace prod`, then the service name |
 | Slack | The command text: `deployment/checkout ns=prod since=2h` |
 
-A payload that names no Kubernetes target is refused with a message.
+A payload that names no Kubernetes target is refused with a message. A label counts only if
+its value can be the name of a Kubernetes object: small letters, digits, dots and dashes.
+Otherwise the next label is used. An alert with such a namespace is not investigated, because
+the target would be searched in the wrong place.
 
 ## Without alerts: a scheduled scan
 
 [deploy/scheduled-scan.yaml](../deploy/scheduled-scan.yaml) scans the cluster every
 ten minutes and posts new problems to a Slack channel. Each problem is posted once.
-If it was gone for an hour and comes back, it is posted again.
+If it was gone for an hour and comes back, it is posted again. The scan runs with `-A`, so
+the Job fails when it may not read all namespaces. Without `-A` it would scan one namespace
+and stay silent about the others.
 
 ```sh
 kubectl apply -f deploy/rbac.yaml
@@ -97,4 +217,13 @@ kubectl apply -f deploy/scheduled-scan.yaml
 
 The token needs the scope `chat:write`, and the app must be in the channel. If Slack
 does not answer, the scan fails and the next one posts the same problems. The volume
-keeps the list of reported problems, with names of workloads and causes.
+keeps the list of reported problems. It holds the names of the workloads and when they were seen.
+It holds no causes and no log lines.
+
+The scan reads the log of the broken pods, but no log line goes to the channel. The cause is
+there without the quote, for example "Application crash loop: container exits repeatedly". Add
+`--slack-logs` to the arguments if the channel may see the line. Secrets, addresses and emails are
+then filtered by pattern first, and that can miss something. The replies to alerts do quote the log.
+
+The scan also prints its result, with the quote, so the log of the scan pod has it. With
+`--no-logs` the scan reads no log at all, and the causes are less exact.

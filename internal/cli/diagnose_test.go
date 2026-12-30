@@ -145,7 +145,14 @@ func diagnose(t *testing.T, c *fake.Clientset, kind, name string) *api.Investiga
 		}
 		t.Fatalf("collector gap: %s", g.Description)
 	}
-	// KUBETECTIVE_WRITE_SCENARIO=<dir> saves the recording, to seed a scenario.
+	writeScenario(t, req, res)
+	return res
+}
+
+// writeScenario saves the recording to KUBETECTIVE_WRITE_SCENARIO=<dir>, to seed a
+// scenario.
+func writeScenario(t *testing.T, req *api.InvestigationRequest, res *api.InvestigationResult) {
+	t.Helper()
 	if dir := os.Getenv("KUBETECTIVE_WRITE_SCENARIO"); dir != "" {
 		inc := record.BuildIncident(engine.Version, req, res, "cluster-1")
 		inc.ID, inc.Result = strings.ReplaceAll(filepath.Base(t.Name()), "/", "-"), nil
@@ -153,7 +160,6 @@ func diagnose(t *testing.T, c *fake.Clientset, kind, name string) *api.Investiga
 			t.Fatal(err)
 		}
 	}
-	return res
 }
 
 func wantTop(t *testing.T, res *api.InvestigationResult, cat model.HypothesisCategory, claim string) {

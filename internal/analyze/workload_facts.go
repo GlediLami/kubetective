@@ -129,6 +129,12 @@ func Short(s string, n int) string {
 	return s
 }
 
+var gitHashRE = regexp.MustCompile(`\b([0-9a-f]{8})(?:[0-9a-f]{32}|[0-9a-f]{56})\b`)
+
+// ShortRevision cuts Git hashes as git does. A long one looks like a secret, and
+// redaction would take it out.
+func ShortRevision(s string) string { return Short(gitHashRE.ReplaceAllString(s, "$1"), 40) }
+
 // RolloutText says in words what a rollout changed.
 func RolloutText(o model.Observation) string {
 	rev, _ := PayloadInt64(o.Payload, "revision")

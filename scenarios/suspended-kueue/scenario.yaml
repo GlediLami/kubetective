@@ -1,0 +1,19 @@
+name: suspended-kueue
+description: >-
+  A suspended Job waits in a Kueue queue. The queue has not enough quota, and the
+  Workload that Kueue made for the Job says so.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_paused_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The queue has no CPU quota left for the Job. Nobody should resume it by hand.
+  top_hypothesis_category: suspended
+  min_score: 0.80
+  expected_finding_analyzers: [suspended]
+  expected_status: SUSPENDED
+mutations:
+  - name: without-the-job
+    reason: >-
+      There is no pod to look at.
+    remove_kinds: [job.state]
+    expect_category: "-"

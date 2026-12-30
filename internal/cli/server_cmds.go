@@ -5,6 +5,7 @@ import (
 	contextPkg "context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -98,16 +99,26 @@ debugging - only enable when you need a profile).`,
 				}
 				fmt.Printf("Sample incidents, no cluster. Open http://%s\n", listen)
 			} else {
+				// Decided once: somebody who switches the current context while
+				// the server runs must not move the alerts to another cluster.
+				choice, err := chooseCluster(kubeconfig, kubeCtx)
+				if err != nil {
+					return fmt.Errorf("connect to cluster: %w", err)
+				}
+				kubeconfig, kubeCtx = choice.kubeconfig, choice.context
 				collectors, client, clusterID, err := buildLiveCollectors(kubeconfig, kubeCtx, "", "", "")
 				if err != nil {
 					return err
 				}
 				live := newEngine(collectors...)
-				rest = &server.REST{Inv: live, Store: record.NewDefaultStore(), ClusterID: clusterID, Replay: replay}
+				rest = &server.REST{Inv: choice.investigator(live), Store: record.NewDefaultStore(), ClusterID: clusterID, Replay: replay}
+				rest.ClusterUID = func(ctx contextPkg.Context) string { return k8scollect.ClusterUID(ctx, client) }
 				rest.Scan = func(ctx contextPkg.Context, namespace string) (any, error) {
-					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Since: 30 * time.Minute})
+					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: choice.homeNamespace(), Since: 30 * time.Minute})
 				}
-				rest.Alerts = alertEndpoint(ctx, kubeconfig, kubeCtx)
+				if rest.Alerts, err = alertEndpoint(ctx, kubeconfig, kubeCtx); err != nil {
+					return err
+				}
 			}
 			var handler http.Handler = rest.Handler()
 			if enablePprof {
@@ -200,9 +211,17 @@ func demoServer(dir string, now time.Time) (*server.REST, error) {
 
 // alertEndpoint wires the alert webhooks to the live pipeline and the reply
 // channels. It returns nil when no secret is configured.
-func alertEndpoint(ctx contextPkg.Context, kubeconfig, kubeCtx string) *server.Alerts {
-	st := currentSettings.ForContext(config.FirstNonEmpty(kubeCtx, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
+func alertEndpoint(ctx contextPkg.Context, kubeconfig, kubeCtx string) (*server.Alerts, error) {
+	choice, err := chooseCluster(kubeconfig, kubeCtx)
+	if err != nil {
+		return nil, fmt.Errorf("connect to cluster: %w", err)
+	}
+	st := choice.settings
 	secrets := st.Alerts.WithEnv()
+	baseURL, err := secrets.CheckedBaseURL()
+	if err != nil {
+		return nil, err
+	}
 	answers := reply.New(replyConfig(st))
 	a := &server.Alerts{
 		Token:              secrets.Token,
@@ -215,18 +234,18 @@ func alertEndpoint(ctx contextPkg.Context, kubeconfig, kubeCtx string) *server.A
 					window = d
 				}
 			}
-			res, err := runInvestigationPipeline(ctx, p.Target, window, investigateOptions{kubeconfig: kubeconfig, context: kubeCtx})
+			res, err := runInvestigationPipeline(ctx, p.Target, window, investigateOptions{kubeconfig: kubeconfig, context: kubeCtx, alert: p.Firing()})
 			if err != nil {
 				// The person or channel that asked should not wait for nothing.
 				// The investigation may have failed because its time ran out.
 				rctx, cancel := contextPkg.WithTimeout(contextPkg.WithoutCancel(ctx), 30*time.Second)
 				defer cancel()
-				if _, rerr := answers.Send(rctx, p, "could not investigate "+p.Target.String()+", see the server log"); rerr != nil && !errors.Is(rerr, reply.ErrNowhere) {
+				if _, rerr := answers.Send(rctx, p, report.Failed(p.Firing(), p.Target)); rerr != nil && !errors.Is(rerr, reply.ErrNowhere) {
 					slog.Warn("reply not sent", "error", rerr)
 				}
 				return err
 			}
-			where, err := answers.Send(ctx, p, report.Plain(res))
+			where, err := answers.SendWithLink(ctx, p, report.Plain(res), report.Link(baseURL, res))
 			if errors.Is(err, reply.ErrNowhere) {
 				slog.Info("alert investigated, no reply channel configured", "target", p.Target.String())
 				return nil
@@ -238,10 +257,10 @@ func alertEndpoint(ctx contextPkg.Context, kubeconfig, kubeCtx string) *server.A
 		},
 	}
 	if !a.Enabled() {
-		return nil
+		return nil, nil
 	}
 	a.Start(ctx)
-	return a
+	return a, nil
 }
 
 // newMCPCmd runs the Model Context Protocol server over stdio (thin
@@ -312,17 +331,22 @@ func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
 		live       api.Investigator
 		client     kubernetes.Interface
 		collectors []collect.Collector
+		fallback   string // the namespace of a scan that may not read all
 	)
 	connect := func() error {
 		if live != nil {
 			return nil
 		}
-		cs, c, clusterID, err := buildLiveCollectors(kubeconfig, kubeCtx, "", "", "")
+		choice, err := chooseCluster(kubeconfig, kubeCtx)
+		if err != nil {
+			return fmt.Errorf("no cluster connection: check KUBECONFIG, --kubeconfig and --context (recorded incidents work without one): %w", err)
+		}
+		cs, c, clusterID, err := buildLiveCollectors(choice.kubeconfig, choice.context, "", "", "")
 		if err != nil {
 			return fmt.Errorf("no cluster connection: set KUBECONFIG or start the server with --kubeconfig (recorded incidents work without one): %w", err)
 		}
 		collectors, client, mcp.ClusterID = cs, c, clusterID
-		live = newEngine(cs...)
+		live, fallback = choice.investigator(newEngine(cs...)), choice.homeNamespace()
 		return nil
 	}
 	mcp.Inv = investigatorFunc(func(ctx contextPkg.Context, req *api.InvestigationRequest) (*api.InvestigationResult, error) {
@@ -335,7 +359,7 @@ func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
 		if err := connect(); err != nil {
 			return nil, err
 		}
-		return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Since: 30 * time.Minute})
+		return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: fallback, Since: 30 * time.Minute})
 	}
 	return mcp
 }
@@ -516,10 +540,12 @@ func newActionCmd() *cobra.Command {
 (phases 3-4 of the remediation model).
 
 Default: PREVIEW - read-only, contacts no cluster, prints the diff-style
-plan (kubectl equivalents, risk, evidence).
+plan (kubectl equivalents, risk, evidence) and the cluster that --apply
+would change.
 
 Apply:  --apply <action-id> --yes
-        executes the single action on the cluster and appends an audit
+        executes the single action on the cluster, unless the incident was
+        recorded on another one, and appends an audit
         record (user, timestamp, resource, arguments, evidence, risk,
         approval, result) to the incident file.`,
 		Example: `  kubetective action incident-1786145202-checkout
@@ -540,9 +566,13 @@ Apply:  --apply <action-id> --yes
 				return err
 			}
 			acts := action.Plan(res)
+			choice, err := chooseCluster(kubeconfig, kubeCtx)
+			if err != nil {
+				return fmt.Errorf("choose cluster: %w", err)
+			}
 
 			if applyID == "" {
-				return renderActionPreview(acts)
+				return renderActionPreview(cmd.OutOrStdout(), acts, action.NoRollback(res), choice, inc.Meta)
 			}
 
 			// Apply path: approval required.
@@ -560,9 +590,17 @@ Apply:  --apply <action-id> --yes
 				return fmt.Errorf("unknown action %q - preview lists the available action ids", applyID)
 			}
 
-			kc, err := buildLiveClient(kubeconfig, kubeCtx)
+			conn, err := choice.connect()
 			if err != nil {
 				return err
+			}
+			kc, derivedID := conn.client, conn.id
+			note, err := choice.checkCluster(cmd.Context(), inc.Meta, conn)
+			if err != nil {
+				return fmt.Errorf("nothing was changed: %w", err)
+			}
+			if note != "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "note: %s. Changing %s\n", note, choice.describe(derivedID))
 			}
 			if userName == "" {
 				if u, uerr := user.Current(); uerr == nil {
@@ -572,12 +610,13 @@ Apply:  --apply <action-id> --yes
 				}
 			}
 			result, aerr := action.NewApplier(kc).Apply(cmd.Context(), *chosen)
-			audit := action.NewAudit(userName, inc.Meta.ClusterID, inc.ID, *chosen, "explicit", result, errStr(aerr))
+			audit := action.NewAudit(userName, config.FirstNonEmpty(choice.namedID(), derivedID), inc.ID, *chosen, "explicit", result, errStr(aerr))
 			slog.Info("action applied",
 				"incident_id", inc.ID,
 				"action_id", chosen.ID,
 				"action_type", string(chosen.Type),
 				"target", chosen.Target.String(),
+				"context", choice.context,
 				"user", userName,
 				"result", result,
 				"error", errStr(aerr),
@@ -586,10 +625,12 @@ Apply:  --apply <action-id> --yes
 				fmt.Fprintf(os.Stderr, "note: audit record not written: %v\n", serr)
 			}
 			if aerr != nil {
-				return fmt.Errorf("apply %s: %w", chosen.ID, aerr)
+				return fmt.Errorf("apply %s on %s: %w", chosen.ID, choice.describe(derivedID), aerr)
 			}
-			fmt.Printf("✓ %s: %s\n", chosen.ID, result)
-			fmt.Printf("audit appended to incident %s\n", inc.ID)
+			chosen.Check += choice.kubectlFlags()
+			renderApplied(cmd.OutOrStdout(), *chosen, result)
+			fmt.Fprintf(cmd.OutOrStdout(), "cluster: %s\n", choice.describe(derivedID))
+			fmt.Fprintf(cmd.OutOrStdout(), "audit appended to incident %s\n", inc.ID)
 			return nil
 		},
 	}
@@ -601,30 +642,58 @@ Apply:  --apply <action-id> --yes
 	return cmd
 }
 
-// buildLiveClient returns a live cluster client for the applier.
-func buildLiveClient(kubeconfig, context string) (kubernetes.Interface, error) {
-	kc, _, err := k8scollect.Client(kubeconfig, context)
-	return kc, err
+func renderApplied(w io.Writer, a action.Action, result string) {
+	fmt.Fprintf(w, "%s: %s\n", a.ID, result)
+	if a.Check != "" {
+		fmt.Fprintf(w, "This does not say that it worked. Check it: %s\n", a.Check)
+	}
+	if a.Warning != "" {
+		fmt.Fprintf(w, "WARNING: %s\n", a.Warning)
+	}
 }
 
-func renderActionPreview(acts []action.Action) error {
-	if len(acts) == 0 {
-		fmt.Println("no remediation actions - the investigation found nothing actionable")
+// renderActionPreview reads the kubeconfig to name the cluster, and contacts
+// nothing.
+func renderActionPreview(w io.Writer, acts []action.Action, none string, choice clusterChoice, recorded model.IncidentMeta) error {
+	if len(acts) == 0 && none != "" {
+		fmt.Fprintf(w, "no remediation actions - %s\n", none)
 		return nil
 	}
-	fmt.Println("ACTION PREVIEW (read-only - nothing has been applied)")
-	for _, a := range acts {
-		fmt.Printf("  %s  %s\n", a.ID, a.Type)
-		fmt.Printf("    target:  %s\n", a.Target)
-		fmt.Printf("    dry run: %s\n", a.DryRun)
-		fmt.Printf("    risk:    %s\n", a.Risk)
-		fmt.Printf("    reason:  %s\n", a.Reason)
-		if len(a.EvidenceIDs) > 0 {
-			fmt.Printf("    evidence:%s\n", " "+strings.Join(a.EvidenceIDs, ", "))
-		}
-		fmt.Println()
+	if len(acts) == 0 {
+		fmt.Fprintln(w, "no remediation actions - the investigation found nothing actionable")
+		return nil
 	}
-	fmt.Println("apply with: kubetective action <incident-id> --apply <id> --yes")
+	fmt.Fprintln(w, "ACTION PREVIEW (read-only - nothing has been applied)")
+	flags := ""
+	if conn, err := choice.connect(); err != nil {
+		fmt.Fprintf(w, "  cluster: none (%v)\n\n", err)
+	} else {
+		fmt.Fprintf(w, "  cluster: %s\n", choice.describe(conn.id))
+		flags = choice.kubectlFlags()
+		if note, err := choice.sameCluster(recorded.ClusterID, conn); err != nil {
+			fmt.Fprintf(w, "  WARNING: --apply will refuse, %v\n", err)
+		} else if note != "" && recorded.ClusterUID != "" {
+			fmt.Fprintln(w, "  --apply will ask this cluster for its UID, and refuse if the incident is from another one")
+		} else if note != "" {
+			fmt.Fprintf(w, "  note: %s\n", note)
+		}
+		fmt.Fprintln(w)
+	}
+	for _, a := range acts {
+		fmt.Fprintf(w, "  %s  %s\n", a.ID, a.Type)
+		fmt.Fprintf(w, "    target:  %s\n", a.Target)
+		fmt.Fprintf(w, "    dry run: %s%s\n", a.DryRun, flags)
+		fmt.Fprintf(w, "    risk:    %s\n", a.Risk)
+		fmt.Fprintf(w, "    reason:  %s\n", a.Reason)
+		if a.Warning != "" {
+			fmt.Fprintf(w, "    WARNING: %s\n", a.Warning)
+		}
+		if len(a.EvidenceIDs) > 0 {
+			fmt.Fprintf(w, "    evidence:%s\n", " "+strings.Join(a.EvidenceIDs, ", "))
+		}
+		fmt.Fprintln(w)
+	}
+	fmt.Fprintln(w, "apply with: kubetective action <incident-id> --apply <id> --yes")
 	return nil
 }
 

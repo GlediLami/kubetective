@@ -12,24 +12,29 @@ import (
 )
 
 // ForTop returns recommendations for the top hypothesis. Evidence links are
-// attached so every action is traceable to the observations behind it.
+// attached so every action is traceable to the observations behind it. target is
+// the workload that the hypothesis is about, see analyze.Subject.
 func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendation {
 	if h == nil || h.Score == nil {
 		return nil
 	}
+	name := target.String()
+	if target.Kind == "namespace" {
+		name = "the workload named in the cause"
+	}
 	table := map[model.HypothesisCategory]rule{
 		model.CatMemory: {
-			Action: fmt.Sprintf("roll back %s to the last known-good revision", target.String()),
+			Action: fmt.Sprintf("roll back %s to the last known-good revision", name),
 			Risk:   model.RiskMedium,
 			Reason: "memory exhaustion after a change - rollback reverts the configuration that grew memory past the limit",
 		},
 		model.CatConfig: {
-			Action: fmt.Sprintf("roll back %s - a commit/change immediately preceded the failure", target.String()),
+			Action: fmt.Sprintf("roll back %s - a commit/change immediately preceded the failure", name),
 			Risk:   model.RiskMedium,
 			Reason: "configuration regression: the change is temporally correlated with the incident onset",
 		},
 		model.CatCrashLoop: {
-			Action: fmt.Sprintf("inspect %s container logs, then fix or roll back the crashing revision", target.String()),
+			Action: fmt.Sprintf("inspect %s container logs, then fix or roll back the crashing revision", name),
 			Risk:   model.RiskMedium,
 			Reason: "application exits repeatedly - logs (already captured in the record) show the exit cause",
 		},
@@ -200,6 +205,9 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 		},
 	}
 	r, ok := table[h.Category]
+	if p, paused := onPurpose(h); paused {
+		r, ok = p, true
+	}
 	if h.Action != "" { // a custom rule brings its own
 		r, ok = rule{Action: h.Action, Risk: model.RiskMedium, Reason: "from your rule for this cause"}, true
 	}
@@ -213,6 +221,123 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 		Reason:   r.Reason,
 		Evidence: h.Evidence,
 	}}
+}
+
+// InGit rewrites the advice for a workload that Flux or Argo CD applies: a change
+// in the cluster does not last there. manager is the name of that object, and
+// revision the change that broke the workload, or empty when it is not certain.
+func InGit(recs []model.Recommendation, h *model.Hypothesis, target model.ResourceRef, manager, revision string) {
+	if _, held := onPurpose(h); held || h.Action != "" || len(recs) == 0 {
+		return
+	}
+	change := "the change"
+	if revision != "" {
+		change = "revision " + revision
+	}
+	const pause = " can undo a rollback in the cluster, so pause its sync first if you need one"
+	switch r := &recs[0]; h.Category {
+	case model.CatMemory, model.CatConfig:
+		r.Action = fmt.Sprintf("revert %s in Git, from where %s applies it. That%s", change, manager, pause)
+	case model.CatCrashLoop:
+		r.Action = fmt.Sprintf("inspect %s container logs, then fix it or revert %s in Git. %s%s", target.String(), change, manager, pause)
+	case model.CatImage, model.CatProbe, model.CatCPU, model.CatStorage, model.CatContainerStart, model.CatScaledDown, model.CatScheduling, model.CatSuspended, model.CatJob:
+		r.Action += fmt.Sprintf(". Change the workload in Git, because %s can undo a change in the cluster", manager)
+	}
+}
+
+// Named puts the workload into the advice for a whole namespace. Many causes say
+// "the pod" or "the container", and nothing else tells the reader which one.
+func Named(recs []model.Recommendation, h *model.Hypothesis, subject model.ResourceRef) []model.Recommendation {
+	if h == nil || h.Score == nil || subject.Kind == "namespace" {
+		return recs
+	}
+	name := subject.String()
+	if len(recs) == 0 {
+		return []model.Recommendation{{
+			ID:       fmt.Sprintf("rec-%s-%s", strings.ToLower(string(h.Category)), subject.Name),
+			Action:   "look at " + name,
+			Risk:     model.RiskLow,
+			Reason:   "the cause is about this workload",
+			Evidence: h.Evidence,
+		}}
+	}
+	if !strings.Contains(recs[0].Action, name) {
+		recs[0].Action = "for " + name + ": " + recs[0].Action
+	}
+	return recs
+}
+
+// onPurpose replaces the advice when the evidence says that a queue or a
+// controller holds the workload back. Starting it by hand is wrong then. So is a
+// rollback when no change is known.
+func onPurpose(h *model.Hypothesis) (rule, bool) {
+	rules := []struct {
+		key string
+		rule
+	}{
+		{"deactivated", rule{
+			Action: "fix what the cause names, then set spec.active of its Kueue Workload to true. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "Kueue does not queue a deactivated Workload again on its own",
+		}},
+		{"missing", rule{
+			Action: "create the queue that the cause names, or name one that exists in the label kueue.x-k8s.io/queue-name of the Job. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "Kueue starts the Job on its own once the queue exists",
+		}},
+		{"misconfigured", rule{
+			Action: "correct what the cause names, in the Job or in its queue. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "Kueue cannot admit the Job with these settings, however long it waits",
+		}},
+		{"toobig", rule{
+			Action: "lower the request of the Job, or raise the quota of its ClusterQueue. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "the Job asks for more than the whole queue can give, so it does not fit even when the queue is empty",
+		}},
+		{"queue", rule{
+			Action: "wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "Kueue starts the Job when the queue admits it - resuming it by hand goes around the queue",
+		}},
+		{"managedby", rule{
+			Action: "ask the controller named in spec.managedBy, and read its log. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "that controller decides when the Job runs, and the one built into Kubernetes leaves the Job alone",
+		}},
+		{"hint", rule{
+			Action: "compare the workload with Git in the tool named in the cause, and read its last message",
+			Risk:   model.RiskLow,
+			Reason: "the two differ, and nothing shows that this came right before the failure",
+		}},
+		{"controller", rule{
+			Action: "look at the controller named in the cause: its status and events say what it waits for. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "that controller decides when the Job runs, and it can undo a change made by hand",
+		}},
+		{"idle", rule{
+			Action: "check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobject). Do not scale the workload up by hand",
+			Risk:   model.RiskLow,
+			Reason: "KEDA owns the number of replicas - it goes back to 0 while no trigger is active",
+		}},
+		{"onpurpose", rule{
+			Action: "find out why the controller named in the cause scaled it to 0, and do not scale it up by hand",
+			Risk:   model.RiskLow,
+			Reason: "it is at 0 on purpose - scaling it up works against the controller that did it",
+		}},
+	}
+	for _, r := range rules {
+		for _, id := range h.Evidence {
+			// A Certificate has a key "missing" too, and no queue.
+			if r.key == "missing" && h.Category != model.CatSuspended {
+				continue
+			}
+			if strings.HasSuffix(id, "."+r.key) {
+				return r.rule, true
+			}
+		}
+	}
+	return rule{}, false
 }
 
 type rule struct {

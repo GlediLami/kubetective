@@ -12,7 +12,7 @@ ground_truth:
 mutations:
   - name: without-the-node
     reason: >-
-      The condition of the node is the cause. Without it only a pod that is not
-      ready is left.
+      The condition of the node is the cause. Without it the pod still says that it
+      is ready, and the failed probe is from before that.
     remove_kinds: [node.condition]
-    expect_category: probe
+    expect_category: "-"

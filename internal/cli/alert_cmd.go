@@ -78,8 +78,9 @@ the opt-in completion webhook reports the result back out.
   echo '{"text":"deployment/checkout since=2h"}' | kubetective alert slack
 
 With --reply the verdict is posted where the alert came from: the Slack thread
-of the alert, the notes of the PagerDuty incident, or the slash command. See
-docs/alerts.md for the tokens. To receive webhooks directly, run
+of the alert, the notes of the PagerDuty incident, or the slash command. Set
+KUBETECTIVE_BASE_URL to add a link to the web console. See docs/alerts.md for
+the tokens. To receive webhooks directly, run
 "kubetective serve" with KUBETECTIVE_ALERT_TOKEN set.
 
 Supported payload fields (see docs/alerts.md): Alertmanager and Grafana
@@ -102,6 +103,11 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 			if err != nil {
 				return err
 			}
+			choice, err := chooseCluster(kubeconfig, context)
+			if err != nil {
+				return fmt.Errorf("connect to cluster: %w", err)
+			}
+			st := choice.settings
 			// Window precedence: --since flag > payload-derived (Slack
 			// command text) > settings > engine default.
 			window := since
@@ -109,7 +115,7 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 				window = p.Window
 			}
 			if window == 0 {
-				if st := currentSettings.ForContext(config.FirstNonEmpty(context, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context)); st.Since != "" {
+				if st.Since != "" {
 					if d, derr := time.ParseDuration(st.Since); derr == nil {
 						window = d
 					}
@@ -129,6 +135,13 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 				prometheusURL: prometheusURL,
 				lokiURL:       lokiURL,
 				gitRepo:       gitRepo,
+				alert:         p.Firing(),
+			}
+			baseURL := ""
+			if answer { // a wrong URL is found before the cluster is asked
+				if baseURL, err = st.Alerts.WithEnv().CheckedBaseURL(); err != nil {
+					return err
+				}
 			}
 			res, err := runInvestigationPipeline(cmd.Context(), target, window, opts)
 			if err != nil {
@@ -136,8 +149,7 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 			}
 			if answer {
 				// The verdict is printed even when nobody could be told.
-				st := currentSettings.ForContext(config.FirstNonEmpty(context, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
-				where, rerr := reply.New(replyConfig(st)).Send(cmd.Context(), p, report.Plain(res))
+				where, rerr := reply.New(replyConfig(st)).SendWithLink(cmd.Context(), p, report.Plain(res), report.Link(baseURL, res))
 				if rerr != nil {
 					fmt.Fprintln(cmd.ErrOrStderr(), "note: reply not sent:", rerr)
 				} else {

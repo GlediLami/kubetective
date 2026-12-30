@@ -1,0 +1,13 @@
+name: live-crash-before-rollout
+description: >-
+  RECORDED LIVE. The application stops because a setting is missing. It did so before
+  the last rollout, and the pod of the old version still crashes next to the new one.
+ground_truth:
+  root_cause: >-
+    A setting is missing, in the old version and in the new one.
+  top_hypothesis_category: crashloop
+  min_score: 0.85
+  names: queue name is not set
+  never_names: ["came with the last rollout"]
+  expected_finding_analyzers: [crashloop]
+  expected_status: CRASHLOOPBACKOFF

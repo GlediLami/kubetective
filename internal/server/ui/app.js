@@ -65,7 +65,7 @@ const LEVEL = { INFO: 0, WARNING: 1, HIGH: 2, CRITICAL: 3 };
 const levelText = (v) => (v ? v.charAt(0) + v.slice(1).toLowerCase() : "Info");
 const pct = (x) => Math.round((x || 0) * 100) + "%";
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
-const refText = (r) => (r.kind ? [r.kind, r.namespace, r.name].filter(Boolean).join("/") : "");
+const refText = (r) => (r.kind ? [r.kind, r.kind === "namespace" ? "" : r.namespace, r.name].filter(Boolean).join("/") : "");
 const zero = (t) => !t || t.startsWith("0001-");
 
 function splitTarget(t) {
@@ -103,6 +103,7 @@ function say(o) {
   switch (o.kind) {
     case "git.commit": return `Commit ${p.sha}: ${(p.message || "").split("\n")[0]}`;
     case "gitops.state": return `${p.controller || "GitOps"} reports ${[p.health, p.sync, p.condition].filter(Boolean).join(", ") || "its state"}`;
+    case "read.failed": return `${p.refused ? "May" : "Could"} not read ${p.resource}`;
     case "container.terminated": return `${p.container} ended: ${p.reason || "no reason"}, exit code ${p.exit_code}`;
     case "container.waiting": return `${p.container} waits: ${p.reason || "no reason"}${p.last_reason ? `, last ended with ${p.last_reason}` : ""}`;
     case "container.running": return `${p.container} runs${p.ready === false ? ", not ready" : ""}${p.restarts ? `, ${count(p.restarts, "restart")}` : ""}`;
@@ -138,7 +139,9 @@ const CHANGES = new Set(["git.commit", "gitops.state", "deployment.state"]);
 const BAD_EVENTS = /^(Unhealthy|BackOff|Failed|OOMKilling|Evicted|FailedMount|FailedScheduling|FailedBinding|FailedCreatePodSandBox|FailedToCreatePodSandBox)$/;
 function roleOf(o) {
   const p = o.payload || {};
-  if (o.kind === "gitops.state") return p.health === "Degraded" || p.health === "Missing" ? "broke" : "changed";
+  // The state of the workload counts, if the tool gives it. The app holds more than that.
+  const health = p.workload_health || p.health;
+  if (o.kind === "gitops.state") return !p.context && (health === "Degraded" || health === "Missing" || health === "Failed") ? "broke" : "changed";
   if (CHANGES.has(o.kind)) return "changed";
   switch (o.kind) {
     case "container.terminated": return p.reason === "Completed" ? "" : "broke";
@@ -284,7 +287,7 @@ function part(title, sub, body, action) {
 
 function drawCase() {
   const { report, model } = app, { r, top, causes } = model, inc = r.incident;
-  const t = splitTarget([inc.target.kind, inc.target.namespace, inc.target.name].join("/"));
+  const t = splitTarget(refText(inc.target));
   const same = causes.filter((c) => c !== top && c.claim === top?.claim), second = causes.find((c) => c !== top && c.claim !== top?.claim && c.status !== "ruled-out");
   const live = app.server.live;
   app.redraw = [];
@@ -301,11 +304,12 @@ function drawCase() {
     verdict = "Something is broken, and no rule explains it";
     because = (inc.unexplained || []).join(". ") + ".";
   } else if (inc.status === "NODATA") {
-    verdict = "The cluster could not be read";
-    because = "This says nothing about the health of the workload. The missing evidence is listed below.";
+    const gone = (r.evidence_gaps || []).find((g) => g.category === "not-found");
+    verdict = gone ? gone.description : "The cluster could not be read";
+    because = gone ? "Check the name and the namespace." : "This says nothing about the health of the workload. The missing evidence is listed below.";
   } else {
     verdict = "Nothing wrong was found";
-    because = "No rule matched, and nothing in the record looks broken.";
+    because = inc.note ? `${inc.note}.` : "No rule matched, and nothing in the record looks broken.";
   }
 
   const cell = (k, v, title) => h("div", { title }, h("dt", {}, k), h("dd", {}, v));
@@ -329,6 +333,7 @@ function drawCase() {
   $("case").replaceChildren(...[
     head,
     report.resolution && h("p", { class: "because" }, h("b", {}, "Fix noted: "), report.resolution.note, zero(report.resolution.at) ? "" : ` (${day.format(new Date(report.resolution.at))})`),
+    !report.resolution && report.tried && h("p", { class: "because" }, h("b", {}, "Tried: "), report.tried.note, zero(report.tried.at) ? "" : ` (${day.format(new Date(report.tried.at))})`),
     moved && h("p", { class: "because" }, h("b", {}, "Different from the recorded verdict. "), `Version ${report.recorded_engine} said: ${report.recorded_cause}`),
     drawTime(), drawCauses(), drawMap(), h("div", { class: "pair" }, drawSteps(), drawAround()), drawChanges(), drawFacts(),
   ].filter(Boolean));
@@ -543,7 +548,7 @@ function drawSteps() {
   const cites = (ids) => { const all = model.lines.filter((l) => (ids || []).some((id) => (model.r.hypotheses[l.cause].score.lines[Number(l.cite.split(".")[1]) - 1] || {}).evidence_id === id)); return h("span", { class: "cites" }, all.map((l) => citeTag(l.cite))); };
   const body = [
     ...recs.map((x) => h("div", { class: "step" }, h("p", {}, h("strong", {}, x.action.charAt(0).toUpperCase() + x.action.slice(1))), h("p", { class: "why" }, `${levelText(x.risk)} risk. ${x.reason.charAt(0).toUpperCase() + x.reason.slice(1)}. `, cites(x.evidence)))),
-    ...acts.map((a) => h("div", { class: "step" }, h("p", { class: "why" }, a.type === "rollback" ? "Preview the rollback. This command changes nothing:" : "Preview the restart. This command changes nothing:"), command(a.dry_run))),
+    ...acts.map((a) => h("div", { class: "step" }, h("p", { class: "why" }, a.type === "rollback" ? "Preview the rollback. This command changes nothing:" : "Preview the restart. This command changes nothing:"), command(a.dry_run), a.warning && h("p", { class: "why" }, a.warning + "."))),
   ];
   return part("What to do", null, body.length ? body : h("p", { class: "because" }, model.top ? "There is no standard step for this cause." : model.r.incident.status === "INVESTIGATED" ? "Nothing. If you still see a problem, investigate again with a longer time window: --since 6h" : "Without a cause there is no safe step to suggest. Start with the facts marked as broken."));
 }
@@ -552,7 +557,7 @@ function drawAround() {
   const { r } = app.model, seen = r.seen_before || [], deps = r.dependents || [], gaps = r.evidence_gaps || [], blocks = [];
   if (seen.length) blocks.push(part("Seen before", null, seen.map((p) => h("div", { class: "step" },
     h("p", {}, h("a", { href: `/incidents/${encodeURIComponent(p.id)}`, "data-nav": true }, p.cause)),
-    h("p", { class: "why" }, `${zero(p.at) ? "" : day.format(new Date(p.at)) + ", "}${p.same_workload ? "same workload" : splitTarget(p.target).name}. ${p.resolution ? `Fixed by: ${p.resolution.note}` : "No fix noted."}`)))));
+    h("p", { class: "why" }, `${zero(p.at) ? "" : day.format(new Date(p.at)) + ", "}${p.same_workload ? "same workload" : splitTarget(p.target).name}. ${p.resolution ? `Fixed by: ${p.resolution.note}` : p.tried ? `Tried: ${p.tried.note}. ${p.same_workload ? "It came back." : "Not known to have helped."}` : "No fix noted."}`)))));
   if (deps.length) blocks.push(part("Who calls this", `${deps.filter((d) => d.failing).length} of ${deps.length} failing too`, h("table", {}, h("tbody", {}, deps.map((d) => h("tr", {}, h("td", {}, h("i", { class: "dot", "data-role": d.failing ? "broke" : null }), d.workload), h("td", { class: "who" }, `through service ${d.service}`)))))));
   if (gaps.length) blocks.push(part("Evidence that is missing", "Each gap can hide a cause", gaps.map((g) => h("div", { class: "step" }, h("p", {}, g.description), g.expected && h("p", { class: "why" }, `Expected: ${g.expected}`)))));
   const mem = memoryMeter();
@@ -681,12 +686,14 @@ function drawScan() {
     btn.disabled = true; btn.textContent = "Scanning";
     try {
       const r = await ask("/v1/scan", { namespace: ns.value.trim() }), items = r.items || [];
-      const gap = r.unchecked?.length ? h("p", {}, `Not checked, because this server could not list them: ${r.unchecked.join(", ")}.`) : null;
+      const gaps = [r.notice && `${r.notice[0].toUpperCase()}${r.notice.slice(1)}.`,
+        r.unchecked?.length && `Not checked, because this server could not read them: ${r.unchecked.join(", ")}.`,
+        r.not_covered?.length && `A scan never checks: ${r.not_covered.join(", ")}.`].filter(Boolean).map((s) => h("p", {}, s));
       out.replaceChildren(items.length ? part(count(items.length, "broken workload"), `${r.pods_scanned} pods checked${r.skipped ? `, ${r.skipped} more not analyzed` : ""}`, h("div", { class: "scroll" }, h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, "Workload"), h("th", {}, "Cause"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
         h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom),
           h("td", { class: "num" }, x.pods_total ? `${x.pods_failing} of ${x.pods_total}` : "None"), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
-        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...(gap ? [gap] : []));
+        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...gaps);
     } catch (e) { out.replaceChildren(note("The scan did not finish", h("p", {}, e.message))); }
     btn.disabled = false; btn.textContent = "Scan the cluster";
   };

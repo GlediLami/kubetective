@@ -125,6 +125,87 @@ func TestConfigRegressionGitOpsTrouble(t *testing.T) {
 	}
 }
 
+// Bad health is what a crash looks like from outside. Records from before 1.6.1
+// hold no time of a sync, and there OutOfSync is what is left to go by.
+func TestHealthAloneIsNoChange(t *testing.T) {
+	base := time.Date(2026, 8, 7, 14, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		payload map[string]any
+		want    int
+	}{
+		{map[string]any{"health": "Degraded", "sync": "Synced"}, 0},
+		{map[string]any{"health": "Missing", "sync": "OutOfSync"}, 1},
+		{map[string]any{"condition": "Ready:False (health check failed after 30s: timeout waiting for: [Deployment/prod/api status: 'InProgress'])"}, 0},
+		{map[string]any{"condition": "Ready:False (kustomize build failed)"}, 1},
+	} {
+		in := &analyze.AnalysisInput{Observations: []model.Observation{
+			mk("container.waiting", model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "api-abc"}, base, map[string]any{"reason": "CrashLoopBackOff"}),
+			mk("gitops.state", model.ResourceRef{Kind: "application", Namespace: "prod", Name: "api"}, base, c.payload),
+		}}
+		if _, hs, _, err := New().Analyze(context.Background(), in); err != nil || len(hs) != c.want {
+			t.Errorf("%v: %d hypotheses, want %d (%v)", c.payload, len(hs), c.want, err)
+		}
+	}
+}
+
+// Every run of a CronJob makes a new pod. Only a run whose template differs from
+// the run before shows that a deploy changed it.
+func TestDeployBeforeAFailedCronJob(t *testing.T) {
+	base := time.Date(2026, 8, 7, 14, 0, 0, 0, time.UTC)
+	pod, job := model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "report-1-x"}, model.ResourceRef{Kind: "job", Namespace: "prod", Name: "report-1"}
+	const deployed = "Flux HelmRelease jobs deployed revision 1.2.0 6 minutes before the failure"
+	for changedAfter, blamed := range map[string]bool{"": false, "2026-08-07T13:00:00Z": true, "2026-08-07T14:02:00Z": false} {
+		state := map[string]any{"created": "2026-08-07T14:00:00Z"}
+		if changedAfter != "" {
+			state["changed_after"] = changedAfter
+		}
+		obs := []model.Observation{
+			mk("pod.state", pod, base, map[string]any{"phase": "Failed"}),
+			mk("container.terminated", pod, base.Add(time.Minute), map[string]any{"reason": "Error", "exit_code": 1}),
+			mk("resource.owner", pod, base, map[string]any{"owner_kind": "Job", "owner_name": "report-1"}),
+			mk("job.state", job, base, state),
+			mk("gitops.state", model.ResourceRef{Kind: "helmrelease", Namespace: "prod", Name: "jobs"}, base.Add(-time.Hour), map[string]any{
+				"controller": "flux", "kind": "HelmRelease", "match": "labels", "workloads": []any{"report"},
+				"deploys": []any{map[string]any{"started": "2026-08-07T13:55:00Z", "finished": "2026-08-07T13:55:00Z", "revision": "1.2.0"}}}),
+		}
+		_, hs, _, err := New().Analyze(context.Background(), &analyze.AnalysisInput{Observations: obs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hints := New().Hints(obs)
+		if blamed && (len(hs) != 1 || len(hints) != 0 || hs[0].Claim != changePreceded+". "+deployed) {
+			t.Errorf("changed after %s: %+v, hints %+v", changedAfter, hs, hints)
+		}
+		if !blamed && (len(hs) != 0 || len(hints) != 1 || hints[0].Description != "a hint, not a proven cause: "+deployed+". Nothing shows that it changed report") {
+			t.Errorf("changed after %q: %+v, hints %+v", changedAfter, hs, hints)
+		}
+	}
+}
+
+// The template of a Job cannot change, so a Job made by the deploy is the change.
+func TestDeployThatMadeTheJob(t *testing.T) {
+	base := time.Date(2026, 8, 7, 14, 0, 0, 0, time.UTC)
+	pod, job := model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "migrate-x"}, model.ResourceRef{Kind: "job", Namespace: "prod", Name: "migrate"}
+	for created, blamed := range map[string]bool{"2026-08-07T13:55:10Z": true, "2026-08-07T09:00:00Z": false} {
+		obs := []model.Observation{
+			mk("pod.state", pod, base, map[string]any{"phase": "Failed"}),
+			mk("container.terminated", pod, base.Add(time.Minute), map[string]any{"reason": "Error", "exit_code": 1}),
+			mk("resource.owner", pod, base, map[string]any{"owner_kind": "Job", "owner_name": "migrate"}),
+			mk("job.state", job, base, map[string]any{"created": created}),
+			mk("gitops.state", model.ResourceRef{Kind: "application", Namespace: "prod", Name: "shop"}, base, map[string]any{
+				"controller": "argocd", "match": "status.resources", "workloads": []any{"migrate"},
+				"deploys": []any{map[string]any{"started": "2026-08-07T13:55:00Z", "finished": "2026-08-07T13:56:00Z", "revision": "9f2"}}}),
+		}
+		_, hs, _, err := New().Analyze(context.Background(), &analyze.AnalysisInput{Observations: obs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hints := New().Hints(obs); (len(hs) == 1) != blamed || (len(hints) == 0) != blamed {
+			t.Errorf("Job made at %s: %+v, hints %+v", created, hs, hints)
+		}
+	}
+}
+
 // Until 1.1 a commit made after the kill still scored 70 points as "preceded
 // the failure".
 func TestCommitAfterTheFailureIsNotTheCause(t *testing.T) {

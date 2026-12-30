@@ -259,19 +259,20 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			} else if l := lastLine[key]; l != "" {
 				label = fmt.Sprintf("last log line: %q", l)
 			}
-			terms = append(terms, score.EvidenceTerm{ID: eLogs.ID, Label: label, Weight: weightLogs, Strength: 1.0, Polarity: +1})
+			terms = append(terms, score.EvidenceTerm{ID: eLogs.ID, Label: label, Weight: weightLogs, Strength: 1.0, Polarity: +1, Log: errorLine[key]+lastLine[key] != ""})
 		}
 
 		claim := fmt.Sprintf("Application crash loop: container exits repeatedly (%s)", exitLabel)
+		quote, note := "", ""
 		// What the application said last is what a reader looks for. A process
 		// that was killed did not say why.
 		if l := errorLine[key]; l != "" && kills[key] == 0 && !oomOnResource[key] {
-			claim += fmt.Sprintf(". Its log says: %q", l)
+			quote = fmt.Sprintf(". Its log says: %q", l)
 		} else if l := lastLine[key]; l != "" && kills[key] == 0 && !oomOnResource[key] {
-			claim += fmt.Sprintf(". The last line of its log: %q", l)
+			quote = fmt.Sprintf(". The last line of its log: %q", l)
 		}
 		if v, ok := version[key]; ok {
-			claim += v.Note()
+			note = v.Note()
 			eNew := model.Evidence{ID: fmt.Sprintf("crashloop.%s.rollout", res.Name), Claim: "the pod came with the last rollout", Weight: weightRollout, Strength: 1.0}
 			evs = append(evs, eNew)
 			terms = append(terms, score.EvidenceTerm{ID: eNew.ID, Label: "this pod came with the last rollout, which changed " + analyze.Short(v.Text, 120), Weight: weightRollout, Strength: 1.0, Polarity: +1})
@@ -279,10 +280,13 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 
 		h := model.Hypothesis{
 			ID:       fmt.Sprintf("crashloop.%s", res.Name),
-			Claim:    claim,
+			Claim:    claim + quote + note,
 			Category: model.CatCrashLoop,
 			Status:   model.StatusLikely,
 			Score:    scoreBreakdown(terms),
+		}
+		if quote != "" {
+			h.ClaimNoLog = claim + note
 		}
 		for _, e := range evs {
 			h.Evidence = append(h.Evidence, e.ID)

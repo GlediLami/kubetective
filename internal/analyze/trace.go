@@ -124,8 +124,9 @@ func metric(name string) func(model.Observation, string) bool {
 var traceRules = map[string]traceRule{
 	"configregression.commit":       {onWorkload, commitNamed},
 	"configregression.recency":      {onWorkload, kind("git.commit")},
-	"configregression.change":       {onWorkload, anyOf(kind("deployment.state"), event("ScalingReplicaSet"))},
+	"configregression.change":       {onWorkload, anyOf(kind("deployment.state", "workload.state", "job.state"), event("ScalingReplicaSet"))},
 	"configregression.gitops":       {onSelf, kind("gitops.state")},
+	"configregression.hint":         {onSelf, kind("gitops.state")},
 	"configregression.symptom":      {anywhere, failing}, // the analyzer asks for any failure in the record
 	"configregression.diff":         {onWorkload, kind("git.commit")},
 	"configregression.unrelated":    {onWorkload, kind("git.commit")},
@@ -268,6 +269,16 @@ var traceRules = map[string]traceRule{
 	"readinessgate.gate":       {onSelf, kind("pod.state")},
 	"readinessgate.containers": {onSelf, kind("pod.state")},
 	"suspended.flag":           {onSelf, kind("job.state", "cronjob.state")},
+	"suspended.queue":          {onSelf, kind("job.state")},
+	"suspended.reason":         {onSelf, kind("job.state")},
+	"suspended.deactivated":    {onSelf, kind("job.state")},
+	"suspended.managedby":      {onSelf, kind("job.state")},
+	"suspended.missing":        {onSelf, kind("job.state")},
+	"suspended.misconfigured":  {onSelf, kind("job.state")},
+	"suspended.toobig":         {onSelf, kind("job.state")},
+	"suspended.controller":     {onSelf, kind("job.state")},
+	"suspended.replicas":       {onSelf, kind("deployment.state", "workload.state")},
+	"suspended.onpurpose":      {onSelf, kind("deployment.state", "workload.state")},
 	"logcause.broken":          {onSelf, anyOf(kind("container.running", "pod.state"), waiting)},
 
 	"rollout.pods":   {anywhere, anyOf(failing, kind("container.running", "container.waiting", "pod.state"))},
@@ -307,8 +318,12 @@ var traceRules = map[string]traceRule{
 	"hpa.replicas": {onSelf, kind("hpa.state")},
 	"hpa.pods":     {anywhere, anyOf(failing, kind("container.running"))},
 
-	"service.scaled": {onSelf, kind("service.state")},
-	"service.port":   {onSelf, kind("service.state")},
+	"service.scaled":     {onSelf, kind("service.state")},
+	"service.onpurpose":  {onSelf, kind("service.state")},
+	"service.idle":       {onSelf, kind("service.state")},
+	"upstream.idle":      {onSelf, kind("dependency.state")},
+	"upstream.onpurpose": {onSelf, kind("dependency.state")},
+	"service.port":       {onSelf, kind("service.state")},
 
 	"dns.events":  {anywhere, dnsEvent},
 	"dns.coredns": {anywhere, coreDNS},
@@ -350,6 +365,12 @@ func Trace(evidence []model.Evidence, hypotheses []model.Hypothesis, obs []model
 			labels[l.EvidenceID] = l.Label
 		}
 	}
+	managed := map[string][]string{} // GitOps object → the workloads it manages
+	for _, o := range obs {
+		if o.Kind == "gitops.state" && str(o.Payload, "match") != "" {
+			managed[o.Resource.Name] = append(managed[o.Resource.Name], PayloadStrings(o.Payload, "workloads")...)
+		}
+	}
 	for i := range evidence {
 		e := &evidence[i]
 		first, last := strings.Index(e.ID, "."), strings.LastIndex(e.ID, ".")
@@ -366,7 +387,8 @@ func Trace(evidence []model.Evidence, hypotheses []model.Hypothesis, obs []model
 		}
 		e.Facts = nil
 		for _, o := range obs {
-			if rule.scope.covers(name, o.Resource.Name) && rule.match(o, label) {
+			covered := rule.scope.covers(name, o.Resource.Name) || rule.scope == onWorkload && contains(managed[name], o.Resource.Name)
+			if covered && rule.match(o, label) {
 				e.Facts = append(e.Facts, o.ID)
 			}
 		}
@@ -410,8 +432,12 @@ var dnsMarkers = []string{
 	"resolv.conf",
 }
 
-// DNSFlavored reports whether a fact is about name resolution.
+// DNSFlavored reports whether a fact is about name resolution. A normal event is
+// none, even when it names CoreDNS: that is how CoreDNS itself starts.
 func DNSFlavored(o model.Observation) bool {
+	if str(o.Payload, "type") == "Normal" {
+		return false
+	}
 	hay := strings.ToLower(o.Kind + " " + str(o.Payload, "reason") + " " + str(o.Payload, "message"))
 	for _, m := range dnsMarkers {
 		if strings.Contains(hay, m) {

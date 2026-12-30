@@ -32,6 +32,8 @@ type REST struct {
 	// ClusterID tags records saved through this server (multi-cluster
 	// memory scoping, v0.9). Empty means the environment default.
 	ClusterID string
+	// ClusterUID reads the UID that goes into the records. It can be nil.
+	ClusterUID func(ctx context.Context) string
 	// Alerts receives alert webhooks. Nil or without a secret, the endpoint
 	// does not exist.
 	Alerts *Alerts
@@ -126,6 +128,9 @@ func (s *REST) handleInvestigate(w http.ResponseWriter, r *http.Request) {
 	// same behavior as the CLI.
 	if s.Store != nil {
 		inc := record.BuildIncident(engine.Version, req, res, s.ClusterID)
+		if s.ClusterUID != nil {
+			inc.Meta.ClusterUID = s.ClusterUID(r.Context())
+		}
 		if id, serr := s.Store.Save(inc); serr == nil {
 			res.Meta.RecordID = id
 		}
@@ -199,6 +204,9 @@ func parseRef(raw, namespace string) (model.ResourceRef, error) {
 	}
 	if ref.Kind == "" || ref.Name == "" {
 		return ref, fmt.Errorf("target %q: empty kind or name", raw)
+	}
+	if model.CanonicalKind(ref.Kind) == "namespace" {
+		ref.Kind, ref.Namespace = "namespace", ref.Name // it is in no other one
 	}
 	return ref, nil
 }

@@ -60,13 +60,22 @@ func New(c Config) *Client {
 
 // Send answers an alert with text and says where the answer went.
 func (c *Client) Send(ctx context.Context, p *alert.Payload, text string) (string, error) {
+	return c.SendWithLink(ctx, p, text, "")
+}
+
+// SendWithLink is Send with a link below the text. The link must come from the
+// configuration: it is the one part that a channel may render as a link.
+func (c *Client) SendWithLink(ctx context.Context, p *alert.Payload, text, link string) (string, error) {
 	switch {
 	case p.ResponseURL != "":
-		return "slack", c.respond(ctx, p.ResponseURL, text)
+		return "slack", c.respond(ctx, p.ResponseURL, slackMessage(text, link))
 	case p.Kind == alert.PagerDuty && c.PagerDutyToken != "" && p.SourceID != "":
+		if link != "" {
+			text += "\nReport: " + link
+		}
 		return "pagerduty incident " + p.SourceID, c.note(ctx, p.SourceID, text)
 	case c.SlackToken != "" && c.SlackChannel != "":
-		return c.thread(ctx, p, text)
+		return c.thread(ctx, p, slackMessage(text, link))
 	}
 	return "", ErrNowhere
 }
@@ -81,20 +90,20 @@ func (c *Client) Post(ctx context.Context, text string) error {
 }
 
 // respond answers a slash command. The URL comes from the request, so only
-// Slack's own host is accepted.
-func (c *Client) respond(ctx context.Context, raw, text string) error {
+// Slack's own host is accepted. The message is already escaped.
+func (c *Client) respond(ctx context.Context, raw, message string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Host != "hooks.slack.com" || u.User != nil {
 		return errors.New("slack response_url does not point to hooks.slack.com")
 	}
-	_, err = c.do(ctx, http.MethodPost, raw, nil, map[string]any{"response_type": "in_channel", "text": slackText(text)})
+	_, err = c.do(ctx, http.MethodPost, raw, nil, map[string]any{"response_type": "in_channel", "text": message})
 	return err
 }
 
 // thread finds the message the alerting system posted and answers below it.
 // The alerting system posts to Slack at about the same time as it calls us, so
-// the message may not be there yet.
-func (c *Client) thread(ctx context.Context, p *alert.Payload, text string) (string, error) {
+// the message may not be there yet. The answer is already escaped.
+func (c *Client) thread(ctx context.Context, p *alert.Payload, message string) (string, error) {
 	var ts string
 	var err error
 	for try := 0; try < 3 && ts == ""; try++ {
@@ -109,7 +118,7 @@ func (c *Client) thread(ctx context.Context, p *alert.Payload, text string) (str
 			break // a verdict outside the thread beats no verdict
 		}
 	}
-	msg := map[string]any{"channel": c.SlackChannel, "text": slackText(text), "unfurl_links": false}
+	msg := map[string]any{"channel": c.SlackChannel, "text": message, "unfurl_links": false}
 	where := "slack channel (the alert message was not found)"
 	if ts != "" {
 		msg["thread_ts"] = ts
@@ -284,6 +293,16 @@ func (c *Client) do(ctx context.Context, method, u string, header map[string]str
 		return nil, fmt.Errorf("reply to %s: status %s", req.URL.Host, resp.Status)
 	}
 	return raw, nil
+}
+
+// slackMessage puts the link below the block, because Slack does not make links
+// inside of one.
+func slackMessage(text, link string) string {
+	msg := slackText(text)
+	if link != "" {
+		msg += "\n<" + strings.NewReplacer("&", "&amp;", "<", "%3C", ">", "%3E", "|", "%7C").Replace(link) + ">"
+	}
+	return msg
 }
 
 // slackText escapes the three characters Slack gives a meaning, which also

@@ -88,3 +88,31 @@ func TestRedactRewritesNestedPayloads(t *testing.T) {
 		t.Errorf("condition message lost its meaning: %q", msg)
 	}
 }
+
+// The app of a GitOps tool names the workloads it manages. The names go, and the
+// link between the two stays.
+func TestRedactKeepsWhatAnAppManages(t *testing.T) {
+	inc := &model.Incident{Observations: []model.Observation{
+		{ID: "o1", Kind: "deployment.state", Resource: model.ResourceRef{Kind: "deployment", Namespace: "acme-prod", Name: "ui"}},
+		{ID: "o2", Kind: "gitops.state", Resource: model.ResourceRef{Kind: "application", Namespace: "acme-prod", Name: "shop"},
+			Payload: map[string]any{"match": "status.resources", "workloads": []any{"ui"}}},
+	}}
+	out, _ := New(Options{}).Incident(inc)
+	app := out.Observations[1]
+	if got := app.Payload["workloads"].([]any)[0]; got == "ui" || got != out.Observations[0].Resource.Name {
+		t.Errorf("workloads = %v, the deployment is %s", got, out.Observations[0].Resource.Name)
+	}
+	if app.Payload["match"] != "status.resources" {
+		t.Errorf("match = %v", app.Payload["match"])
+	}
+}
+
+// Two commits stay two commits, and a missing one stays missing.
+func TestRevisionsStayApart(t *testing.T) {
+	const a, b = "5cdf5240a400fac07b15062daa9ed1ea17f6cfc2", "c8d921854d56f4939b30e0ba5fe2d80b8c10de70"
+	r := New(Options{})
+	got := []string{r.revision(a), r.revision(b), r.revision("main@sha1:" + a), r.revision("")}
+	if got[0] == got[1] || got[0] != got[2] || got[3] != "" || strings.Contains(strings.Join(got, " "), a[:7]) {
+		t.Errorf("%v", got)
+	}
+}

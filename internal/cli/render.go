@@ -19,11 +19,30 @@ import (
 )
 
 // renderText renders the narrow, human-visible slice of the result:
-// header card → ROOT CAUSE → EVIDENCE → TIMELINE → WHAT CHANGED →
+// header card → ALERT → ROOT CAUSE → EVIDENCE → TIMELINE → WHAT CHANGED →
 // RELATIONSHIPS → GAPS → RECOMMENDATION → AI SYNTHESIS (optional).
 // "Collect more than you show".
+//
+// Names, log lines and records can hold anything, so nothing reaches the
+// terminal that it would act on.
 func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Explanation) error {
+	var b strings.Builder
+	if err := writeText(&b, res, explanation); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, report.Visible(b.String()))
+	return err
+}
+
+func writeText(w io.Writer, res *api.InvestigationResult, explanation *llm.Explanation) error {
 	inc := res.Incident
+	if text := report.NotFound(res); text != "" {
+		if res.Alert != nil {
+			fmt.Fprintln(w, report.Firing(res.Alert))
+		}
+		fmt.Fprintln(w, text)
+		return nil
+	}
 
 	card := newCard(w)
 	card.top()
@@ -36,6 +55,13 @@ func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 		}
 	}
 	card.bottom()
+
+	if lines := report.AlertLines(res); len(lines) > 0 {
+		fmt.Fprintln(w, "\nALERT")
+		for _, l := range lines {
+			fmt.Fprintf(w, "  %s\n", l)
+		}
+	}
 
 	if top := topHypothesis(res); top != nil {
 		fmt.Fprintln(w, "\nROOT CAUSE")
@@ -60,6 +86,11 @@ func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 		for _, u := range inc.Unexplained {
 			fmt.Fprintf(w, "  - %s\n", u)
 		}
+	}
+
+	if inc != nil && inc.Note != "" {
+		fmt.Fprintln(w, "\nNOTE")
+		fmt.Fprintf(w, "  %s\n", inc.Note)
 	}
 
 	if inc != nil && inc.Status == model.StatusNoData {
@@ -201,7 +232,7 @@ func (c *card) row(label, value string) {
 	if room < 1 {
 		room = 1
 	}
-	fmt.Fprintf(c.w, "│%s%-*s│\n", prefix, room, truncate(value, room))
+	fmt.Fprintf(c.w, "│%s%-*s│\n", prefix, room, truncate(report.Visible(strings.Join(strings.Fields(value), " ")), room))
 }
 
 // renderJSON emits the complete InvestigationResult for scripting.
@@ -378,11 +409,15 @@ func renderDoctorReport(w *os.File, rep *diag.Report) error {
 		}
 		n++
 		fmt.Fprintf(w, "  %s  %s\n", c.Level, c.Name)
-		fmt.Fprintf(w, "       %s\n", c.Detail)
+		fmt.Fprintf(w, "       %s\n", strings.ReplaceAll(c.Detail, "\n", "\n       "))
 	}
 	fmt.Fprintln(w)
 	if rep.Failing() {
 		return fmt.Errorf("doctor found failures - see the FAIL checks above")
+	}
+	if rep.Limited() {
+		fmt.Fprintln(w, "no failures. See access above: some causes may not be found")
+		return nil
 	}
 	fmt.Fprintln(w, "all checks passed")
 	return nil

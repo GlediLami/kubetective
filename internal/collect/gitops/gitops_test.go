@@ -25,6 +25,7 @@ func kustomization(name, ns, revision, condStatus string) *unstructured.Unstruct
 		"spec": map[string]any{"sourceRef": map[string]any{"name": "apps-repo", "kind": "GitRepository"}},
 		"status": map[string]any{
 			"lastAppliedRevision": revision,
+			"inventory":           map[string]any{"entries": []any{map[string]any{"id": ns + "_" + name + "_apps_Deployment", "v": "v1"}}},
 			"conditions": []any{
 				map[string]any{"type": "Ready", "status": condStatus, "reason": "ReconciliationSucceeded", "message": "Applied revision: main@sha1:abc123"},
 			},
@@ -43,8 +44,9 @@ func argocdApp(name, health, sync, revision string) *unstructured.Unstructured {
 		},
 		"spec": map[string]any{"destination": map[string]any{"namespace": "prod"}},
 		"status": map[string]any{
-			"health": map[string]any{"status": health},
-			"sync":   map[string]any{"status": sync, "revision": revision},
+			"health":    map[string]any{"status": health},
+			"sync":      map[string]any{"status": sync, "revision": revision},
+			"resources": []any{map[string]any{"group": "apps", "version": "v1", "kind": "Deployment", "namespace": "prod", "name": "checkout"}},
 		},
 	}}
 	return u

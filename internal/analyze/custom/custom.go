@@ -381,9 +381,14 @@ func (r *Rule) evaluate(obs []model.Observation, res model.ResourceRef) (*analyz
 		}
 		key := strconv.Itoa(i + 1)
 		if w.Kind == "log.snippet" {
-			key += ".log" // log lines never go to a language model
+			key += ".log"
 		}
 		c.From(o.ID).For(key, label, weights[w.Weight])
+		// A container can end with the last lines of its log as its message
+		// (terminationMessagePolicy).
+		if w.Kind == "log.snippet" || w.Kind == "container.terminated" && w.Field == "message" {
+			c.HasLog()
+		}
 	}
 	// The match itself counts, because the rule was written for this case. One
 	// decisive condition is then enough to rank before a plain crash loop.

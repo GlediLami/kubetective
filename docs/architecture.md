@@ -21,6 +21,14 @@ kubectl investigate deployment/checkout
 1. **Collect.** Observations are normalized facts (`pod.state`, `container.waiting`,
    `event.recorded`, `git.commit`, ...). Nothing raw (log lines, secrets,
    annotations) crosses this boundary.
+   A read that fails is a fact too (`read.failed`), so the report and a replay both show
+   it as an evidence gap. Everything the collectors read is on one list, `Reads` in
+   `internal/collect/kubernetes/access.go`. `doctor` checks that list, and a test compares
+   it with `deploy/rbac.yaml`.
+   The GitOps collector runs after the Kubernetes collector and uses its owner chain. It
+   keeps a Flux or Argo CD object only with evidence that the object manages the target.
+   The record says which evidence (`match`) and which workloads. The rules are in
+   `internal/collect/gitops/match.go` and in the [guide](guide.md#flux-and-argo-cd).
 2. **Build.** The timeline anchors every observation in time. The evidence graph
    links resources (owns, runs-on, changed-before). The change detector answers
    "what changed?".
@@ -29,6 +37,10 @@ kubectl investigate deployment/checkout
    values, commands and other values are never kept, only their names.
 3. **Analyze.** Each analyzer activates on its observations and emits evidence with
    explicit weights (e.g. `+30` for a CrashLoopBackOff state).
+   An event is history. Before the analyzers run, `internal/analyze/current.go` takes out
+   the events of a pod whose trouble is over, such as `FailedScheduling` for a pod that
+   runs. The present state decides: phase, node, ready, restarts and the age of the pod.
+   An event counts when the record has no state for its pod. The timeline shows all events.
 4. **Score.** Margin = Σ weight·strength − gap penalties. Confidence = sigmoid
    (margin / T). T is fitted against the scenario suite by minimising negative
    log-likelihood and leave-one-out validated, but adopted only if the fit
@@ -60,7 +72,8 @@ mechanism, direction, and exclusivity) keep the output honest by construction.
 - **ConfigMaps are read, not recorded.** Only the ones a pod uses, to find the
   services named in them. Secrets are never read.
 - **LLM is optional and constrained.** The model receives only a digest
-  (no log lines, no kubeconfig). Quoted cluster messages are filtered first. Its output is validated strict JSON,
+  (no log lines, no kubeconfig). An analyzer that quotes the log marks the quote, and the digest
+  and `scan --slack` leave it out. Other quoted cluster messages are filtered first. Its output is validated strict JSON,
   and it cannot change scores or propose actions. Unreachable models degrade
   gracefully; the deterministic verdict always stands.
 - **No secrets leave the machine.** The digest boundary is regression-tested.

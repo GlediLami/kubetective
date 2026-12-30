@@ -31,6 +31,7 @@ const (
 func (c *run) collectJob(ctx context.Context, scope *collect.ScopePlan, ns, name string) ([]model.Observation, []model.SourceRef, error) {
 	job, err := c.client.BatchV1().Jobs(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
+		c.unread(err, "jobs", ns)
 		return nil, nil, fmt.Errorf("get job %s/%s: %w", ns, name, err)
 	}
 	refs := []model.SourceRef{jobRef(ns, name)}
@@ -63,9 +64,22 @@ func (c *run) jobObservations(ctx context.Context, ns, name string, w api.Window
 	c.jobs[key] = nil
 	job, err := c.client.BatchV1().Jobs(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
+		c.unread(err, "jobs", ns)
 		return nil // no permission, or deleted: the pods still speak
 	}
-	out := []model.Observation{jobStateObservation(job, c.now)}
+	state := jobStateObservation(job, c.now)
+	out := []model.Observation{state}
+	before, changed := c.changedAfter[key]
+	if changed {
+		state.Payload["changed_after"] = before
+	}
+	if state.Payload["suspended"] == true {
+		c.pausedJob(ctx, job, state.Payload)
+		changed = true
+	}
+	if changed {
+		out[0] = collect.NewObservation(state.Kind, state.Source, state.Timestamp, state.Resource, state.Payload, 1.0)
+	}
 	if evs, err := c.eventsFor(ctx, ns, "Job", name, w); err == nil {
 		out = append(out, evs...)
 	}
@@ -96,6 +110,7 @@ func jobStateObservation(job *batchv1.Job, now time.Time) model.Observation {
 		"active": job.Status.Active, "succeeded": job.Status.Succeeded, "failed": job.Status.Failed,
 		"backoff_limit": limit, "desired_replicas": desired, "failed_condition": false,
 		"suspended":   job.Spec.Suspend != nil && *job.Spec.Suspend,
+		"created":     job.CreationTimestamp.UTC().Format(time.RFC3339),
 		"age_seconds": secondsSince(job.CreationTimestamp.Time, now),
 	}
 	ts := job.CreationTimestamp.Time
@@ -114,6 +129,7 @@ func jobStateObservation(job *batchv1.Job, now time.Time) model.Observation {
 func (c *run) collectCronJob(ctx context.Context, scope *collect.ScopePlan, ns, name string) ([]model.Observation, []model.SourceRef, error) {
 	cj, err := c.client.BatchV1().CronJobs(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
+		c.unread(err, "cronjobs", ns)
 		return nil, nil, fmt.Errorf("get cronjob %s/%s: %w", ns, name, err)
 	}
 	refs := []model.SourceRef{{System: "k8s", Query: fmt.Sprintf("GET /apis/batch/v1/namespaces/%s/cronjobs/%s", ns, name)}}
@@ -127,6 +143,7 @@ func (c *run) collectCronJob(ctx context.Context, scope *collect.ScopePlan, ns, 
 	}
 	list, err := c.client.BatchV1().Jobs(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
+		c.unread(err, "jobs", ns)
 		return obs, refs, fmt.Errorf("list jobs in namespace %s: %w", ns, err)
 	}
 	var runs []*batchv1.Job
@@ -136,6 +153,14 @@ func (c *run) collectCronJob(ctx context.Context, scope *collect.ScopePlan, ns, 
 		}
 	}
 	sort.Slice(runs, func(i, j int) bool { return runs[j].CreationTimestamp.Before(&runs[i].CreationTimestamp) })
+	// A run copies the pod template of the CronJob. When two runs differ, the
+	// CronJob was changed in between. Nothing on the CronJob itself says when:
+	// its generation has no time, and managedFields also move for a label.
+	for i := 0; i+1 < len(runs); i++ {
+		if len(manifest.TemplateDiff(&runs[i+1].Spec.Template, &runs[i].Spec.Template)) > 0 {
+			c.changedAfter[ns+"/"+runs[i].Name] = runs[i+1].CreationTimestamp.UTC().Format(time.RFC3339)
+		}
+	}
 	for i, job := range runs {
 		if i >= maxJobRuns || job.Status.Succeeded > 0 && JobFailure(job) == nil {
 			break
@@ -174,6 +199,8 @@ func (c *run) podlessObservations(ctx context.Context, scope *collect.ScopePlan,
 					model.SourceRef{System: "k8s", Query: "list deployments"}, c.now))
 			}
 		}
+	} else {
+		c.unread(err, "deployments", ns)
 	}
 	services, _ := c.servicesInNamespace(ctx, ns)
 	for i := range services {
@@ -221,6 +248,7 @@ func (c *run) namespaceObservations(ctx context.Context, name string) []model.Ob
 		return nil
 	}
 	ns, err := c.client.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+	c.unread(err, "namespaces", name)
 	if err != nil || !NamespaceStuck(ns, c.now) {
 		return nil
 	}
@@ -267,6 +295,7 @@ func (c *run) replicaSetsOf(ctx context.Context, dep *appsv1.Deployment) ([]*app
 	if !ok {
 		list, err := c.client.AppsV1().ReplicaSets(dep.Namespace).List(ctx, metav1.ListOptions{})
 		if err != nil {
+			c.unread(err, "replicasets", dep.Namespace)
 			return nil, err
 		}
 		items = list.Items
@@ -314,9 +343,9 @@ func (c *run) rolloutObservations(ctx context.Context, dep *appsv1.Deployment, r
 	if len(diff) == 0 {
 		return nil
 	}
-	return []model.Observation{collect.NewObservation("rollout.changed", ref, cur.CreationTimestamp.Time, res, map[string]any{
-		"revision": revision(cur), "previous_revision": revision(prev), "revision_hash": cur.Labels["pod-template-hash"], "changes": diff,
-	}, 1.0)}
+	payload := map[string]any{"revision": revision(cur), "previous_revision": revision(prev), "revision_hash": cur.Labels["pod-template-hash"], "changes": diff}
+	c.recordFailing(ctx, payload, prev.UID, prev.Labels["pod-template-hash"], res.Namespace, cur.CreationTimestamp.Time)
+	return []model.Observation{collect.NewObservation("rollout.changed", ref, cur.CreationTimestamp.Time, res, payload, 1.0)}
 }
 
 // unmatchedPorts compares the target ports of a service with the ports its pods

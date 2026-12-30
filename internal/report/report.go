@@ -10,8 +10,10 @@ package report
 import (
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/redact"
@@ -25,12 +27,28 @@ const (
 	maxEdges    = 8
 )
 
+// NotFound says that the target does not exist, or is empty when it does.
+func NotFound(res *api.InvestigationResult) string {
+	if len(res.EvidenceGaps) > 0 && res.EvidenceGaps[0].Category == model.GapNotFound && res.Incident != nil && res.Incident.Status == model.StatusNoData {
+		return res.EvidenceGaps[0].Description
+	}
+	return ""
+}
+
 // Markdown writes the report as GitHub-flavored markdown, in the section order
 // of the terminal report.
 func Markdown(w io.Writer, res *api.InvestigationResult) error {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
 
+	if text := NotFound(res); text != "" {
+		if res.Alert != nil {
+			p("%s\n\n", esc(Firing(res.Alert)))
+		}
+		p("**%s**\n", esc(text))
+		_, err := io.WriteString(w, b.String())
+		return err
+	}
 	inc := res.Incident
 	if inc == nil {
 		inc = &model.IncidentSummary{}
@@ -38,6 +56,12 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 	p("## INCIDENT: %s\n\n", code(inc.Target.String()))
 	p("| Status | Severity | Confidence |\n|---|---|---|\n| %s | %s | %s |\n", esc(inc.Status), esc(string(inc.Severity)), confidence(inc))
 
+	if lines := AlertLines(res); len(lines) > 0 {
+		p("\n### ALERT\n\n")
+		for _, l := range lines {
+			p("- %s\n", esc(l))
+		}
+	}
 	if top := score.Top(res.Hypotheses); top != nil {
 		p("\n### ROOT CAUSE\n\n**%s**\n", esc(top.Claim))
 		p("\n### EVIDENCE\n\n")
@@ -58,8 +82,11 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 		}
 	} else if inc.Status == model.StatusNoData {
 		p("\n**No verdict.** The target could not be read, so this says nothing about its health.\n")
-	} else {
+	} else if res.Alert == nil {
 		p("\nNothing is wrong as far as the evidence shows.\n")
+	}
+	if inc.Note != "" {
+		p("\n### NOTE\n\n%s\n", esc(inc.Note))
 	}
 
 	if len(res.SeenBefore) > 0 {
@@ -124,7 +151,8 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 }
 
 // Plain writes a short plain-text answer for a chat thread or an incident
-// note: the verdict, the strongest evidence, and what to do.
+// note: the alert, the verdict, the strongest evidence, what was not checked,
+// and what to do.
 func Plain(res *api.InvestigationResult) string {
 	inc := res.Incident
 	if inc == nil {
@@ -134,11 +162,18 @@ func Plain(res *api.InvestigationResult) string {
 	line := func(format string, args ...any) {
 		b.WriteString(clean(fmt.Sprintf(format, args...)) + "\n")
 	}
-	top := score.Top(res.Hypotheses)
+	top, missing := score.Top(res.Hypotheses), NotFound(res)
+	if res.Alert != nil && !quiet(res) {
+		b.WriteString(Firing(res.Alert) + "\n")
+	}
 	switch {
 	case top != nil:
 		line("%s: %s", inc.Target, inc.Status)
-		line("Cause (%s): %s", confidence(inc), top.Claim)
+		label := "Cause"
+		if found := foundWhere(res, top); found != "" {
+			label = "F" + found[1:]
+		}
+		line("%s (%s): %s", label, confidence(inc), top.Claim)
 		for i, l := range top.Score.Lines {
 			if i == 4 {
 				break
@@ -157,10 +192,20 @@ func Plain(res *api.InvestigationResult) string {
 			}
 			line("  - %s", u)
 		}
+	case missing != "":
+		line("%s", missing)
 	case inc.Status == model.StatusNoData:
 		line("%s: no verdict, the target could not be read", inc.Target)
+	case res.Alert != nil:
+		b.WriteString(AlertLines(res)[0] + "\n")
 	default:
-		line("%s: nothing is wrong right now", inc.Target)
+		line("%s: no Kubernetes fault found", inc.Target)
+	}
+	if inc.Note != "" {
+		line("Note: %s", inc.Note)
+	}
+	if n := NotChecked(res); n != "" && missing == "" {
+		b.WriteString("Not checked: " + n + "\n")
 	}
 	if len(res.SeenBefore) > 0 {
 		line("Seen before: %s", Past(res.SeenBefore[0]))
@@ -171,10 +216,13 @@ func Plain(res *api.InvestigationResult) string {
 	if len(res.Recommendations) > 0 {
 		line("Next: %s", res.Recommendations[0].Action)
 	}
-	if id := res.Meta.RecordID; id != "" {
-		line("Record: %s", strings.TrimSuffix(id[strings.LastIndexAny(id, `/\`)+1:], ".jsonl"))
+	if name := clusterName(res.Meta); name != "" {
+		line("Cluster: %s", name)
 	}
-	return strings.TrimRight(b.String(), "\n")
+	if id := recordName(res.Meta.RecordID); id != "" {
+		line("Record: %s", id)
+	}
+	return Visible(strings.TrimRight(b.String(), "\n"))
 }
 
 // Past describes one earlier incident in a sentence.
@@ -185,6 +233,12 @@ func Past(p model.PastIncident) string {
 	}
 	if p.Resolution != nil {
 		return s + ", fixed by: " + p.Resolution.Note
+	}
+	if p.Tried != nil && p.SameWorkload {
+		return s + ", tried before: " + p.Tried.Note + ", and it came back"
+	}
+	if p.Tried != nil {
+		return s + ", tried there: " + p.Tried.Note + ", not known to have helped"
 	}
 	return s + " (" + p.ID + ", no fix recorded)"
 }
@@ -228,10 +282,43 @@ func confidence(inc *model.IncidentSummary) string {
 	return fmt.Sprintf("%.0f%%", inc.Confidence*100)
 }
 
+var (
+	plainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	// The AWS CLI and gcloud put the account or the project in front of the name.
+	cloudName = regexp.MustCompile(`^(?:arn:[^:]+:eks:[^:]*:[^:]*:cluster/|gke_[^_]+_[^_]+_)([A-Za-z0-9][A-Za-z0-9.-]*)$`)
+)
+
+// clusterName is the name for a text that leaves the machine, or empty. An id
+// that the user set is what they want to show. A context name can hold a user, an
+// account, a project or an address, so only a plain word is taken from it.
+func clusterName(meta model.ResultMeta) string {
+	if !meta.ClusterByContext {
+		return meta.Cluster
+	}
+	if m := cloudName.FindStringSubmatch(meta.Cluster); m != nil {
+		return m[1]
+	}
+	if plainName.MatchString(meta.Cluster) && !strings.HasPrefix(meta.Cluster, "gke_") {
+		return meta.Cluster
+	}
+	return ""
+}
+
+// Visible drops the characters that a terminal or a chat acts on instead of
+// showing: escape sequences, and marks that turn the text around.
+func Visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 // clean scrubs secrets and folds the text to one line.
 func clean(s string) string {
 	indent := s[:len(s)-len(strings.TrimLeft(s, " "))]
-	return indent + strings.Join(strings.Fields(redact.Scrub(s)), " ")
+	return indent + Visible(strings.Join(strings.Fields(redact.Scrub(s)), " "))
 }
 
 var mdEscaper = strings.NewReplacer(

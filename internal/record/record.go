@@ -71,7 +71,8 @@ type incidentMetaLine struct {
 	RecordVersion int    `json:"record_version"`
 	EngineVersion string `json:"engine_version"`
 	Target        string `json:"target,omitempty"`
-	ClusterID     string `json:"cluster_id,omitempty"` // memory scoping (v0.9)
+	ClusterID     string `json:"cluster_id,omitempty"`  // memory scoping (v0.9)
+	ClusterUID    string `json:"cluster_uid,omitempty"` // of the namespace kube-system
 	Created       string `json:"created"`
 }
 
@@ -144,6 +145,7 @@ func (s *Store) Save(inc *model.Incident) (string, error) {
 		EngineVersion: inc.Meta.EngineVersion,
 		Target:        inc.Meta.Target,
 		ClusterID:     inc.Meta.ClusterID,
+		ClusterUID:    inc.Meta.ClusterUID,
 		Created:       time.Now().UTC().Format(time.RFC3339),
 	}
 	if err := enc.Encode(line{Type: "meta", Meta: &meta}); err != nil {
@@ -267,11 +269,18 @@ func (s *Store) Load(id string) (*model.Incident, error) {
 	return Read(f, path)
 }
 
+// targetOf shortens the "namespace/shop/shop" of older versions.
+func targetOf(s string) string {
+	if p := strings.Split(s, "/"); len(p) == 3 && p[0] == "namespace" && p[1] == p[2] {
+		return p[0] + "/" + p[2]
+	}
+	return s
+}
+
 // Read parses an incident record. name is used for the incident id and in
 // error messages.
 func Read(rd io.Reader, path string) (*model.Incident, error) {
 	inc := &model.Incident{ID: strings.TrimSuffix(filepath.Base(path), ".jsonl")}
-	explicit := false
 	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	lineNo := 0
@@ -286,8 +295,9 @@ func Read(rd io.Reader, path string) (*model.Incident, error) {
 			if l.Meta != nil {
 				inc.Meta.RecordVersion = l.Meta.RecordVersion
 				inc.Meta.EngineVersion = l.Meta.EngineVersion
-				inc.Meta.Target = l.Meta.Target
+				inc.Meta.Target = targetOf(l.Meta.Target)
 				inc.Meta.ClusterID = l.Meta.ClusterID
+				inc.Meta.ClusterUID = l.Meta.ClusterUID
 			}
 		case "observation":
 			if l.Observation != nil {
@@ -302,15 +312,15 @@ func Read(rd io.Reader, path string) (*model.Incident, error) {
 			}
 		case "resolution":
 			if l.Resolution != nil {
-				inc.Resolution, explicit = l.Resolution, true // the last one wins
+				inc.Resolution = l.Resolution // the last one wins
 			}
 		case "":
-			// A fix that was applied through kubetective is a resolution too,
-			// unless a person wrote down a better one.
+			// That an action was applied does not say that it helped. GitOps can
+			// undo it a second later.
 			var result string
-			if l.Kind == "action.audit" && l.Error == "" && !explicit && json.Unmarshal(l.Result, &result) == nil && result != "" {
+			if l.Kind == "action.audit" && l.Error == "" && json.Unmarshal(l.Result, &result) == nil && result != "" {
 				at, _ := time.Parse(time.RFC3339, l.Timestamp)
-				inc.Resolution = &model.Resolution{Note: result, By: l.User, At: at}
+				inc.Tried = &model.Resolution{Note: result, By: l.User, At: at}
 			}
 		}
 	}

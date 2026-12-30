@@ -34,8 +34,9 @@ KubeTective is designed to be safe to run in production clusters. The invariants
   [rbac.yaml](deploy/rbac.yaml). Nothing else needs it.
 - **Your own rules** are data. They cannot run commands or make requests.
 - **The LLM boundary.** The optional LLM receives only a short digest:
-  causes, score lines and changes. It gets no log lines and no kubeconfig. Causes
-  can quote a cluster message, so the text first goes through a filter that removes
+  causes, score lines and changes. It gets no log lines and no kubeconfig. A cause
+  that quotes the log is sent without the quote. Causes can also
+  quote a cluster message, so the text first goes through a filter that removes
   secrets, addresses and hosts. A filter can miss things. Use a local model if that
   matters. Its output is
   validated strict JSON and can never change scores, assert causation, or

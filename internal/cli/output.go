@@ -105,6 +105,9 @@ func (g *exitGate) finish(renderErr error, res *api.InvestigationResult) error {
 	if renderErr != nil || g.threshold == "" || res.Incident == nil {
 		return renderErr
 	}
+	if text := report.NotFound(res); text != "" {
+		return &exitError{code: exitFailed, err: errors.New(text)}
+	}
 	if res.Incident.Status == model.StatusNoData {
 		return &exitError{code: exitFailed, err: errors.New("the target could not be read, see the evidence gaps")}
 	}
