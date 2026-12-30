@@ -34,6 +34,9 @@ func (r Read) Name() string {
 	return r.Resource
 }
 
+// lostNode is one text, so that a list of missing rights has one line for them.
+const lostNode = "volumes that hang at a node, and its last sign of life"
+
 // Reads is everything the collectors read. deploy/rbac.yaml grants the same, and
 // deploy/rbac-namespace.yaml what one namespace can have. A test compares them. Secrets are never read.
 var Reads = []Read{
@@ -55,6 +58,9 @@ var Reads = []Read{
 	{Group: "batch", Resource: "cronjobs", Verbs: []string{"get", "list"}, Lost: "CronJobs"},
 	{Group: "autoscaling", Resource: "horizontalpodautoscalers", Verbs: []string{"list"}, Lost: "autoscaling problems"},
 	{Group: "policy", Resource: "poddisruptionbudgets", Verbs: []string{"list"}, Lost: "budgets that block the drain of a node"},
+	{Group: "coordination.k8s.io", Resource: "leases", Verbs: []string{"get"}, Lost: lostNode, Cluster: true},
+	{Group: "storage.k8s.io", Resource: "volumeattachments", Verbs: []string{"list"}, Lost: lostNode, Cluster: true},
+	{Group: "storage.k8s.io", Resource: "csinodes", Verbs: []string{"get"}, Lost: lostNode, Cluster: true},
 	{Group: "networking.k8s.io", Resource: "ingresses", Verbs: []string{"get", "list"}, Lost: "Ingress problems"},
 	{Group: "networking.k8s.io", Resource: "ingressclasses", Verbs: []string{"list"}, Lost: "ingress classes that do not exist", Cluster: true},
 	{Group: "networking.k8s.io", Resource: "networkpolicies", Verbs: []string{"list"}, Lost: "network policies that block traffic"},

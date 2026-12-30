@@ -55,7 +55,8 @@ var rules = map[model.HypothesisCategory]rule{
 	model.CatRouting:       {side: model.SideWorkload, why: "The backend of a route belongs to the application. The class and the controller do not.", decide: routing},
 
 	// What the cluster itself has to provide.
-	model.CatNodeDown:     {side: model.SidePlatform, why: "The node does not answer.", control: true},
+	model.CatNodeDown:     {side: model.SidePlatform, why: "The node does not answer.", control: true, decide: nodeDown},
+	model.CatNodeUnusable: {side: model.SidePlatform, why: "The state of a node belongs to whoever runs the cluster.", decide: nodeUnusable},
 	model.CatNetwork:      {side: model.SidePlatform, why: "The node cannot give the pod a network.", decide: network},
 	model.CatDNS:          {side: model.SidePlatform, why: "The cluster DNS has no ready pods.", decide: dns},
 	model.CatLoadBalancer: {side: model.SidePlatform, why: "The load balancer controller reports an error.", control: true, decide: loadBalancer},
@@ -556,6 +557,32 @@ func scheduling(v *view) answer {
 		}
 	}
 	return unclear("The nodes that fit have no room. Somebody has to add nodes, or to ask for less.")
+}
+
+func nodeDown(v *view) answer {
+	if strings.Contains(v.labels["condition"], "Ready=False") {
+		return platform("The kubelet itself says that its node is not ready.")
+	}
+	return platform("")
+}
+
+// nodeUnusable gives the node to the platform only for what the owner of a pod
+// cannot cause.
+func nodeUnusable(v *view) answer {
+	kind, _, _ := strings.Cut(v.h.ID, ".")
+	switch kind {
+	case "nodecordon":
+		return platform("Only an account that may change nodes can cordon one. Kubernetes does not record the reason.")
+	case "nodetaint":
+		return platform("The taint is about the node itself and not about one workload.")
+	case "nodedevice":
+		return platform("The device, its driver and its plugin belong to the node.")
+	case "nodeversion":
+		return platform("Whoever updates the cluster sets both versions.")
+	case "nodefull":
+		return unclear("The node has no fault. The cluster can be too small, or its pods can ask for too much.")
+	}
+	return unclear("Several pods fail only there. What is different on this node was not recorded.")
 }
 
 func terminating(v *view) answer {

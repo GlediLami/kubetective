@@ -247,7 +247,9 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 			return lookAt(on)
 		}
 	case model.CatNodeDown:
-		return fmt.Sprintf("check the machine, the kubelet and the network of node %s", at.Name)
+		return nodeDown(res, h, at)
+	case model.CatNodeUnusable:
+		return nodeUnusable(res, h, at.Name)
 	}
 	return other(res, h, at, labels)
 }
@@ -265,6 +267,8 @@ func lookAt(ref string) string {
 // kind, and kubectl otherwise.
 func Command(at model.ResourceRef) string {
 	switch at.Kind {
+	case "node":
+		return "kubetective investigate node/" + at.Name
 	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway", "certificate":
 	default:
 		if !model.IsUpdateKind(at.Kind) {
@@ -415,7 +419,7 @@ func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		}
 		if num("candidates") > 0 && num("open") == 0 {
 			if nodes := analyze.PayloadStrings(o.Payload, "cordoned_nodes"); len(nodes) > 0 {
-				return fmt.Sprintf("find out why %s is cordoned, then uncordon it", strings.Join(nodes, ", "))
+				return fmt.Sprintf("find out why %s is cordoned, then uncordon it", strings.Join(nodes, ", ")) + closer(res, nodes[0])
 			}
 			if t := analyze.PayloadMaps(o.Payload, "untolerated"); len(t) > 0 {
 				return fmt.Sprintf("add a toleration for %v if the pod may run there, or add other nodes", t[0]["taint"])

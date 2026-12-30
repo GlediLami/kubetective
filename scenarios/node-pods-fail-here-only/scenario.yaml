@@ -1,0 +1,19 @@
+name: node-pods-fail-here-only
+description: >-
+  Two workloads crash on one node, and the same versions of them run on another node. Which part of the node is different is not recorded.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_nodes_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    Something on this one node is different.
+  top_hypothesis_category: node-unusable
+  min_score: 0.8
+  expected_finding_analyzers: [nodeunusable]
+  expected_status: NODENOTUSABLE
+  who: unclear
+mutations:
+  - name: without-the-comparison
+    reason: >-
+      Without the pods on the other nodes the node has no part in it.
+    remove_kinds: [node.pods]
+    expect_category: "-"

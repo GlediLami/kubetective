@@ -479,8 +479,8 @@ components:
           type: string
           description: |
             `kind/name` or `namespace/kind/name`. A `namespace` field overrides
-            the two-part form.
-          examples: [deployment/checkout, prod/pod/checkout-7f84c9]
+            the two-part form. A node has no namespace: `node/worker-1`.
+          examples: [deployment/checkout, prod/pod/checkout-7f84c9, node/worker-1]
         namespace:
           type: string
           description: Namespace for the `kind/name` form.
@@ -653,7 +653,7 @@ components:
 
     HypothesisCategory:
       type: string
-      enum: [memory, scheduling, image, config-regression, crashloop, node, probe, service, pvc, dns, hpa]
+      enum: [memory, scheduling, image, config-regression, crashloop, node, probe, hpa, pvc, service, network, dns, unknown, missing-secret, missing-config, init-dependency, storage-exhaustion, cpu-throttling, upstream-dependency, network-policy, routing, certificate, custom-rule, pod-creation-blocked, node-not-ready, load-balancer, volume-attach, container-start, job-failure, stuck-terminating, rollout-held, drain-blocked, autoscaling-broken, scaled-to-zero, custom-resource, permission-denied, gpu, suspended, readiness-gate, failed-update, update-waiting, node-unusable]
 
     HypothesisStatus:
       type: string

@@ -28,7 +28,7 @@ how many answers were right, unclear and wrong. An answer that is `unclear` wher
 side is allowed. A wrong side fails the gate, also in an advisory scenario:
 
 ```
-who acts:      88 right, 17 unclear, 0 wrong (only wrong ones fail the gate)
+who acts:      94 right, 17 unclear, 0 wrong (only wrong ones fail the gate)
 ```
 
 The mutation gate is the one worth explaining. A suite where every scenario
@@ -203,6 +203,10 @@ Eight more come from `TestWorkloadScenarios` in
 `sandbox-cni-failure`, `command-not-found`, `failed-job` and `namespace-terminating`.
 The messages in them are written after real ones. `hack/smoke-container.sh` makes the
 quota, load balancer, command, Job and namespace cases happen in a real kind cluster.
+
+Six come from `internal/cli/diagnose_nodes_test.go`. Their target is a node:
+`node-runtime-down`, `node-cordoned`, `node-gpu-gone`, `node-volume-does-not-detach`,
+`node-pods-fail-here-only`, and `node-of-the-control-plane`, where nothing is wrong.
 
 Two come from `TestPausedScenarios` in `internal/cli/diagnose_paused_test.go`.
 `suspended-kueue` is a Job that waits for quota in a Kueue queue, and

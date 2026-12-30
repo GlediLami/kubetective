@@ -19,7 +19,7 @@
 # What it reads:
 #   pods + logs, nodes, events, pvcs, services, endpoints, hpas,
 #   ingresses, ingress classes and network policies, ConfigMaps,
-#   disruption budgets, API services, custom resource definitions,
+#   disruption budgets, leases of nodes, volume attachments, CSI nodes, API services, custom resource definitions,
 #   validating and mutating webhook configurations,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
 #   plus CRDs: Flux Kustomization/HelmRelease and the Flux sources, ArgoCD
@@ -77,6 +77,15 @@ rules:
   - apiGroups: ["policy"]
     resources: ["poddisruptionbudgets"]
     verbs: ["list"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"] # the last sign of life of a node, in kube-node-lease
+    verbs: ["get"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments"] # volumes that do not get to a node or away from it
+    verbs: ["list"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["csinodes"] # how many volumes a node can hold
+    verbs: ["get"]
   - apiGroups: ["apiregistration.k8s.io"]
     resources: ["apiservices"]
     verbs: ["get"]

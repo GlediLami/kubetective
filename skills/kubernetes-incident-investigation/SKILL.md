@@ -71,6 +71,9 @@ From version 1.7.0 on, `kustomization/<name>`, `helmrelease/<name>` and `applica
 why an update of Flux or Argo CD did not go in. A scan item with the `type` `custom-resource`
 cannot be investigated. Look at it with `kubectl describe`.
 
+From version 1.8.0 on, `node/<name>` says why a node is not ready or takes no pods. A node has no
+namespace.
+
 ```sh
 kubetective investigate deployment/<name> -n <namespace> --since=30m --format=json
 ```

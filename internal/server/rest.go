@@ -179,7 +179,7 @@ func (s *REST) handleGetIncident(w http.ResponseWriter, r *http.Request) {
 var kinds = map[string]bool{
 	"pod": true, "po": true, "deployment": true, "deploy": true, "service": true, "svc": true,
 	"statefulset": true, "sts": true, "daemonset": true, "ds": true, "namespace": true, "ns": true,
-	"job": true, "cronjob": true, "cj": true,
+	"job": true, "cronjob": true, "cj": true, "node": true, "no": true,
 	"ingress": true, "ing": true, "httproute": true, "gateway": true, "gtw": true, "certificate": true, "cert": true,
 }
 
@@ -214,8 +214,11 @@ func parseRef(raw, namespace string) (model.ResourceRef, error) {
 	if ref.Kind == "" || ref.Name == "" {
 		return ref, fmt.Errorf("target %q: empty kind or name", raw)
 	}
-	if model.CanonicalKind(ref.Kind) == "namespace" {
+	switch model.CanonicalKind(ref.Kind) {
+	case "namespace":
 		ref.Kind, ref.Namespace = "namespace", ref.Name // it is in no other one
+	case "node":
+		ref.Kind, ref.Namespace = "node", "" // it is in none
 	}
 	return ref, nil
 }

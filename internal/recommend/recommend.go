@@ -114,6 +114,11 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Risk:   model.RiskHigh,
 			Reason: "the node stopped reporting - restarting or rolling back the workload does not help",
 		},
+		model.CatNodeUnusable: {
+			Action: "look at what the cause names on this node, then make it usable again or replace it",
+			Risk:   model.RiskMedium,
+			Reason: "the node takes no new pods, or lets them fail - the workloads on it cannot change that",
+		},
 		model.CatLoadBalancer: {
 			Action: "check the load balancer controller and its events, or install one (MetalLB on bare metal)",
 			Risk:   model.RiskLow,

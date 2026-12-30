@@ -118,8 +118,9 @@ error, such as a timeout. The areas that no scan looks at are always there.
 
 ```
   WARN  access
-       team-a: 18 of 25 reads allowed
+       team-a: 18 of 28 reads allowed
        nodes unreadable: node causes will be missing
+       leases and volumeattachments and csinodes unreadable: volumes that hang at a node, and its last sign of life will be missing
        ingressclasses unreadable: ingress classes that do not exist will be missing
        networkpolicies unreadable: network policies that block traffic will be missing
        apiservices unreadable: why an API that blocks a deletion is down will be missing
@@ -501,7 +502,7 @@ the rights that are needed.
 
 ## What it detects
 
-There are 34 analyzers:
+There are 35 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
   readiness probes, applications that need longer to start than a probe allows, CPU
@@ -518,7 +519,9 @@ There are 34 analyzers:
 - **Drains:** a PodDisruptionBudget that lets no pod go from a cordoned node.
 - **Operators:** a custom resource that is not ready, and the workload that waits for
   it. If the operator is down, it says so.
-- **Nodes:** pressure, evictions, and nodes that stopped answering.
+- **Nodes:** pressure, evictions, and nodes that stopped answering. For [one node](#nodes) also a
+  cordon, a taint, a missing device, no room, versions that do not fit, volumes that hang at it, and
+  pods that fail only there.
 - **Services:** selectors and ports that match nothing, load balancers without an
   address, broken upstream services, calls to a port the service does not have, services
   whose workload is scaled to 0 (and [who did that on purpose](#paused-on-purpose)), HPA limits, autoscalers that cannot read their
@@ -550,6 +553,60 @@ Evidence comes from Kubernetes, Prometheus, Loki, Git, Flux and Argo CD.
 KubeTective runs as a CLI, a `kubectl` plugin, a web console with a REST API (`serve`) or an MCP
 server (`mcp`). Every investigation is saved as a JSONL record under
 `~/.kubetective/incidents`, so it can be replayed or turned into a test case.
+
+### Nodes
+
+`kubetective investigate node/NAME` says why a node is not ready, or why it takes no pods although
+it is ready. A node has no namespace, so `-n` does not matter.
+
+```
+$ kubetective investigate node/node-a
+node/node-a: NODENOTUSABLE, high, 73%
+
+CAUSE: Node node-a offers only 7 of its 8 nvidia.com/gpu
+WHO ACTS: platform. The device, its driver and its plugin belong to the node.
+FACTS:
+  + nvidia.com/gpu: capacity 8, allocatable 7
+  + the kubelet counts a device as allocatable only while its plugin calls it
+    healthy
+NEXT: check the device plugin for nvidia.com/gpu and the driver on node node-a:
+  kubectl get pods -A --field-selector spec.nodeName=node-a
+CHECK: kubectl get node node-a
+NOT CHECKED: the log of the kubelet and the host
+```
+
+| What it finds | From what | Who acts |
+|---|---|---|
+| Not ready: the kubelet is silent, or the container runtime, the network plugin or the pod list (PLEG) fails | The condition `Ready`, the age of the lease, and events | platform |
+| Pressure, or the kernel ended a process because the node had no memory | Conditions, and the event `SystemOOM` | unclear |
+| Cordoned | `spec.unschedulable`, and which client set it when | platform |
+| Being removed, or not set up yet | Taints of the cloud controller, the cluster autoscaler, Karpenter and agents | platform |
+| A device is gone | Capacity against allocatable, for devices such as GPUs | platform |
+| Versions that do not fit | The kubelet is newer than the API server, or more than 3 minor versions older (2 before v1.25) | platform |
+| Full | 98% of the CPU or memory is asked for, the most pods, or the most volumes that a driver allows | unclear |
+| A volume that cannot be attached, or that does not detach for more than 6 minutes | VolumeAttachments | unclear |
+| Pods that fail only on this node | At least two workloads fail here, and pods of the same version are ready on other nodes. For a DaemonSet one is enough | unclear |
+
+- When a budget keeps pods on a cordoned node, the report names the budget, because it stops the
+  drain.
+- A taint that somebody set for a pool of nodes is no fault. It is a note, with who sets it when
+  that is known:
+
+```
+NOTE: node/node-a has the taint
+  node-role.kubernetes.io/control-plane:NoSchedule, so only pods with a
+  toleration for it run there. It is set by the installer of the cluster, to
+  keep workloads off the control plane.
+```
+
+- A lease that looks old on a ready node is no cause. The clock of your machine can be wrong.
+- The log of the kubelet and the host are not in the API of Kubernetes. The report says so, and the
+  next step is `journalctl -u kubelet` on the machine. KubeTective never asks for `nodes/proxy`,
+  because that right allows far more than reading.
+- If a pod is broken because of its node, the next step of its report names this command.
+
+It needs to read nodes, pods in all namespaces, leases, VolumeAttachments and CSINodes. An account
+for one namespace cannot read a node, and the report says that.
 
 ### Paused on purpose
 
@@ -815,9 +872,9 @@ the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD ca
 The scenario suite runs on every commit:
 
 ```
-105/105 scenarios passed
+111/111 scenarios passed
 mutation gate: 82/82 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    105/105 verdicts held under 500 irrelevant observations
+noise gate:    111/111 verdicts held under 500 irrelevant observations
 calibration:   102 ground-truth points (0 incorrect), accuracy 100%
 ```
 

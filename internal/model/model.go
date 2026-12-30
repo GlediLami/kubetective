@@ -160,6 +160,7 @@ const (
 	CatReadinessGate  HypothesisCategory = "readiness-gate"
 	CatFailedUpdate   HypothesisCategory = "failed-update"
 	CatUpdateWaiting  HypothesisCategory = "update-waiting"
+	CatNodeUnusable   HypothesisCategory = "node-unusable"
 )
 
 type HypothesisStatus string

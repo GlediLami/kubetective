@@ -182,7 +182,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			// or a missing permission reads as "nothing found".
 			summary.Status = model.StatusNoData
 		} else {
-			summary.Note = analyze.AtZero(req.Target, observations)
+			summary.Note = analyze.Note(req.Target, observations)
 		}
 	} else {
 		summary.Confidence = top.Score.Score

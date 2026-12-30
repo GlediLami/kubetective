@@ -64,7 +64,9 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		}
 		return read("read why the claim "+at.Name+" does not bind", "describe pvc", at)
 	case model.CatVolumeAttach:
-		if m := find(attachedRE, h.Claim); m != nil {
+		if at.Kind == "node" {
+			return nodeVolume(h, at.Name)
+		} else if m := find(attachedRE, h.Claim); m != nil {
 			return fmt.Sprintf("find the node that still holds volume %s: kubectl get volumeattachments", m[1])
 		} else if m := find(mountRE, h.Claim); m != nil {
 			return read("read why volume "+m[1]+" cannot be mounted", "describe pod", at)
@@ -107,11 +109,13 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			return fmt.Sprintf("raise the sizeLimit of volume %s above %s, or make the application write less", m[2], m[1])
 		}
 	case model.CatNode:
-		if m := find(pressureRE, h.Claim); m != nil {
-			return fmt.Sprintf("find what fills node %s (%s), and move it or add a node", m[1], m[2])
+		if strings.HasPrefix(h.ID, "nodeoom.") {
+			return fmt.Sprintf("give the pods on node %s memory requests that fit, or add a node. The kernel log of the node names the process", at.Name)
+		} else if m := find(pressureRE, h.Claim); m != nil {
+			return fmt.Sprintf("find what fills node %s (%s), and move it or add a node", m[1], m[2]) + closer(res, m[1])
 		} else if m := find(evictedRE, h.Claim); m != nil {
 			if n := nodeOf(res, at); n != "" {
-				return fmt.Sprintf("find what uses the %s of node %s, and move it or add a node", m[1], n)
+				return fmt.Sprintf("find what uses the %s of node %s, and move it or add a node", m[1], n) + closer(res, n)
 			}
 		}
 	case model.CatNetwork:

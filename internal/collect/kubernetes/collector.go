@@ -174,6 +174,8 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 			o, r, err = c.collectRoute(ctx, scope, model.CanonicalKind(t.Kind), t.Namespace, t.Name)
 		case "certificate", "cert", "certs", "certificates":
 			o, r, err = c.collectCertificate(ctx, scope, t.Namespace, t.Name)
+		case "node", "no":
+			o, r, err = c.collectNode(ctx, scope, t.Name)
 		case "namespace", "ns":
 			// "namespace/prod" parses to Name=prod with no Namespace; the
 			// name is the namespace. Using t.Namespace alone listed pods in
@@ -186,7 +188,7 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		case "":
 			o, r, err = c.collectNamespace(ctx, scope, t.Namespace)
 		default:
-			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate, namespace, kustomization, helmrelease or application)", t.Kind)
+			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate, node, namespace, kustomization, helmrelease or application)", t.Kind)
 		}
 		obs = append(obs, o...)
 		refs = append(refs, r...)
@@ -445,10 +447,10 @@ func (c *run) collectService(ctx context.Context, scope *collect.ScopePlan, ns, 
 }
 
 // blastRadius lists the workloads that call the target. It is skipped for a
-// namespace, which contains them all.
+// namespace, which contains them all, and for a node, which nobody calls.
 func (c *run) blastRadius(ctx context.Context, t model.ResourceRef, obs []model.Observation) []model.Observation {
 	ns := t.Namespace
-	if k := strings.ToLower(t.Kind); k == "" || k == "namespace" || k == "ns" {
+	if k := model.CanonicalKind(t.Kind); k == "" || k == "namespace" || k == "node" {
 		return nil
 	}
 	names := map[string]bool{}

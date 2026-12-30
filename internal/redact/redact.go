@@ -582,6 +582,11 @@ func (r *Redactor) revision(val string) string {
 	return fmt.Sprintf("%07d", n)
 }
 
+var (
+	commonTaintRE = regexp.MustCompile(`^(?:[a-z.-]*\.)?kubernetes\.io/|^karpenter\.sh/|^(?:nvidia|amd)\.com/|^(?:ToBeDeletedBy|DeletionCandidateOf)ClusterAutoscaler\b`)
+	agentTaintRE  = regexp.MustCompile(`/agent-not-ready\b`)
+)
+
 func (r *Redactor) payloadString(key, val string) string {
 	if structuralKeys[key] {
 		return val
@@ -598,6 +603,13 @@ func (r *Redactor) payloadString(key, val string) string {
 		return "<redacted>"
 	case "similar", "used_by", "backed_by", "source_object", "waits_for":
 		return r.resourceString(val)
+	case "taint_key", "node_taint": // a taint of your own can name a team
+		if commonTaintRE.MatchString(val) {
+			return val
+		} else if agentTaintRE.MatchString(val) {
+			return "<redacted>/agent-not-ready"
+		}
+		return "<redacted>"
 	case "queue_message": // names ClusterQueues, flavors and checks, which nothing else holds
 		if val == "" || r.opts.KeepMessages {
 			return val

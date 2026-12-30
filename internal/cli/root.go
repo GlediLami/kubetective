@@ -42,6 +42,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/netpolicy"
 	"github.com/GlediLami/kubetective/internal/analyze/nodenotready"
 	"github.com/GlediLami/kubetective/internal/analyze/nodepressure"
+	"github.com/GlediLami/kubetective/internal/analyze/nodeunusable"
 	"github.com/GlediLami/kubetective/internal/analyze/oom"
 	"github.com/GlediLami/kubetective/internal/analyze/probe"
 	"github.com/GlediLami/kubetective/internal/analyze/pvc"
@@ -250,6 +251,7 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(upstream.New())
 	ar.Register(createblocked.New())
 	ar.Register(nodenotready.New())
+	ar.Register(nodeunusable.New())
 	ar.Register(loadbalancer.New())
 	ar.Register(volumeattach.New())
 	ar.Register(sandbox.New())
@@ -760,8 +762,11 @@ func parseResourceRef(raw, namespace string) (model.ResourceRef, error) {
 	if ref.Kind == "" || ref.Name == "" {
 		return model.ResourceRef{}, fmt.Errorf("invalid target %q - use kind/name (e.g. deployment/checkout)", raw)
 	}
-	if ref.Kind == "namespace" {
+	switch ref.Kind {
+	case "namespace":
 		ref.Namespace = ref.Name // it is in no other one
+	case "node":
+		ref.Namespace = "" // it is in none
 	}
 	return ref, nil
 }

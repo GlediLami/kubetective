@@ -52,9 +52,12 @@ Access to one namespace is enough. `scan` then covers that namespace and says so
 
 ## What it does
 
-- **Finds the cause.** 34 analyzers for crashes, memory, images, probes, scheduling, GPUs,
+- **Finds the cause.** 35 analyzers for crashes, memory, images, probes, scheduling, GPUs,
   storage, nodes, rollouts, autoscalers, services, certificates, network policies and the
   custom resources of operators.
+- **Looks at one node.** `kubetective investigate node/worker-1` says why a node is not ready or
+  takes no pods: a cordon, a taint, a GPU that is gone, no room, a volume that hangs. See
+  [nodes](docs/guide.md#nodes).
 - **Finds the change.** It reads commits from Git, Flux and Argo CD, and what the last rollout
   changed.
 - **Finds what failed silently.** `scan` also lists [updates](docs/guide.md#failed-updates) of
@@ -90,7 +93,7 @@ or a binary (Linux, macOS, and Windows from 1.6.0 on), package or container imag
 On 21 incidents it had never seen, version 1.6 named the cause of 15. In 4 it was partly right
 and in 2 it found nothing. That is the number to go by. The answers were
 [written down first](hack/live/blind/second/answers.md), and the misses are fixed since then.
-105 recorded incidents, 64 of them from a real cluster, also run on every commit. All pass, but
+111 recorded incidents, 64 of them from a real cluster, also run on every commit. All pass, but
 the rules were written with them in view, so they only show that known bugs stay fixed. The
 [scenario notes](scenarios/README.md) list each one, and the [guide](docs/guide.md#known-limits)
 lists the limits.
