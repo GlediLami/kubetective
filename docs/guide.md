@@ -839,8 +839,8 @@ the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD ca
   include your custom resources. Add the groups you use.
 - A scan knows a custom resource by its conditions. An operator that reports its state in
   another way, such as only in `status.phase`, is not seen.
-- Argo CD does not say since when an Application is `OutOfSync`. The end of the last sync is
-  used, so the time in the report can be too early.
+- The sync windows of an Argo CD project are not read. An Application that automated sync should
+  have changed and did not is a note, not a problem.
 - A Job in a queue is recognised by the label of Kueue or by `spec.managedBy`. Other queue
   systems that suspend a Job without a mark look like a person did it.
 - Causes that only the log names need the log. With `--no-logs`, `scan` and `investigate` say

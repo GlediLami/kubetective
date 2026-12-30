@@ -720,7 +720,7 @@ function drawScan() {
         h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom, context(x) ? h("div", { class: "row-age" }, context(x)) : null), h("td", { title: x.who?.reason }, x.who ? whoText(x.who) : ""),
           h("td", { class: "num" }, x.pods_total ? `${x.pods_failing} of ${x.pods_total}` : "None"), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, x.type === "custom-resource" ? null : h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
         : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)),
-        ...(r.restarted?.length ? [part("Restarted once", "Not broken now", ...r.restarted.map((x) => h("p", {}, h("strong", {}, refText(x.target)), `: ${x.cause}`)))] : []), ...riskPart(r.risks || []), ...gaps);
+        ...(r.restarted?.length ? [part("Restarted once", "Not broken now", h("div", {}, ...r.restarted.map((x) => h("p", {}, h("strong", {}, refText(x.target)), `: ${x.cause}`))))] : []), ...riskPart(r.risks || []), ...gaps);
     } catch (e) { out.replaceChildren(note("The scan did not finish", h("p", {}, e.message))); }
     btn.disabled = false; btn.textContent = "Scan the cluster";
   };
