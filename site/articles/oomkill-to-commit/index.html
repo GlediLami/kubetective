@@ -127,7 +127,7 @@
 <p>KubeTective does the first three steps. You point it at the workload and at a checkout of your manifests.</p>
 <pre><code>kubetective investigate deployment/checkout -n prod --git-repo ~/code/manifests
 </code></pre>
-<p>This is the output for the recorded incident, cut after the evidence. The recording is anonymised, so the names are generic and the commit hash is all zeros.</p>
+<p>This is the detailed output (<code>--details</code> since version 1.7.0) for the recorded incident, cut after the evidence. The recording is anonymised, so the names are generic and the commit hash is all zeros.</p>
 <pre><code>╭──────────────────────────────────────────────────╮
 │ INCIDENT: deployment/ns-1/workload-1             │
 │ Status: OOMKILLED                                │

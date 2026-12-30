@@ -30,19 +30,21 @@ kubetective investigate deployment/checkout -n prod --git-repo ~/code/manifests
 ```
 
 ```
-ROOT CAUSE
-  Configuration regression: commit f1e2457d (checkout: smaller footprint) preceded
-  the failure. It changed memory limit of checkout: 256Mi to 32Mi
+$ kubetective demo config
+deployment/prod/pay: MISSINGCONFIG, high, 87%
 
-EVIDENCE
-  ✓ commit f1e2457d: checkout: smaller footprint (+30)
-  ✓ commit 0 min before onset (+25)
-  ✓ the diff explains the failure: memory limit of checkout: 256Mi to 32Mi (+15)
-  ✓ the last rollout made the same change (+10)
-  ✓ mechanism: failure follows the change (+30)
+CAUSE: Missing key "LOG_LEVEL" in ConfigMap "pay-config": the pod references it
+  and cannot start without it
+WHO ACTS: workload owner. The ConfigMap key LOG_LEVEL is missing in pay-config.
+FACTS:
+  + kubelet: key "LOG_LEVEL" in ConfigMap "pay-config" not found
+  + container has not started
+NEXT: add LOG_LEVEL to ConfigMap pay-config
+CHECK: kubectl rollout status deployment/pay -n prod
+NOT CHECKED: nodes, control plane
 ```
 
-<sub>Shortened. `kubetective demo` prints the whole report.</sub>
+`--details` adds all the evidence with its points, the timeline and what changed.
 
 It only reads. A fix is a preview until you confirm it.
 
@@ -56,6 +58,9 @@ Access to one namespace is enough. `scan` then covers that namespace and says so
   custom resources of operators.
 - **Finds the change.** It reads commits from Git, Flux and Argo CD, and what the last rollout
   changed.
+- **Says who acts.** The owner of the workload, whoever set the rules of the cluster, or the
+  team that runs it. If the facts do not settle it, the answer is
+  [unclear](docs/guide.md#who-acts).
 - **Follows dependencies.** If a database is down, it blames the database, not the application
   that needs it.
 - **Remembers.** Every investigation is a file. Replay it, share it without names, or see what

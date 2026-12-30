@@ -140,6 +140,30 @@ curl -sS localhost:8080/v1/investigate \
 Negative `delta` values are contradicting evidence — the engine records what
 argues *against* its own conclusion, not only what supports it.
 
+`who` and `check` answer the next two questions:
+
+```sh
+kubetective demo config --format=json | jq '{who, next: .recommendations[0].action, check}'
+```
+
+```json
+{
+  "who": {
+    "side": "workload",
+    "reason": "The ConfigMap key LOG_LEVEL is missing in pay-config.",
+    "not_visible": [
+      "nodes",
+      "control plane"
+    ]
+  },
+  "next": "add LOG_LEVEL to ConfigMap pay-config",
+  "check": "kubectl rollout status deployment/pay -n prod"
+}
+```
+
+The same `who` is on every item of `/v1/scan` and on every row of `/v1/incidents`. `unclear` is an
+answer. Do not send it to a team.
+
 ### Things worth knowing
 
 - **The login is optional.** Without a [token](#login-and-limits), keep the server on localhost or
@@ -159,6 +183,17 @@ kubetective mcp   # JSON-RPC 2.0 over stdio
 
 Tools: `investigate`, `scan`, `replay`, `list_incidents`, `read_incident`,
 `action_preview`. All read-only.
+
+`investigate` returns a short answer since v1.7.0: `target`, `status`, `severity`, `cause`,
+`confidence`, up to 5 `facts`, `who`, `next`, `check` and `not_checked`. `note` says why there is
+no cause. `record_id` is there when the result was recorded. Up to v1.6 it returned the
+[whole result](#the-result-shape). Ask for that with `detail`:
+
+```json
+{ "target": "deployment/checkout", "namespace": "prod", "detail": "full" }
+```
+
+`replay` always returns the whole result.
 
 There is deliberately no apply tool. An agent can investigate, read history, and
 see what a remediation *would* do; executing it requires a human at a terminal.
@@ -189,6 +224,8 @@ API return all of it:
 | `timeline` | Observations anchored to incident onset |
 | `graph` | Resource relationships (owns, runs-on, selects) |
 | `changes` | The "what changed?" ranking |
+| `who` | [Who has to act](guide.md#who-acts): `side` (`workload`, `cluster-setup`, `platform`, `unclear`), `reason`, `not_visible`, and if known `resource` (another service) and `owner`. Missing when nothing is wrong |
+| `check` | A read-only command that shows whether a fix worked |
 | `recommendations` | Typed actions from a rule table, with risk |
 | `dependents` | The blast radius: workloads that call the target |
 | `seen_before` | Earlier incidents with the same cause, and what fixed them |

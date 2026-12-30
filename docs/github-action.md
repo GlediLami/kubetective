@@ -101,11 +101,15 @@ A shortened example:
 >
 > | Status | Severity | Confidence |
 > |---|---|---|
-> | OOMKILLED | HIGH | 97% |
+> | OOMKILLED | HIGH | 85% |
 >
 > ### ROOT CAUSE
 >
 > **Configuration regression: commit 9f2c1a7d (checkout: bump CACHE_SIZE 5000 -> 50000) preceded the failure**
+>
+> **WHO ACTS: workload owner.** The failure follows commit 9f2c1a7d of this workload. Time is the link, which is no proof. The node looks healthy.
+>
+> Not visible: control plane
 >
 > ### EVIDENCE
 >
@@ -113,8 +117,17 @@ A shortened example:
 > - ✓ commit 6 min before onset (+25)
 > - ✓ workload observed changed in window (+10)
 > - ✓ mechanism: failure follows the change (+30)
+>
+> ### RECOMMENDATION
+>
+> - **read the diff of commit 9f2c1a7d, and revert it if it explains the failure** (risk: medium). configuration regression: the change is temporally correlated with the incident onset
+>
+> How to check: `kubectl rollout status deployment/checkout -n prod`
 
 `kubetective demo --format=markdown` prints the full version of this report.
+[Who acts](guide.md#who-acts) tells the author whether to change this pull request or to ask
+somebody else. It needs v1.7.0 or later. If the workload names an
+[owner](guide.md#the-name-of-the-owner), the comment shows that text, also on a public pull request.
 
 There is one comment per workflow, job, context, namespace and set of targets.
 Matrix jobs that differ only in their kubeconfig need a `context`, or they share

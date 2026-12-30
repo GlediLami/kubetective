@@ -218,28 +218,27 @@
       timeline, ranks the possible causes and prints the evidence for each one.</p>
 
 <pre><code>$ kubectl investigate deployment/checkout -n prod
-╭──────────────────────────────────────────────────╮
-│ INCIDENT: deployment/prod/checkout               │
-│ Status: OOMKILLED                                │
-│ Severity: HIGH                                   │
-│ Confidence: 97%                                  │
-╰──────────────────────────────────────────────────╯
+deployment/prod/checkout: OOMKILLED, high, 85%
 
-ROOT CAUSE
-  Configuration regression: commit 9f2c1a7d (checkout: bump CACHE_SIZE
-  5000 -> 50000) preceded the failure
-
-EVIDENCE
-  ✓ commit 9f2c1a7d: checkout: bump CACHE_SIZE 5000 -> 50000 (+30)
-  ✓ commit 6 min before onset (+25)
-  ✓ workload observed changed in window (+10)
-  ✓ mechanism: failure follows the change (+30)
-
-RECOMMENDATION
-  roll back deployment/prod/checkout to the last known-good revision [MEDIUM]</code></pre>
+CAUSE: Configuration regression: commit 9f2c1a7d (checkout: bump CACHE_SIZE 5000
+  -&gt; 50000) preceded the failure
+WHO ACTS: workload owner. The failure follows commit 9f2c1a7d of this workload.
+  Time is the link, which is no proof. The node looks healthy.
+FACTS:
+  + commit 9f2c1a7d: checkout: bump CACHE_SIZE 5000 -&gt; 50000
+  + mechanism: failure follows the change
+  + commit 6 min before onset
+  + workload observed changed in window
+NEXT: read the diff of commit 9f2c1a7d, and revert it if it explains the failure
+CHECK: kubectl rollout status deployment/checkout -n prod
+NOT CHECKED: control plane</code></pre>
 
       <p>The verdict comes from rules, not from a language model. The same recording always
-      gives the same answer, and every point of the score is printed.</p>
+      gives the same answer, and <code>--details</code> prints every point of the score.</p>
+
+      <p><strong>Is it my code or the platform?</strong> The report names one side: the owner of
+      the workload, the setup of the cluster, or the platform. If the facts do not settle it, it
+      says <em>unclear</em>, because a wrong name gets forwarded.</p>
 
       <div class="strip">
         <div><h3>Read-only by default</h3><p>Investigating never changes the
@@ -431,8 +430,22 @@ kubectl investigate deployment/checkout -n prod --llm \
         <dt>Status, Severity, Confidence</dt>
         <dd>What state the workload is in, how bad it is, and how sure the engine is about the
         top cause.</dd>
-        <dt>ROOT CAUSE</dt>
+        <dt>CAUSE</dt>
         <dd>The cause with the highest score.</dd>
+        <dt>WHO ACTS</dt>
+        <dd>Workload owner, cluster setup, platform or unclear, with the reason. Another
+        service is named when it is the one that is down.</dd>
+        <dt>FACTS</dt>
+        <dd>Up to four of the strongest facts. <code>+</code> supports the cause,
+        <code>-</code> argues against it.</dd>
+        <dt>NEXT and CHECK</dt>
+        <dd>What to do, and a command that only reads and shows whether it worked. Nothing is
+        applied automatically.</dd>
+        <dt>NOT CHECKED</dt>
+        <dd>What could not be read. The cause can be there.</dd>
+      </dl>
+      <p><code>--details</code> prints more:</p>
+      <dl class="terms">
         <dt>EVIDENCE</dt>
         <dd>The facts behind that score. <code>✓ ... (+25)</code> supports it,
         <code>! ... (-6)</code> argues against it or marks something missing.</dd>
@@ -444,10 +457,8 @@ kubectl investigate deployment/checkout -n prod --llm \
         (<code>t+0m</code>).</dd>
         <dt>WHAT CHANGED</dt>
         <dd>Changes in the window, ranked by how relevant they are.</dd>
-        <dt>RECOMMENDATION</dt>
-        <dd>What to do next, with a risk level. Nothing is applied automatically.</dd>
       </dl>
-      <p>The last line prints the record id. Use it with <code>replay</code>,
+      <p>The report ends with the record id. Use it with <code>replay</code>,
       <code>action</code> or <code>sanitize</code>.</p>
 
       <h3>What it detects</h3>

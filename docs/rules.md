@@ -40,6 +40,7 @@ rule without a word.
 | `unless` | Conditions that switch the rule off. One match is enough |
 | `title` | Short name for lists. The default is the id |
 | `action` | The recommendation |
+| `who` | [Who has to act](guide.md#who-acts): `workload`, `cluster-setup`, `platform` or `unclear` (default) |
 | `severity` | `critical`, `high` (default), `warning` or `info` |
 
 ## A condition

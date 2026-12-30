@@ -22,8 +22,41 @@ kubetective doctor                     # check kubeconfig, permissions, store an
 Supported targets are `pod`, `deployment`, `statefulset`, `daemonset`, `job`,
 `cronjob`, `service`, `ingress`, `httproute`, `gateway` and `namespace`.
 
+### The report
+
+The text report is short. It has the cause, [who acts](#who-acts), up to four facts, the next
+step, a command that shows whether the fix worked, and what was not checked:
+
+```
+$ kubetective demo upstream
+deployment/prod/front: UPSTREAMDOWN, high, 95%
+
+CAUSE: Upstream dependency: service back has no ready endpoints, because it
+  waits for service db, which is also down
+WHO ACTS: owner of service/prod/db. The service db is down, and this workload
+  needs it. The service back waits for it.
+FACTS:
+  + service back has no ready endpoints (0 of 1)
+  + pod back-abc12-x1 behind it is failing (NotReady)
+  + this pod is configured to call it (env BACK_URL)
+  + back in turn waits for service db, which is also down
+NEXT: look at service/prod/db first, not at this workload
+CHECK: kubectl get endpointslices -l kubernetes.io/service-name=db -n prod
+NOT CHECKED: nodes, control plane
+```
+
+- `+` is a fact for the cause, `-` is one against it.
+- **NEXT** names the thing to change when the facts name it. If they do not, it is general
+  advice for this kind of cause.
+- **CHECK** only reads. Run it after the fix. It is missing when there is nothing to ask for.
+- **NOT CHECKED** lists what could not be read. The cause can be there.
+
+`--details` prints everything: all evidence with its points, the timeline, what changed, the
+relationships and every gap. It works with `investigate`, `replay`, `alert` and `demo`. Up to
+v1.6 this was the default.
+
 `--format=markdown` prints a report for a pull request or a postmortem.
-`--format=json` prints everything.
+`--format=json` prints everything, with or without `--details`.
 
 ### Exit codes for scripts
 
@@ -237,11 +270,13 @@ controller, and it does not advise to start the workload by hand.
 Workload that Kueue made for the Job:
 
 ```
-ROOT CAUSE
-  job/prod/train waits in the Kueue queue team-a: couldn't assign flavors to pod set main: insufficient unused quota for cpu in flavor default-flavor, 4 more needed
-
-RECOMMENDATION
-  wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job [LOW] - Kueue starts the Job when the queue admits it - resuming it by hand goes around the queue
+CAUSE: job/prod/train waits in the Kueue queue team-a: couldn't assign flavors
+  to pod set main: insufficient unused quota for cpu in flavor default-flavor, 4
+  more needed
+WHO ACTS: cluster setup. The Job waits in a Kueue queue, and the queue has no
+  free quota.
+NEXT: wait for the queue, or look at its quota and at what is ahead (kubectl get
+  workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job
 ```
 
 It also tells apart a Job that Kueue stopped, one that waits for an admission check, and one
@@ -258,8 +293,11 @@ advice to resume it, if it is meant to run.
 | [KEDA](https://keda.sh/docs/latest/concepts/scaling-deployments/#pausing-autoscaling) | annotation `autoscaling.keda.sh/paused-replicas: "0"` on the ScaledObject |
 
 ```
-ROOT CAUSE
-  Service prices has no pods, because deployment/prices is scaled to 0. dependency-watchdog did that on purpose. It scales it up again when the nodes renew their leases at the API server
+CAUSE: Service prices has no pods, because deployment/prices is scaled to 0.
+  dependency-watchdog did that on purpose. It scales it up again when the nodes
+  renew their leases at the API server
+WHO ACTS: platform. dependency-watchdog scaled it down, because nodes do not
+  renew their leases at the API server.
 ```
 
 Without a mark, the report says that the workload is scaled to 0, and nothing about the
@@ -267,12 +305,79 @@ reason.
 
 The [cluster role](../deploy/rbac.yaml) lets KubeTective list the Workloads of Kueue and the
 ScaledObjects of KEDA. Without that right the verdict still names the queue, and the report
-says what it could not read:
+says what it could not read, here with `--details`:
 
 ```
 EVIDENCE GAPS
   ! no permission to read workloads.kueue.x-k8s.io. Not checked: what the Job waits for in the queue. Its label only names the queue [permission]
 ```
+
+## Who acts
+
+Every cause gets one answer to the question who has to do something:
+
+| Answer | JSON | Who that is |
+|---|---|---|
+| workload owner | `workload` | The owner of the application: code, image, configuration, probes, requests |
+| cluster setup | `cluster-setup` | Whoever set rules in the cluster: quota, admission policy, network policy, disruption budget, rights |
+| platform | `platform` | Whoever runs the cluster: nodes, network plugin, storage, load balancer, DNS |
+| unclear | `unclear` | The facts do not settle it |
+
+If another service is down, the answer names it: `owner of service/prod/db`.
+
+The answer comes from the facts and not only from the kind of cause. Some examples:
+
+| Cause | Answer |
+|---|---|
+| The registry does not have the image | workload owner |
+| The registry does not answer | unclear |
+| The registry refuses the pull | workload owner |
+| The pod asks for more than the largest node has | workload owner |
+| Nodes have room, but they are full or tainted | unclear, or platform when a node is cordoned |
+| A container passed its memory limit | workload owner |
+| A pod was evicted because its node ran out of memory | unclear |
+| A crash whose log names no error | unclear |
+
+A wrong name is worse than none, because somebody forwards it. So the answer is `unclear`
+when:
+
+- the evidence is missing,
+- a read was refused that could change the answer,
+- two causes with different owners are close in score.
+
+**Not visible** lists what the answer could not take into account. The control plane is always
+in it, because no collector reads it.
+
+The whole table, with a reason for each kind of cause, is in
+[`internal/who/rules.go`](../internal/who/rules.go). Your [own rules](rules.md) can set the
+answer with `who`.
+
+### The name of the owner
+
+If the workload or its namespace has a label or an annotation named `owner`, `team` or
+`contact`, the report shows it:
+
+```
+WHO ACTS: unclear. The image cannot be pulled, and the reason was not recorded.
+OWNER: example.com/team payments, contact #payments-oncall (namespace/prod)
+```
+
+It also finds these names after a prefix, such as `example.com/team`. Set other names with
+[`owner_keys`](configuration.md#settings-file). `app.kubernetes.io/managed-by` is not used,
+because it names a tool. The text is cut to 80 characters. It can name a person, so
+`sanitize` and `report` remove it. An answer to an alert, a scan sent to Slack
+and the comment of the GitHub Action show it.
+
+### Limits
+
+- It is advice for the first message, not a decision about fault. The reason is always next
+  to it. Read it before you forward it.
+- A commit that is linked only by time counts as the workload. The reason then says that time
+  is no proof.
+- A refused pull is the workload in most clusters. If nodes log in to the registry with their
+  own role, it can be the platform.
+- KubeTective does not know who owns what in your company. If your platform team also writes
+  the network policies, read `cluster setup` as platform.
 
 ## How the score works
 

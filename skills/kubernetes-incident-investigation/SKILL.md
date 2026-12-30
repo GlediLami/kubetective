@@ -85,14 +85,18 @@ Without a cluster you can show how it works: `kubetective demo`.
 
 If the user has the MCP server configured (`kubetective mcp`), you can call
 the `investigate`, `scan`, `replay`, `list_incidents`, `read_incident` and
-`action_preview` tools instead of the CLI. All of them are read-only.
+`action_preview` tools instead of the CLI. All of them are read-only. Since v1.7.0
+`investigate` returns a short answer. Set `detail` to `full` when you need the other causes,
+the timeline or the points.
 
 ## 4. Read the result
 
-From the JSON (or the text report) take:
+From the JSON (or the text report, which needs `--details` for the full evidence) take:
 
 - the top hypothesis: its claim, category and confidence,
 - every evidence term and the points it added,
+- `who` (v1.7.0 or later): who has to act, with the reason and what was not visible,
+- `check`: a read-only command that shows whether the fix worked,
 - the EVIDENCE GAPS (sources that were not available),
 - SEEN BEFORE (`seen_before`): an earlier incident with the same cause, and what
   fixed it,
@@ -112,6 +116,9 @@ From the JSON (or the text report) take:
 - If the status is `NODATA`, the target could not be read. That is not a healthy
   result. The first evidence gap says if the name does not exist. Check the name, the
   namespace and the permissions.
+- Say who has to act only as `who` says it, together with its reason. `unclear` stays
+  unclear. Never name a team or a person as the one at fault. A line about the owner is a
+  label from the cluster, not a finding.
 - "Upstream dependency" means the fault is in another service. Investigate that
   one next.
 - Mention the evidence gaps. A missing source can hide the real cause.

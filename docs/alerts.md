@@ -79,7 +79,7 @@ checked:
 HighLatency is firing. No Kubernetes fault found on deployment/prod/checkout.
 Not checked: Prometheus (access denied), application metrics
 Cluster: prod-eu
-Record: incident-1798636139-checkout
+Record: incident-1798638787-checkout
 ```
 
 KubeTective reads the memory and CPU of containers. It does not read latency, error
@@ -94,10 +94,12 @@ Cause (89%): Image pull failure: ImagePullBackOff (Back-off pulling image)
   + image pull failure (ImagePullBackOff)
   + error: Back-off pulling image
   + image: registry.invalid/checkout:v9
+Who acts: unclear. The image cannot be pulled, and the reason was not recorded.
 Not checked: Prometheus (access denied)
 Next: verify the image tag exists and registry credentials are valid
+Check: kubectl rollout status deployment/checkout -n prod
 Cluster: prod-eu
-Record: incident-1798636139-checkout
+Record: incident-1798638787-checkout
 ```
 
 If the problem is of another kind than the alert, the answer says so:
@@ -109,9 +111,11 @@ Found on the same workload and may not be why the alert fires (89%): Image pull 
   + image pull failure (ImagePullBackOff)
   + error: Back-off pulling image
   + image: registry.invalid/checkout:v9
+Who acts: unclear. The image cannot be pulled, and the reason was not recorded.
 Next: verify the image tag exists and registry credentials are valid
+Check: kubectl rollout status deployment/checkout -n prod
 Cluster: prod-eu
-Record: incident-1798636139-checkout
+Record: incident-1798638787-checkout
 ```
 
 This works for the common workload alerts of kube-prometheus, such as
@@ -125,9 +129,11 @@ Found on the same workload (89%): Image pull failure: ImagePullBackOff (Back-off
   + image pull failure (ImagePullBackOff)
   + error: Back-off pulling image
   + image: registry.invalid/checkout:v9
+Who acts: unclear. The image cannot be pulled, and the reason was not recorded.
 Next: verify the image tag exists and registry credentials are valid
+Check: kubectl rollout status deployment/checkout -n prod
 Cluster: prod-eu
-Record: incident-1798636139-checkout
+Record: incident-1798638787-checkout
 ```
 
 An alert that names only a namespace gets "Found in the same namespace". If the
@@ -150,6 +156,11 @@ Cluster: prod-eu
 Record: incident-1798636968-checkout
 ```
 
+- **Who acts** says whether the owner of the workload, the setup of the cluster or the platform
+  has to do something. It is `unclear` when the facts do not settle it, as above. See the
+  [guide](guide.md#who-acts) before you forward it. If the workload names an owner, there is a
+  line `Owner`. That text can name a person.
+- **Check** is a command that only reads. Run it after the fix.
 - **Not checked** is a short list of sources that failed or gave nothing, and of what
   [your account may not read](guide.md#with-access-to-one-namespace), such as
   `Argo CD (access denied)`. The full list is under `EVIDENCE GAPS` in the report.
@@ -171,7 +182,7 @@ export KUBETECTIVE_BASE_URL=https://kubetective.example.com
 ```
 
 In Slack the link is below the text. In PagerDuty it is the last line, for example
-`Report: https://kubetective.example.com/incidents/incident-1798636139-checkout`.
+`Report: https://kubetective.example.com/incidents/incident-1798638787-checkout`.
 The URL must start with `http://` or `https://`. It must not hold a password, a query
 or a fragment. With a wrong URL, `serve` does not start and `alert --reply` stops.
 
@@ -181,7 +192,8 @@ answers from `serve`. For `alert --reply` on another machine, leave the setting 
 ### What leaves the cluster
 
 Secrets, tokens, URLs and IP addresses are removed from the answer. Names of
-workloads, images and services are not. Post only to channels that may see them.
+workloads, images and services are not. Post only to channels that may see them. The name of an owner is
+shown too. `owner_keys: [none]` in the [settings](configuration.md#settings-file) removes it.
 
 ## How the target is found
 

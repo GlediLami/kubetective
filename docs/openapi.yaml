@@ -248,6 +248,8 @@ paths:
                     items:
                       type: object
                       additionalProperties: true
+                      properties:
+                        who: { $ref: '#/components/schemas/Who' }
                       description: One broken workload. `pods_total` is 0 when it has no pods.
                   pods_scanned: { type: integer }
                   skipped: { type: integer, description: Broken workloads over the limit. They were not investigated. }
@@ -422,6 +424,7 @@ components:
         category: { type: string }
         cause: { type: string }
         resolved: { type: boolean }
+        who: { $ref: '#/components/schemas/Who' }
         error: { type: string, description: Set when the record cannot be read. }
 
 
@@ -554,9 +557,44 @@ components:
         contradictions: { type: array, items: { type: string } }
         missing: { type: array, items: { type: string }, description: Expected but absent evidence. }
         action: { type: string, description: What to do, set by a rule of your own. }
+        side: { $ref: '#/components/schemas/Side' }
         ai_generated:
           type: boolean
           description: Always labeled, and never permitted to assert causality.
+
+    Side:
+      type: string
+      description: |
+        Who has to act. `workload` is the owner of the application,
+        `cluster-setup` is whoever set rules in the cluster, `platform` is
+        whoever runs the cluster. On a hypothesis it is set only by a rule of
+        your own.
+      enum: [workload, cluster-setup, platform, unclear]
+
+    Who:
+      type: object
+      description: |
+        Who has to act on the top cause. Missing when nothing is wrong.
+        `unclear` is an answer: do not guess a team from it.
+      required: [side, reason]
+      properties:
+        side: { $ref: '#/components/schemas/Side' }
+        reason: { type: string, description: 'One or two short sentences with the fact behind the side.' }
+        resource: { type: string, description: 'Set when the owner of another service has to act, for example `service/prod/db`.' }
+        not_visible: { type: array, items: { type: string }, description: What the answer could not take into account. }
+        owner:
+          type: array
+          description: |
+            Owner notes from labels or annotations of the workload or its
+            namespace. Information only. Free text from the cluster, which can
+            be personal. Missing in a sanitized record.
+          items:
+            type: object
+            required: [key, value, from]
+            properties:
+              key: { type: string, examples: [team] }
+              value: { type: string, maxLength: 80 }
+              from: { type: string, examples: [deployment/prod/checkout] }
 
     HypothesisCategory:
       type: string
@@ -709,7 +747,9 @@ components:
           description: Ranked by score, descending.
           items: { $ref: '#/components/schemas/Hypothesis' }
         findings: { type: array, items: { $ref: '#/components/schemas/Finding' } }
+        who: { $ref: '#/components/schemas/Who' }
         recommendations: { type: array, items: { $ref: '#/components/schemas/Recommendation' } }
+        check: { type: string, description: A read-only command that shows whether a fix worked., examples: [kubectl rollout status deployment/checkout -n prod] }
         evidence_gaps: { type: array, items: { $ref: '#/components/schemas/EvidenceGap' } }
         alert: { $ref: '#/components/schemas/FiringAlert' }
         dependents:

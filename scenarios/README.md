@@ -22,6 +22,15 @@ Four gates, each answering a different question.
 | **Noise** | Does the verdict survive cluster scale? | the engine is distractible |
 | **False positive** | Does the engine stay quiet when nothing is wrong? | it invents incidents |
 
+Every scenario also says who has to act, with `who` under `ground_truth`: `workload`,
+`cluster-setup`, `platform`, `unclear`, or `none` when nothing is wrong. The benchmark counts
+how many answers were right, unclear and wrong. An answer that is `unclear` where you know the
+side is allowed. A wrong side fails the gate, also in an advisory scenario:
+
+```
+who acts:      79 right, 14 unclear, 0 wrong (only wrong ones fail the gate)
+```
+
 The mutation gate is the one worth explaining. A suite where every scenario
 passes cannot distinguish an engine that reasons from one that keys on which
 analyzer happened to fire — both score a clean sweep. So each scenario also
@@ -217,7 +226,8 @@ Step 3 is the part only you can do. **The draft carries the engine's own
 answer, which is not ground truth.** Committing it unedited produces a
 scenario that can only ever confirm what the engine already thinks. Decide
 what actually happened; if the engine got it wrong, keep the true answer and
-mark it `advisory: true`.
+mark it `advisory: true`. Fill in `who` from what happened, not from what
+the report says. The draft leaves it open for that reason.
 
 A scenario the engine fails is worth more than one it passes — see the hard
 set above for why.

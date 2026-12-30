@@ -141,7 +141,7 @@ kubectl -n prod get configmap pay-config -o yaml
 <p>Since version 1.1.0, <a href="../../">KubeTective</a> names the missing object. It reads the message of the kubelet, so it needs no permission to read Secrets.</p>
 <pre><code>kubetective investigate deployment/&lt;name&gt; -n prod
 </code></pre>
-<p>This is the output for an incident recorded on a real cluster, where a deployment mounts a Secret that was never created. Workload names are anonymised.</p>
+<p>This is the detailed output (<code>--details</code> since version 1.7.0) for an incident recorded on a real cluster, where a deployment mounts a Secret that was never created. Workload names are anonymised.</p>
 <pre><code>╭──────────────────────────────────────────────────╮
 │ INCIDENT: deployment/ns-1/workload-1             │
 │ Status: MISSINGCONFIG                            │
