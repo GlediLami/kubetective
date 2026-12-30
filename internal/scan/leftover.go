@@ -25,6 +25,8 @@ type deadPod struct {
 	name, reason string
 	old          bool
 	at           time.Time
+	born         time.Time
+	stopped      time.Time
 	owner        metav1.OwnerReference
 	repeats      bool          // it can be one of a loop
 	ran          time.Duration // from its creation to its end
@@ -32,7 +34,7 @@ type deadPod struct {
 }
 
 func deadPodOf(p *corev1.Pod, reason string, old bool) deadPod {
-	d := deadPod{name: p.Name, reason: reason, old: old, at: k8scollect.FailedAt(p), repeats: k8scollect.CanRepeat(p), revision: k8scollect.RevisionHash(p)}
+	d := deadPod{name: p.Name, reason: reason, old: old, at: k8scollect.FailedAt(p), born: p.CreationTimestamp.Time, stopped: k8scollect.StoppedAt(p), repeats: k8scollect.CanRepeat(p), revision: k8scollect.RevisionHash(p)}
 	d.ran = d.at.Sub(p.CreationTimestamp.Time)
 	if len(p.OwnerReferences) > 0 {
 		d.owner = p.OwnerReferences[0]
@@ -127,13 +129,13 @@ func (c controllers) fate(w model.ResourceRef, d deadPod) fate {
 // keepsFailing reports a workload that is ready and loses one pod after the other.
 // These pods come back.
 func keepsFailing(g *group, replacedPods []deadPod, now time.Time) (pods []deadPod, l analyze.Loss) {
-	var ago []time.Duration
+	var fails []analyze.Fail
 	for _, d := range replacedPods {
 		if d.repeats && d.owner.Kind != "Job" && analyze.CurrentRevision(d.revision, g.revisions) {
-			pods, ago = append(pods, d), append(ago, now.Sub(d.at))
+			pods, fails = append(pods, d), append(fails, analyze.Fail{Born: now.Sub(d.born), Stopped: now.Sub(d.stopped), Ago: now.Sub(d.at)})
 		}
 	}
-	l, yes := analyze.KeepsFailing(ago)
+	l, yes := analyze.KeepsFailing(fails)
 	if !yes {
 		return nil, l
 	}

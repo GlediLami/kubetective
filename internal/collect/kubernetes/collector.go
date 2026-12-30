@@ -1027,6 +1027,7 @@ func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.Sourc
 	}
 	if pod.Status.Phase == corev1.PodFailed {
 		payload["failed_seconds"], payload["can_repeat"] = secondsSince(FailedAt(pod), now), CanRepeat(pod)
+		payload["created_seconds"], payload["stopped_seconds"] = secondsSince(pod.CreationTimestamp.Time, now), secondsSince(StoppedAt(pod), now)
 	}
 	if pod.Status.Phase == corev1.PodSucceeded {
 		payload["succeeded_seconds"] = secondsSince(FailedAt(pod), now)

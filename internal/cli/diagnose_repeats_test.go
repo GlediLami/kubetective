@@ -46,6 +46,18 @@ func every(gap, last time.Duration, n int) (out []time.Duration) {
 	return out
 }
 
+// life is 15 seconds, or less when the pod before it failed later than that. There is one
+// replica, so a pod is created when the one before it is gone.
+func life(l lost, pods []lost) time.Duration {
+	d := 15 * time.Second
+	for _, o := range pods {
+		if gap := o.ago - l.ago; gap > 0 {
+			d = min(d, gap)
+		}
+	}
+	return d
+}
+
 // loses is a Deployment whose pods failed one after the other, and one pod that runs.
 func loses(ready int32, pods ...lost) []runtime.Object {
 	objs := healthy("own").objects()
@@ -55,7 +67,7 @@ func loses(ready int32, pods ...lost) []runtime.Object {
 	objs = append(objs, old)
 	for i, l := range pods {
 		p := objs[2].(*corev1.Pod).DeepCopy()
-		p.Name, p.CreationTimestamp = "own-abc12-"+string(rune('a'+i/26))+string(rune('a'+i%26)), ago(l.ago+15*time.Second)
+		p.Name, p.CreationTimestamp = "own-abc12-"+string(rune('a'+i/26))+string(rune('a'+i%26)), ago(l.ago+life(l, pods))
 		start := p.CreationTimestamp
 		p.Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: l.reason, Message: l.message, StartTime: &start,
 			ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "Error", FinishedAt: ago(l.ago)}}}}}

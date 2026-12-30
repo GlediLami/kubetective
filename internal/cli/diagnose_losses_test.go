@@ -60,6 +60,55 @@ func TestAWorkloadThatIsEvictedByItsNodeAgainAndAgain(t *testing.T) {
 	}
 }
 
+// waves are replicas that fail together. Each one is created when one of the wave before
+// failed, and those of the first wave ran for a day.
+func waves(message string, replicas int, ago ...time.Duration) (out []lost) {
+	for w := range ago {
+		for i := range replicas {
+			at := ago[w] + time.Duration(i)*time.Second
+			born := at + 24*time.Hour
+			if w+1 < len(ago) {
+				born = ago[w+1] + time.Duration(i)*time.Second
+			}
+			out = append(out, lost{at, "Evicted", message, func(p *corev1.Pod) { p.CreationTimestamp = metav1.NewTime(time.Now().Add(-born)) }})
+		}
+	}
+	return out
+}
+
+// A node under pressure evicts all replicas that it has. When the next ones work, that is over.
+func TestReplicasThatAreEvictedTogether(t *testing.T) {
+	hourly := every(time.Hour, 2*time.Minute, 6)
+	for name, c := range map[string]struct {
+		pods []lost
+		want model.Severity // INFO when it is over
+	}{
+		"3 at once":                     {waves(nodeLow, 3, 2*time.Minute), model.SevInfo},
+		"10 at once":                    {waves(nodeLow, 10, 2*time.Minute), model.SevInfo},
+		"the next node was full too":    {waves(nodeLow, 3, 2*time.Minute, 5*time.Minute), model.SevInfo},
+		"two waves an hour apart":       {waves(nodeLow, 10, 2*time.Minute, 62*time.Minute), model.SevInfo},
+		"two waves, four hours apart":   {waves(nodeLow, 10, 2*time.Minute, 4*time.Hour), model.SevInfo},
+		"own limit, 1 replica":          {waves(ownLimit, 1, time.Minute, 2*time.Minute, 3*time.Minute), model.SevHigh},
+		"own limit, 3 replicas":         {waves(ownLimit, 3, time.Minute, 2*time.Minute, 3*time.Minute), model.SevHigh},
+		"a wave every hour, five hours": {waves(nodeLow, 3, hourly...), model.SevWarning},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := diagnose(t, fake.NewSimpleClientset(loses(1, c.pods...)...), "deployment", "own")
+			r, text := scanText(t, loses(1, c.pods...))
+			if res.Incident.Severity != c.want {
+				t.Errorf("%+v", res.Incident)
+			}
+			if c.want == model.SevInfo {
+				if topHypothesis(res) != nil || !strings.Contains(res.Incident.Note, "all replicas are ready without it") || len(r.Items) != 0 {
+					t.Errorf("%+v\n%s", res.Incident, text)
+				}
+			} else if len(r.Items) != 1 || r.Items[0].Severity != c.want {
+				t.Errorf("scan:\n%s", text)
+			}
+		})
+	}
+}
+
 func TestAWorkloadThatLosesAPodNowAndThen(t *testing.T) {
 	pods := evictedAt(ownLimit, every(16*time.Minute, 2*time.Minute, 90)...)
 	res := diagnose(t, fake.NewSimpleClientset(loses(1, pods...)...), "deployment", "own")
