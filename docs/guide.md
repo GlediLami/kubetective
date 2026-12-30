@@ -349,14 +349,15 @@ example that you can fit to them. What the account may not read is one line of t
 
 #### Restarted once
 
-A container can crash once, start again and work since then. Nothing is broken then, so it is no
-problem of the scan. It gets a line below the problems:
+A container can crash, start again and work since then. Nothing is broken then, so it is no
+problem of the scan, however often it restarted. What counts is how long it is ready since the last
+crash. It gets a line below the problems:
 
 ```
 $ kubetective scan
 nothing is broken (1 pods checked)
 
-restarted once, and not broken now: 1 workload(s):
+restarted, and not broken now: 1 workload(s):
 
   deployment/prod/once
     Container app of pod/prod/once-abc12-x1 restarted once, 4 minutes ago (Error, exit code 1). It runs and is ready since then. Before that it logged: "ERROR: first start"
@@ -364,11 +365,31 @@ restarted once, and not broken now: 1 workload(s):
 ...
 ```
 
-- The container has to be ready and up for a minute or more. Until then it counts as broken.
-- With a second restart it counts as broken. That is how a crash loop begins.
+| The container | What the scan says |
+|---|---|
+| Is not ready, waits for its next start, or is up for less than a minute | Broken |
+| Restarted once, or is ready for 10 minutes or more | A line, INFO |
+| Restarted twice or more, and is ready for less than 10 minutes | A line, WARNING: `recovered 4 minutes ago, after 3 restarts`. Kubernetes waits up to 5 minutes between two starts, so this can be a crash loop between two crashes |
+| Restarted 5 times or more in the life of a pod that is 3 hours old or older, and at least once a day on average | A line, WARNING: `restarted 70 times in 3 days`. It has who acts and a next step |
+
+- With a WARNING in this list, the first line does not say that nothing is broken:
+
+```
+nothing fails right now, but 2 workload(s) crashed more than once and can fail again (4 pods checked)
+```
+
+- When the containers of a node end at the same time, the node or its container runtime restarted.
+  All pods that crashed within 5 minutes of it and are ready again are one line. A crash for lack of
+  memory keeps its own line. One pod is enough when the node says that it was not ready then.
+
+```
+node node-a, or only its container runtime, restarted at 2026-12-30 16:39 UTC (9 minutes ago). The node is Ready since 16:40 UTC. 2 workload(s) on it restarted with it and are ready again: deployment/prod/dns, deployment/prod/kindnet
+```
+
 - If something around it is still broken, it is a problem with the severity WARNING. An example is
   a service that it needs and that has no endpoints.
-- The scan investigates and shows five of these workloads. It posts nothing to Slack for them alone.
+- The scan investigates and shows five of these workloads. It posts to Slack only for
+  one that restarts again and again. With `--state` a crash loop that pauses is not new after that.
 - `investigate` says the same in a NOTE. When it knows the cause, such as an OOM kill, it names the
   cause with the severity WARNING.
 
@@ -846,7 +867,7 @@ would say so too. A pod in `CrashLoopBackOff` alone does not say why. NEXT still
 
 If several workloads on one node have the same symptom, a [scan](#what-a-scan-finds) gives none of
 them to its owner. The reason and a note under the list name the node. Workloads that restarted
-once and are ready again count for that note too.
+and are ready again count for that note too.
 
 **Not visible** lists what the answer could not take into account. No collector reads the control
 plane. The report says so only when the answer is platform or unclear and the control plane could

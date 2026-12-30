@@ -52,7 +52,7 @@ The `scan` tool of the MCP server returns the same.
 | `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error. Each kind is there once |
 | `not_covered` | Areas that no scan looks at. Always there |
 | `too_early` | What began to fail or to start [a moment ago](guide.md#too-early-to-say). It has the fields of an item. Missing when there is nothing. While it is there, an empty `items` does not mean that nothing is broken |
-| `restarted` | Workloads that [restarted once](guide.md#restarted-once) and are fine since then. They have the fields of an item, and they are not broken. Missing when there are none. `restarted_skipped` counts the ones over the limit of five |
+| `restarted` | Workloads that [restarted](guide.md#restarted-once) and are ready since then. They have the fields of an item, and they are not broken. `status` is `RESTARTED`, `RECOVERED` for one that is ready for less than 10 minutes after several restarts, or `RECURRING` for one that restarts again and again. The last two have the severity `WARNING`. Missing when there are none. `restarted_skipped` counts the ones over the limit of five |
 | `risks` | [Risks](guide.md#risks), apart from `items`. Always there, and empty when there are none |
 | `notes` | Sentences for people about what is no problem, such as suspended updates |
 | `custom_resources` | How many kinds and objects of [custom resources](guide.md#custom-resources) were read. `not_allowed` lists the kinds that the account may not read, `limits` what stopped the reading early |

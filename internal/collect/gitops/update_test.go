@@ -504,3 +504,41 @@ func TestUpdateThatIsNotThere(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// A source can have users that this scan did not read.
+func TestUsersOfABrokenSource(t *testing.T) {
+	uses := strings.Replace(kustomizationHead, "spec: {", "spec: {targetNamespace: prod, ", 1) + okStatus
+	here := strings.Replace(brokenGit(), "namespace: flux-system", "namespace: prod", 1)
+	for name, c := range map[string]struct {
+		objs                    []string
+		ns                      string
+		refuse                  bool
+		failing, unused, unsure string
+	}{
+		"used elsewhere":          {objs: []string{brokenGit(), kustomizationHead + okStatus}, ns: "dev"},
+		"used by this namespace":  {objs: []string{brokenGit(), uses}, ns: "prod", failing: "gitrepository/flux-system/flux-system <kustomization/flux-system/apps"},
+		"it is in this namespace": {objs: []string{here}, ns: "prod", unsure: "gitrepository/prod/flux-system"},
+		"everything was read":     {objs: []string{brokenGit()}, unused: "gitrepository/flux-system/flux-system"},
+		"releases were refused":   {objs: []string{brokenGit()}, refuse: true, unsure: "gitrepository/flux-system/flux-system"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var objs []*unstructured.Unstructured
+			for _, o := range c.objs {
+				objs = append(objs, parse(t, o))
+			}
+			dyn := updateClient(objs...)
+			if c.refuse {
+				dyn.PrependReactor("list", "helmreleases", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "helmreleases"}, "", nil)
+				})
+			}
+			us, err := List(context.Background(), dyn, allServed, c.ns, testNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if failingRefs(us) != c.failing || join(us.Unused) != c.unused || join(us.Unsure) != c.unsure {
+				t.Errorf("failing %q, unused %q, unsure %q", failingRefs(us), join(us.Unused), join(us.Unsure))
+			}
+		})
+	}
+}

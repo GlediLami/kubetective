@@ -58,7 +58,9 @@ type Updates struct {
 	// Suspended, Drifted, Held and Unused are no faults, only worth knowing. Held
 	// apps have automated sync, and it does not start.
 	Suspended, Drifted, Unused []model.ResourceRef
-	Held                       []Update
+	// Unsure are broken sources whose users could not all be read.
+	Unsure []model.ResourceRef
+	Held   []Update
 	// Missed are the kinds that could not be read.
 	Missed []string
 
@@ -102,7 +104,7 @@ func List(ctx context.Context, dyn dynamic.Interface, serves Serves, ns string, 
 			found[u.Ref] = &u
 		}
 	}
-	out.sort(order, found, now)
+	out.sort(order, found, ns, now)
 	return out, nil
 }
 
@@ -174,7 +176,7 @@ func touches(u *unstructured.Unstructured, ns string) bool {
 }
 
 // sort decides what each object that is not fine means for the others.
-func (us *Updates) sort(order []model.ResourceRef, found map[model.ResourceRef]*Update, now time.Time) {
+func (us *Updates) sort(order []model.ResourceRef, found map[model.ResourceRef]*Update, ns string, now time.Time) {
 	users := map[model.ResourceRef][]*Update{} // source to what takes from it
 	use := func(source model.ResourceRef, u *Update) {
 		if source.Name != "" && !slices.Contains(users[source], u) {
@@ -204,7 +206,13 @@ func (us *Updates) sort(order []model.ResourceRef, found map[model.ResourceRef]*
 			continue
 		}
 		if len(users[ref]) == 0 {
-			us.Unused = append(us.Unused, ref)
+			// In a scan of one namespace the users can be in another one.
+			switch {
+			case ns == "" && !slices.ContainsFunc(us.Missed, readsSource):
+				us.Unused = append(us.Unused, ref)
+			case ns == "" || ref.Namespace == ns:
+				us.Unsure = append(us.Unsure, ref)
+			}
 			continue
 		}
 		f, overdue := Failing{Update: *s}, s.Overdue(now)
@@ -245,6 +253,12 @@ func (us *Updates) sort(order []model.ResourceRef, found map[model.ResourceRef]*
 		}
 		return len(a.Affects) > len(b.Affects)
 	})
+}
+
+// readsSource reports a kind, as in Missed, whose objects take from a source.
+func readsSource(missed string) bool {
+	kind, _, _ := strings.Cut(missed, ".")
+	return kind == fluxKustomizationGVR.Resource || kind == fluxHelmReleaseGVR.Resource
 }
 
 func isSource(kind string) bool { return updateResources[kind].Group == sourceGroup }

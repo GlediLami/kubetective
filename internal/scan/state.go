@@ -134,6 +134,15 @@ func (s *State) report(items []Item, now time.Time) {
 	}
 }
 
+// keep renews what was reported before, and adds nothing.
+func (s *State) keep(now time.Time, keys ...string) {
+	for _, k := range keys {
+		if at, ok := s.Seen[k]; ok && now.Sub(at) <= forgetAfter {
+			s.Seen[k] = now
+		}
+	}
+}
+
 func (s *State) mark(now time.Time, keys ...string) {
 	for _, k := range keys {
 		s.Seen[k] = now

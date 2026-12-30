@@ -293,7 +293,7 @@ paths:
                       required: [target, cause]
                   restarted:
                     type: array
-                    description: Workloads that restarted once and are fine since then. They are not broken. At most five.
+                    description: 'Workloads that restarted and are ready since then. They are not broken. The status is RESTARTED, RECOVERED or RECURRING, and the last two can fail again. At most five.'
                     items:
                       type: object
                       additionalProperties: true

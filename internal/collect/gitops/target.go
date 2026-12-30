@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -176,6 +177,14 @@ func updateObservation(u Update, now time.Time) model.Observation {
 	}
 	if conds := condsOf(u.obj); conds["Remediated"].status == "True" {
 		p["rolled_back"] = true
+		for prefix, what := range map[string]string{"Rollback": "rollback", "Uninstall": "uninstall"} {
+			if strings.HasPrefix(conds["Remediated"].reason, prefix) {
+				p["remediation"] = what
+			}
+		}
+		if s := releaseChange(u.obj); s != "" {
+			p["release_change"] = s
+		}
 	}
 	if !u.Since.IsZero() && u.Broken() {
 		p["failing_seconds"] = int64(now.Sub(u.Since).Seconds())
@@ -184,6 +193,38 @@ func updateObservation(u Update, now time.Time) model.Observation {
 		p["object_group"] = g
 	}
 	return collect.NewObservation("gitops.update", source("GET "+u.Ref.String()), u.Since, u.Ref, p, 1.0)
+}
+
+// releaseChange says what differs between the release that failed and the one that
+// runs. The history of a HelmRelease has digests of the values, not the values.
+func releaseChange(u *unstructured.Unstructured) string {
+	list, _, _ := unstructured.NestedSlice(u.Object, "status", "history")
+	var failed, good map[string]any
+	for _, x := range list { // the newest comes first
+		h, _ := x.(map[string]any)
+		switch status := str(h, "status"); {
+		case status == "failed" && failed == nil:
+			failed = h
+		case (status == "deployed" || status == "superseded") && good == nil:
+			good = h
+		}
+	}
+	if failed == nil || good == nil {
+		return ""
+	}
+	from, to := str(good, "chartVersion"), str(failed, "chartVersion")
+	a, b := str(good, "configDigest"), str(failed, "configDigest")
+	switch {
+	case from == "" || to == "" || a == "" || b == "":
+		return ""
+	case from != to && a != b:
+		return fmt.Sprintf("the chart (from %s to %s) and the values", from, to)
+	case from != to:
+		return fmt.Sprintf("the chart (from %s to %s, with the same values)", from, to)
+	case a != b:
+		return fmt.Sprintf("the values (the chart is %s as before)", to)
+	}
+	return ""
 }
 
 var (

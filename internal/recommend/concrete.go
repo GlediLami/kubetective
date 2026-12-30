@@ -161,6 +161,9 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		}
 		for _, key := range []string{"logs", "log"} {
 			if m := find(logLineRE, labels[key]); m != nil && isError(m[1]) {
+				if inClaim(h.Claim, m[1]) {
+					return "fix what that line of the log names" + again
+				}
 				return fmt.Sprintf("fix what the log names: %s%s", m[1], again)
 			}
 		}
@@ -349,11 +352,17 @@ func update(res *api.InvestigationResult) string {
 	if f.Object.Name != "" {
 		object = f.Object.String()
 	}
+	if s := rolledBack(target, f); s != "" {
+		return s
+	}
 	switch f.Class {
-	case analyze.UpdateHealth:
+	case analyze.UpdateHealth, analyze.UpdateTimeout:
 		if f.Object.Name != "" && f.Object.Namespace != "" {
 			group, _ := failed.Payload["object_group"].(string)
 			return lookAt(f.Object.String(), group)
+		}
+		if f.Class == analyze.UpdateTimeout {
+			return "find what did not get ready in time: kubetective scan"
 		}
 	case analyze.UpdateLogin:
 		return fmt.Sprintf("check the credentials that %s uses, and whether they still have access", source)
@@ -391,12 +400,40 @@ func update(res *api.InvestigationResult) string {
 		return "find the pods behind the webhook that the message names, and check why they do not answer"
 	case analyze.UpdateNoKind:
 		return "install the CRD first, or use the version that the cluster has"
-	case analyze.UpdateTimeout:
-		return "find what did not get ready in time: kubetective scan"
 	case analyze.UpdateTest:
 		return "read the log of the test pod of the chart"
 	case analyze.UpdateNotSeen:
 		return "check that the controller for this kind runs"
+	}
+	return ""
+}
+
+// rolledBack is for a release that Flux took back because it did not get ready. The
+// workload is the old one again, so looking at it shows nothing.
+func rolledBack(target model.Observation, f analyze.UpdateFault) string {
+	if f.Class != analyze.UpdateHealth && f.Class != analyze.UpdateTimeout {
+		return ""
+	}
+	object, where := "", "the values or the chart"
+	if f.Object.Name != "" {
+		object = f.Object.String()
+	}
+	if s, _ := target.Payload["release_change"].(string); s != "" {
+		where = s
+	}
+	switch target.Payload["remediation"] {
+	case "rollback":
+		s := fmt.Sprintf("look at what the update changed in %s of %s", where, target.Resource)
+		if object != "" {
+			s += ", because " + object + " did not get ready with it"
+		}
+		return s + ". Flux went back, so the old version runs now"
+	case "uninstall":
+		s := fmt.Sprintf("look at %s of %s", where, target.Resource)
+		if object != "" {
+			s += ", because " + object + " did not get ready with it"
+		}
+		return s + ". Flux removed the release after that, so nothing of it runs now"
 	}
 	return ""
 }
@@ -500,6 +537,14 @@ func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 }
 
 // isError reports a log line that names an error, and not just the last one.
+// inClaim reports whether the cause quotes a log line already. One of the two can be
+// cut shorter than the other.
+func inClaim(claim, quote string) bool {
+	const enough = 40
+	r := []rune(strings.TrimRight(quote, `"…`))
+	return len(r) > 1 && strings.Contains(claim, string(r[:min(len(r), enough)]))
+}
+
 func isError(line string) bool {
 	_, ok := analyze.ErrorLine(model.Observation{Payload: map[string]any{"lines": []string{line}}})
 	return ok || strings.HasPrefix(line, `"panic:`)

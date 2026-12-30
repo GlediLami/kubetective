@@ -64,7 +64,7 @@ if the fact is only a hint.
 |---|---|
 | `log.snippet` | `lines` |
 | `container.waiting` | `container`, `reason`, `message`, `last_reason`, `last_exit_code`, `restarts` |
-| `container.terminated` | `container`, `reason`, `message`, `exit_code`, `restarts` |
+| `container.terminated` | `container`, `reason`, `message`, `exit_code`, `restarts`, `pod_age_seconds` |
 | `container.spec` | `container`, `image`, `limits`, `requests` |
 | `event.recorded` | `reason`, `message`, `type`, `count` |
 | `node.condition` | `type`, `status`, `reason`, `message` |

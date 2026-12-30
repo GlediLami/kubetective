@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -1145,11 +1146,16 @@ func containerStateObservation(pod *corev1.Pod, ctr *corev1.Container, res model
 // previousTermination records how the container ended before its last restart.
 // A container is in the terminated state only for a moment. After that it waits
 // or runs again, and the kill that matters is in lastState alone. Only a
-// termination inside the window counts, or an old one would be reported forever.
+// termination inside the window counts, or an old one would be reported forever. A
+// container that crashes regularly gets more time, see analyze.StillCounts.
 func previousTermination(pod *corev1.Pod, container string, res model.ResourceRef, ref model.SourceRef, window api.Window) []model.Observation {
 	for _, st := range pod.Status.ContainerStatuses {
 		t := st.LastTerminationState.Terminated
-		if st.Name != container || t == nil || st.State.Terminated != nil || t.FinishedAt.IsZero() || !window.Contains(t.FinishedAt.Time) {
+		if st.Name != container || t == nil || st.State.Terminated != nil || t.FinishedAt.IsZero() {
+			continue
+		}
+		age := window.End.Sub(pod.CreationTimestamp.Time)
+		if !window.Contains(t.FinishedAt.Time) && !analyze.StillCounts(int64(st.RestartCount), window.End.Sub(t.FinishedAt.Time), age, 0) {
 			continue
 		}
 		if t.ExitCode == 0 && t.Reason != "OOMKilled" {
@@ -1162,6 +1168,8 @@ func previousTermination(pod *corev1.Pod, container string, res model.ResourceRe
 			"message":   t.Message,
 			"restarts":  st.RestartCount,
 			"previous":  true,
+
+			"pod_age_seconds": int64(max(age, 0).Seconds()),
 		}, 1.0)}
 	}
 	return nil

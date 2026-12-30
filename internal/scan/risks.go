@@ -253,7 +253,7 @@ func (s *State) freshRisks(risks []Risk, now time.Time) (out []Risk, known int) 
 // WorthPosting reports whether a chat should hear about this result. A note alone
 // is no reason to write to people.
 func (r *Result) WorthPosting() bool {
-	if len(r.Items) > 0 || r.CaughtUp > 0 {
+	if len(r.Items) > 0 || r.CaughtUp > 0 || slices.ContainsFunc(r.Restarted, Item.recurring) {
 		return true
 	}
 	for _, k := range r.Risks {

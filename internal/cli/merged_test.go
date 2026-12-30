@@ -50,7 +50,7 @@ func TestRestartsTogetherWithOldEvents(t *testing.T) {
 		"once, and it runs":              {restartedTimes(1, "Error", 1, 15*time.Minute, true), nil, model.SevInfo, true, 0, 1},
 		"once, killed by its probe":      {restartedTimes(1, "Error", 137, 4*time.Minute, true), probeKill(5 * time.Minute), model.SevWarning, true, 0, 1},
 		"once, and the events are old":   {restartedTimes(1, "Error", 137, 15*time.Minute, true), probeKill(16 * time.Minute), model.SevInfo, true, 0, 1},
-		"again and again":                {restartedTimes(4, "Error", 1, 4*time.Minute, true), backOff(5 * time.Minute), model.SevHigh, false, 1, 0},
+		"again and again":                {restartedTimes(4, "Error", 1, 4*time.Minute, true), backOff(5 * time.Minute), model.SevWarning, false, 0, 1}, // it is ready since four minutes
 		"never restarted, events only":   {healthy("once"), append(probeKill(16*time.Minute), backOff(16*time.Minute)...), model.SevInfo, false, 0, 0},
 		"once, and not ready since then": {restartedTimes(1, "Error", 137, 4*time.Minute, false), probeKill(5 * time.Minute), model.SevHigh, false, 1, 0},
 	} {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -89,6 +90,7 @@ type Item struct {
 	node      string              // of the pod
 	unread    []string            // what its investigation could not read
 	noLog     string              // the cause without log text
+	back      *back               // it crashed, and is ready again
 	nextNoLog string              // the next step without log text
 	key       string              // in the state file, when it is not the target
 	seen      []string            // keys of what this item explains
@@ -157,11 +159,11 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	if opt.Since <= 0 {
 		opt.Since = 30 * time.Minute
 	}
-	items, once, young, total, err := broken(ctx, client, opt)
+	seen, err := broken(ctx, client, opt)
 	notice := ""
 	if apierrors.IsForbidden(err) && opt.Namespace == "" && opt.Fallback != "" {
 		opt.Namespace = opt.Fallback
-		if items, once, young, total, err = broken(ctx, client, opt); apierrors.IsForbidden(err) {
+		if seen, err = broken(ctx, client, opt); apierrors.IsForbidden(err) {
 			return nil, fmt.Errorf("this account may not list pods in all namespaces, and not in namespace %s either. Name one that you may read: kubetective scan -n <namespace>. To see what is missing: kubetective doctor -n <namespace> (%w)", opt.Namespace, err)
 		}
 		notice = narrowedTo(opt.Namespace)
@@ -175,6 +177,7 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	if err != nil {
 		return nil, err
 	}
+	items, total := seen.failing, seen.total
 	if total == 0 && opt.Namespace != "" {
 		// An empty list is also what a namespace that does not exist gives.
 		if _, err := client.CoreV1().Namespaces().Get(ctx, opt.Namespace, metav1.GetOptions{}); apierrors.IsNotFound(err) {
@@ -189,13 +192,15 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	risks, freshCerts, missed := findRisks(ctx, client, opt)
 	res := &Result{PodsScanned: total, Unchecked: unchecked, Namespace: opt.Namespace, Notice: notice, NotCovered: NotCovered, left: map[string]int{}, now: opt.Now}
 	res.uncheck(missed...)
+	res.uncheck(seen.unchecked...)
+	res.Notes = seen.nodes
 	others, err := lookBeyond(ctx, client, opt, items, meta, res)
 	if err != nil {
 		return nil, err
 	}
 	updates, custom := others.updates, others.custom
-	res.addEarly(slices.Concat(others.early, young, fresh, freshCerts), items, updates)
-	res.addRestarted(once, items, opt)
+	res.addEarly(slices.Concat(others.early, seen.young, fresh, freshCerts), items, updates)
+	res.addRestarted(seen.back, items, opt)
 	if opt.State != nil {
 		var note string
 		if note, res.CaughtUp = opt.State.catchUp(updates, custom, risks, opt.Now); note != "" {
@@ -262,29 +267,39 @@ func (r *Result) skip(items []Item) {
 	}
 }
 
-// broken groups the unhealthy pods by workload, the widest failure first. once are
-// the workloads that are fine again after one restart, and young those whose pods
-// may still be starting.
-func broken(ctx context.Context, client kubernetes.Interface, opt Options) (failing, once, young []Item, total int, err error) {
+// podScan is what the pods say.
+type podScan struct {
+	failing   []Item // the widest failure first
+	back      []Item // crashed, and ready again
+	young     []Item // may still be starting
+	total     int
+	nodes     []string // a line for each node that restarted
+	unchecked []string
+}
+
+// broken groups the unhealthy pods by workload.
+func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*podScan, error) {
 	type group struct {
 		Item
 		worst   int // symptom rank of the pod to investigate
 		now     int // pods failing inside the window
 		old     int // pods that failed before it
 		healthy int
-		once    *Item // a pod that is fine again
-		young   *Item // a pod that had no time to start
+		back    []*back // pods that are ready again after a crash
+		young   *Item   // a pod that had no time to start
 	}
+	res := &podScan{}
 	groups := map[string]*group{}
-	stuck := map[string]*Item{} // deletions that do not finish, by workload
+	lost := map[string][]lostPod{} // by node
+	stuck := map[string]*Item{}    // deletions that do not finish, by workload
 	for next := ""; ; {
 		list, err := client.CoreV1().Pods(opt.Namespace).List(ctx, metav1.ListOptions{Limit: pageSize, Continue: next})
 		if err != nil {
-			return nil, nil, nil, 0, fmt.Errorf("list pods: %w", err)
+			return nil, fmt.Errorf("list pods: %w", err)
 		}
 		for i := range list.Items {
 			p := &list.Items[i]
-			total++
+			res.total++
 			if k8scollect.Overdue(p.DeletionTimestamp, opt.Now) {
 				w := k8scollect.WorkloadOf(p)
 				if stuck[w.String()] == nil {
@@ -295,6 +310,9 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (fail
 			}
 			if p.DeletionTimestamp != nil {
 				continue // on its way out: neither a failure nor a sign of health
+			}
+			if l, ok := lostOf(p, opt.Now.Add(-opt.Since)); ok && p.Spec.NodeName != "" {
+				lost[p.Spec.NodeName] = append(lost[p.Spec.NodeName], l)
 			}
 			w := k8scollect.WorkloadOf(p)
 			g := groups[w.String()]
@@ -317,10 +335,9 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (fail
 				g.healthy++
 				g.PodsTotal++
 				continue
-			case reason == "" || strings.HasPrefix(reason, restartedOnce):
-				if reason != "" && g.once == nil {
-					g.once = &Item{Type: TypeWorkload, Target: w, Symptom: reason, pod: model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name}}
-					g.once.key = restartedKey(*g.once)
+			case reason == "":
+				if b := cameBack(p, opt); b != nil {
+					g.back = append(g.back, b)
 				}
 				g.healthy++
 				g.PodsTotal++
@@ -346,11 +363,15 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (fail
 			break
 		}
 	}
+	restarts, refused := nodeRestarts(ctx, client, lost)
+	if refused {
+		res.unchecked = append(res.unchecked, "nodes")
+	}
 	out := []Item{} // never null in JSON
 	for _, g := range groups {
 		if g.young != nil && g.now == 0 {
 			g.young.PodsTotal = g.PodsTotal
-			young = append(young, *g.young)
+			res.young = append(res.young, *g.young)
 		}
 		// Evicted and failed pods stay in the API long after their workload
 		// recovered. That is litter, not an incident, and it does not make a
@@ -360,9 +381,10 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (fail
 			g.Pods = g.now
 		case g.old > 0 && g.healthy == 0:
 			g.Pods, g.PodsTotal = g.old, g.old
-		case g.once != nil && stuck[g.Target.String()] == nil:
-			g.once.PodsTotal = g.PodsTotal
-			once = append(once, *g.once)
+		case len(g.back) > 0 && stuck[g.Target.String()] == nil:
+			if it, ok := backItem(g.Item, g.back, restarts); ok {
+				res.back = append(res.back, it)
+			}
 			continue
 		default:
 			continue
@@ -379,11 +401,23 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (fail
 		}
 		return out[i].Target.String() < out[j].Target.String()
 	})
-	sort.Slice(once, func(i, j int) bool { return once[i].Target.String() < once[j].Target.String() })
-	return out, once, young, total, nil
+	sort.Slice(res.back, func(i, j int) bool {
+		a, b := res.back[i], res.back[j]
+		if a.back.State != b.back.State {
+			return a.back.State > b.back.State
+		}
+		return a.Target.String() < b.Target.String()
+	})
+	for _, n := range slices.Sorted(maps.Keys(restarts)) {
+		if len(restarts[n].took) > 0 {
+			res.nodes = append(res.nodes, restarts[n].note(n, opt.Now))
+		}
+	}
+	res.failing = out
+	return res, nil
 }
 
-// restarted starts the symptom of a pod that is up again after a crash.
+// restarted starts the symptom of a pod that crashed and is not back for long enough.
 const restarted = "restarted: "
 
 // problem names what is wrong with a pod. old is set when it failed before the
@@ -402,15 +436,8 @@ func problem(p *corev1.Pod, opt Options) (reason string, old bool) {
 	}
 	// Up or starting again, after a crash inside the window.
 	for _, s := range p.Status.ContainerStatuses {
-		if t := s.LastTerminationState.Terminated; t != nil && t.Reason != "Completed" && t.FinishedAt.After(start) {
-			why := t.Reason
-			if why == "" {
-				why = fmt.Sprintf("exit code %d", t.ExitCode)
-			}
-			if !settled(s, opt.Now) {
-				return restarted + why, false
-			}
-			reason = restartedOnce + why
+		if b := backOf(p, s, opt); b != nil && b.State == analyze.NotBack {
+			return restarted + b.why(), false
 		}
 	}
 	return reason, false
@@ -446,7 +473,7 @@ func failedAt(p *corev1.Pod) time.Time {
 func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) {
 	var res *api.InvestigationResult
 	defer func() {
-		if strings.HasPrefix(it.Symptom, restartedOnce) {
+		if it.back != nil {
 			it.inPast(res)
 		}
 	}()
@@ -522,6 +549,10 @@ func (r *Result) Shared() *Result {
 	for i := range out.Items {
 		out.Items[i].Who = out.Items[i].Who.Shared()
 	}
+	out.Restarted = slices.Clone(r.Restarted)
+	for i := range out.Restarted {
+		out.Restarted[i].Who = out.Restarted[i].Who.Shared()
+	}
 	return &out
 }
 
@@ -536,7 +567,8 @@ func (r *Result) WithoutLogs() *Result {
 	}
 	out.Restarted = slices.Clone(r.Restarted)
 	for i := range out.Restarted {
-		out.Restarted[i].Cause = out.Restarted[i].noLog
+		it := &out.Restarted[i]
+		it.Cause, it.Next = it.noLog, it.nextNoLog
 	}
 	return &out
 }

@@ -143,7 +143,8 @@ func updateItems(ctx context.Context, us *gitops.Updates, items []Item, meta map
 		held = append(held, fmt.Sprintf("%s (differs from Git since some time after its last sync, %s, %s ago)", u.Ref, u.LastSync.UTC().Format("2006-01-02 15:04 UTC"), analyze.Age(opt.Now.Sub(u.LastSync))))
 	}
 	note("automated sync is on, and a newer revision of Git did not go in. A sync window of the project is one possible reason: %s", held)
-	note("Flux cannot fetch these, and nothing uses them: %s", names(us.Unused))
+	note("Flux cannot fetch these, and no active Kustomization or HelmRelease uses them: %s", names(us.Unused))
+	note("Flux cannot fetch these, and this scan could not read everything that may use them: %s", names(us.Unsure))
 	return out
 }
 

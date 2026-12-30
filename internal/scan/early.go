@@ -150,6 +150,8 @@ func (r *Result) quiet() string {
 		return fmt.Sprintf("nothing new (%d known problem(s), %d pods checked)", r.Known, r.PodsScanned)
 	case len(r.TooEarly) > 0:
 		return fmt.Sprintf("too early to say whether something is broken: %d thing(s) changed a moment ago (%d pods checked)", len(r.TooEarly), r.PodsScanned)
+	case r.canFailAgain() > 0:
+		return fmt.Sprintf("nothing fails right now, but %d workload(s) crashed more than once and can fail again (%d pods checked)", r.canFailAgain(), r.PodsScanned)
 	}
 	return fmt.Sprintf("nothing is broken (%d pods checked)", r.PodsScanned)
 }
