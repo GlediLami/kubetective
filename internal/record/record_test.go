@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -282,6 +283,9 @@ func writeLines(path string, lines []string) error {
 // TestRecordFilePermissions pins the security-review fix: incident files and
 // the store directory must be owner-only (they may hold log snippets).
 func TestRecordFilePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no such modes, the home directory is private there")
+	}
 	dir := filepath.Join(t.TempDir(), "store")
 	s := NewStore(dir)
 	inc := &model.Incident{ID: "incident-perm", Observations: []model.Observation{testObservation("pod.state", time.Now())}}
