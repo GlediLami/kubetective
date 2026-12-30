@@ -62,7 +62,7 @@ type Item struct {
 	Error      string                   `json:"error,omitempty"`
 
 	pod    model.ResourceRef
-	unread []string // what its investigation was not allowed to read
+	unread []string // what its investigation could not read
 }
 
 // Result is a ranked scan.
@@ -77,7 +77,8 @@ type Result struct {
 	Namespace string `json:"namespace,omitempty"`
 	// Notice says that the scan covers less than was asked for.
 	Notice string `json:"notice,omitempty"`
-	// Unchecked names the kinds this identity may not list.
+	// Unchecked names the kinds that could not be read: this identity may not, or
+	// the API server gave an error.
 	Unchecked []string `json:"unchecked,omitempty"`
 	// NotCovered names the areas that no scan looks at.
 	NotCovered []string `json:"not_covered"`
@@ -346,7 +347,7 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 	}
 	it.Dependents = len(res.Dependents)
 	for _, g := range res.EvidenceGaps {
-		if g.Category == model.GapPermission && g.Expected != "" {
+		if (g.Category == model.GapPermission || g.Category == model.GapReadFailed) && g.Expected != "" {
 			it.unread = append(it.unread, g.Expected)
 		}
 	}

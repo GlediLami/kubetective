@@ -389,3 +389,20 @@ func TestDoctorSaysWhatIsLimited(t *testing.T) {
 		t.Errorf("full access: %s", s)
 	}
 }
+
+// A timeout hides as much as a refusal does.
+func TestScanNamesAFailedRead(t *testing.T) {
+	c := up(t, brokenImage("web"))
+	c.PrependReactor("list", "events", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewTimeoutError("etcd", 1)
+	})
+	res, err := scan.Run(context.Background(), c, newEngine(k8scollect.New(c)), scan.Options{Since: 30 * time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	res.Text(&b)
+	if !strings.Contains(b.String(), "not checked, because they could not be read: events") {
+		t.Errorf("text %s", &b)
+	}
+}

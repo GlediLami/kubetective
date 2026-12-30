@@ -60,8 +60,9 @@ a scan never checks: Flux, Argo CD, Helm releases, volume usage, storage systems
 fails when that is not allowed. Use it for a scheduled scan, so that lost rights do not look
 like a quiet cluster.
 
-The last lines of a scan name what it did not check. A kind that your account may not list is
-on a line of its own. The areas that no scan looks at are always there.
+The last lines of a scan name what it did not check. A kind that could not be read is
+on a line of its own, because your account may not read it or because the API server gave an
+error, such as a timeout. The areas that no scan looks at are always there.
 
 `kubetective doctor` asks the API server what your account may read. This changes nothing.
 
