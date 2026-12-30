@@ -5,6 +5,7 @@
 package alertgroup
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -208,7 +209,7 @@ func group(p *alert.Payload, units []*unit) *model.AlertGroup {
 	for _, a := range p.Alerts {
 		one := model.GroupedAlert{Alert: a.Display()}
 		if a.Target.Name == "" {
-			one.Reason = "it names no Kubernetes target"
+			one.Reason = cmp.Or(a.Why, "it names no Kubernetes target")
 			g.NotExplained = append(g.NotExplained, one)
 			continue
 		}

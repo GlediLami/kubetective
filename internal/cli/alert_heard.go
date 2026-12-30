@@ -143,7 +143,7 @@ func factsOf(p *alert.Payload, res *api.InvestigationResult) []affected {
 	for _, a := range alerts {
 		f := affected{Single: a, from: p.Kind, res: res}
 		if f.explains, f.why = report.Explains(a.Name, res); a.Target.Name == "" {
-			f.res, f.explains, f.why = nil, false, "it names no Kubernetes target"
+			f.res, f.explains, f.why = nil, false, cmp.Or(a.Why, "it names no Kubernetes target")
 		}
 		out = append(out, f)
 	}

@@ -12,6 +12,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/GlediLami/kubetective/internal/alert"
 	"github.com/GlediLami/kubetective/internal/alertgroup"
@@ -68,7 +69,7 @@ func (t topic) new() bool { return len(t.unnamed)+len(t.changed) > 0 }
 // gone after a restart. Then the full answer comes once more.
 type answerer struct {
 	investigate func(ctx context.Context, target model.ResourceRef, window time.Duration, a *model.FiringAlert) (*api.InvestigationResult, error)
-	pod         func(ctx context.Context, ns, name string) (*corev1.Pod, error)
+	cluster     alertgroup.Cluster
 	send        func(ctx context.Context, p *alert.Payload, text, link string) (string, error)
 	window      time.Duration
 	baseURL     string
@@ -78,7 +79,7 @@ type answerer struct {
 }
 
 func newAnswerer(answers *reply.Client, st config.Settings, baseURL, kubeconfig, kubeCtx string) *answerer {
-	a := &answerer{send: answers.SendWithLink, window: 30 * time.Minute, baseURL: baseURL, now: time.Now, said: map[string]*explained{}, pod: podReader(kubeconfig, kubeCtx)}
+	a := &answerer{send: answers.SendWithLink, window: 30 * time.Minute, baseURL: baseURL, now: time.Now, said: map[string]*explained{}, cluster: clusterReader(kubeconfig, kubeCtx)}
 	if d, err := time.ParseDuration(st.Since); err == nil && d > 0 {
 		a.window = d
 	}
@@ -88,22 +89,61 @@ func newAnswerer(answers *reply.Client, st config.Settings, baseURL, kubeconfig,
 	return a
 }
 
-// podReader reads single pods, to find the ones of one workload.
-func podReader(kubeconfig, kubeCtx string) func(context.Context, string, string) (*corev1.Pod, error) {
-	return func(ctx context.Context, ns, name string) (*corev1.Pod, error) {
+// clusterReader reads single pods, to find the ones of one workload, and the nodes, to
+// find the one that an alert is about.
+func clusterReader(kubeconfig, kubeCtx string) alertgroup.Cluster {
+	connect := func() (kubernetes.Interface, error) {
 		choice, err := chooseCluster(kubeconfig, kubeCtx)
 		if err != nil {
 			return nil, err
 		}
 		client, _, err := k8scollect.Client(choice.kubeconfig, choice.context)
-		if err != nil {
-			return nil, err
-		}
-		return client.CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{})
+		return client, err
+	}
+	return alertgroup.Cluster{
+		Nodes: func(ctx context.Context) ([]corev1.Node, bool) {
+			client, err := connect()
+			if err != nil {
+				return nil, false
+			}
+			return k8scollect.AllNodes(ctx, client)
+		},
+		Pod: func(ctx context.Context, ns, name string) (*corev1.Pod, error) {
+			client, err := connect()
+			if err != nil {
+				return nil, err
+			}
+			return client.CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{})
+		},
 	}
 }
 
-func (a *answerer) handle(ctx context.Context, p *alert.Payload) error {
+func (a *answerer) handle(ctx context.Context, asked *alert.Payload) error {
+	p := alertgroup.FindNodes(ctx, asked, a.cluster)
+	if p.Target.Name == "" {
+		return a.reply(ctx, p, report.Unplaced(p.Unplaced()), "")
+	}
+	err := a.answer(ctx, p)
+	var left alert.Left
+	if errors.As(err, &left) {
+		return leftOf(asked, p, left)
+	}
+	return err
+}
+
+// leftOf names what was left out the way the notification did, because its sender
+// repeats it like that.
+func leftOf(asked, found *alert.Payload, left alert.Left) alert.Left {
+	var out alert.Left
+	for i, a := range found.Alerts {
+		if t := asked.Alerts[i].Target; slices.Contains(left, a.Target) && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (a *answerer) answer(ctx context.Context, p *alert.Payload) error {
 	window := p.Window
 	if window == 0 {
 		window = a.window
@@ -120,7 +160,7 @@ func (a *answerer) handle(ctx context.Context, p *alert.Payload) error {
 	}
 	cause := together.Of(res)
 	if asked || cause == nil {
-		return a.reply(ctx, p, report.Plain(res), report.Link(a.baseURL, res))
+		return a.reply(ctx, p, plainAnswer(p, res), report.Link(a.baseURL, res))
 	}
 	key, facts := causeKey(p, cause.Key(), cause.Text), factsOf(p, res)
 	if old := a.earlier(key); old != nil {
@@ -132,10 +172,10 @@ func (a *answerer) handle(ctx context.Context, p *alert.Payload) error {
 					known[0].News = append(known[0].News, report.AlertLine(u))
 				}
 			}
-			return report.Pointer(res, known[0])
+			return withUnplaced(p, report.Pointer(res, known[0]))
 		})
 	}
-	if err := a.reply(ctx, p, report.Plain(res), report.Link(a.baseURL, res)); err != nil {
+	if err := a.reply(ctx, p, plainAnswer(p, res), report.Link(a.baseURL, res)); err != nil {
 		return err
 	}
 	// The answer names one alert. The others are news the next time.
@@ -144,9 +184,21 @@ func (a *answerer) handle(ctx context.Context, p *alert.Payload) error {
 	return nil
 }
 
+// plainAnswer is the answer about one target, with the alerts that have none.
+func plainAnswer(p *alert.Payload, res *api.InvestigationResult) string {
+	return withUnplaced(p, report.Plain(res))
+}
+
+func withUnplaced(p *alert.Payload, text string) string {
+	if more := report.Unplaced(p.Unplaced()); more != "" {
+		return text + "\n" + more
+	}
+	return text
+}
+
 // many answers a notification with several targets.
 func (a *answerer) many(ctx context.Context, p *alert.Payload, window time.Duration) error {
-	ans, err := alertgroup.Run(ctx, p, alertgroup.Options{Pod: a.pod,
+	ans, err := alertgroup.Run(ctx, p, alertgroup.Options{Pod: a.cluster.Pod,
 		Investigate: func(ctx context.Context, t model.ResourceRef, f *model.FiringAlert) (*api.InvestigationResult, error) {
 			return a.investigate(ctx, t, window, f)
 		}})

@@ -65,6 +65,11 @@ type Payload struct {
 type Single struct {
 	Name   string
 	Target model.ResourceRef
+	// Host is set for an alert about a machine whose node the labels do not name.
+	// Until the cluster was asked, Target has only what the labels say.
+	Host Host
+	// Why says why an alert about a node has no target.
+	Why string
 	// Severity is the label of that name in lower case, and can be anything.
 	Severity string
 	// Since is when it began to fire. A later time than before means that it was
@@ -144,14 +149,19 @@ func (p *Payload) Without(old func(Single) bool) bool {
 	}
 	p.Before += len(p.Alerts) - len(left)
 	p.Alerts = left
+	p.pick()
+	return true
+}
+
+// pick takes the first target and the name of its alert.
+func (p *Payload) pick() {
 	p.Target = p.Targets()[0]
 	for _, a := range p.Alerts {
 		if a.Target == p.Target {
 			p.AlertName = a.Name
-			break
+			return
 		}
 	}
-	return true
 }
 
 // Parse extracts an investigation seed from a provider webhook payload.
@@ -184,7 +194,10 @@ func Parse(kind Kind, body []byte) (*Payload, error) {
 }
 
 func (p *Payload) validate() error {
-	if !isName(p.Target.Name) || p.Target.Namespace != "" && !isName(p.Target.Namespace) {
+	if why := p.lost(); why != "" && p.Target.Name == "" {
+		return fmt.Errorf("%w: %s", ErrNoTarget, why)
+	}
+	if !isName(p.Target.Name) && !isHost(p.Target) || p.Target.Namespace != "" && !isName(p.Target.Namespace) {
 		return ErrNoTarget
 	}
 	return nil
@@ -246,7 +259,8 @@ func (p *Payload) fromAlerts(alerts []labelAlert) error {
 		}
 		firing = true
 		ref, ok := targetFromLabels(a.Labels)
-		one := Single{Target: ref}
+		m := machineOf(a.Labels)
+		one := Single{Target: ref, Host: m.host, Why: m.why}
 		one.Name, _ = a.Labels["alertname"].(string)
 		i, dup := seen[one]
 		if !dup {
@@ -355,7 +369,7 @@ func parsePagerDuty(body []byte) (*Payload, error) {
 		var ev pdEventV2
 		if err := json.Unmarshal(body, &ev); err == nil {
 			p.SourceID = firstNonEmpty(p.SourceID, ev.Event.ID)
-			p.Target, _ = targetFromLabels(ev.Event.Data.Details)
+			p.fromLabels(ev.Event.Data.Details)
 		}
 	}
 
@@ -372,7 +386,7 @@ func parsePagerDuty(body []byte) (*Payload, error) {
 	if s, ok := w.Data.Incident.TriggerSummaryData["subject"].(string); ok && s != "" {
 		candidates = append(candidates, s)
 	}
-	if (p.Target == model.ResourceRef{}) {
+	if (p.Target == model.ResourceRef{}) && p.lost() == "" {
 		for _, c := range candidates {
 			if ref, ok := targetFromText(c); ok {
 				p.Target = ref
@@ -431,7 +445,7 @@ func parseGrafana(body []byte) (*Payload, error) {
 			return nil, err
 		}
 		p.Description = firstNonEmpty(strings.TrimSpace(un.Message), p.Description)
-		if (p.Target == model.ResourceRef{}) {
+		if (p.Target == model.ResourceRef{}) && p.lost() == "" {
 			for _, c := range []string{un.Title, un.Message} {
 				if ref, ok := targetFromText(c); ok {
 					p.Target = ref
@@ -458,12 +472,11 @@ func parseGrafana(body []byte) (*Payload, error) {
 	p.AlertName = firstNonEmpty(lg.RuleName, p.Title)
 	p.Description = strings.TrimSpace(lg.Message)
 	for _, m := range lg.EvalMatches {
-		if ref, ok := targetFromLabels(m.Tags); ok {
-			p.Target = ref
+		if p.fromLabels(m.Tags) {
 			break
 		}
 	}
-	if (p.Target == model.ResourceRef{}) {
+	if (p.Target == model.ResourceRef{}) && p.lost() == "" {
 		for _, c := range []string{lg.Title, lg.Message, lg.RuleName} {
 			if ref, ok := targetFromText(c); ok {
 				p.Target = ref
@@ -561,8 +574,8 @@ var labelKeys = []labelHint{
 // when Prometheus had to rename the namespace of the metric, and for the
 // controller metrics of kube-state-metrics, which have no pod of their own.
 func targetFromLabels(labels map[string]any) (model.ResourceRef, bool) {
-	if node, ok := nodeFromLabels(labels); ok {
-		return node, true
+	if m := machineOf(labels); m.about {
+		return m.target()
 	}
 	ns := ""
 	for _, k := range []string{"exported_namespace", "kubernetes_namespace_name", "namespace"} {
@@ -596,29 +609,6 @@ func targetFromLabels(labels map[string]any) (model.ResourceRef, bool) {
 		return model.ResourceRef{Kind: "namespace", Namespace: ns, Name: ns}, true
 	}
 	return model.ResourceRef{}, false
-}
-
-// nodeAlertRE matches the alerts of kube-prometheus about a node.
-var nodeAlertRE = regexp.MustCompile(`^Kube(?:Node[A-Z]|let[A-Z])`)
-
-// nodeFromLabels finds an alert about a node. Many alerts about a pod have the
-// label "node" too, so it counts only when nothing else can be meant. The labels
-// namespace and pod of such an alert are often those of kube-state-metrics.
-func nodeFromLabels(labels map[string]any) (model.ResourceRef, bool) {
-	text := func(k string) string { s, _ := labels[k].(string); return s }
-	name := text("exported_node") // then "node" is where the exporter runs
-	if name == "" {
-		name = text("node")
-	}
-	if !isName(name) {
-		return model.ResourceRef{}, false
-	}
-	names := func(k labelHint) bool { return text(k.key) != "" }
-	about := nodeAlertRE.MatchString(text("alertname")) || !slices.ContainsFunc(labelKeys, names)
-	if !about && strings.Contains(text("pod"), "kube-state-metrics") && text("condition")+text("effect") != "" {
-		about = !slices.ContainsFunc(labelKeys, func(k labelHint) bool { return k.key != "pod" && k.key != "namespace" && names(k) })
-	}
-	return model.ResourceRef{Kind: "node", Name: name}, about
 }
 
 // kindNameRE recognizes "deployment/checkout", "pod checkout-7f84c9" etc.

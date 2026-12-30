@@ -33,7 +33,7 @@ func parseAlertPayload(typeStr, file string) (*alert.Payload, error) {
 	}
 	p, err := alert.Parse(kind, body)
 	if err != nil {
-		if errors.Is(err, alert.ErrNoTarget) {
+		if err == alert.ErrNoTarget {
 			return nil, fmt.Errorf("%s alert: no Kubernetes target in the payload - add a pod, deployment or namespace label (Alertmanager, Grafana), a resource name in the incident title (PagerDuty), or kind/name text (Slack)", typeStr)
 		}
 		return nil, err
@@ -147,6 +147,15 @@ alerts it explains and which it does not explain.`,
 					return err
 				}
 			}
+			cluster := clusterReader(kubeconfig, context)
+			p = alertgroup.FindNodes(cmd.Context(), p, cluster)
+			unplaced := report.Unplaced(p.Unplaced())
+			if p.Target.Name == "" {
+				if answer {
+					sendAnswer(cmd, st, p, unplaced, "")
+				}
+				return errors.New(unplaced)
+			}
 			one := func(ctx contextPkg.Context, target model.ResourceRef, f *model.FiringAlert) (*api.InvestigationResult, error) {
 				if target.Namespace == "" && namespace != "" && target.Kind != "node" {
 					target.Namespace = namespace
@@ -156,7 +165,7 @@ alerts it explains and which it does not explain.`,
 				return runInvestigationPipeline(ctx, target, window, opts)
 			}
 			if len(p.Targets()) > 1 {
-				ans, err := alertgroup.Run(cmd.Context(), p, alertgroup.Options{Investigate: one, Pod: podReader(kubeconfig, context), Budget: cliBudget})
+				ans, err := alertgroup.Run(cmd.Context(), p, alertgroup.Options{Investigate: one, Pod: cluster.Pod, Budget: cliBudget})
 				if err != nil {
 					return err
 				}
@@ -169,8 +178,11 @@ alerts it explains and which it does not explain.`,
 			if err != nil {
 				return err
 			}
+			if unplaced != "" {
+				fmt.Fprintln(textErr(cmd), "note:", unplaced)
+			}
 			if answer {
-				sendAnswer(cmd, st, p, report.Plain(res), report.Link(baseURL, res))
+				sendAnswer(cmd, st, p, plainAnswer(p, res), report.Link(baseURL, res))
 			}
 			shown := res
 			if format == "text" {

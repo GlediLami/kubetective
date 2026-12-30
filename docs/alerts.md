@@ -301,13 +301,31 @@ in the answer only when you set `owner_keys` in the [settings](configuration.md#
 | PagerDuty | The incident title, for example `deployment/checkout in namespace prod`, then the service name |
 | Slack | The command text: `deployment/checkout ns=prod since=2h` |
 
-**Alerts about a node.** `KubeNodeNotReady` and other alerts that begin with `KubeNode` or `Kubelet`
-lead to the node in their label `node`. Their labels `namespace` and `pod` belong to
-kube-state-metrics and are not used. An alert with another name leads to a node when `node` is the
-only label that names something. If a pod or a workload is named too, that is the target, because
-many alerts say on which node a pod runs. The alerts of the node exporter, such as
-`NodeFilesystemSpaceFillingUp`, have only the address of the node, so its pod is the target. In text
-write `node/NAME`.
+**Alerts about a node.** These lead to the node, and never to the exporter that reported them:
+
+- Alerts whose name begins with `KubeNode` or `Kubelet`, such as `KubeNodeNotReady`.
+- Alerts of the node exporter, such as `NodeFilesystemSpaceFillingUp`, `NodeMemoryHighUtilization` and
+  `NodeClockSkewDetected`. Your own rules count too when their label `job` names the node exporter.
+- An alert with another name, when `node` is the only label that names something. If a pod or a
+  workload is named too, that is the target, because many alerts say on which node a pod runs.
+
+The node is looked up in this order:
+
+1. The label `node`.
+2. A node of the cluster with the name or the address in `instance`.
+3. A node with the name in `nodename`.
+4. The node on which the pod of the exporter runs.
+
+Steps 2 and 3 read the list of nodes. If no node is found, nothing is investigated, and the answer
+says why:
+
+```
+NodeClockSkewDetected is firing. It was not investigated: it is about a machine, and no node of this cluster has the name or address in its labels.
+```
+
+This is so for a machine that is not part of the cluster. `KubeletDown` names no node, because it means
+that Prometheus sees no kubelet at all. If it comes alone, the payload is refused with this reason.
+In text write `node/NAME`.
 
 A payload that names no Kubernetes target is refused with a message. A label counts only if
 its value can be the name of a Kubernetes object: small letters, digits, dots and dashes.

@@ -21,14 +21,14 @@ func TestTargetOfANodeAlert(t *testing.T) {
 		"deployment, and a node":  {`"alertname":"KubeDeploymentReplicasMismatch","deployment":"api","node":"worker-1",` + ksm, "deployment/monitoring/api"},
 		"exporter with a node":    {`"alertname":"KubePodNotReady","exported_namespace":"prod","exported_pod":"api-1","node":"worker-1","condition":"true",` + ksm, "pod/prod/api-1"},
 		"namespace, and a node":   {`"alertname":"OurRule","namespace":"prod","node":"worker-1"`, "namespace/prod"},
-		"a node alert without it": {`"alertname":"KubeNodeNotReady","namespace":"monitoring"`, "namespace/monitoring"},
-		"a node with a bad name":  {`"alertname":"KubeNodeNotReady","node":"a b; rm","namespace":"monitoring"`, "namespace/monitoring"},
+		"a node alert without it": {`"alertname":"KubeNodeNotReady","namespace":"monitoring"`, ""},
+		"a node with a bad name":  {`"alertname":"KubeNodeNotReady","node":"a b; rm","namespace":"monitoring"`, ""},
 	} {
 		var labels map[string]any
 		if err := json.Unmarshal([]byte("{"+c.labels+"}"), &labels); err != nil {
 			t.Fatal(err)
 		}
-		if ref, _ := targetFromLabels(labels); ref.String() != c.want {
+		if ref, ok := targetFromLabels(labels); ok != (c.want != "") || ok && ref.String() != c.want {
 			t.Errorf("%s: %s, want %s", name, ref, c.want)
 		}
 	}

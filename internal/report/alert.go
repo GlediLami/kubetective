@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/GlediLami/kubetective/internal/alert"
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/score"
@@ -158,6 +159,16 @@ func Failed(a *model.FiringAlert, target model.ResourceRef) string {
 		return Firing(a) + "\n" + text
 	}
 	return text
+}
+
+// Unplaced says that alerts about a node were not investigated, and why. It is empty
+// for none.
+func Unplaced(alerts []alert.Single) string {
+	var lines []string
+	for _, a := range alerts {
+		lines = append(lines, clean(a.Display()+" is firing. It was not investigated: "+a.Why+"."))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // AlertLines says what the investigation means for the alert, or returns nil
