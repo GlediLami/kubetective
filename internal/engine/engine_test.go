@@ -9,9 +9,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/analyze/crashloop"
@@ -122,7 +124,18 @@ func oomFixture(t *testing.T) (client *fake.Clientset, podName string) {
 		Count:          3,
 		LastTimestamp:  metav1.Time{Time: start.Add(6 * time.Minute)},
 	}
-	return fake.NewSimpleClientset(pod, rs, dep, node, ev), podName
+	return answerLogs(fake.NewSimpleClientset(pod, rs, dep, node, ev)), podName
+}
+
+// answerLogs answers log requests like the fake client does by itself. Without
+// it, the fake client first formats the request for an error that nobody sees.
+// That reads a nil time and recovers, which can crash the test binary on some
+// Windows machines (golang/go#81238).
+func answerLogs(c *fake.Clientset) *fake.Clientset {
+	c.PrependReactor("get", "pods/log", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &runtime.Unknown{Raw: []byte("fake logs")}, nil
+	})
+	return c
 }
 
 // TestInvestigatePodTarget is the pod-target investigation test: a real
@@ -370,7 +383,7 @@ func TestAdaptiveCollectionLoop(t *testing.T) {
 			}},
 		},
 	}
-	client := fake.NewSimpleClientset(pod, node)
+	client := answerLogs(fake.NewSimpleClientset(pod, node))
 	wrapped := &adaptiveCollector{inner: k8scollect.New(client)}
 
 	reg := collect.NewRegistry()
