@@ -404,12 +404,12 @@ kubetective action incident-1792155417-checkout
 ACTION PREVIEW (read-only - nothing has been applied)
   act-41cd35a3  rollback
     target:  deployment/prod/checkout
-    dry run: kubectl rollout undo deployment/checkout -n prod --dry-run=client
+    dry run: kubectl rollout undo deployment/checkout -n prod --to-revision=1 --dry-run=client
     risk:    MEDIUM
 
 # apply it (nothing happens without --yes)
 kubetective action incident-1792155417-checkout --apply act-41cd35a3 --yes</code></pre>
-      <p>Available actions are a deployment rollback and a pod restart.</p>
+      <p>Available actions are a deployment rollback and a pod restart. A rollback goes to the newest revision that has ready pods. The preview names the cluster, and warns when Flux or Argo CD can undo the change.</p>
 
       <h3>Share an incident safely</h3>
       <pre><code>kubetective sanitize incident-1792155417-checkout
@@ -661,7 +661,7 @@ kubectl -n kubetective port-forward deployment/kubetective 8080:8080</code></pre
         <li>Without Prometheus, CPU throttling is a guess from a very small CPU limit and probe
         timeouts. The score stays below 80% then.</li>
       </ul>
-      <p>The engine is tested on 99 incidents on every commit. 64 were recorded on a real cluster
+      <p>The engine is tested on 101 incidents on every commit. 66 were recorded on a real cluster
       with faults put there on purpose. The others are written by hand or recorded from a fake one.
       All pass, but the rules were written with them in view, so this number does not predict how
       it does on your cluster. On 21 incidents it had never seen, version 1.6 named the cause of

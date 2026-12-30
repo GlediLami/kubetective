@@ -34,6 +34,14 @@ and `scaledobjects` of KEDA. If you use `deploy/scheduled-scan.yaml`, apply that
   it up.
 - **Kueue:** a Job whose queue does not exist, or that asks for more than the queue can ever give, is no
   longer told to wait. `scan` finds such Jobs.
+- **Healthy pods blamed for old events:** a pod that had waited for a node, a volume or an image and runs now
+  is no longer reported as broken.
+- **Rollbacks:** `action` offers the newest revision that has ready pods, and never one that is known to fail. When
+  none has, it says so and the risk is higher. It covers bad images too. After `--apply` it gives a command to
+  check the result instead of claiming success.
+- **"Fixed by":** an action that was applied counts as a fix only after a later investigation finds the
+  workload healthy. If the cause comes back, the report says that the action was tried.
+- An application that never opens its port is no longer said to start slowly for certain.
 - **Refused reads:** when the account may not read endpoints or pods, a healthy service or a network policy
   is no longer blamed. The report lists what could not be read.
 - Flux objects in another namespace than the workload, such as `flux-system`, are found.
@@ -54,7 +62,7 @@ and `scaledobjects` of KEDA. If you use `deploy/scheduled-scan.yaml`, apply that
 - `alerts.base_url` or `KUBETECTIVE_BASE_URL` adds a link to your web console to each answer.
 - The queue that holds a Job, and the reason that Kueue gives.
 - The report names the application, the revision and the minutes between the deploy and the failure.
-- A change that Flux could not apply is listed, also when the workload is healthy.
+- A change that Flux or Argo CD could not apply is listed, also when the workload is healthy.
 - A target that does not exist gives names that are similar.
 - A workload with 0 replicas gets a note that says so, and who did that when a mark shows it.
 
