@@ -357,3 +357,71 @@ func TestRepeatKeyKeepsProvidersApart(t *testing.T) {
 		t.Error("a PagerDuty incident would get no note after an Alertmanager alert")
 	}
 }
+
+func firingGroup(pods ...string) string {
+	var alerts []string
+	for _, p := range pods {
+		alerts = append(alerts, fmt.Sprintf(`{"status":"firing","labels":{"alertname":"X","namespace":"prod","pod":%q}}`, p))
+	}
+	return `{"version":"4","status":"firing","alerts":[` + strings.Join(alerts, ",") + `]}`
+}
+
+// A group is sent again when an alert joins it. Only the new target is looked at.
+func TestAlertsGroupThatGrows(t *testing.T) {
+	a, got, clock := startAlerts(t)
+	asks := func(pods ...string) string {
+		t.Helper()
+		w := send(a, "alertmanager", firingGroup(pods...), bearer(testToken))
+		if w.Code != http.StatusAccepted {
+			return "ignored"
+		}
+		p := <-got
+		var out []string
+		for _, r := range p.Targets() {
+			out = append(out, r.Name)
+		}
+		return fmt.Sprintf("%s, before %d", strings.Join(out, " "), p.Before)
+	}
+	for _, c := range [][2]string{{"a-1 b-1", "a-1 b-1, before 0"}, {"b-1 a-1", "ignored"}, {"a-1 b-1 c-1", "c-1, before 2"}, {"c-1", "ignored"}} {
+		if s := asks(strings.Fields(c[0])...); s != c[1] {
+			t.Errorf("%s: got %q, want %q", c[0], s, c[1])
+		}
+	}
+	clock.add(alertRepeat + time.Second)
+	if s := asks("a-1", "b-1", "c-1"); s != "a-1 b-1 c-1, before 0" {
+		t.Errorf("later: %q", s)
+	}
+}
+
+// What one answer did not get to has another chance when the group repeats.
+func TestAlertsLeftTargets(t *testing.T) {
+	got := make(chan string, 10)
+	a := &Alerts{Token: testToken, Handle: func(_ context.Context, p *alert.Payload) error {
+		var names []string
+		for _, r := range p.Targets() {
+			names = append(names, r.Name)
+		}
+		got <- strings.Join(names, " ")
+		if len(names) > 2 {
+			return alert.Left(p.Targets()[2:])
+		}
+		return nil
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.Start(ctx)
+	send(a, "alertmanager", firingGroup("a-1", "b-1", "c-1", "d-1"), bearer(testToken))
+	if s := <-got; s != "a-1 b-1 c-1 d-1" {
+		t.Fatal(s)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if send(a, "alertmanager", firingGroup("a-1", "b-1", "c-1", "d-1"), bearer(testToken)).Code == http.StatusAccepted {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if s := <-got; !strings.HasSuffix(s, "d-1") || strings.Contains(s, "a-1") {
+		t.Errorf("the second time: %s", s)
+	}
+}

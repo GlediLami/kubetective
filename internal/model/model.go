@@ -258,6 +258,48 @@ type FiringAlert struct {
 	Provider string `json:"provider"`
 }
 
+// AlertGroup is one answer for a notification with alerts about several targets.
+type AlertGroup struct {
+	Alerts  int `json:"alerts"`  // firing alerts in the notification, each name and target once
+	Targets int `json:"targets"` // different targets that they name
+	// Causes are what the facts of several targets name, the largest first.
+	Causes []SharedCause `json:"causes"`
+	// NotExplained has every alert that none of the causes explains, with a reason.
+	NotExplained []GroupedAlert `json:"not_explained"`
+	// AnsweredBefore counts alerts whose target was investigated a moment ago.
+	AnsweredBefore int `json:"answered_before,omitempty"`
+	// Truncated counts alerts that the sender left out.
+	Truncated int `json:"truncated,omitempty"`
+}
+
+// SharedCause is one object that the verdicts of several targets blame.
+type SharedCause struct {
+	ID         string  `json:"id"`   // kind/name
+	Kind       string  `json:"kind"` // service | registry | image | admission | node
+	Name       string  `json:"name"`
+	Text       string  `json:"text"`
+	Confidence float64 `json:"confidence"` // the lowest of the verdicts
+	Who        *Who    `json:"who"`
+	Next       string  `json:"next"`
+	// Behind is the alerting workload that serves the service, with its own cause.
+	Behind      string `json:"behind,omitempty"`
+	BehindCause string `json:"behind_cause,omitempty"`
+	// Explains has the alerts that are known to be about this. Possible has the
+	// ones whose target has this cause, while the alert can mean something else.
+	Explains []GroupedAlert `json:"explains"`
+	Possible []GroupedAlert `json:"possible"`
+	// Record is the record of one of the investigations.
+	Record string `json:"record,omitempty"`
+}
+
+// GroupedAlert is one alert of a group.
+type GroupedAlert struct {
+	Alert  string `json:"alert,omitempty"` // cleaned for display
+	Target string `json:"target,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	Record string `json:"record,omitempty"`
+}
+
 // Recommendation is deterministic first (rule table); the LLM can paraphrase
 // but never invent actions outside the typed table.
 type Recommendation struct {

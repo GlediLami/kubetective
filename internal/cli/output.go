@@ -111,6 +111,25 @@ func (g *exitGate) severity() model.Severity {
 	return model.Severity(s)
 }
 
+// finishAll is finish for several verdicts. The worst one counts.
+func (g *exitGate) finishAll(renderErr error, all []*api.InvestigationResult, missing int) error {
+	var failed error
+	if g.threshold != "" && missing > 0 {
+		failed = &exitError{code: exitFailed, err: fmt.Errorf("%d target(s) were not investigated", missing)}
+	}
+	for _, res := range all {
+		err := g.finish(renderErr, res)
+		var e *exitError
+		if err != nil && (!errors.As(err, &e) || e.code == exitVerdict) {
+			return err
+		}
+		if err != nil {
+			failed = err
+		}
+	}
+	return failed
+}
+
 // finish compares the verdict with the threshold after it was printed.
 func (g *exitGate) finish(renderErr error, res *api.InvestigationResult) error {
 	if renderErr != nil || g.threshold == "" || res.Incident == nil {

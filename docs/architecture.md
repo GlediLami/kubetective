@@ -84,6 +84,13 @@ when enough workloads are broken. A comparison never names a cause.
 The adoption gate and the causality discipline (no `CAUSED_BY` claims without
 mechanism, direction, and exclusivity) keep the output honest by construction.
 
+An alert notification can name many targets. `internal/alertgroup` investigates up to ten of them,
+one after the other, and compares the verdicts with the same `internal/together` as a scan. Whether an
+alert is explained is decided by `report.Explains`, which knows the alerts of kube-prometheus. The
+queue, the limits and the memory of targets are in `internal/server/alerts.go`. The memory of causes that
+were answered is in `internal/cli/alert_answer.go`. Both are lost with a restart, and then an answer
+comes twice and not never.
+
 ## Safety model
 
 - **Read-only by default.** Investigation never mutates the cluster.

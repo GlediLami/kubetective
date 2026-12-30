@@ -673,17 +673,11 @@ func (g *grouping) storageClasses(ctx context.Context, client kubernetes.Interfa
 
 // who is the answer that all investigated members give, or unclear.
 func (g *grouping) who(list []string) *model.Who {
-	var first *model.Who
-	for _, w := range list {
-		o := g.verdict[w].Who
-		if o == nil || first != nil && (o.Side != first.Side || o.Resource != first.Resource) {
-			return &model.Who{Side: model.SideUnclear, Reason: "The workloads of the group do not have the same answer."}
-		}
-		if first == nil {
-			first = &model.Who{Side: o.Side, Resource: o.Resource, Reason: o.Reason}
-		}
+	answers := make([]*model.Who, len(list))
+	for i, w := range list {
+		answers[i] = g.verdict[w].Who
 	}
-	return first
+	return together.Who(answers)
 }
 
 // byDeploy finds a deploy of Flux or Argo CD that came shortly before several of

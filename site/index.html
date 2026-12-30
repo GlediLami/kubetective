@@ -547,6 +547,8 @@ kubetective alert grafana --file alert.json</code></pre>
   | kubetective alert pagerduty</code></pre>
 
       <h3>Answer in the Slack thread</h3>
+      <p>One notification can hold many alerts. The answer names the common cause, the alerts that it
+      explains, and the ones that it does not explain (v1.8.0 or later).</p>
       <p>With <code>--reply</code>, the verdict is posted in the Slack thread of the alert, or as a
       note on the PagerDuty incident. <code>kubetective serve</code> can also receive the webhooks
       directly. The tokens and the setup are in the

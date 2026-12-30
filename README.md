@@ -63,6 +63,9 @@ Access to one namespace is enough. `scan` then covers that namespace and says so
 - **Finds what they share.** When many workloads fail at once, `scan` says what they
   [have in common](docs/guide.md#what-broken-workloads-have-in-common): a node, a zone, a storage
   class, a service that is down, a registry or a deploy. With the numbers of the healthy pods.
+- **Answers many alerts at once.** A group of Alertmanager or Grafana gets
+  [one reply](docs/alerts.md#many-alerts-one-answer): the common cause, the alerts it explains, and
+  the ones it does not explain.
 - **Says who acts.** The owner of the workload, whoever set the rules of the cluster, or the
   team that runs it. If the facts do not settle it, the answer is
   [unclear](docs/guide.md#who-acts).

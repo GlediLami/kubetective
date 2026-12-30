@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,6 +51,72 @@ type Payload struct {
 	SourceID    string        // provider-side alert identifier, if any
 	AlertName   string        // name of the alert rule, to find its message in a channel
 	ResponseURL string        // where a Slack slash command wants its answer
+	// Alerts are all firing alerts of the notification, each name and target
+	// once. Target is the one of these that comes first.
+	Alerts []Single
+	// Truncated counts alerts that the sender left out of the notification.
+	Truncated int
+	// Before counts alerts that were taken out, because their target was
+	// investigated a moment ago.
+	Before int
+}
+
+// Single is one alert of a notification. Its target is empty when it names none.
+type Single struct {
+	Name   string
+	Target model.ResourceRef
+}
+
+// Left are the targets of a notification that was answered without them, because
+// one answer has a limit. They should be looked at when the alert repeats.
+type Left []model.ResourceRef
+
+func (l Left) Error() string {
+	return fmt.Sprintf("%d target(s) of the notification were not looked at", len(l))
+}
+
+// Targets returns every target once, a workload before a bare namespace.
+func (p *Payload) Targets() []model.ResourceRef {
+	if len(p.Alerts) == 0 {
+		return []model.ResourceRef{p.Target}
+	}
+	var out, wide []model.ResourceRef
+	seen := map[model.ResourceRef]bool{}
+	for _, a := range p.Alerts {
+		switch {
+		case a.Target.Name == "" || seen[a.Target]:
+		case a.Target.Kind == "namespace":
+			wide = append(wide, a.Target)
+		default:
+			out = append(out, a.Target)
+		}
+		seen[a.Target] = true
+	}
+	if out = append(out, wide...); len(out) == 0 {
+		return []model.ResourceRef{p.Target} // it came from the title
+	}
+	return out
+}
+
+// Without takes the alerts for some targets out. What is left must name one.
+func (p *Payload) Without(old []model.ResourceRef) {
+	if len(old) == 0 {
+		return
+	}
+	p.Alerts = slices.DeleteFunc(p.Alerts, func(a Single) bool {
+		if !slices.Contains(old, a.Target) {
+			return false
+		}
+		p.Before++
+		return true
+	})
+	p.Target = p.Targets()[0]
+	for _, a := range p.Alerts {
+		if a.Target == p.Target {
+			p.AlertName = a.Name
+			break
+		}
+	}
 }
 
 // Parse extracts an investigation seed from a provider webhook payload.
@@ -95,12 +162,13 @@ func isName(s string) bool { return nameRE.MatchString(s) }
 // --- Alertmanager -----------------------------------------------------------
 //
 // Supported: the webhook_configs payload, version 4. One notification can hold
-// a whole group of alerts. The first firing one with a Kubernetes target is
-// investigated.
+// a whole group of alerts. Target is the first firing one with a Kubernetes
+// target, and Alerts has all of them.
 
 type alertmanagerWebhook struct {
 	Version      string         `json:"version"`
 	GroupKey     string         `json:"groupKey"`
+	Truncated    int            `json:"truncatedAlerts"`
 	Status       string         `json:"status"`
 	CommonLabels map[string]any `json:"commonLabels"`
 	Alerts       []labelAlert   `json:"alerts"`
@@ -124,7 +192,7 @@ func parseAlertmanager(body []byte) (*Payload, error) {
 	if len(w.Alerts) == 0 {
 		return nil, errors.New("alertmanager payload: no alerts[] found")
 	}
-	p.SourceID = w.GroupKey
+	p.SourceID, p.Truncated = w.GroupKey, max(w.Truncated, 0)
 	if err := p.fromAlerts(w.Alerts); err != nil {
 		return nil, err
 	}
@@ -135,13 +203,19 @@ func parseAlertmanager(body []byte) (*Payload, error) {
 // fromAlerts fills the payload from the first firing alert that names a
 // target, a workload before a bare namespace.
 func (p *Payload) fromAlerts(alerts []labelAlert) error {
-	firing := false
+	firing, seen := false, map[Single]bool{}
 	for _, a := range alerts {
 		if strings.EqualFold(a.Status, "resolved") {
 			continue
 		}
 		firing = true
 		ref, ok := targetFromLabels(a.Labels)
+		one := Single{Target: ref}
+		one.Name, _ = a.Labels["alertname"].(string)
+		if !seen[one] {
+			seen[one] = true
+			p.Alerts = append(p.Alerts, one)
+		}
 		if ok && (p.Target.Name == "" || (p.Target.Kind == "namespace" && ref.Kind != "namespace")) {
 			p.Target = ref
 			p.AlertName, _ = a.Labels["alertname"].(string)
@@ -296,11 +370,12 @@ type grafanaLegacy struct {
 }
 
 type grafanaUnified struct {
-	Title   string       `json:"title"`
-	State   string       `json:"state"`
-	Message string       `json:"message"`
-	RuleID  any          `json:"ruleId"` // a number in the legacy webhook
-	Alerts  []labelAlert `json:"alerts"`
+	Title     string       `json:"title"`
+	State     string       `json:"state"`
+	Message   string       `json:"message"`
+	RuleID    any          `json:"ruleId"` // a number in the legacy webhook
+	Truncated int          `json:"truncatedAlerts"`
+	Alerts    []labelAlert `json:"alerts"`
 }
 
 func parseGrafana(body []byte) (*Payload, error) {
@@ -312,6 +387,7 @@ func parseGrafana(body []byte) (*Payload, error) {
 	if len(un.Alerts) > 0 {
 		p.Title = strings.TrimSpace(un.Title)
 		p.SourceID, _ = un.RuleID.(string)
+		p.Truncated = max(un.Truncated, 0)
 		if err := p.fromAlerts(un.Alerts); err != nil {
 			return nil, err
 		}

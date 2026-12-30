@@ -79,6 +79,20 @@ func Of(res *api.InvestigationResult) *Cause {
 	return nil
 }
 
+// Who is the answer that all of them give, or unclear.
+func Who(answers []*model.Who) *model.Who {
+	var first *model.Who
+	for _, w := range answers {
+		if w == nil || first != nil && (w.Side != first.Side || w.Resource != first.Resource) {
+			return &model.Who{Side: model.SideUnclear, Reason: "The workloads do not have the same answer."}
+		}
+		if first == nil {
+			first = &model.Who{Side: w.Side, Resource: w.Resource, Reason: w.Reason}
+		}
+	}
+	return first
+}
+
 // OfNode is the cause of a node that is not ready.
 func OfNode(name string) *Cause {
 	return &Cause{Kind: Node, Name: name, Text: "node " + name + " is not ready", Next: "look at the node: kubectl describe node " + name}

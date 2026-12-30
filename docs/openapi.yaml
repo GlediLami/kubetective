@@ -388,7 +388,16 @@ paths:
           application/x-www-form-urlencoded: { schema: { type: object } }
       responses:
         '200': { description: 'Ignored: resolved, repeated, or without a Kubernetes target. Slack commands always get 200.' }
-        '202': { description: Accepted. }
+        '202':
+          description: Accepted. The answer comes in the channel of the alert.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: accepted }
+                  target: { type: string, description: The first target. }
+                  targets: { type: integer, description: 'How many targets the notification names, without the ones that were investigated a moment ago. One answer covers up to 10.' }
         '400': { description: Malformed payload or unknown provider. }
         '401': { description: Missing or wrong token or signature. }
         '503': { description: Too many alerts are waiting. }
@@ -771,6 +780,41 @@ components:
         category: { type: string, examples: [permission, not-found, read-failed, collector-down, no-metrics, analyzer-error], description: "permission: `expected` names what may not be read. not-found: the target does not exist." }
         expected: { type: string, description: 'What was not checked, in a few words.' }
 
+    AlertGroup:
+      type: object
+      description: One answer for a notification with alerts about several targets. Only in the JSON of `kubetective alert`.
+      required: [alerts, targets, causes, not_explained]
+      properties:
+        alerts: { type: integer }
+        targets: { type: integer }
+        answered_before: { type: integer, description: Alerts whose target was investigated a moment ago. }
+        truncated: { type: integer, description: Alerts that the sender left out. }
+        not_explained: { type: array, items: { $ref: '#/components/schemas/GroupedAlert' } }
+        causes:
+          type: array
+          items:
+            type: object
+            required: [id, kind, name, text, confidence, who, next, explains, possible]
+            properties:
+              id: { type: string }
+              kind: { type: string, enum: [service, registry, image, admission, node] }
+              name: { type: string }
+              text: { type: string }
+              confidence: { type: number, description: The lowest of the verdicts. }
+              who: { $ref: '#/components/schemas/Who' }
+              next: { type: string }
+              behind: { type: string, description: 'The alerting workload that serves the service.' }
+              behind_cause: { type: string }
+              explains: { type: array, items: { $ref: '#/components/schemas/GroupedAlert' } }
+              possible: { type: array, items: { $ref: '#/components/schemas/GroupedAlert' }, description: 'The target has this cause, but the alert can mean something else.' }
+              record: { type: string }
+    GroupedAlert:
+      type: object
+      properties:
+        alert: { type: string }
+        target: { type: string }
+        reason: { type: string }
+        record: { type: string }
     FiringAlert:
       type: object
       description: >-
@@ -838,6 +882,7 @@ components:
         check: { type: string, description: A read-only command that shows whether a fix worked., examples: [kubectl rollout status deployment/checkout -n prod] }
         evidence_gaps: { type: array, items: { $ref: '#/components/schemas/EvidenceGap' } }
         alert: { $ref: '#/components/schemas/FiringAlert' }
+        alert_group: { $ref: '#/components/schemas/AlertGroup' }
         dependents:
           type: array
           description: Workloads that call the target.

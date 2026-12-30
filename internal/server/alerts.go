@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/GlediLami/kubetective/internal/alert"
+	"github.com/GlediLami/kubetective/internal/model"
 )
 
 const (
@@ -41,7 +42,8 @@ type Alerts struct {
 	// SlackSigningSecret verifies slash commands. Slack signs its requests and
 	// cannot send a bearer token.
 	SlackSigningSecret string
-	// Handle investigates one alert and replies.
+	// Handle investigates the targets of one notification and replies. A
+	// alert.Left says that it answered, and which targets it did not get to.
 	Handle func(ctx context.Context, p *alert.Payload) error
 
 	queue chan *alert.Payload
@@ -71,9 +73,14 @@ func (a *Alerts) Start(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				if err := a.handle(ctx, p); err != nil {
+				var left alert.Left
+				err := a.handle(ctx, p)
+				if errors.As(err, &left) {
+					a.forget(p.Kind, left)
+					slog.Info("alert answered in part", "provider", string(p.Kind), "targets_left", len(left))
+				} else if err != nil {
 					// The next repeat of the alert is another chance.
-					a.forget(p)
+					a.forget(p.Kind, p.Targets())
 					slog.Warn("alert not answered", "provider", string(p.Kind), "target", p.Target.String(), "error", err)
 				}
 			}
@@ -166,7 +173,7 @@ func (a *Alerts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case queue <- p:
 	default:
 		if kind != alert.Slack { // a command did not register its target
-			a.forget(p)
+			a.forget(p.Kind, p.Targets())
 		}
 		writeErr(w, http.StatusServiceUnavailable, "too many alerts waiting")
 		return
@@ -175,7 +182,7 @@ func (a *Alerts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"text": "Investigating " + p.Target.String()})
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted", "target": p.Target.String()})
+	writeJSON(w, http.StatusAccepted, map[string]any{"status": "accepted", "target": p.Target.String(), "targets": len(p.Targets())})
 }
 
 func (a *Alerts) authorized(r *http.Request) bool {
@@ -215,6 +222,8 @@ func slackForm(body []byte) []byte {
 	return out
 }
 
+// first registers the targets of a payload and takes out the ones that were
+// investigated a moment ago. It reports whether one is left.
 func (a *Alerts) first(p *alert.Payload) bool {
 	now := a.clock()
 	a.mu.Lock()
@@ -224,20 +233,35 @@ func (a *Alerts) first(p *alert.Payload) bool {
 			delete(a.seen, k)
 		}
 	}
-	key := repeatKey(p)
-	if _, dup := a.seen[key]; dup {
+	targets := p.Targets()
+	var old []model.ResourceRef
+	for _, t := range targets {
+		if _, dup := a.seen[targetKey(p.Kind, t)]; dup {
+			old = append(old, t)
+		}
+	}
+	if len(old) == len(targets) {
 		return false
 	}
-	a.seen[key] = now
+	p.Without(old)
+	for _, t := range p.Targets() {
+		a.seen[targetKey(p.Kind, t)] = now
+	}
 	return true
 }
 
-func (a *Alerts) forget(p *alert.Payload) {
+func (a *Alerts) forget(kind alert.Kind, targets []model.ResourceRef) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	delete(a.seen, repeatKey(p))
+	for _, t := range targets {
+		delete(a.seen, targetKey(kind, t))
+	}
 }
 
 // repeatKey keeps providers apart: an incident in PagerDuty needs its own note
 // even when Alertmanager already sent the same target.
-func repeatKey(p *alert.Payload) string { return string(p.Kind) + " " + p.Target.String() }
+func repeatKey(p *alert.Payload) string { return targetKey(p.Kind, p.Target) }
+
+func targetKey(kind alert.Kind, target model.ResourceRef) string {
+	return string(kind) + " " + target.String()
+}

@@ -105,6 +105,28 @@ func foundWhere(res *api.InvestigationResult, top *model.Hypothesis) string {
 	return "found on the same " + where
 }
 
+// OtherMatter is the reason when an alert is known to be about something else.
+const OtherMatter = "the alert is about something else"
+
+// Explains reports whether the top cause explains an alert. If not, reason says
+// why that stays open.
+func Explains(name string, res *api.InvestigationResult) (ok bool, reason string) {
+	top := score.Top(res.Hypotheses)
+	if top == nil {
+		return false, "no cause was found"
+	}
+	if place(res.Incident.Target) == "namespace" {
+		return false, "the alert names only the namespace"
+	}
+	switch relate(name, top.Category) {
+	case fits:
+		return true, ""
+	case doesNotFit:
+		return false, OtherMatter
+	}
+	return false, "the meaning of this alert is not known"
+}
+
 func place(ref model.ResourceRef) string {
 	switch ref.Kind {
 	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob":
