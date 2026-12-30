@@ -6,6 +6,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -275,4 +276,130 @@ func TestNameThatNoServiceHas(t *testing.T) {
 	res := said(t, adds(w, func(*corev1.Pod) {}), map[string]string{"prod/app": "fatal: dial tcp: lookup fulfil-db on 10.96.0.10:53: no such host"}, "deployment", "api")
 	wantClaim(t, res, model.CatUpstream, "service fulfil-db does not exist")
 	wantNext(t, res, "correct DB_HOST in deployment/api")
+}
+
+func fromSecret(setting, secret, key string) corev1.EnvVar {
+	return corev1.EnvVar{Name: setting, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: secret}, Key: key}}}
+}
+
+func TestRefusedPasswordNamesBothSides(t *testing.T) {
+	const line = `ERROR connect to reports-db: pq: password authentication failed for user "reports"`
+	db := func(env ...corev1.EnvVar) []runtime.Object {
+		w := healthy("reports-db")
+		w.spec.Containers[0].Name, w.status.ContainerStatuses[0].Name = "pg", "pg"
+		w.spec.Containers[0].Env = env
+		return adds(w, func(*corev1.Pod) {})
+	}
+	client := func(env ...corev1.EnvVar) workload {
+		return notReady("reports", nil, append(env, corev1.EnvVar{Name: "DB_HOST", Value: "reports-db"})...)
+	}
+	file := client()
+	file.spec.Volumes = []corev1.Volume{{Name: "login", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "login"}}}}
+	file.spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "login", MountPath: "/etc/login"}}
+	for name, c := range map[string]struct {
+		w    workload
+		db   []runtime.Object
+		log  string
+		next []string
+		not  string
+	}{
+		"12: both read one key": {client(fromSecret("DB_PASSWORD", "reports-db", "password"), fromSecret("API_TOKEN", "api", "token")), db(fromSecret("POSTGRES_PASSWORD", "reports-db", "password")), line,
+			[]string{"deployment/reports takes DB_PASSWORD from key password of Secret reports-db", "deployment/reports-db takes POSTGRES_PASSWORD from key password of Secret reports-db", "still has an older value"}, "API_TOKEN"},
+		"two Secrets": {client(fromSecret("DB_PASSWORD", "reports", "pw")), db(fromSecret("POSTGRES_PASSWORD", "reports-db", "password")), line,
+			[]string{"key pw of Secret reports,", "key password of Secret reports-db"}, "older value"},
+		"from a file":       {file, db(), line, []string{"deployment/reports takes /etc/login from Secret login, and deployment/reports-db has its own"}, ""},
+		"nothing names it":  {client(), db(), line, []string{"compare the password that deployment/reports uses with the one of deployment/reports-db"}, "Secret"},
+		"two that could be": {client(fromSecret("DB_PASSWORD", "a", "x"), fromSecret("MQ_PASSWORD", "b", "y")), db(), line, []string{"compare the password that deployment/reports uses"}, "Secret"},
+		"another failure":   {client(fromSecret("DB_PASSWORD", "reports-db", "password")), db(), "ERROR connect to reports-db: connection refused", nil, "password"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := said(t, append(adds(c.w, func(*corev1.Pod) {}), c.db...), map[string]string{"prod/app": c.log}, "deployment", "reports")
+			wantNext(t, res, c.next...)
+			if c.not != "" {
+				notNext(t, res, c.not)
+			}
+			if res.Who.Side != model.SideUnclear {
+				t.Errorf("who = %+v", res.Who)
+			}
+		})
+	}
+}
+
+func TestVersionsThatDoNotFit(t *testing.T) {
+	const dump = "dumping accounts\npg_dump: error: aborting because of server version mismatch\npg_dump: detail: server version: 17.2; pg_dump version: 15.9"
+	const mongo = "fatal: server version 7.0 is not supported by this driver"
+	w := crashing("sync")
+	w.spec.Containers[0].Image = "sync:1.4"
+	for log, want := range map[string]bool{dump: true, mongo: true, "fatal: config version is missing": false} {
+		res := said(t, adds(w, func(*corev1.Pod) {}), map[string]string{"prod/app": log}, "deployment", "sync")
+		if got := strings.Contains(topAction(res), "set an image for container app of deployment/sync"); got != want {
+			t.Errorf("%q: %s", log, topAction(res))
+		}
+	}
+	job := failedCronRun("accounts-backup")
+	res := said(t, job, map[string]string{"prod/app": dump}, "cronjob", "accounts-backup")
+	wantNext(t, res, "set an image for container app of cronjob/accounts-backup", "busybox:1.36.1", "server version: 17.2; pg_dump version: 15.9")
+	notNext(t, res, "create the Job again")
+}
+
+// failedCronRun is a CronJob with one Job that failed.
+func failedCronRun(name string) []runtime.Object {
+	job := name + "-29977510"
+	return []runtime.Object{
+		&batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "prod", UID: "c", CreationTimestamp: ago(24 * time.Hour)}, Spec: batchv1.CronJobSpec{Schedule: "*/2 * * * *"}},
+		&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: job, Namespace: "prod", UID: "j", CreationTimestamp: ago(4 * time.Minute), OwnerReferences: []metav1.OwnerReference{{Kind: "CronJob", Name: name, UID: "c", Controller: ptr(true)}}},
+			Status: batchv1.JobStatus{Failed: 1, Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded", LastTransitionTime: ago(3 * time.Minute)}}}},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: job + "-x1", Namespace: "prod", CreationTimestamp: ago(4 * time.Minute), Labels: map[string]string{"job-name": job}, OwnerReferences: []metav1.OwnerReference{{Kind: "Job", Name: job, UID: "j", Controller: ptr(true)}}},
+			Spec:   corev1.PodSpec{NodeName: "node-a", Containers: []corev1.Container{{Name: "app", Image: "busybox:1.36.1"}}},
+			Status: corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", FinishedAt: ago(3 * time.Minute)}}}}}},
+	}
+}
+
+func TestKilledFromOutside(t *testing.T) {
+	killed := func(change func(*workload)) workload {
+		w := healthy("importer")
+		w.age = 7 * time.Minute
+		w.status.ContainerStatuses[0] = corev1.ContainerStatus{Name: "app", Ready: true, RestartCount: 6, State: running(true, 20*time.Second),
+			LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "Error", StartedAt: ago(time.Minute), FinishedAt: ago(20 * time.Second)}}}
+		if change != nil {
+			change(&w)
+		}
+		return w
+	}
+	inLoop := killed(func(w *workload) {
+		w.status.ContainerStatuses[0].Ready, w.status.ContainerStatuses[0].State = false, waiting("CrashLoopBackOff", "back-off")
+	})
+	limited := killed(func(w *workload) { w.spec.Containers[0].Resources.Limits = amount(corev1.ResourceMemory, "64Mi") })
+	other := killed(func(w *workload) { w.status.ContainerStatuses[0].LastTerminationState.Terminated.ExitCode = 1 })
+	unhealthy := event("importer-abc12-x1", "Unhealthy", "Liveness probe failed: HTTP probe failed with statuscode: 500", 9)
+	for name, c := range map[string]struct {
+		w      workload
+		log    string
+		extra  []runtime.Object
+		killed bool
+	}{
+		"04: ready again":            {killed(nil), "importer listening on 8093", nil, true},
+		"in the crash loop":          {inLoop, "importing 4 of 9", nil, true},
+		"it has a memory limit":      {limited, "importer listening on 8093", nil, false},
+		"its liveness probe fails":   {inLoop, "importer listening on 8093", []runtime.Object{unhealthy}, false},
+		"it ends by itself":          {other, "importer listening on 8093", nil, false},
+		"its log says what went bad": {inLoop, "fatal: child was killed", nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := said(t, append(adds(c.w, func(*corev1.Pod) {}), c.extra...), map[string]string{"prod/app": c.log}, "deployment", "importer")
+			top := topHypothesis(res)
+			if got := top != nil && strings.Contains(top.Claim, "Something outside of the container most likely kills container app"); got != c.killed {
+				t.Fatalf("top = %+v", top)
+			}
+			if !c.killed {
+				notNext(t, res, "journalctl")
+				return
+			}
+			wantNext(t, res, "look on node node-a", "journalctl -k", "deployment/importer")
+			notNext(t, res, "kubectl logs")
+			if res.Who.Side != model.SideUnclear {
+				t.Errorf("who = %+v", res.Who)
+			}
+		})
+	}
 }

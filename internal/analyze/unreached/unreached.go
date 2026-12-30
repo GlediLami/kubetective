@@ -65,6 +65,14 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if u.Outside() && !u.Lookup {
 			claim += " (outside of the cluster)"
 		}
+		if l, ok := analyze.RefusedLogin(obs, o.Resource); ok {
+			side := "the other side"
+			if l.Service != "" {
+				side = "service " + l.Service
+			}
+			claim = fmt.Sprintf("%s is not ready, because %s refuses its password", o.Resource, side)
+			noLog = claim
+		}
 		c := analyze.NewCase("unreached", o.Resource.Name)
 		c.For("call", fmt.Sprintf("log: %q", analyze.CleanLine(u.Line)), score.WeightDecisive)
 		c.HasLog()

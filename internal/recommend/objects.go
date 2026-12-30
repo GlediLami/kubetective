@@ -243,6 +243,9 @@ func logNames(res *api.InvestigationResult, h *model.Hypothesis, at model.Resour
 			return fmt.Sprintf("give the process the right to use %s, or take the change of the security context back in %s", path, owner)
 		}
 	}
+	if a := logFault(res, h, at, owner); a != "" {
+		return a
+	}
 	u, ok := analyze.UnreachedCalls(res.Observations)[at.String()]
 	labels := labelsOf(h)
 	if !ok || u.Target == "" || labels["call"] == "" && h.Category != model.CatCrashLoop {

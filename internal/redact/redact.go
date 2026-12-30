@@ -438,6 +438,7 @@ var identityKeys = map[string]string{
 	"holders":                   "workload",
 	"refused_callers":           "workload",
 	"similar_services":          "workload",
+	"backend":                   "workload",
 	"port_holders":              "workload",
 	"queue":                     "workload",
 	"managed_by":                "workload",
@@ -460,7 +461,7 @@ var structuralKeys = map[string]bool{
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
 	"health": true, "sync": true, "controller": true, "workload_health": true, "workload_sync": true,
 	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "root_failing_reason": true, "field": true, "blocked_direction": true,
-	"queue_state": true, "queue_reason": true, "held_by_kind": true, "held_by_group": true, "object_group": true, "by_kind": true, "object_kind": true, "workload_kind": true, "unset_resources": true, "scaled_down_by": true, "scaled_down_until": true,
+	"queue_state": true, "queue_reason": true, "held_by_kind": true, "held_by_group": true, "object_group": true, "by_kind": true, "object_kind": true, "backend_kind": true, "workload_kind": true, "unset_resources": true, "scaled_down_by": true, "scaled_down_until": true,
 	"resource": true, "lost": true, "need": true, "state": true, "issuer_state": true,
 }
 

@@ -127,6 +127,9 @@ func crash(v *view) answer {
 	if a, ok := ofTheSpec(v); ok {
 		return a
 	}
+	if v.has("killed") {
+		return unclear("Something outside of the container most likely kills the process. The node shows what, and the API does not.")
+	}
 	return ended(v, exitCode(v), v.about("log.snippet"))
 }
 
@@ -433,6 +436,9 @@ func Upstream(res *api.InvestigationResult, h *model.Hypothesis) (model.Resource
 }
 
 func upstream(v *view) answer {
+	if _, ok := analyze.RefusedLogin(v.res.Observations, v.at); ok && v.has("call") {
+		return unclear("The other side answers and refuses the password. It can be wrong here or there.")
+	}
 	switch {
 	case v.has("call"):
 		u := analyze.UnreachedCalls(v.res.Observations)[v.at.String()]

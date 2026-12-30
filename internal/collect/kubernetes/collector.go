@@ -1079,6 +1079,9 @@ func (c *run) containerSpec(ctx context.Context, pod *corev1.Pod, ctr *corev1.Co
 	if l := c.injections(ctx, pod, ctr); len(l) > 0 {
 		payload["injected"] = l
 	}
+	if l := secretRefs(pod, ctr); len(l) > 0 {
+		payload["secret_refs"] = l
+	}
 	if l := c.configMounts(ctx, pod, ctr); len(l) > 0 {
 		payload["config_mounts"] = l
 	}

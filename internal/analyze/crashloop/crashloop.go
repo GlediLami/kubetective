@@ -106,6 +106,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	noDNS := analyze.DNSBlocked(in.Observations)
 	version := analyze.NewVersion(in.Observations)
 	faults := analyze.SpecFaults(in.Observations)
+	outside := analyze.KilledFromOutside(in.Observations)
 	calls := analyze.UnreachedCalls(in.Observations)
 	noNames := analyze.DNSState(in.Observations).Down
 	ports := analyze.WrongPorts(in.Observations)
@@ -300,6 +301,15 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			terms = append(terms, score.EvidenceTerm{ID: eNew.ID, Label: "this pod came with the last rollout, which changed " + analyze.Short(v.Text, 120), Weight: weightRollout, Strength: 1.0, Polarity: +1})
 		}
 
+		if k, ok := outside[key]; ok {
+			claim, note = k.Claim(), ""
+			e := model.Evidence{ID: fmt.Sprintf("crashloop.%s.killed", res.Name), Claim: "SIGKILL, and Kubernetes did not send it", Weight: weightFault, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "exit code 137 without OOMKilled, without a memory limit and without a failed probe", Weight: weightFault, Strength: 1.0, Polarity: +1})
+			if v, ok := version[key]; ok && v.Explains("", false) {
+				note = v.Note()
+			}
+		}
 		h := model.Hypothesis{
 			ID:       fmt.Sprintf("crashloop.%s", res.Name),
 			Claim:    claim + quote + note,

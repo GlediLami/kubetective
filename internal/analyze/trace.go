@@ -161,6 +161,7 @@ var traceRules = map[string]traceRule{
 	"crashloop.probekill": {onSelf, func(o model.Observation, _ string) bool { return probeKill(o) }},
 	"probe.kill":          {onSelf, func(o model.Observation, _ string) bool { return probeKill(o) }},
 
+	"crashloop.killed":      {onSelf, anyOf(crash, kind("container.spec"))},
 	"crashloop.dnsdown":     {anywhere, coreDNS},
 	"crashloop.configfile":  {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
 	"crashloop.missingfile": {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
