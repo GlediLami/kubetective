@@ -218,20 +218,19 @@
       timeline, ranks the possible causes and prints the evidence for each one.</p>
 
 <pre><code>$ kubectl investigate deployment/checkout -n prod
-deployment/prod/checkout: OOMKILLED, high, 85%
+deployment/prod/checkout: OOMKILLED, high, 97%
 
 CAUSE: Configuration regression: commit 9f2c1a7d (checkout: bump CACHE_SIZE 5000
   -&gt; 50000) preceded the failure
-WHO ACTS: workload owner. The failure follows commit 9f2c1a7d of this workload.
-  Time is the link, which is no proof. The node looks healthy.
+WHO ACTS: workload owner. The container went over its own memory limit of 1Gi.
+  It came after commit 9f2c1a7d. The node looks healthy.
 FACTS:
   + commit 9f2c1a7d: checkout: bump CACHE_SIZE 5000 -&gt; 50000
   + mechanism: failure follows the change
   + commit 6 min before onset
   + workload observed changed in window
 NEXT: read the diff of commit 9f2c1a7d, and revert it if it explains the failure
-CHECK: kubectl rollout status deployment/checkout -n prod
-NOT CHECKED: control plane</code></pre>
+CHECK: kubectl rollout status deployment/checkout -n prod</code></pre>
 
       <p>The verdict comes from rules, not from a language model. The same recording always
       gives the same answer, and <code>--details</code> prints every point of the score.</p>
@@ -441,6 +440,8 @@ kubectl investigate deployment/checkout -n prod --llm \
         <dt>NEXT and CHECK</dt>
         <dd>What to do, and a command that only reads and shows whether it worked. Nothing is
         applied automatically.</dd>
+        <dt>HINT</dt>
+        <dd>A deploy shortly before the failure that nothing proves to be the cause.</dd>
         <dt>NOT CHECKED</dt>
         <dd>What could not be read. The cause can be there.</dd>
       </dl>

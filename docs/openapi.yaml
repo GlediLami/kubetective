@@ -581,13 +581,14 @@ components:
         side: { $ref: '#/components/schemas/Side' }
         reason: { type: string, description: 'One or two short sentences with the fact behind the side.' }
         resource: { type: string, description: 'Set when the owner of another service has to act, for example `service/prod/db`.' }
-        not_visible: { type: array, items: { type: string }, description: What the answer could not take into account. }
+        not_visible: { type: array, items: { type: string }, description: 'What the answer could not take into account. The control plane is always in it. The text report names it only where it matters.' }
         owner:
           type: array
           description: |
             Owner notes from labels or annotations of the workload or its
             namespace. Information only. Free text from the cluster, which can
-            be personal. Missing in a sanitized record.
+            be personal. Missing in a sanitized record. MCP answers, chats
+            and markdown leave it out unless `owner_keys` is set.
           items:
             type: object
             required: [key, value, from]

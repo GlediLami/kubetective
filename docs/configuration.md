@@ -59,7 +59,8 @@ prometheus_url: http://localhost:9090
 loki_url: http://localhost:3100
 git_repo: ~/code/payments-manifests
 rules: ~/code/kubetective-rules # your own rules, a file or a directory, see rules.md
-# owner_keys: [owner, team, contact] # labels and annotations that name an owner, this is the default. [none] switches it off
+# owner_keys: [owner, team, contact] # labels and annotations that name an owner, this is the default. [none] switches it off.
+#                                    Setting it also shows the text in chats, pull requests and MCP
 # cluster_id: prod-eu # optional: a name for the only cluster you use, shown in answers to alerts. With several, set it below
 # webhook_url: https://ops.example.com/kubetective-hook   # opt-in completion notification
 # webhook_secret: s3cret                                # HMAC key for the notification signature
@@ -98,7 +99,7 @@ Precedence is CLI flag > environment variable > per-context profile
 | `KUBETECTIVE_LOKI_URL` | Grafana Loki base URL for log evidence (same as `--loki-url`) |
 | `KUBETECTIVE_GIT_REPO` | Path to the manifests git checkout (same as `--git-repo`) |
 | `KUBETECTIVE_RULES` | File or directory with [your own rules](rules.md) (same as `--rules`) |
-| `KUBETECTIVE_OWNER_KEYS` | Labels and annotations that [name an owner](guide.md#the-name-of-the-owner), separated by commas (default `owner,team,contact`, `none` switches it off) |
+| `KUBETECTIVE_OWNER_KEYS` | Labels and annotations that [name an owner](guide.md#the-name-of-the-owner), separated by commas (default `owner,team,contact`, `none` switches it off). Setting it also shows the text in [chats, pull requests and MCP answers](guide.md#the-name-of-the-owner) |
 | `KUBETECTIVE_CONTEXT` | kubeconfig context to target (same as `--context`, see [which cluster is used](#which-cluster-is-used)) |
 | `KUBETECTIVE_CLUSTER_ID` | Override the incident-memory cluster id (default: sha256 of the API server host). Answers to alerts [show it](alerts.md#what-the-answer-says) as you wrote it |
 | `KUBETECTIVE_LLM_MODEL` | LLM model name for the explainer |

@@ -185,7 +185,8 @@ Tools: `investigate`, `scan`, `replay`, `list_incidents`, `read_incident`,
 `action_preview`. All read-only.
 
 `investigate` returns a short answer since v1.7.0: `target`, `status`, `severity`, `cause`,
-`confidence`, up to 5 `facts`, `who`, `next`, `check` and `not_checked`. `note` says why there is
+`confidence`, up to 5 `facts`, `hint`, `who`, `next`, `check` and `not_checked`. `hint` names a
+deploy shortly before the failure that nothing proves to be the cause. `note` says why there is
 no cause. `record_id` is there when the result was recorded. Up to v1.6 it returned the
 [whole result](#the-result-shape). Ask for that with `detail`:
 
@@ -194,6 +195,10 @@ no cause. `record_id` is there when the result was recorded. Up to v1.6 it retur
 ```
 
 `replay` always returns the whole result.
+
+The answers go to a model provider. So no tool returns the
+[name of an owner](guide.md#the-name-of-the-owner) unless you set `owner_keys` or
+`KUBETECTIVE_OWNER_KEYS`.
 
 There is deliberately no apply tool. An agent can investigate, read history, and
 see what a remediation *would* do; executing it requires a human at a terminal.

@@ -42,14 +42,24 @@ FACTS:
   + back in turn waits for service db, which is also down
 NEXT: look at service/prod/db first, not at this workload
 CHECK: kubectl get endpointslices -l kubernetes.io/service-name=db -n prod
-NOT CHECKED: nodes, control plane
 ```
 
 - `+` is a fact for the cause, `-` is one against it.
 - **NEXT** names the thing to change when the facts name it. If they do not, it is general
   advice for this kind of cause.
 - **CHECK** only reads. Run it after the fix. It is missing when there is nothing to ask for.
-- **NOT CHECKED** lists what could not be read. The cause can be there.
+- **HINT** names a deploy of Argo CD or Flux shortly before the failure. Nothing shows that it
+  changed the workload, so it is not the cause and moves no points. Look at it when the cause
+  does not explain enough:
+
+  ```
+  HINT: Argo CD application shop deployed revision 9f2c1a7d 2 minutes before the
+    failure. Nothing shows that it changed a.
+  ```
+
+- **NOT CHECKED** lists what could not be read. The cause can be there. The line is missing when
+  there is nothing to say. See [what was not visible](#who-acts).
+- **RECORD** is the id of the saved incident. A replay of a file has no such line.
 
 `--details` prints everything: all evidence with its points, the timeline, what changed, the
 relationships and every gap. It works with `investigate`, `replay`, `alert` and `demo`. Up to
@@ -299,8 +309,8 @@ CAUSE: job/prod/train waits in the Kueue queue team-a: couldn't assign flavors
   more needed
 WHO ACTS: cluster setup. The Job waits in a Kueue queue, and the queue has no
   free quota.
-NEXT: wait for the queue, or look at its quota and at what is ahead (kubectl get
-  workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job
+NEXT: wait for the queue team-a, or look at its quota and at what is ahead
+  (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job
 ```
 
 It also tells apart a Job that Kueue stopped, one that waits for an admission check, and one
@@ -312,6 +322,8 @@ such as the child Job of a JobSet:
 ROOT CAUSE
   job/prod/train is suspended, and its controller JobSet nightly decides when it runs
 ```
+
+[Who acts](#who-acts) is unclear then, because the report does not know why the controller waits.
 
 A CronJob owns its Jobs too, but it never resumes one. A suspended Job without any of these
 gets the advice to resume it, if it is meant to run.
@@ -341,7 +353,7 @@ ROOT CAUSE
   Service prices has no pods, because deployment/prices is scaled to 0. KEDA did that, because none of its triggers is active. It scales it up again when one is active
 
 RECOMMENDATION
-  check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobject). Do not scale the workload up by hand [LOW] - KEDA owns the number of replicas - it goes back to 0 while no trigger is active
+  check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobjects). Do not scale deployment/prices up by hand [LOW] - KEDA owns the number of replicas - it goes back to 0 while no trigger is active
 ```
 
 The workload itself is not reported then, because waiting for work is normal.
@@ -377,7 +389,13 @@ The answer comes from the facts and not only from the kind of cause. Some exampl
 |---|---|
 | The registry does not have the image | workload owner |
 | The registry does not answer | unclear |
-| The registry refuses the pull | workload owner |
+| The registry refuses the pull (401 or 403), and the pod has a pull secret | workload owner |
+| The registry refuses the pull, and the pod has no pull secret | unclear |
+| A commit came first, and its diff changed the setting that failed | workload owner |
+| A commit came first, and the failure itself points at the workload, such as its memory limit | workload owner |
+| A commit came first, and time is the only link | unclear |
+| Argo CD or Flux deployed the workload, and the broken pods run a version from that deploy | workload owner |
+| A controller holds a Job back, or KEDA has no work | unclear |
 | The pod asks for more than the largest node has | workload owner |
 | Nodes have room, but they are full or tainted | unclear, or platform when a node is cordoned |
 | A container passed its memory limit | workload owner |
@@ -391,8 +409,14 @@ when:
 - a read was refused that could change the answer,
 - two causes with different owners are close in score.
 
-**Not visible** lists what the answer could not take into account. The control plane is always
-in it, because no collector reads it.
+If another service is down because its image cannot be pulled, its owner is the answer only when
+the image is missing, its name is not valid, or a pull secret is refused. In all other cases the
+registry or the node can be the reason. The answer is unclear then. NEXT still names the service.
+
+**Not visible** lists what the answer could not take into account. No collector reads the control
+plane. The report says so only when the answer is platform or unclear and the control plane could
+be behind the cause, for example for a node that does not answer or a missing load balancer. The
+field `not_visible` in the JSON always has it.
 
 The whole table, with a reason for each kind of cause, is in
 [`internal/who/rules.go`](../internal/who/rules.go). Your [own rules](rules.md) can set the
@@ -411,17 +435,32 @@ OWNER: example.com/team payments, contact #payments-oncall (namespace/prod)
 It also finds these names after a prefix, such as `example.com/team`. Set other names with
 [`owner_keys`](configuration.md#settings-file). `app.kubernetes.io/managed-by` is not used,
 because it names a tool. The text is cut to 80 characters. It can name a person, so
-`sanitize` and `report` remove it. An answer to an alert, a scan sent to Slack
-and the comment of the GitHub Action show it.
+`sanitize` and `report` remove it.
+
+A label named `contact` often holds an e-mail address, and other people can read a chat or a pull
+request. So the text leaves your machine only when you set `owner_keys` or
+`KUBETECTIVE_OWNER_KEYS` yourself. The default names are enough for that, if you write them down:
+
+| Where | Default | After you set the keys |
+|---|---|---|
+| Terminal, `--format=json`, REST API, web console | shown | shown |
+| Answers in Slack and PagerDuty | not shown | shown |
+| `scan --slack` | not shown | shown |
+| `--format=markdown`, such as the comment of the GitHub Action | not shown | shown |
+| Answers of the MCP server, which go to a model provider | not shown | shown |
+| Webhooks of `serve`, and the text that `--llm` sends to a model | never | never |
+
+The choice is saved in the record of the incident. A record that was made without the keys stays
+without the text, also when you set them later.
 
 ### Limits
 
 - It is advice for the first message, not a decision about fault. The reason is always next
   to it. Read it before you forward it.
-- A commit that is linked only by time counts as the workload. The reason then says that time
-  is no proof.
-- A refused pull is the workload in most clusters. If nodes log in to the registry with their
-  own role, it can be the platform.
+- A refused pull without a pull secret is often the login of the node, as with ECR, ACR and GAR.
+  It can also be a wrong image name. The answer does not guess. KubeTective records the names of
+  the pull secrets and never reads a Secret. A record from before v1.7.0 has no such names, so its
+  answer is unclear.
 - KubeTective does not know who owns what in your company. If your platform team also writes
   the network policies, read `cluster setup` as platform.
 

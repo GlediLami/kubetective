@@ -96,6 +96,8 @@ From the JSON (or the text report, which needs `--details` for the full evidence
 - the top hypothesis: its claim, category and confidence,
 - every evidence term and the points it added,
 - `who` (v1.7.0 or later): who has to act, with the reason and what was not visible,
+- `hint` in the short MCP answer, `HINT` in the text: a deploy shortly before the failure. Say that
+  it is not proven,
 - `check`: a read-only command that shows whether the fix worked,
 - the EVIDENCE GAPS (sources that were not available),
 - SEEN BEFORE (`seen_before`): an earlier incident with the same cause, and what

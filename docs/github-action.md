@@ -101,15 +101,13 @@ A shortened example:
 >
 > | Status | Severity | Confidence |
 > |---|---|---|
-> | OOMKILLED | HIGH | 85% |
+> | OOMKILLED | HIGH | 97% |
 >
 > ### ROOT CAUSE
 >
 > **Configuration regression: commit 9f2c1a7d (checkout: bump CACHE_SIZE 5000 -> 50000) preceded the failure**
 >
-> **WHO ACTS: workload owner.** The failure follows commit 9f2c1a7d of this workload. Time is the link, which is no proof. The node looks healthy.
->
-> Not visible: control plane
+> **WHO ACTS: workload owner.** The container went over its own memory limit of 1Gi. It came after commit 9f2c1a7d. The node looks healthy.
 >
 > ### EVIDENCE
 >
@@ -126,8 +124,9 @@ A shortened example:
 
 `kubetective demo --format=markdown` prints the full version of this report.
 [Who acts](guide.md#who-acts) tells the author whether to change this pull request or to ask
-somebody else. It needs v1.7.0 or later. If the workload names an
-[owner](guide.md#the-name-of-the-owner), the comment shows that text, also on a public pull request.
+somebody else. It needs v1.7.0 or later. The comment shows the
+[name of an owner](guide.md#the-name-of-the-owner) only when you set `KUBETECTIVE_OWNER_KEYS`,
+because a pull request can be public.
 
 There is one comment per workflow, job, context, namespace and set of targets.
 Matrix jobs that differ only in their kubeconfig need a `context`, or they share

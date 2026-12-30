@@ -96,7 +96,7 @@ Cause (89%): Image pull failure: ImagePullBackOff (Back-off pulling image)
   + image: registry.invalid/checkout:v9
 Who acts: unclear. The image cannot be pulled, and the reason was not recorded.
 Not checked: Prometheus (access denied)
-Next: verify the image tag exists and registry credentials are valid
+Next: find out why image registry.invalid/checkout:v9 cannot be pulled: kubectl describe pod checkout-abc12-x1 -n prod
 Check: kubectl rollout status deployment/checkout -n prod
 Cluster: prod-eu
 Record: incident-1798638787-checkout
@@ -112,7 +112,7 @@ Found on the same workload and may not be why the alert fires (89%): Image pull 
   + error: Back-off pulling image
   + image: registry.invalid/checkout:v9
 Who acts: unclear. The image cannot be pulled, and the reason was not recorded.
-Next: verify the image tag exists and registry credentials are valid
+Next: find out why image registry.invalid/checkout:v9 cannot be pulled: kubectl describe pod checkout-abc12-x1 -n prod
 Check: kubectl rollout status deployment/checkout -n prod
 Cluster: prod-eu
 Record: incident-1798638787-checkout
@@ -130,7 +130,7 @@ Found on the same workload (89%): Image pull failure: ImagePullBackOff (Back-off
   + error: Back-off pulling image
   + image: registry.invalid/checkout:v9
 Who acts: unclear. The image cannot be pulled, and the reason was not recorded.
-Next: verify the image tag exists and registry credentials are valid
+Next: find out why image registry.invalid/checkout:v9 cannot be pulled: kubectl describe pod checkout-abc12-x1 -n prod
 Check: kubectl rollout status deployment/checkout -n prod
 Cluster: prod-eu
 Record: incident-1798638787-checkout
@@ -158,8 +158,9 @@ Record: incident-1798636968-checkout
 
 - **Who acts** says whether the owner of the workload, the setup of the cluster or the platform
   has to do something. It is `unclear` when the facts do not settle it, as above. See the
-  [guide](guide.md#who-acts) before you forward it. If the workload names an owner, there is a
-  line `Owner`. That text can name a person.
+  [guide](guide.md#who-acts) before you forward it. If you set
+  [`owner_keys`](guide.md#the-name-of-the-owner) and the workload names an owner, there is a line
+  `Owner`.
 - **Check** is a command that only reads. Run it after the fix.
 - **Not checked** is a short list of sources that failed or gave nothing, and of what
   [your account may not read](guide.md#with-access-to-one-namespace), such as
@@ -195,8 +196,11 @@ answers from `serve`. For `alert --reply` on another machine, leave the setting 
 ### What leaves the cluster
 
 Secrets, tokens, URLs and IP addresses are removed from the answer. Names of
-workloads, images and services are not. Post only to channels that may see them. The name of an owner is
-shown too. `owner_keys: [none]` in the [settings](configuration.md#settings-file) removes it.
+workloads, images and services are not. Post only to channels that may see them.
+
+The [name of an owner](guide.md#the-name-of-the-owner) can be a person or an address. It is
+in the answer only when you set `owner_keys` in the [settings](configuration.md#settings-file) or
+`KUBETECTIVE_OWNER_KEYS`.
 
 ## How the target is found
 

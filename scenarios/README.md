@@ -28,7 +28,7 @@ how many answers were right, unclear and wrong. An answer that is `unclear` wher
 side is allowed. A wrong side fails the gate, also in an advisory scenario:
 
 ```
-who acts:      79 right, 14 unclear, 0 wrong (only wrong ones fail the gate)
+who acts:      77 right, 16 unclear, 0 wrong (only wrong ones fail the gate)
 ```
 
 The mutation gate is the one worth explaining. A suite where every scenario

@@ -41,7 +41,6 @@ FACTS:
   + container has not started
 NEXT: add LOG_LEVEL to ConfigMap pay-config
 CHECK: kubectl rollout status deployment/pay -n prod
-NOT CHECKED: nodes, control plane
 ```
 
 `--details` adds all the evidence with its points, the timeline and what changed.

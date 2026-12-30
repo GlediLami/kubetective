@@ -57,7 +57,8 @@ kubectl investigate deployment/checkout
    it cites, the causes close behind it and the refused reads. One table holds a side for every
    category, with the reason, and a test fails when a category has no entry. The default is
    unclear. `internal/recommend` then names the next step and a read-only command to check it.
-   Nothing of this is recorded, so a replay of an older record has it too.
+   The owner text leaves the machine only when the user named the keys. `Who.Shared` does that for
+   chats, markdown and MCP. Nothing of this is recorded, so a replay of an older record has it too.
 6. **Record.** The full investigation is appended to the incident store.
 
 The adoption gate and the causality discipline (no `CAUSED_BY` claims without
