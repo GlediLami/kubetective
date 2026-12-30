@@ -47,8 +47,11 @@ Keep your Slack or PagerDuty receiver as it is, and add this one next to it with
 PagerDuty (webhook subscription, custom header) can send the same header.
 
 The request returns at once and the investigation runs in the background, one at
-a time. The same target from the same sender is investigated once in ten minutes. Resolved alerts,
-acknowledgements and notes are ignored.
+a time. The same alert on the same target is investigated once in ten minutes. It is looked at again
+before that when its `severity` label goes up, or when `startsAt` says that it was resolved in between.
+Another alert on the same target is looked at too, because it can have another cause. Resolved alerts,
+acknowledgements and notes are ignored. If 32 notifications wait already, the next one gets
+the status 503, and Alertmanager sends it again.
 
 This token protects only this endpoint. The rest of the server has its own,
 `KUBETECTIVE_SERVER_TOKEN`, see the [API reference](api.md#login-and-limits).
@@ -119,7 +122,8 @@ Record: incident-1798638787-checkout
 ```
 
 This works for the common workload alerts of kube-prometheus, such as
-`KubePodCrashLooping`, `KubePodNotReady`, `KubeJobFailed` and `CPUThrottlingHigh`.
+`KubePodCrashLooping`, `KubePodNotReady`, `KubeJobFailed` and `CPUThrottlingHigh`, and for
+`KubeNodeNotReady`, `KubeNodeUnreachable`, `KubeNodeReadinessFlapping` and `KubeNodePressure`.
 KubeTective cannot know what your own alerts mean. For them the answer stays neutral:
 
 ```
@@ -176,6 +180,92 @@ Record: incident-1798636968-checkout
 The name of an alert is text from outside. It is cut to 80 characters, and signs that
 could make a link or a mention are removed.
 
+### Many alerts, one answer
+
+Alertmanager and Grafana put many alerts into one notification. KubeTective investigates every
+target that it names, and gives one answer:
+
+```
+5 alerts are firing for 4 targets. The causes below explain 3 of them, and maybe 1 more.
+
+Common cause (92%): service/prod/db is down
+Behind it is deployment/prod/db: Image pull failure: ImagePullBackOff (Back-off pulling image) (89%)
+Who acts: unclear. The service db is down, because its pod db-abc12-x1 is not ready. The image cannot be pulled, and the reason was not recorded.
+Next: look at service/prod/db first: kubetective investigate service/db -n prod
+Explained (3):
+  - KubeDeploymentReplicasMismatch on deployment/prod/orders
+  - KubeDeploymentReplicasMismatch on deployment/prod/billing
+  - KubeDeploymentReplicasMismatch on deployment/prod/db: this is what the others need
+Maybe explained (1):
+  - CheckoutErrorRate on deployment/prod/billing: the meaning of this alert is not known
+
+Not explained (1):
+  - HighLatency on deployment/prod/shop: no Kubernetes fault was found
+
+Cluster: prod-eu
+Record: incident-1798643364-db
+```
+
+- **Explained** needs two things. The facts of that target name the common cause, and the alert is
+  known to be about such a problem. That the alerts fire at the same time is no reason.
+- **Maybe explained** means that the target has this cause, but the alert can mean something else.
+  This is so for your own alerts, for an alert that names only a namespace, and for a pod that
+  is ready again.
+- **Not explained** has a reason for each alert: another cause, no fault, or a target that could not
+  be read.
+
+A common cause is a service that is down, a registry that does not answer, an image, an admission
+webhook, a policy, a quota, a volume that is full or a node. For a node the text is the one of
+[`investigate node`](guide.md#nodes). Two targets have to name it, or one target and the
+workload behind the service.
+
+One answer covers 10 targets and takes about two minutes. Pods of one ReplicaSet or StatefulSet
+count as one target. What did not fit is listed as not looked at. It is investigated when the
+notification is repeated.
+
+`kubetective alert` prints this answer first, and the report about the first target below it. The
+JSON has it in [`alert_group`](api.md#the-result-shape). `--exit-code` uses the worst verdict,
+and 3 if a target was not investigated and no verdict is at the threshold.
+
+### Later alerts with the same cause
+
+One broken thing often raises several notifications within minutes. For 15 minutes after a full
+answer, `serve` answers a new alert with the same cause in a few lines:
+
+```
+KubePodNotReady is firing.
+deployment/prod/e: NOT READY
+Same cause as before (94%): Node node-7 is not ready
+Answered at 12:00 UTC, record incident-1-a.
+```
+
+- Each of these targets is still investigated. Only the text is shorter.
+- A new problem in the same notification is always written out.
+- A cause gets five short answers in Slack. The fifth says that later ones come only when they say
+  something new. A short answer that could not be sent does not count.
+
+After the fifth, only this is posted:
+
+```
+Same cause as before: node node-7 is not ready
+Answered at 12:00 UTC, record incident-1-a.
+Also affected:
+  - KubePodNotReady on deployment/prod/c
+```
+
+- A workload that was not named yet is named. In a long list, the first eight alerts have a line and
+  up to 50 more targets have their name. The text says when there are more.
+- An alert on a known workload is posted when its `severity` label or the severity of the fault went
+  up, when the cause reads different, when the alert was resolved and fires again, or when nobody
+  knows what the alert means. Such a line begins with `New:`.
+- That an alert fires again is read from `startsAt`, which Alertmanager and Grafana send. You do not
+  need `send_resolved`. An alert that flaps gets a line each time.
+- An alert that is known to be about something else always gets an answer.
+- Another alert about the same fault gets no answer when its workload was named less than ten minutes
+  ago.
+- A PagerDuty incident always gets its own note. A Slack command always gets the full answer.
+- `serve` keeps this in memory. After a restart the full answer comes once more.
+
 ### Link to the console
 
 Set `KUBETECTIVE_BASE_URL` (or `alerts.base_url`) to the address where people open the
@@ -207,9 +297,17 @@ in the answer only when you set `owner_keys` in the [settings](configuration.md#
 
 | Provider | Read from |
 |---|---|
-| Alertmanager, Grafana | Labels of the first firing alert: `exported_pod`, `pod`, `deployment`, `statefulset`, `daemonset`, `job_name`, `cronjob` and the `kubernetes_*` forms, then `namespace` |
+| Alertmanager, Grafana | Labels of every firing alert: `exported_pod`, `pod`, `deployment`, `statefulset`, `daemonset`, `job_name`, `cronjob` and the `kubernetes_*` forms, then `namespace`. For alerts about a node `node` |
 | PagerDuty | The incident title, for example `deployment/checkout in namespace prod`, then the service name |
 | Slack | The command text: `deployment/checkout ns=prod since=2h` |
+
+**Alerts about a node.** `KubeNodeNotReady` and other alerts that begin with `KubeNode` or `Kubelet`
+lead to the node in their label `node`. Their labels `namespace` and `pod` belong to
+kube-state-metrics and are not used. An alert with another name leads to a node when `node` is the
+only label that names something. If a pod or a workload is named too, that is the target, because
+many alerts say on which node a pod runs. The alerts of the node exporter, such as
+`NodeFilesystemSpaceFillingUp`, have only the address of the node, so its pod is the target. In text
+write `node/NAME`.
 
 A payload that names no Kubernetes target is refused with a message. A label counts only if
 its value can be the name of a Kubernetes object: small letters, digits, dots and dashes.

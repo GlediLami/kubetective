@@ -25,6 +25,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/recommend"
 	"github.com/GlediLami/kubetective/internal/redact"
 	"github.com/GlediLami/kubetective/internal/score"
+	"github.com/GlediLami/kubetective/internal/together"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -53,6 +54,8 @@ type Options struct {
 	CertPercent int
 	// Custom decides which custom resources are not ready.
 	Custom Conditions
+
+	seen *seen // set by Run
 }
 
 // Item is one problem with its verdict: a broken workload, a failed update, or
@@ -79,9 +82,13 @@ type Item struct {
 	// They have no item of their own.
 	AlsoFailing []string `json:"also_failing,omitempty"`
 	Objects     *Objects `json:"objects,omitempty"` // for custom resources
+	// Group is the id of the group in Result.Groups that this workload belongs to.
+	Group string `json:"group,omitempty"`
 
 	pod    model.ResourceRef
 	node   string              // of the pod
+	shared *together.Cause     // what its verdict blames, if others can have the same
+	serves []string            // services through which others call it
 	unread []string            // what its investigation could not read
 	noLog  string              // the cause without log text
 	key    string              // in the state file, when it is not the target
@@ -101,6 +108,8 @@ func (it Item) id() string {
 // Result is a ranked scan.
 type Result struct {
 	Items []Item `json:"items"`
+	// Groups say what several broken workloads have in common.
+	Groups []Group `json:"groups"`
 	// Risks are not broken yet, or are not a workload. They never count as items.
 	Risks       []Risk `json:"risks"`
 	PodsScanned int    `json:"pods_scanned"`
@@ -140,10 +149,11 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	if opt.Since <= 0 {
 		opt.Since = 30 * time.Minute
 	}
+	opt.seen = &seen{}
 	items, total, err := broken(ctx, client, opt)
 	notice := ""
 	if apierrors.IsForbidden(err) && opt.Namespace == "" && opt.Fallback != "" {
-		opt.Namespace = opt.Fallback
+		opt.Namespace, opt.seen = opt.Fallback, &seen{}
 		if items, total, err = broken(ctx, client, opt); apierrors.IsForbidden(err) {
 			return nil, fmt.Errorf("this account may not list pods in all namespaces, and not in namespace %s either. Name one that you may read: kubetective scan -n <namespace>. To see what is missing: kubetective doctor -n <namespace> (%w)", opt.Namespace, err)
 		}
@@ -177,6 +187,7 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 		return nil, err
 	}
 	updates, custom := others.updates, others.custom
+	all := items // the known ones too, for what they have in common
 	if opt.State != nil {
 		known := [3]int{}
 		items, known[0] = opt.State.fresh(items, opt.Now)
@@ -206,13 +217,18 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	for i := range res.Items {
 		res.uncheck(res.Items[i].unread...)
 	}
-	res.Notes = append(res.Notes, shareNode(res.Items)...)
+	common := findGroups(ctx, client, opt, all, res.Items, res)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	res.Notes = append(res.Notes, shareNode(res.Items, common)...)
 	res.Items = foldMissing(res.Items)
 	groups := customItems(foldNamed(res.Items, custom))
 	n := min(len(groups), opt.Max)
 	res.skip(groups[n:])
 	res.Items = append(res.Items, groups[:n]...)
 	rank(res.Items)
+	res.linkGroups(common)
 	res.addRisks(risks, opt)
 	if opt.State != nil {
 		opt.State.report(res.Items, opt.Now)
@@ -269,6 +285,9 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]It
 				continue
 			}
 			reason, old := problem(p, opt)
+			if !old {
+				opt.seen.pod(p, w, reason != "")
+			}
 			rank := 3
 			switch {
 			case reason == "":
@@ -394,7 +413,10 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 		it.Error = err.Error()
 		return
 	}
-	it.Dependents, it.Who, it.node = len(res.Dependents), res.Who, nodeOf(res, it.pod)
+	it.Dependents, it.Who, it.node, it.shared = len(res.Dependents), res.Who, nodeOf(res, it.pod), together.Of(res)
+	for _, d := range res.Dependents {
+		it.serves = append(it.serves, it.Target.Namespace+"/"+d.Service)
+	}
 	for _, g := range res.EvidenceGaps {
 		if (g.Category == model.GapPermission || g.Category == model.GapReadFailed) && g.Expected != "" {
 			it.unread = append(it.unread, g.Expected)
@@ -446,6 +468,10 @@ func (r *Result) Shared() *Result {
 	for i := range out.Items {
 		out.Items[i].Who = out.Items[i].Who.Shared()
 	}
+	out.Groups = slices.Clone(r.Groups)
+	for i := range out.Groups {
+		out.Groups[i].Who = out.Groups[i].Who.Shared()
+	}
 	return &out
 }
 
@@ -475,6 +501,7 @@ func (r *Result) Text(w io.Writer) {
 		return
 	}
 	fmt.Fprintf(w, "%s, %d pods checked\n", r.heading(), r.PodsScanned)
+	r.groups(w)
 	for i, it := range r.Items {
 		fmt.Fprintf(w, "\n%2d. %-8s %s%s\n", i+1, it.Severity, it.Target, it.pods("  (%d/%d pods failing)"))
 		fmt.Fprintf(w, "    %s\n", it.line())
@@ -486,6 +513,9 @@ func (r *Result) Text(w io.Writer) {
 				s += ", " + o
 			}
 			fmt.Fprintf(w, "    who acts: %s\n", s)
+		}
+		if s := r.inGroup(it); s != "" {
+			fmt.Fprintf(w, "    belongs to: %s\n", s)
 		}
 		if it.Dependents > 0 {
 			fmt.Fprintf(w, "    %d workload(s) call it\n", it.Dependents)
@@ -622,11 +652,16 @@ func (r *Result) Markdown(w io.Writer, esc func(string) string) {
 		r.mdNotes(w)
 		return
 	}
-	fmt.Fprintf(w, "## %s\n\n| # | Workload | Severity | Pods failing | Cause | Who acts |\n|---|---|---|---|---|---|\n", r.heading())
+	fmt.Fprintf(w, "## %s\n\n", r.heading())
+	r.mdGroups(w, esc)
+	fmt.Fprint(w, "| # | Workload | Severity | Pods failing | Cause | Who acts |\n|---|---|---|---|---|---|\n")
 	for i, it := range r.Items {
 		cause := it.line()
 		if c := it.context(r.now); len(c) > 0 {
 			cause += ". " + sentences(c)
+		}
+		if s := r.inGroup(it); s != "" {
+			cause += ". Belongs to " + s
 		}
 		fmt.Fprintf(w, "| %d | %s | %s | %s | %s | %s |\n", i+1, esc(it.Target.String()), it.Severity, it.pods("%d/%d"), esc(cause), esc(it.who()))
 	}

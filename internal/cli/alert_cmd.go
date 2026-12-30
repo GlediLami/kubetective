@@ -1,6 +1,7 @@
 package cli
 
 import (
+	contextPkg "context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,9 +12,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/GlediLami/kubetective/internal/alert"
+	"github.com/GlediLami/kubetective/internal/alertgroup"
 	"github.com/GlediLami/kubetective/internal/config"
+	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/reply"
 	"github.com/GlediLami/kubetective/internal/report"
+	"github.com/GlediLami/kubetective/pkg/api"
 )
 
 // parseAlertPayload loads and parses the payload into an investigation seed,
@@ -87,7 +91,11 @@ the tokens. To receive webhooks directly, run
 Supported payload fields (see docs/alerts.md): Alertmanager and Grafana
 workload labels (pod, deployment, namespace, ...), PagerDuty incident titles carrying a resource,
 and Slack slash-command text ("deployment/checkout since=2h"). Alerts
-without a Kubernetes target fail with a readable error instead of guessing.`,
+without a Kubernetes target fail with a readable error instead of guessing.
+
+A notification of Alertmanager or Grafana can hold alerts about several targets.
+Up to 10 of them are investigated, and the answer names the common cause, which
+alerts it explains and which it does not explain.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: gate.wrap(func(cmd *cobra.Command, args []string) error {
 			if err := checkFormat(format); err != nil {
@@ -125,10 +133,6 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 			if window == 0 {
 				window = 30 * time.Minute
 			}
-			target := p.Target
-			if target.Namespace == "" && namespace != "" {
-				target.Namespace = namespace
-			}
 			opts := investigateOptions{
 				noLogs:        noLogs,
 				kubeconfig:    kubeconfig,
@@ -136,7 +140,6 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 				prometheusURL: prometheusURL,
 				lokiURL:       lokiURL,
 				gitRepo:       gitRepo,
-				alert:         p.Firing(),
 			}
 			baseURL := ""
 			if answer { // a wrong URL is found before the cluster is asked
@@ -144,18 +147,30 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 					return err
 				}
 			}
-			res, err := runInvestigationPipeline(cmd.Context(), target, window, opts)
+			one := func(ctx contextPkg.Context, target model.ResourceRef, f *model.FiringAlert) (*api.InvestigationResult, error) {
+				if target.Namespace == "" && namespace != "" && target.Kind != "node" {
+					target.Namespace = namespace
+				}
+				opts := opts
+				opts.alert = f
+				return runInvestigationPipeline(ctx, target, window, opts)
+			}
+			if len(p.Targets()) > 1 {
+				ans, err := alertgroup.Run(cmd.Context(), p, alertgroup.Options{Investigate: one, Pod: podReader(kubeconfig, context), Budget: cliBudget})
+				if err != nil {
+					return err
+				}
+				if answer {
+					sendAnswer(cmd, st, p, report.Group(ans.Group, ans.Results[0].Meta, nil), groupLink(baseURL, ans.Group))
+				}
+				return gate.finishAll(renderGroup(cmd.OutOrStdout(), format, details, choice, ans), ans.Results, ans.Missing)
+			}
+			res, err := one(cmd.Context(), p.Target, p.Firing())
 			if err != nil {
 				return err
 			}
 			if answer {
-				// The verdict is printed even when nobody could be told.
-				where, rerr := reply.New(replyConfig(st)).SendWithLink(cmd.Context(), p, report.Plain(res), report.Link(baseURL, res))
-				if rerr != nil {
-					fmt.Fprintln(cmd.ErrOrStderr(), "note: reply not sent:", rerr)
-				} else {
-					fmt.Fprintln(cmd.ErrOrStderr(), "note: replied to", where)
-				}
+				sendAnswer(cmd, st, p, report.Plain(res), report.Link(baseURL, res))
 			}
 			shown := res
 			if format == "text" {
@@ -178,6 +193,49 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 	cmd.Flags().StringVar(&lokiURL, "loki-url", "", "Grafana Loki base URL (or KUBETECTIVE_LOKI_URL env)")
 	cmd.Flags().StringVar(&gitRepo, "git-repo", "", "path to the manifests git checkout (or KUBETECTIVE_GIT_REPO env)")
 	return cmd
+}
+
+// cliBudget is the time for the targets of one notification. Nobody waits on the
+// other side, unlike with a webhook.
+const cliBudget = 5 * time.Minute
+
+// sendAnswer replies to the alert. The verdict is printed even when nobody could
+// be told.
+func sendAnswer(cmd *cobra.Command, st config.Settings, p *alert.Payload, text, link string) {
+	where, err := reply.New(replyConfig(st)).SendWithLink(cmd.Context(), p, text, link)
+	if err != nil {
+		fmt.Fprintln(cmd.ErrOrStderr(), "note: reply not sent:", err)
+		return
+	}
+	fmt.Fprintln(cmd.ErrOrStderr(), "note: replied to", where)
+}
+
+func groupLink(baseURL string, g *model.AlertGroup) string {
+	if len(g.Causes) == 0 || g.Causes[0].Record == "" {
+		return ""
+	}
+	return report.Link(baseURL, &api.InvestigationResult{Meta: model.ResultMeta{RecordID: g.Causes[0].Record}})
+}
+
+// renderGroup prints the answer for all alerts, and below it the report about the
+// first target.
+func renderGroup(w io.Writer, format string, details bool, choice clusterChoice, ans *alertgroup.Answer) error {
+	first := *ans.Results[0]
+	first.AlertGroup = ans.Group
+	switch format {
+	case "json":
+		return render(w, format, details, &first)
+	case "markdown":
+		if _, err := io.WriteString(w, report.GroupMarkdown(ans.Group)); err != nil {
+			return err
+		}
+	default:
+		if _, err := fmt.Fprintf(w, "%s\n\nReport about the first target:\n\n", choice.inCommands(report.Group(ans.Group, first.Meta, nil))); err != nil {
+			return err
+		}
+		return render(w, format, details, choice.forTerminal(&first))
+	}
+	return render(w, format, details, &first)
 }
 
 // readPayload loads the webhook body from --file or stdin.

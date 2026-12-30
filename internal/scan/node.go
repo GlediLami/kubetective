@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/together"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -21,9 +22,21 @@ func nodeOf(res *api.InvestigationResult, pod model.ResourceRef) string {
 	return ""
 }
 
-// shareNode takes the owner out of the answer for workloads that have the same
-// symptom on the same node, and returns a note for each such node.
-func shareNode(items []Item) []string {
+// sharesTrait are the groups that say where to look first, and not why.
+func sharesTrait(g *Group) bool { return g != nil && kindWords[g.Kind] != "" }
+
+// shareNode takes the owner out of the answer for workloads whose symptom can come
+// from what they share. A group answers for its members. For two workloads on one
+// node that are in no group it returns a note.
+func shareNode(items []Item, groups []Group) []string {
+	of, nodes := map[string]*Group{}, map[string]bool{}
+	for i := range groups {
+		g := &groups[i]
+		nodes[g.Name] = nodes[g.Name] || g.Kind == together.Node
+		for _, w := range g.Workloads {
+			of[w] = g
+		}
+	}
 	type place struct {
 		node string
 		cat  model.HypothesisCategory
@@ -32,8 +45,14 @@ func shareNode(items []Item) []string {
 	var order []place
 	for i := range items {
 		it := &items[i]
+		if it.Who == nil || !slices.Contains(nodeSymptoms, it.Category) {
+			continue
+		}
+		if g := of[it.Target.String()]; sharesTrait(g) {
+			it.lookFirst(g.Who.Side, groupReason(g))
+		}
 		p := place{it.node, it.Category}
-		if it.node == "" || it.Who == nil || !slices.Contains(nodeSymptoms, it.Category) {
+		if it.node == "" {
 			continue
 		}
 		if at[p] == nil {
@@ -48,16 +67,35 @@ func shareNode(items []Item) []string {
 		}
 		var names []string
 		for _, it := range at[p] {
-			names = append(names, it.Target.String())
-			if it.Who.Side == model.SideWorkload || it.Who.Side == model.SideUnclear {
-				who := *it.Who
-				who.Side, who.Resource = model.SideUnclear, ""
-				who.Reason = fmt.Sprintf("%d workloads on node %s have the same symptom. Look at the node first.", len(at[p]), p.node)
-				it.Who = &who
+			if sharesTrait(of[it.Target.String()]) {
+				continue
 			}
+			names = append(names, it.Target.String())
+			it.lookFirst(model.SideUnclear, fmt.Sprintf("%d workloads on node %s have the same symptom. Look at the node first.", len(at[p]), p.node))
+		}
+		if len(names) < 2 || nodes[p.node] {
+			continue // the group says it already
 		}
 		slices.Sort(names)
-		notes = append(notes, fmt.Sprintf("the same symptom on one node, so look at node %s first: %s", p.node, some(names, maxExamples)))
+		notes = append(notes, fmt.Sprintf("the same symptom on one node, so look at node %s first: %s. Next: kubetective investigate node/%s", p.node, some(names, maxExamples), p.node))
 	}
 	return notes
+}
+
+func groupReason(g *Group) string {
+	if g.Who.Side != model.SideUnclear {
+		return g.Who.Reason
+	}
+	return fmt.Sprintf("%d broken workloads share the %s %s. Look there first.", len(g.Workloads), kindWords[g.Kind], g.Name)
+}
+
+// lookFirst replaces an answer that a shared problem can explain. The other sides
+// stay, because they rest on a fact of their own.
+func (it *Item) lookFirst(side model.Side, reason string) {
+	if it.Who.Side != model.SideWorkload && it.Who.Side != model.SideUnclear {
+		return
+	}
+	who := *it.Who
+	who.Side, who.Resource, who.Reason = side, "", reason
+	it.Who = &who
 }

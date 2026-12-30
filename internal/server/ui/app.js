@@ -716,11 +716,16 @@ function drawScan() {
         custom.limits?.length && `Not all custom resources were read: ${custom.limits.join(", ")}.`, r.notice && `${r.notice[0].toUpperCase()}${r.notice.slice(1)}.`,
         r.unchecked?.length && `Not checked, because this server could not read them: ${r.unchecked.join(", ")}.`,
         r.not_covered?.length && `A scan never checks: ${r.not_covered.join(", ")}.`].filter(Boolean).map((s) => h("p", {}, s));
-      out.replaceChildren(items.length ? part(count(items.length, own ? "broken workload" : "problem"), `${r.pods_scanned} pods checked${r.skipped ? `, ${r.skipped} more not analyzed` : ""}`, h("div", { class: "scroll" }, h("table", {},
+      const letter = (i) => String.fromCharCode(65 + i), groups = r.groups || [], inGroup = (x) => groups.findIndex((g) => g.id === x.group);
+      const common = groups.length ? part("What the broken workloads have in common", "", groups.map((g, i) => h("div", {}, h("p", {}, h("strong", {}, `${letter(i)}. ${g.text}.`)),
+        h("p", { class: "row-age" }, [g.basis === "comparison" && "A common trait, not a proven cause.", ...(g.facts || []).map((f) => `${f[0].toUpperCase()}${f.slice(1)}.`),
+          g.also?.length && `The same pods share ${g.also.join(" and ")}, so the numbers do not tell these apart.`, `Workloads: ${more(g.workloads)}.`].filter(Boolean).join(" ")),
+        h("p", {}, `Who acts: ${whoText(g.who)}. Next: ${g.next}`)))) : null;
+      out.replaceChildren(...[common, items.length ? part(count(items.length, own ? "broken workload" : "problem"), `${r.pods_scanned} pods checked${r.skipped ? `, ${r.skipped} more not analyzed` : ""}`, h("div", { class: "scroll" }, h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, own ? "Workload" : "What"), h("th", {}, "Cause"), h("th", {}, "Who acts"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
-        h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom, context(x) ? h("div", { class: "row-age" }, context(x)) : null), h("td", { title: x.who?.reason }, x.who ? whoText(x.who) : ""),
+        h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom, inGroup(x) >= 0 ? h("div", { class: "row-age" }, `Belongs to ${letter(inGroup(x))}.`) : null, context(x) ? h("div", { class: "row-age" }, context(x)) : null), h("td", { title: x.who?.reason }, x.who ? whoText(x.who) : ""),
           h("td", { class: "num" }, x.pods_total ? `${x.pods_failing} of ${x.pods_total}` : "None"), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, x.type === "custom-resource" ? null : h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
-        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...riskPart(r.risks || []), ...gaps);
+        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...riskPart(r.risks || []), ...gaps].filter(Boolean));
     } catch (e) { out.replaceChildren(note("The scan did not finish", h("p", {}, e.message))); }
     btn.disabled = false; btn.textContent = "Scan the cluster";
   };
@@ -760,6 +765,42 @@ function drawUpgrade() {
   $("case").replaceChildren(h("header", { class: "case-head" }, h("h1", { class: "verdict" }, "Before an upgrade"), h("p", { class: "because" }, "Says what will block or hurt when the nodes are drained one after the other. Nothing is drained or changed."), h("div", { class: "scan-form" }, sel, btn)), out);
 }
 
+// ---- changes
+
+function drawChangeList() {
+  if (!app.server.live) {
+    $("case").replaceChildren(note("Changes need a cluster", h("p", {}, "This server only shows sample incidents. Start it with access to a cluster to list what changed:"), command("kubetective serve --listen 127.0.0.1:8080")));
+    return;
+  }
+  const out = h("div", {});
+  const ns = h("input", { class: "field", placeholder: "All namespaces", "aria-label": "Namespace" });
+  const since = h("input", { class: "field", placeholder: "Back, e.g. 3h", "aria-label": "How far back" });
+  const around = h("input", { class: "field", placeholder: "Around 14:05", "aria-label": "Around a time in UTC" });
+  const btn = h("button", { class: "act lead", type: "button" }, "List changes");
+  const upper = (s) => `${s[0].toUpperCase()}${s.slice(1)}`;
+  const run = async (page) => {
+    btn.disabled = true; btn.textContent = "Reading";
+    try {
+      const r = await ask("/v1/changes", page ? { page } : { namespace: ns.value.trim(), since: since.value.trim(), around: around.value.trim() });
+      const gaps = [r.notice && `${upper(r.notice)}.`, r.unchecked?.length && `Not checked, because this server could not read them: ${r.unchecked.join(", ")}.`, r.limits?.length && `Not complete: ${r.limits.join(", ")}.`]
+        .filter(Boolean).map((s) => h("p", {}, s));
+      const next = r.next ? h("button", { class: "act", type: "button", onclick: () => run(r.next) }, "Next page") : null;
+      const table = h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Time"), h("th", {}, "Object"), h("th", {}, "Change"), h("th", {}, "By"))),
+        h("tbody", {}, r.changes.map((c) => { const [kind, ...name] = c.object.split("/");
+          return h("tr", {}, h("td", {}, day.format(new Date(c.at))), h("td", { class: "what" }, h("strong", {}, name.at(-1)), h("br"), h("span", { class: "row-age" }, name.length > 1 ? `${kind} in ${name[0]}` : kind)),
+            h("td", { class: "say" }, upper(c.text), c.hint ? h("div", { class: "row-age" }, "A hint, not certain.") : null), h("td", {}, c.by || "")); }))));
+      const undated = r.undated?.length ? part("Time not known", "They may belong here, or be older", h("ul", {}, r.undated.map((u) => { const limits = [u.after && `after ${day.format(new Date(u.after))}`, u.before && `not after ${day.format(new Date(u.before))}`].filter(Boolean);
+        return h("li", {}, h("strong", {}, u.object), ` ${u.text}.`, limits.length ? h("div", { class: "row-age" }, `It was ${limits.join(" and ")}.`) : null); }))) : null;
+      out.replaceChildren(...[r.total ? part(count(r.total, "change"), `${r.offset + 1} to ${r.offset + r.changes.length}, ${r.order === "newest-first" ? "newest first" : "oldest first"}`, table) : note("No change was found", h("p", {}, "That does not mean that nothing changed. The list below says what it cannot show.")),
+        next, undated, ...gaps, h("p", {}, "What this list cannot show:"), h("ul", {}, r.not_visible.map((s) => h("li", {}, `${upper(s)}.`)))].filter(Boolean));
+    } catch (e) { out.replaceChildren(note("The list did not finish", h("p", {}, e.message))); }
+    btn.disabled = false; btn.textContent = "List changes";
+  };
+  btn.addEventListener("click", () => run());
+  for (const f of [ns, since, around]) f.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+  $("case").replaceChildren(h("header", { class: "case-head" }, h("h1", { class: "verdict" }, "What changed"), h("p", { class: "because" }, "New versions, syncs, scaling, nodes and rules of the cluster in a time window. This is a list and no verdict: a change before a failure is not always its cause. Nothing is changed."), h("div", { class: "scan-form" }, ns, since, around, btn)), out);
+}
+
 // ---- finder
 
 function openFinder() {
@@ -773,7 +814,7 @@ function openFinder() {
     items = [];
     if (app.server.live && /^[a-z]+\/[^/\s]+(\/[^/\s]+)?$/i.test(q)) items.push({ text: `Investigate ${q} now`, hint: "live cluster", run: () => investigate(q) });
     for (const r of app.rows) if (!low || [r.target, r.cause, statusText(r.status)].join(" ").toLowerCase().includes(low)) items.push({ text: `${splitTarget(r.target).name}: ${r.cause || statusText(r.status)}`, hint: statusText(r.status), run: () => go(`/incidents/${encodeURIComponent(r.id)}`) });
-    for (const c of [{ text: "Scan the cluster", hint: "view", run: () => go("/scan") }, { text: "Check before an upgrade", hint: "view", run: () => go("/upgrade") }, { text: "Keyboard shortcuts", hint: "?", run: openKeys }]) if (!low || c.text.toLowerCase().includes(low)) items.push(c);
+    for (const c of [{ text: "Scan the cluster", hint: "view", run: () => go("/scan") }, { text: "Check before an upgrade", hint: "view", run: () => go("/upgrade") }, { text: "List what changed", hint: "view", run: () => go("/changes") }, { text: "Keyboard shortcuts", hint: "?", run: openKeys }]) if (!low || c.text.toLowerCase().includes(low)) items.push(c);
     items = items.slice(0, 40); at = 0;
     list.replaceChildren(...(items.length ? items.map((it, i) => h("li", { role: "option", onclick: () => { at = i; run(); }, onmousemove: () => { if (at !== i) { at = i; mark(); } } }, h("span", { class: "say" }, it.text), h("span", { class: "hint" }, it.hint))) : [h("li", {}, h("span", { class: "hint" }, "Nothing matches."))]));
     mark();
@@ -798,13 +839,14 @@ function openKeys() {
 function go(path) { history.pushState(null, "", path); route(); }
 
 async function route() {
-  const m = /^\/incidents\/([^/]+)$/.exec(location.pathname), scan = location.pathname === "/scan", upgrade = location.pathname === "/upgrade";
-  app.view = scan ? "scan" : upgrade ? "upgrade" : "incidents";
+  const m = /^\/incidents\/([^/]+)$/.exec(location.pathname), scan = location.pathname === "/scan", upgrade = location.pathname === "/upgrade", changes = location.pathname === "/changes";
+  app.view = scan ? "scan" : upgrade ? "upgrade" : changes ? "changes" : "incidents";
   document.querySelectorAll("[data-view]").forEach((a) => (a.dataset.view === app.view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
-  $("desk").classList.toggle("wide", scan || upgrade);
+  $("desk").classList.toggle("wide", scan || upgrade || changes);
   $("desk").classList.toggle("reading", Boolean(m));
   if (scan) { app.id = ""; app.model = app.pick = null; document.title = "Live scan, KubeTective"; drawScan(); return; }
   if (upgrade) { app.id = ""; app.model = app.pick = null; document.title = "Before an upgrade, KubeTective"; drawUpgrade(); return; }
+  if (changes) { app.id = ""; app.model = app.pick = null; document.title = "Changes, KubeTective"; drawChangeList(); return; }
   let id = m ? decodeURIComponent(m[1]) : "";
   if (!id && app.rows.length) id = app.rows.find((r) => !r.error)?.id || ""; // the list alone would leave two thirds of the desk empty
   app.id = id;

@@ -121,7 +121,7 @@ error, such as a timeout. The areas that no scan looks at are always there.
 
 ```
   WARN  access
-       team-a: 18 of 30 reads allowed
+       team-a: 19 of 31 reads allowed
        nodes unreadable: node causes will be missing
        leases and volumeattachments and csinodes unreadable: volumes that hang at a node, and its last sign of life will be missing
        storageclasses unreadable: whether a full volume claim can grow will be missing
@@ -171,6 +171,9 @@ Each file has the namespace `prod` or `kubetective` in it. The comments at the t
 replace. A Role cannot give the right to read nodes, webhook configurations and other things
 without a namespace. The comments list them, and a report names what it could not read.
 
+Since v1.8.0 the roles also list `resourcequotas`. Only `kubetective changes` reads them. With an
+older role it names them as not checked, and the rest of the list is there.
+
 **When you update from v1.6 or older.** `deploy/rbac.yaml` had the write role
 `kubetective-actions` in the namespace `prod`. Now it is in its own file.
 
@@ -218,6 +221,64 @@ a scan never checks: Helm releases without Flux or Argo CD, volume usage, storag
 
 One cause is one line. In the example the Kustomization `web` failed its health check, because
 the pods of the Deployment `web` cannot start. So it is listed with the Deployment.
+
+#### What broken workloads have in common
+
+One thing can break many workloads. When a scan finds something that they share, it says so
+above the list. In this example a node is gone, a database is down, and `report` has nothing
+to do with either:
+
+```
+$ kubetective scan
+8 broken workload(s), 28 pods checked
+
+What the broken workloads have in common:
+
+  A. 3 of 8 broken workloads fail because service/prod/db is down
+     behind it is deployment/prod/db, which is broken too
+     healthy workloads that call it are not counted, because a scan does not look into them
+     3 workloads: deployment/prod/billing, deployment/prod/invoices, deployment/prod/orders
+     who acts: unclear
+     next: look at service/prod/db first: kubetective investigate service/db -n prod
+
+  B. 3 of 8 broken pods run on node node-4, and 0 of 20 healthy ones
+     the node is not ready since 2026-12-30 14:48 UTC
+     the facts of 3 of these workloads say: node node-4 is not ready: its kubelet stopped answering
+     3 workloads: deployment/prod/cart, deployment/prod/mail, deployment/prod/search
+     who acts: platform
+     next: look at the node: kubetective investigate node/node-4
+
+  1 problem(s) below belong to none of these
+...
+```
+
+There are two kinds of groups. The JSON calls them `basis`:
+
+| Basis | What it rests on |
+|---|---|
+| `verdict` | The facts of each workload name the same thing: a service that is down, a registry that does not answer, an image that does not exist, an admission webhook, a policy or a quota that refuses the pods, a volume that is full, or a node that is not ready, is under pressure or has a full disk |
+| `comparison` | The broken pods share something that the healthy ones do not have: a node, a node pool, a zone, a storage class, or a deploy of Flux or Argo CD shortly before. The report calls it a common trait, not a proven cause |
+
+A node is one group, whatever is wrong with it, and the next step is
+[`kubetective investigate node/NAME`](#nodes). If only some of its workloads name the problem, the
+group is a comparison, and a line says how many of them do.
+
+A comparison needs at least three broken workloads. These rules keep a coincidence out:
+
+- The numbers are always given for both sides. If more than half of the healthy pods have the
+  trait too, there is no group.
+- The trait must be far more common among broken pods, and the difference must be larger than
+  chance explains. Ten pods of one Deployment count as one there.
+- A workload whose own facts name another reason, such as a missing ConfigMap, stays outside.
+  So does one that also fails on other nodes.
+- If the same pods share a node pool and a zone, the group names both. The numbers cannot tell
+  them apart.
+- Two different images that are missing in one registry are two problems.
+
+Zones come from the label `topology.kubernetes.io/zone`. Node pools come from the labels of GKE,
+EKS, AKS, Karpenter, eksctl, Gardener, DigitalOcean, Scaleway, IBM Cloud and Cluster API.
+Workloads over the limit of `--max` count for a node, a zone, a pool, a storage class and a
+deploy. They have no verdict of their own, and the group says how many there are.
 
 #### Failed updates
 
@@ -456,6 +517,87 @@ flag the exit code is 0.
 
 The check reads the whole cluster: nodes, pods, budgets, persistent volumes, volume attachments,
 webhook configurations and their Services. An account for one namespace cannot use it.
+
+### What changed
+
+`kubetective changes` lists what changed in the cluster in the last three hours, the newest first:
+
+```
+$ kubetective changes
+7 change(s) in the cluster from 2026-10-01 09:00 to 2026-10-01 12:00 UTC, newest first
+This is a list and no verdict. A change before a failure is not always its cause.
+
+10-01 11:46  node/node-1
+             cordoned, so no new pods go there
+10-01 11:38  deployment/prod/orders
+             scaled from 3 to 1 replicas (by kubectl)
+10-01 11:34  networkpolicy/prod/default-deny
+             created (by kubectl-client-side-apply)
+10-01 11:30  application/argocd/shop
+             synced revision 9f2c1a7d
+10-01 11:30  deployment/prod/web
+             new version, revision 3: image of app: registry.example.com/web:2 to registry.example.com/web:3, env DB_URL of app (by argocd-controller)
+10-01 11:05  statefulset/prod/db
+             hint: went back to an older version, now revision 3: image of app: db:16.5 to db:16.4. The time is that of the last write to this version, so it was then or before (by kubectl)
+10-01 10:25  validatingwebhookconfiguration/policy
+             hint: edited, and what changed is not recorded (by cainjector)
+
+changes that may belong here, but the time is not known:
+  - daemonset/prod/agent
+    went back to an older version, now revision 7: image of app: agent:1.9 to agent:1.8. When is not known, only that it was after 2026-09-30 12:00 UTC
+
+what this list cannot show:
+  - events live about one hour, so scaling by hand, cordons and deletions before that can be missing
+  - changes of the values in ConfigMaps and Secrets are never read
+  - an update that leaves no new version, no event and no time is invisible, and so is an earlier one when the same manager changed the object again
+  - a deletion is only seen when an event names it
+  - Helm releases without Flux or Argo CD are not named, only the new versions of their workloads
+  - a workload keeps only its last versions, and Flux and Argo CD keep only their last syncs, so older ones can be missing
+  - a rollback is only seen while its version is in use, not when a newer version followed
+  - between two versions, images, CPU and memory, variables, commands, probes, ports, volumes, container security, scheduling rules and the service account are compared. Other fields are not named
+  - of a node, only joining, leaving and cordons are read, not its labels, its other taints or its version
+  - other kinds are not read, such as Services, Ingresses, Jobs, CronJobs, PodDisruptionBudgets, RBAC, volumes, limit ranges, admission policies and namespaces
+```
+
+`--since=24h` looks further back, up to 30 days. `-n prod` lists one namespace. `--around=11:36 --since=3m`
+lists what changed before and after a time, from old to new:
+
+```
+2 change(s) in the cluster from 2026-10-01 11:33 to 2026-10-01 11:39 UTC, oldest first
+This is a list and no verdict. A change before a failure is not always its cause.
+
+10-01 11:34  networkpolicy/prod/default-deny
+             created (by kubectl-client-side-apply)
+10-01 11:36  ---- the time you asked for ----
+10-01 11:38  deployment/prod/orders
+             scaled from 3 to 1 replicas (by kubectl)
+...
+```
+
+| What | Where it comes from |
+|---|---|
+| New versions of Deployments, StatefulSets and DaemonSets, and what differs | ReplicaSets and ControllerRevisions. A variable is named without its value |
+| A Deployment that went back to an old version | The scale event, because the old ReplicaSet keeps its age |
+| A StatefulSet or DaemonSet that went back to an old version | The ControllerRevision in use is older than the one before it. The time is that of the last write to it |
+| Syncs of Flux and Argo CD | Their status. The revision is there only when it is certain |
+| Scaling | Events, and the last scale time of a HorizontalPodAutoscaler |
+| Nodes that joined, left or were cordoned | Creation time, events and the time of the taint |
+| Webhooks, network policies, quotas, custom resource definitions | Creation time and the times of the field managers |
+| Deleted workloads | An event about an object that is not there any more |
+
+- **A hint** is not certain. Kubernetes keeps the last time at which each field manager changed an
+  object, and not what changed. `by` is that manager. It is a tool, and seldom a person.
+- **A rollback without a time** is not in the list of changes. It comes below it, with the limits that
+  are known. It can be older than the window. One that is certainly outside of the window is left out.
+- Nodes, webhooks and custom resource definitions belong to the whole cluster. A list of one
+  namespace does not have them.
+- All times are UTC. `--around` also takes `"2026-10-01 11:36"` or a time with a zone.
+- A page has 50 changes. `--limit` goes up to 500, and `--page` shows the next page with the same window.
+- 20000 objects of a kind are read at most. The list says so when there are more.
+- A kind that your account may not read is named, and the rest of the list is still there.
+- `--slack` also posts the list to the channel of the [alerts](alerts.md).
+
+Use `investigate` for a cause. It compares the changes with the facts of the failure.
 
 ### In CI and in alerts
 
@@ -933,7 +1075,10 @@ If another service is down, its owner is the answer only when an investigation o
 would say so too. A pod in `CrashLoopBackOff` alone does not say why. NEXT still names the service.
 
 If several workloads on one node have the same symptom, a [scan](#what-a-scan-finds) gives none of
-them to its owner. The reason and a note under the list name the node.
+them to its owner. If they are in a [group](#what-broken-workloads-have-in-common), such as a node or
+a zone, each of them has the answer of the group, and the group is the only place that says where to
+look. Two of them are too few for a comparison. Then a note under the list names the node. A
+workload whose own facts name another cause keeps its answer.
 
 **Not visible** lists what the answer could not take into account. No collector reads the control
 plane. The report says so only when the answer is platform or unclear and the control plane could

@@ -66,6 +66,11 @@ Before a node is drained or a cluster is upgraded, use `kubetective upgrade-chec
 or later). `blocks` stops the drain, `hurts` loses something. Tell the user what `unchecked` and
 `not_covered` say.
 
+From version 1.8.0 on, `groups` says what several broken workloads have in common. Start with
+the object that it names. If its `basis` is `comparison`, call it a common trait and not the cause.
+`kubetective changes --format=json` lists what changed in the last hours. It is a list and no
+verdict. Do not blame a change because of its time alone.
+
 Supported targets are `pod/<name>`, `deployment/<name>`, `statefulset/<name>`,
 `daemonset/<name>`, `job/<name>`, `cronjob/<name>`, `service/<name>`,
 `ingress/<name>`, `httproute/<name>`, `gateway/<name>` and `namespace/<name>`. Prefer a
@@ -95,7 +100,7 @@ gaps:
 Without a cluster you can show how it works: `kubetective demo`.
 
 If the user has the MCP server configured (`kubetective mcp`), you can call
-the `investigate`, `scan`, `replay`, `list_incidents`, `read_incident` and
+the `investigate`, `scan`, `changes`, `replay`, `list_incidents`, `read_incident` and
 `action_preview` tools instead of the CLI. All of them are read-only. Since v1.7.0
 `investigate` returns a short answer. Set `detail` to `full` when you need the other causes,
 the timeline or the points.

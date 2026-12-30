@@ -14,12 +14,14 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/GlediLami/kubetective/internal/alert"
+	"github.com/GlediLami/kubetective/internal/model"
 )
 
 const (
@@ -41,7 +43,8 @@ type Alerts struct {
 	// SlackSigningSecret verifies slash commands. Slack signs its requests and
 	// cannot send a bearer token.
 	SlackSigningSecret string
-	// Handle investigates one alert and replies.
+	// Handle investigates the targets of one notification and replies. A
+	// alert.Left says that it answered, and which targets it did not get to.
 	Handle func(ctx context.Context, p *alert.Payload) error
 
 	queue chan *alert.Payload
@@ -49,7 +52,20 @@ type Alerts struct {
 	mu   sync.Mutex
 	ctx  context.Context  // of the worker, nil before Start
 	now  func() time.Time // nil means time.Now
-	seen map[string]time.Time
+	seen map[seenKey]seenAlert
+}
+
+// seenKey is an alert on a target. The senders are apart: an incident in PagerDuty
+// needs its own note even when Alertmanager already sent the same target.
+type seenKey struct {
+	kind   alert.Kind
+	target model.ResourceRef
+	name   string
+}
+
+type seenAlert struct {
+	at, since time.Time
+	severity  string
 }
 
 // Enabled reports whether any sender can be authenticated.
@@ -60,7 +76,7 @@ func (a *Alerts) Enabled() bool { return a != nil && (a.Token != "" || a.SlackSi
 func (a *Alerts) Start(ctx context.Context) {
 	queue := make(chan *alert.Payload, alertQueue)
 	a.mu.Lock()
-	a.ctx, a.queue, a.seen = ctx, queue, map[string]time.Time{}
+	a.ctx, a.queue, a.seen = ctx, queue, map[seenKey]seenAlert{}
 	a.mu.Unlock()
 	go func() {
 		for {
@@ -71,9 +87,14 @@ func (a *Alerts) Start(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				if err := a.handle(ctx, p); err != nil {
+				var left alert.Left
+				err := a.handle(ctx, p)
+				if errors.As(err, &left) {
+					a.forget(p.Kind, left)
+					slog.Info("alert answered in part", "provider", string(p.Kind), "targets_left", len(left))
+				} else if err != nil {
 					// The next repeat of the alert is another chance.
-					a.forget(p)
+					a.forget(p.Kind, p.Targets())
 					slog.Warn("alert not answered", "provider", string(p.Kind), "target", p.Target.String(), "error", err)
 				}
 			}
@@ -166,7 +187,7 @@ func (a *Alerts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case queue <- p:
 	default:
 		if kind != alert.Slack { // a command did not register its target
-			a.forget(p)
+			a.forget(p.Kind, p.Targets())
 		}
 		writeErr(w, http.StatusServiceUnavailable, "too many alerts waiting")
 		return
@@ -175,7 +196,7 @@ func (a *Alerts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"text": "Investigating " + p.Target.String()})
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted", "target": p.Target.String()})
+	writeJSON(w, http.StatusAccepted, map[string]any{"status": "accepted", "target": p.Target.String(), "targets": len(p.Targets())})
 }
 
 func (a *Alerts) authorized(r *http.Request) bool {
@@ -215,29 +236,54 @@ func slackForm(body []byte) []byte {
 	return out
 }
 
+// first registers the alerts of a payload and takes out the ones that were
+// investigated a moment ago. It reports whether one is left. Another alert on the
+// same target can have another cause, so it is looked at. So is an alert that got
+// more severe, or that was resolved in between.
 func (a *Alerts) first(p *alert.Payload) bool {
 	now := a.clock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for k, t := range a.seen {
-		if now.Sub(t) > alertRepeat {
+	for k, s := range a.seen {
+		if now.Sub(s.at) > alertRepeat {
 			delete(a.seen, k)
 		}
 	}
-	key := repeatKey(p)
-	if _, dup := a.seen[key]; dup {
+	repeat := func(one alert.Single) bool {
+		s, ok := a.seen[keyOf(p, one)]
+		return ok && !alert.Higher(one.Severity, s.severity) && (s.since.IsZero() || !one.Since.After(s.since))
+	}
+	if len(p.Alerts) == 0 {
+		one := alert.Single{Name: p.AlertName, Target: p.Target}
+		if repeat(one) {
+			return false
+		}
+		a.seen[keyOf(p, one)] = seenAlert{at: now}
+		return true
+	}
+	if !p.Without(repeat) {
 		return false
 	}
-	a.seen[key] = now
+	for _, one := range p.Alerts {
+		a.seen[keyOf(p, one)] = seenAlert{at: now, since: one.Since, severity: one.Severity}
+	}
 	return true
 }
 
-func (a *Alerts) forget(p *alert.Payload) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	delete(a.seen, repeatKey(p))
+func keyOf(p *alert.Payload, one alert.Single) seenKey {
+	k := seenKey{kind: p.Kind, target: one.Target, name: one.Name}
+	if p.Kind == alert.PagerDuty && p.SourceID != "" {
+		k.name = p.SourceID
+	}
+	return k
 }
 
-// repeatKey keeps providers apart: an incident in PagerDuty needs its own note
-// even when Alertmanager already sent the same target.
-func repeatKey(p *alert.Payload) string { return string(p.Kind) + " " + p.Target.String() }
+func (a *Alerts) forget(kind alert.Kind, targets []model.ResourceRef) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for k := range a.seen {
+		if k.kind == kind && slices.Contains(targets, k.target) {
+			delete(a.seen, k)
+		}
+	}
+}

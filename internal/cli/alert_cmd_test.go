@@ -27,7 +27,7 @@ import (
 var noCRD = regexp.MustCompile(`fluxcd|argoproj|gateway\.networking|cert-manager`)
 
 // apiHandler answers like a small cluster.
-func apiHandler(w workload) http.Handler {
+func apiHandler(ws ...workload) http.Handler {
 	lists := map[string][]runtime.Object{}
 	single := map[string]runtime.Object{}
 	put := func(path, name string, o runtime.Object) {
@@ -38,7 +38,11 @@ func apiHandler(w workload) http.Handler {
 		single[path+"/"+name] = o
 	}
 	single["/api/v1/namespaces/prod"] = &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "prod"}}
-	for _, o := range w.objects() {
+	var objs []runtime.Object
+	for _, w := range ws {
+		objs = append(objs, w.objects()...)
+	}
+	for _, o := range objs {
 		switch o := o.(type) {
 		case *appsv1.Deployment:
 			put("/apis/apps/v1/namespaces/prod/deployments", o.Name, o)
@@ -76,9 +80,9 @@ func apiHandler(w workload) http.Handler {
 }
 
 // apiServer starts a small cluster and returns a kubeconfig for it.
-func apiServer(t *testing.T, w workload) string {
+func apiServer(t *testing.T, ws ...workload) string {
 	t.Helper()
-	srv := httptest.NewServer(apiHandler(w))
+	srv := httptest.NewServer(apiHandler(ws...))
 	t.Cleanup(srv.Close)
 	path := filepath.Join(t.TempDir(), "kubeconfig")
 	cfg := fmt.Sprintf(`{"apiVersion":"v1","kind":"Config","current-context":"test","clusters":[{"name":"c","cluster":{"server":%q}}],"contexts":[{"name":"test","context":{"cluster":"c"}}]}`, srv.URL)

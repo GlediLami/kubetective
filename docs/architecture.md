@@ -78,6 +78,13 @@ refused. The investigations of one scan share the lists that several parts need,
 namespaces and applications (`collect.ShareLists`). Which condition is a problem is in `conditions.go`, with the project each type comes
 from.
 
+Then `groups.go` looks for what the broken workloads share. There are two ways. The verdicts of
+several workloads name the same object (`internal/together`). Or the pods that are broken share a
+node, a zone, a node pool, a storage class or a deploy that the healthy ones do not have. The
+second one is a comparison: `broken()` keeps a few facts of every pod, and an exact test of Fisher
+over workloads decides if chance explains the difference. It reads nodes and volume claims only
+when enough workloads are broken. A comparison never names a cause.
+
 `upgrade-check` is apart from the pipeline (`internal/upgrade`). It reads the cluster once and
 compares pods, nodes, volumes and budgets with plain rules. It has no score, because it says what
 the objects allow and not why something broke. It shares the comparison of a pod with a node with
@@ -85,6 +92,21 @@ the investigation (`internal/collect/kubernetes/drain.go`), and it writes no rec
 
 The adoption gate and the causality discipline (no `CAUSED_BY` claims without
 mechanism, direction, and exclusivity) keep the output honest by construction.
+
+`internal/changes` lists what changed in a time window. It compares ReplicaSets and ControllerRevisions with
+the same `manifest.TemplateDiff` as an investigation, and reads events, creation times and `managedFields`. It
+keeps no history of its own and reaches no verdict. A rollback uses an old version object again, so its
+creation time says nothing. Without an event or a write that dates it, it goes to `undated` and not to the
+timeline. Events are read before the objects, so an object that was made in between is not called deleted. The
+cursor of a page holds the window, so the pages belong together.
+
+An alert notification can name many targets. `internal/alertgroup` investigates up to ten of them,
+one after the other, and compares the verdicts with the same `internal/together` as a scan. Whether an
+alert is explained is decided by `report.Explains`, which knows the alerts of kube-prometheus. The
+queue, the limits and the memory of alerts are in `internal/server/alerts.go`. The memory of causes that
+were answered is in `internal/cli/alert_answer.go`. What a channel was told about each workload is in
+`internal/cli/alert_heard.go`, and only a message that arrived counts. Both are lost with a restart, and then an answer
+comes twice and not never.
 
 ## Safety model
 

@@ -42,14 +42,19 @@ func lookBeyond(ctx context.Context, client kubernetes.Interface, opt Options, i
 		return out, nil
 	}
 	res.uncheck(missed...)
-	updates, err := gitops.List(ctx, opt.Dynamic, func(gr schema.GroupResource) (schema.GroupVersionResource, bool) {
+	serves := func(gr schema.GroupResource) (schema.GroupVersionResource, bool) {
 		k, ok := kinds[gr]
 		return k.GroupVersionResource, ok
-	}, opt.Namespace, opt.Now)
+	}
+	updates, err := gitops.List(ctx, opt.Dynamic, serves, opt.Namespace, opt.Now)
 	if err != nil {
 		return nil, err
 	}
 	res.uncheck(updates.Missed...)
+	// The lists are shared, so this asks nothing again.
+	if opt.seen.deploys, _, err = gitops.Deploys(ctx, opt.Dynamic, serves, opt.Namespace, opt.Now.Add(-deployAge), opt.Now); err != nil {
+		return nil, err
+	}
 	custom, all, err := customResources(ctx, opt.Dynamic, kinds, listRights(ctx, client, opt.Namespace), opt)
 	if err != nil {
 		return nil, err

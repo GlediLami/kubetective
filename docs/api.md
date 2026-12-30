@@ -34,12 +34,13 @@ docker run -p 8081:8080 -e SWAGGER_JSON=/spec/openapi.yaml \
 | `GET` | `/v1/incidents/{id}/report` | The record analyzed by the running version: timeline, graph, evidence with its facts, next steps |
 | `POST` | `/v1/scan` | Rank everything that is broken right now. Body: `{"namespace": ""}`. See [what a scan covers](#what-a-scan-covers) |
 | `POST` | `/v1/upgrade-check` | What a drain of the nodes runs into. Body: `{"node": "", "selector": "", "to": ""}`, all optional. See [the upgrade check](#the-upgrade-check) |
+| `POST` | `/v1/changes` | List [what changed](guide.md#what-changed). Body: `{"namespace": "", "since": "3h", "around": "", "limit": 50, "page": ""}`, all optional. See [the list of changes](#the-list-of-changes) |
 | `GET` | `/v1/server` | Version, cluster id, and whether a live cluster is connected |
 | `POST` | `/v1/alerts/{provider}` | Investigate an alert and answer in its thread. Only with a token, see [alerts](alerts.md) |
 | `GET` | `/openapi.json` | Description of this API |
 | `GET` | `/healthz` | Liveness |
 | `GET` | `/metrics` | Self-telemetry (expvar counters) |
-| `GET` | `/`, `/scan`, `/upgrade`, `/incidents/{id}` | [Web console](#web-console) |
+| `GET` | `/`, `/scan`, `/upgrade`, `/changes`, `/incidents/{id}` | [Web console](#web-console) |
 
 ### What a scan covers
 
@@ -53,6 +54,7 @@ The `scan` tool of the MCP server returns the same.
 | `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error. Each kind is there once |
 | `not_covered` | Areas that no scan looks at. Always there |
 | `risks` | [Risks](guide.md#risks), apart from `items`. Always there, and empty when there are none |
+| `groups` | What several broken workloads [have in common](guide.md#what-broken-workloads-have-in-common), with the numbers for both sides. An item names its group in `group` |
 | `notes` | Sentences for people about what is no problem, such as suspended updates |
 | `custom_resources` | How many kinds and objects of [custom resources](guide.md#custom-resources) were read. `not_allowed` lists the kinds that the account may not read, `limits` what stopped the reading early |
 
@@ -97,6 +99,22 @@ explains [what it finds](guide.md#before-an-upgrade).
 
 A node that does not exist or a selector that is not valid is a 400.
 
+### The list of changes
+
+The MCP tool `changes` returns the same.
+
+| Field | Meaning |
+|---|---|
+| `from`, `to`, `order` | The window, and `newest-first` or `oldest-first`. The second one is for `around` |
+| `changes` | One page. Each has `at`, `kind`, `object`, `text`, `source`, and maybe `by` and `hint` |
+| `kind` | `rollout`, `sync`, `scale`, `node`, `workload`, `policy` or `crd` |
+| `source` | Where the time comes from: `creation-time`, `event`, `status` or `managed-fields` |
+| `hint` | True when the time or the kind of change is not certain |
+| `total`, `offset`, `next` | How many there are, where this page starts, and the value of `page` for the next one |
+| `undated` | Rollbacks that can be in the window, but whose time is not known. Each has `object`, `text`, and maybe the limits `after` and `before`. They are not in `changes` and not in `total` |
+| `not_visible` | What no list can show. Always there |
+| `unchecked`, `limits`, `notice` | Kinds that could not be read, kinds with too many objects, and a sentence when only one namespace was read |
+
 ### Login and limits
 
 ```sh
@@ -118,7 +136,7 @@ crosses the network in plain text.
 `serve` prints a warning when it then listens on an address that others can
 reach. `--no-auth` says that you mean it.
 
-One address can start 60 investigations and scans per minute. More get a 429 with
+One address can start 60 investigations, scans and lists of changes per minute. More get a 429 with
 `Retry-After`. `--rate-limit` changes the number, and 0 turns it off. Wrong tokens
 have a limit of their own. Behind a proxy all users have the address of the proxy and share
 the limits. An empty token stops the server at the start, so a variable that was not filled in
@@ -145,7 +163,7 @@ investigates a target, `J` and `K` move through incidents, `N` and `P` through
 the evidence, and `?` lists the shortcuts.
 
 The console is part of the binary and loads nothing from other hosts. It can start
-an investigation, a scan or an [upgrade check](guide.md#before-an-upgrade), which only read. It cannot change the cluster: it
+an investigation, a scan, an [upgrade check](guide.md#before-an-upgrade) or a list of [changes](guide.md#what-changed), which only read. It cannot change the cluster: it
 shows the dry-run command and you run it. Set a [token](#login-and-limits) when
 others can reach it. Requests that another
 website starts in your browser are refused.
@@ -224,7 +242,7 @@ answer. Do not send it to a team.
 kubetective mcp   # JSON-RPC 2.0 over stdio
 ```
 
-Tools: `investigate`, `scan`, `upgrade_check`, `replay`, `list_incidents`, `read_incident`,
+Tools: `investigate`, `scan`, `upgrade_check`, `changes`, `replay`, `list_incidents`, `read_incident`,
 `action_preview`. All read-only.
 
 `investigate` returns a short answer since v1.7.0: `target`, `status`, `severity`, `cause`,
@@ -289,6 +307,7 @@ API return all of it:
 | `seen_before` | Earlier incidents with the same cause, and what fixed them |
 | `evidence_gaps` | What was expected and missing — never silent |
 | `alert` | The alert that started it: `name` and `provider`. Only from `kubetective alert`, and not for a Slack command |
+| `alert_group` | One answer for a notification with alerts about [several targets](alerts.md#many-alerts-one-answer): `causes` with `explains` and `possible`, and `not_explained` with a reason for each alert. The rest of the result is about the first target. Only from `kubetective alert` |
 | `meta` | Engine version, duration, sources configured and hit, record id, and the cluster name: your `cluster_id`, or else the context (`kubetective investigate` and `alert`) |
 
 Schemas for all of them are in [`openapi.yaml`](openapi.yaml).

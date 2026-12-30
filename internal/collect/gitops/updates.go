@@ -276,19 +276,21 @@ type Workload struct {
 
 // Manages reports whether an update put the workload there, by the same rules as
 // an investigation of the workload.
-func (us *Updates) Manages(u Update, w Workload) bool {
-	if u.obj == nil {
+func (us *Updates) Manages(u Update, w Workload) bool { return manages(u.Ref.Kind, u.obj, us.apps, w) }
+
+func manages(kind string, obj *unstructured.Unstructured, apps []unstructured.Unstructured, w Workload) bool {
+	if obj == nil {
 		return false
 	}
 	set := &objectSet{byKey: map[string]*object{}}
 	o := set.add(w.Kind, w.Namespace, w.Name, false)
 	o.labels, o.annotations = w.Labels, w.Annotations
-	switch u.Ref.Kind {
+	switch kind {
 	case "application":
-		o.app = trackingApp(o, us.apps)
-		return len(argocdMatch(u.obj, set.list).objects) > 0
+		o.app = trackingApp(o, apps)
+		return len(argocdMatch(obj, set.list).objects) > 0
 	case "kustomization", "helmrelease":
-		return !otherCluster(u.obj) && len(fluxMatch(u.obj, set.list).objects) > 0
+		return !otherCluster(obj) && len(fluxMatch(obj, set.list).objects) > 0
 	}
 	return false
 }

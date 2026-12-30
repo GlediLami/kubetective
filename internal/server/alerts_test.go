@@ -244,6 +244,51 @@ func TestAlertsDedup(t *testing.T) {
 	}
 }
 
+// Within the ten minutes, only what was seen already is a repeat.
+func TestAlertsDedupLetsNewsThrough(t *testing.T) {
+	body := func(name, severity, since string) string {
+		return fmt.Sprintf(`{"alerts":[{"status":"firing","startsAt":%q,"labels":{"alertname":%q,"severity":%q,"namespace":"prod","pod":"a"}}]}`, since, name, severity)
+	}
+	const start, later = "2026-10-01T12:00:00Z", "2026-10-01T12:04:00Z"
+	for name, tt := range map[string]struct {
+		body string
+		want string
+	}{
+		"the same":             {body("X", "warning", start), "ignored"},
+		"without a time":       {body("X", "warning", ""), "ignored"},
+		"less severe":          {body("X", "info", start), "ignored"},
+		"more severe":          {body("X", "critical", start), "accepted"},
+		"resolved in between":  {body("X", "warning", later), "accepted"},
+		"another alert":        {body("Y", "warning", start), "accepted"},
+		"an unknown severity":  {body("X", "sev-7", start), "accepted"},
+		"started before that":  {body("X", "warning", "2026-10-01T11:00:00Z"), "ignored"},
+		"a time without sense": {body("X", "warning", "soon"), "ignored"},
+	} {
+		a, got, _ := startAlerts(t)
+		send(a, "alertmanager", body("X", "warning", start), bearer(testToken))
+		wantHandled(t, got)
+		for i, want := range []string{tt.want, "ignored"} {
+			if w := send(a, "alertmanager", tt.body, bearer(testToken)); !strings.Contains(w.Body.String(), want) {
+				t.Errorf("%s, %d: got %s, want %s", name, i, w.Body, want)
+			}
+		}
+	}
+}
+
+func TestAlertsEveryIncidentIsHandled(t *testing.T) {
+	a, got, _ := startAlerts(t)
+	body := func(id string) string {
+		return fmt.Sprintf(`{"event":{"event_type":"incident.triggered","data":{"id":%q,"title":"pod/prod/a is down"}}}`, id)
+	}
+	for _, c := range [][2]string{{"P1", "accepted"}, {"P1", "ignored"}, {"P2", "accepted"}} {
+		if w := send(a, "pagerduty", body(c[0]), bearer(testToken)); !strings.Contains(w.Body.String(), c[1]) {
+			t.Errorf("%s: got %s, want %s", c[0], w.Body, c[1])
+		}
+	}
+	wantHandled(t, got)
+	wantHandled(t, got)
+}
+
 func TestAlertsQueueFull(t *testing.T) {
 	started, release := make(chan struct{}, 100), make(chan struct{})
 	a := &Alerts{Token: testToken, SlackSigningSecret: testSecret, Handle: func(context.Context, *alert.Payload) error {
@@ -353,7 +398,76 @@ func TestAlertsConcurrentRepeats(t *testing.T) {
 
 func TestRepeatKeyKeepsProvidersApart(t *testing.T) {
 	ref := model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "web"}
-	if repeatKey(&alert.Payload{Kind: alert.PagerDuty, Target: ref}) == repeatKey(&alert.Payload{Kind: alert.Alertmanager, Target: ref}) {
+	one := alert.Single{Name: "X", Target: ref}
+	if keyOf(&alert.Payload{Kind: alert.PagerDuty}, one) == keyOf(&alert.Payload{Kind: alert.Alertmanager}, one) {
 		t.Error("a PagerDuty incident would get no note after an Alertmanager alert")
+	}
+}
+
+func firingGroup(pods ...string) string {
+	var alerts []string
+	for _, p := range pods {
+		alerts = append(alerts, fmt.Sprintf(`{"status":"firing","labels":{"alertname":"X","namespace":"prod","pod":%q}}`, p))
+	}
+	return `{"version":"4","status":"firing","alerts":[` + strings.Join(alerts, ",") + `]}`
+}
+
+// A group is sent again when an alert joins it. Only the new target is looked at.
+func TestAlertsGroupThatGrows(t *testing.T) {
+	a, got, clock := startAlerts(t)
+	asks := func(pods ...string) string {
+		t.Helper()
+		w := send(a, "alertmanager", firingGroup(pods...), bearer(testToken))
+		if w.Code != http.StatusAccepted {
+			return "ignored"
+		}
+		p := <-got
+		var out []string
+		for _, r := range p.Targets() {
+			out = append(out, r.Name)
+		}
+		return fmt.Sprintf("%s, before %d", strings.Join(out, " "), p.Before)
+	}
+	for _, c := range [][2]string{{"a-1 b-1", "a-1 b-1, before 0"}, {"b-1 a-1", "ignored"}, {"a-1 b-1 c-1", "c-1, before 2"}, {"c-1", "ignored"}} {
+		if s := asks(strings.Fields(c[0])...); s != c[1] {
+			t.Errorf("%s: got %q, want %q", c[0], s, c[1])
+		}
+	}
+	clock.add(alertRepeat + time.Second)
+	if s := asks("a-1", "b-1", "c-1"); s != "a-1 b-1 c-1, before 0" {
+		t.Errorf("later: %q", s)
+	}
+}
+
+// What one answer did not get to has another chance when the group repeats.
+func TestAlertsLeftTargets(t *testing.T) {
+	got := make(chan string, 10)
+	a := &Alerts{Token: testToken, Handle: func(_ context.Context, p *alert.Payload) error {
+		var names []string
+		for _, r := range p.Targets() {
+			names = append(names, r.Name)
+		}
+		got <- strings.Join(names, " ")
+		if len(names) > 2 {
+			return alert.Left(p.Targets()[2:])
+		}
+		return nil
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.Start(ctx)
+	send(a, "alertmanager", firingGroup("a-1", "b-1", "c-1", "d-1"), bearer(testToken))
+	if s := <-got; s != "a-1 b-1 c-1 d-1" {
+		t.Fatal(s)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if send(a, "alertmanager", firingGroup("a-1", "b-1", "c-1", "d-1"), bearer(testToken)).Code == http.StatusAccepted {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if s := <-got; !strings.HasSuffix(s, "d-1") || strings.Contains(s, "a-1") {
+		t.Errorf("the second time: %s", s)
 	}
 }
