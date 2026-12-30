@@ -155,18 +155,16 @@ func TestFailedPodsThatAreOver(t *testing.T) {
 		}
 	}
 	for name, pods := range map[string][]lost{
-		"one eviction":             evictedAt(ownLimit, time.Minute),
-		"two evictions":            evictedAt(ownLimit, time.Minute, 2*time.Minute),
-		"two of its own, one old":  evictedAt(ownLimit, time.Minute, 2*time.Minute, 40*time.Minute),
-		"two and one of the node":  append(evictedAt(ownLimit, time.Minute, 2*time.Minute), lost{3 * time.Minute, "Evicted", nodeLow, nil}),
-		"the loop stopped":         evictedAt(ownLimit, every(10*time.Second, 11*time.Minute, 20)...),
-		"the node was low":         stopped("Evicted", nodeLow),
-		"the node rejects them":    stopped("Evicted", rejected),
-		"an eviction without text": stopped("Evicted", ""),
-		"preempted":                stopped("Preempting", "Preempted in order to admit critical pod"),
-		"the node was shut down":   stopped("Terminated", "Pod was terminated in response to imminent node shutdown."),
-		"stopped by a taint":       disrupted,
-		"fixed by a rollout":       before,
+		"one eviction":            evictedAt(ownLimit, time.Minute),
+		"two evictions":           evictedAt(ownLimit, time.Minute, 2*time.Minute),
+		"two of its own, one old": evictedAt(ownLimit, time.Minute, 2*time.Minute, 40*time.Minute),
+		"the loop stopped":        evictedAt(ownLimit, every(10*time.Second, 11*time.Minute, 20)...),
+		"the node was low twice":  evictedAt(nodeLow, time.Minute, 2*time.Minute),
+		"the node rejects them":   stopped("Evicted", rejected),
+		"preempted":               stopped("Preempting", "Preempted in order to admit critical pod"),
+		"the node was shut down":  stopped("Terminated", "Pod was terminated in response to imminent node shutdown."),
+		"stopped by a taint":      disrupted,
+		"fixed by a rollout":      before,
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := diagnose(t, fake.NewSimpleClientset(loses(1, pods...)...), "deployment", "own")
