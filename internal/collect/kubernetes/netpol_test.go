@@ -124,3 +124,22 @@ func TestConfigMapsOfOthersStayUnread(t *testing.T) {
 		}
 	}
 }
+
+// Kubernetes writes no Endpoints for a Service without a selector. The addresses
+// can be in an EndpointSlice, so "0 ready" would blame a service that works.
+func TestUpstreamWithoutASelectorIsUnknown(t *testing.T) {
+	facts := func(selector map[string]string) []model.Observation {
+		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "a", Name: "cfg"}, Data: map[string]string{"DB_HOST": "db"}}
+		svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "a", Name: "db"}, Spec: corev1.ServiceSpec{Selector: selector}}
+		pod := polPod("a", "web")
+		pod.Spec.Containers[0].EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: "cfg"}}}}
+		c := New(fake.NewSimpleClientset(cm, svc, pod)).newRun(time.Now())
+		return c.dependencyObservations(context.Background(), pod, model.ResourceRef{}, model.SourceRef{})
+	}
+	if obs := facts(nil); len(obs) > 0 {
+		t.Errorf("got %+v", obs)
+	}
+	if obs := facts(map[string]string{"app": "db"}); len(obs) != 1 || obs[0].Payload["ready_endpoints"] != 0 {
+		t.Errorf("got %+v", obs)
+	}
+}

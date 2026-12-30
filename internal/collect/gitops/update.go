@@ -17,7 +17,7 @@ const (
 	StateOK        = "ok"
 	StateFailed    = "failed"
 	StateWaiting   = "waiting"     // for another object, in dependsOn
-	StateOutOfSync = "out-of-sync" // automated sync is on, and does not sync
+	StateOutOfSync = "out-of-sync" // automated sync is on, and does not sync. A sync window does that
 	StateDegraded  = "degraded"    // synced, and something in it is not healthy
 	StateDrifted   = "drifted"     // differs from Git, and nobody told it to sync that
 	StateSuspended = "suspended"
@@ -54,7 +54,7 @@ func (u Update) Overdue(now time.Time) bool {
 
 // Broken reports an update that did not go through.
 func (u Update) Broken() bool {
-	return u.State == StateFailed || u.State == StateWaiting || u.State == StateOutOfSync
+	return u.State == StateFailed || u.State == StateWaiting
 }
 
 // inspect reads the state out of any of the update kinds.
@@ -342,13 +342,14 @@ func inspectApp(u *unstructured.Unstructured, now time.Time, out *Update) {
 	}
 	_, busy, _ := unstructured.NestedMap(u.Object, "operation")
 	switch {
-	case sync == "OutOfSync" && automated(u) && !busy && !paused(conds) && wanted != tried && !finished.IsZero() && now.Sub(finished) >= syncGrace && !onlyPrune(u):
-		// Argo CD starts an automated sync in the same step in which it finds the
-		// difference. Nothing says since when it does not.
-		out.State, out.Reason = StateOutOfSync, "OutOfSync"
 	case nestedString(u, "status", "health", "status") == "Degraded":
 		out.State, out.Reason, out.Message = StateDegraded, "Degraded", nestedString(u, "status", "health", "message")
 		out.Since = at(nestedString(u, "status", "health", "lastTransitionTime"))
+	case sync == "OutOfSync" && automated(u) && !busy && !paused(conds) && wanted != tried && !finished.IsZero() && now.Sub(finished) >= syncGrace && !onlyPrune(u):
+		// Argo CD starts an automated sync in the same step in which it finds the
+		// difference. What stops it is a sync window of the project, and that is
+		// how somebody wants it. So this is no fault.
+		out.State, out.Reason = StateOutOfSync, "OutOfSync"
 	case sync == "OutOfSync" && !busy:
 		out.State, out.Reason = StateDrifted, "OutOfSync"
 	}

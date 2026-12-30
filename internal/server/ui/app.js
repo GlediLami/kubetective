@@ -149,7 +149,7 @@ function roleOf(o) {
   const p = o.payload || {};
   // The state of the workload counts, if the tool gives it. The app holds more than that.
   const health = p.workload_health || p.health;
-  if (o.kind === "gitops.update") return ["failed", "waiting", "out-of-sync"].includes(p.state) ? "broke" : "changed";
+  if (o.kind === "gitops.update") return ["failed", "waiting"].includes(p.state) ? "broke" : "changed";
   if (o.kind === "gitops.state") return !p.context && (health === "Degraded" || health === "Missing" || health === "Failed") ? "broke" : "changed";
   if (CHANGES.has(o.kind)) return "changed";
   switch (o.kind) {

@@ -351,8 +351,6 @@ func update(res *api.InvestigationResult) string {
 		return "read the log of the test pod of the chart"
 	case analyze.UpdateNotSeen:
 		return "check that the controller for this kind runs"
-	case analyze.UpdateNotSynced:
-		return "check the sync windows of the project, then sync the app"
 	}
 	return ""
 }

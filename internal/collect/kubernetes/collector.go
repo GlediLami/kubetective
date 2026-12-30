@@ -722,7 +722,9 @@ func (c *run) servicesInNamespace(ctx context.Context, ns string) ([]corev1.Serv
 func (c *run) endpointsCount(ctx context.Context, svc *corev1.Service) (ready, total int, known bool) {
 	ep, err := c.client.CoreV1().Endpoints(svc.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return 0, 0, true
+		// Kubernetes writes Endpoints only for a Service with a selector. Without
+		// one, an EndpointSlice can hold the addresses, and nobody read that.
+		return 0, 0, len(svc.Spec.Selector) > 0
 	}
 	if err != nil {
 		c.unread(err, "endpoints", svc.Namespace)

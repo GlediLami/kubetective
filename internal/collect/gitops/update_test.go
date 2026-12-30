@@ -195,7 +195,7 @@ status:
   health: {status: Healthy}
   resources: [{group: apps, kind: Deployment, namespace: prod, name: shop, status: OutOfSync}]
   operationState: {phase: Succeeded, finishedAt: "2026-09-30T10:00:30Z", syncResult: {revision: aaa}}
-`, StateOutOfSync, "OutOfSync", "", "", true},
+`, StateOutOfSync, "OutOfSync", "", "", false}, // a sync window does this
 		"app: out of sync, nobody asked for automated sync": {appHead + `
 status:
   sync: {status: OutOfSync, revision: bbb}

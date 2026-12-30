@@ -118,6 +118,7 @@ func updateItems(us *gitops.Updates, items []Item, meta map[string]objectMeta, s
 	note("Argo CD calls these Degraded, and no broken workload of this scan belongs to them: %s", alone)
 	note("suspended, so no update goes in: %s", names(us.Suspended))
 	note("OutOfSync, and not set to sync that by itself: %s", names(us.Drifted))
+	note("automated sync is on, and Argo CD holds a newer revision back. A sync window of the project does that: %s", names(us.Held))
 	note("Flux cannot fetch these, and nothing uses them: %s", names(us.Unused))
 	return out
 }

@@ -91,7 +91,7 @@ func analyzed(t *testing.T, obs ...model.Observation) ([]model.Hypothesis, []mod
 }
 
 func TestFineUpdatesHaveNoCause(t *testing.T) {
-	for _, state := range []string{"ok", "suspended", "degraded", "drifted"} {
+	for _, state := range []string{"ok", "suspended", "degraded", "drifted", "out-of-sync"} {
 		if h, f := analyzed(t, update("application/argocd/shop", state, "", "")); len(h)+len(f) > 0 {
 			t.Errorf("%s: %+v", state, h)
 		}

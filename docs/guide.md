@@ -223,7 +223,7 @@ An update can fail for days while the old pods still run. Nothing looks broken t
 | Its source or its chart cannot be fetched | A problem of the source. The updates that wait for it are listed with it. A chart of a HelmRelease counts as the HelmRelease |
 | It waits for another update (`dependsOn`) | A problem at the end of the list, behind the one it waits for |
 | The sync of an Application failed, or Argo CD cannot compare it | A problem |
-| `OutOfSync` with automated sync, and the last sync ended more than 30 minutes ago | A problem, if Git has a revision that was not applied |
+| `OutOfSync` with automated sync, and Git has a revision that Argo CD did not try | A note. A sync window of the project holds it back |
 | `OutOfSync` without automated sync, or only objects to prune | Nothing |
 | `OutOfSync` with the newest revision applied | A note. Something in the cluster changes the object back |
 | Degraded | Listed with the broken workload that the Application manages. Without one it is a note |
@@ -265,6 +265,9 @@ Everything else is left alone, because `False` is often the good answer, such as
 
 - Objects of one kind with the same reason are one line, with a count, up to five names and the
   oldest time. The oldest one comes first.
+- No line for objects that are switched off, such as a halted virtual machine, or a database with
+  0 instances. The same goes for objects on standby, and for those that wait for an approval.
+  A condition that says that the settings do not apply still counts.
 - No line for objects that are finished, paused, suspended or being deleted. An object whose
   reason is a word such as `Creating` gets one hour.
 - If a custom resource and one of its parts are both not ready, only the part is listed. A part
