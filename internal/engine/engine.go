@@ -192,6 +192,9 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		if m := configregression.ManagerOf(observations, about(top, req.Target)...); m != nil {
 			recommend.InGit(res.Recommendations, top, subject, m.Name, m.Revision)
 		}
+		if req.Target.Kind == "namespace" {
+			res.Recommendations = recommend.Named(res.Recommendations, top, subject)
+		}
 	}
 	home := req.Target.Namespace
 	if home == "" && req.Target.Kind == "namespace" {

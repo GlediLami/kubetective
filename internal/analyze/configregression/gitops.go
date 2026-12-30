@@ -115,13 +115,20 @@ func podsOf(obs []model.Observation, workloads []string) map[string]bool {
 type deploy struct {
 	started, ended time.Time
 	revision       string // short, and empty when it is not certain
+	upTo           string // the newest commit that it can be, when that is all that is known
 }
 
+// unsure forgets the revision, because the deploy may be another one.
+func (d *deploy) unsure() { d.revision, d.upTo = "", "" }
+
 func (d deploy) text() string {
-	if d.revision == "" {
-		return "deployed a change"
+	switch {
+	case d.revision != "":
+		return "deployed revision " + d.revision
+	case d.upTo != "":
+		return "deployed revision " + d.upTo + " or an earlier one with the same manifests"
 	}
-	return "deployed revision " + d.revision
+	return "deployed a change"
 }
 
 // near says that the deploy ended at most maxRegressionAge before the failure.
@@ -148,7 +155,13 @@ func deploysOf(g model.Observation, onset time.Time) []deploy {
 			ended = started.Add(helmTakes)
 		}
 		rev, _ := m["revision"].(string)
-		out = append(out, deploy{started, ended, analyze.ShortRevision(rev)})
+		d := deploy{started: started, ended: ended, revision: analyze.ShortRevision(rev)}
+		// A commit that came after the failure must not be named as its cause.
+		if seen := timeOf(m, "latest_at"); !seen.IsZero() && !seen.After(onset) {
+			rev, _ := m["latest_revision"].(string)
+			d.upTo = analyze.ShortRevision(rev)
+		}
+		out = append(out, d)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].started.After(out[j].started) })
 	return out
@@ -211,8 +224,8 @@ func madeDuring(deploys []deploy, made time.Time) *deploy {
 		if made.After(d.ended.Add(clockSkew)) {
 			break
 		}
-		if i+1 < len(deploys) && deploys[i+1].started.Equal(d.started) && deploys[i+1].revision != d.revision {
-			d.revision = "" // one of the two
+		if i+1 < len(deploys) && deploys[i+1].started.Equal(d.started) && deploys[i+1].text() != d.text() {
+			d.unsure() // one of the two
 		}
 		return &d
 	}
@@ -220,7 +233,7 @@ func madeDuring(deploys []deploy, made time.Time) *deploy {
 	// this one can be missing from the list, so the revision is not certain.
 	for i := len(deploys) - 1; i >= 0; i-- {
 		if d := deploys[i]; d.started.After(made) && !d.started.After(made.Add(clockSkew)) {
-			d.revision = ""
+			d.unsure()
 			return &d
 		}
 	}
@@ -236,7 +249,7 @@ func between(deploys []deploy, from, to time.Time) *deploy {
 			continue
 		}
 		if found != nil {
-			found.revision = ""
+			found.unsure()
 			return found
 		}
 		found = &d
@@ -308,9 +321,12 @@ func unprovenDeploy(obs []model.Observation, g model.Observation) *model.Evidenc
 	return nil
 }
 
-// notApplied says that Flux could not apply its newest change. The workload can be
+// notApplied says that the newest change did not arrive. The workload can be
 // healthy then, and still run something older than what is in Git.
 func notApplied(g model.Observation) *model.EvidenceGap {
+	if g.Payload["controller"] == "argocd" {
+		return syncFailed(g)
+	}
 	cond, _ := g.Payload["condition"].(string)
 	why, failed := strings.CutPrefix(cond, "Ready:False (")
 	if g.Payload["controller"] != "flux" || !failed || strings.Contains(strings.ToLower(why), "health check failed") {
@@ -321,6 +337,21 @@ func notApplied(g model.Observation) *model.EvidenceGap {
 		Category:    "change-not-applied",
 		Expected:    fmt.Sprintf("the newest change of %s, which failed", appName(g)),
 		Description: fmt.Sprintf("the newest change of %s failed, so what runs can be older than what is in Git: %s", appName(g), why),
+	}
+}
+
+func syncFailed(g model.Observation) *model.EvidenceGap {
+	why, _ := g.Payload["sync_error"].(string)
+	if why == "" && g.Payload["workload_sync"] != "SyncFailed" {
+		return nil
+	}
+	if why != "" {
+		why = ": " + why
+	}
+	return &model.EvidenceGap{
+		Category:    "change-not-applied",
+		Expected:    fmt.Sprintf("the last sync of %s, which failed", appName(g)),
+		Description: fmt.Sprintf("the last sync of %s failed, so what runs can be older than what is in Git%s", appName(g), why),
 	}
 }
 

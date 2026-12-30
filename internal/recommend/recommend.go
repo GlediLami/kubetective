@@ -245,6 +245,28 @@ func InGit(recs []model.Recommendation, h *model.Hypothesis, target model.Resour
 	}
 }
 
+// Named puts the workload into the advice for a whole namespace. Many causes say
+// "the pod" or "the container", and nothing else tells the reader which one.
+func Named(recs []model.Recommendation, h *model.Hypothesis, subject model.ResourceRef) []model.Recommendation {
+	if h == nil || h.Score == nil || subject.Kind == "namespace" {
+		return recs
+	}
+	name := subject.String()
+	if len(recs) == 0 {
+		return []model.Recommendation{{
+			ID:       fmt.Sprintf("rec-%s-%s", strings.ToLower(string(h.Category)), subject.Name),
+			Action:   "look at " + name,
+			Risk:     model.RiskLow,
+			Reason:   "the cause is about this workload",
+			Evidence: h.Evidence,
+		}}
+	}
+	if !strings.Contains(recs[0].Action, name) {
+		recs[0].Action = "for " + name + ": " + recs[0].Action
+	}
+	return recs
+}
+
 // onPurpose replaces the advice when the evidence says that a queue or a
 // controller holds the workload back. Starting it by hand is wrong then. So is a
 // rollback when no change is known.
@@ -306,6 +328,10 @@ func onPurpose(h *model.Hypothesis) (rule, bool) {
 	}
 	for _, r := range rules {
 		for _, id := range h.Evidence {
+			// A Certificate has a key "missing" too, and no queue.
+			if r.key == "missing" && h.Category != model.CatSuspended {
+				continue
+			}
 			if strings.HasSuffix(id, "."+r.key) {
 				return r.rule, true
 			}

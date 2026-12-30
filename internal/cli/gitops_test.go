@@ -544,3 +544,64 @@ func TestCrashOfTheVersionBefore(t *testing.T) {
 		}
 	}
 }
+
+// Flux moves the revision of an entry to every later commit with the same
+// manifests. Before the failure it still says "this one or an earlier one". A
+// commit that came after the failure must not be named.
+func TestFluxRevisionAfterAnInterval(t *testing.T) {
+	run := func(seen time.Duration, made time.Duration) *api.InvestigationResult {
+		k := customObj("kustomize.toolkit.fluxcd.io/v1", "Kustomization", "flux-system", "apps", map[string]any{"status": map[string]any{"history": []any{
+			map[string]any{"digest": "sha256:2", "firstReconciled": stamp(25 * time.Minute), "lastReconciled": stamp(seen), "lastReconciledDuration": "5s", "metadata": map[string]any{"revision": "main@sha1:9f2c1a7d"}}}}})
+		_, labelled := fluxRevision()
+		c := cluster(nil, crashing("a"))
+		rs, err := c.AppsV1().ReplicaSets("prod").Get(context.Background(), "a-abc12", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rs.CreationTimestamp = ago(made)
+		if _, err := c.AppsV1().ReplicaSets("prod").Update(context.Background(), rs, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		return gitopsDiagnoseIn(t, c, false, "deployment", "a", k, labelled("apps/v1", "Deployment", "a"))
+	}
+	const want = "Flux Kustomization apps deployed revision main@sha1:9f2c1a7d or an earlier one with the same manifests 15 minutes before the failure"
+	res := run(12*time.Minute, 25*time.Minute)
+	wantTop(t, res, model.CatConfig, want)
+	if do := advice(t, res); strings.Contains(do, "9f2c1a7d") {
+		t.Errorf("the advice names a revision that is not certain: %q", do)
+	}
+	onlyHinted(t, run(12*time.Minute, 400*time.Hour), want)
+
+	res = run(2*time.Minute, 25*time.Minute)
+	wantTop(t, res, model.CatConfig, "Flux Kustomization apps deployed a change 15 minutes before the failure")
+	if top := topHypothesis(res); strings.Contains(top.Claim, "9f2c1a7d") {
+		t.Errorf("the commit came after the failure: %s", top.Claim)
+	}
+}
+
+// The workload runs well, so nothing else would tell that the sync fails.
+func TestFailedSyncOfAHealthyWorkload(t *testing.T) {
+	run := func(state map[string]any) string {
+		app := argoApp("shop", "Healthy", "prod", "a")
+		_ = unstructured.SetNestedField(app.Object, "OutOfSync", "status", "sync", "status")
+		_ = unstructured.SetNestedField(app.Object, state, "status", "operationState")
+		res := gitopsDiagnoseWorkload(t, healthy("a"), false, "deployment", "a", app)
+		if top := topHypothesis(res); top != nil {
+			t.Errorf("a failed sync is no incident: %+v", top)
+		}
+		for _, g := range res.EvidenceGaps {
+			if g.Category == "change-not-applied" {
+				return g.Description
+			}
+		}
+		return ""
+	}
+	state := map[string]any{"phase": "Running", "retryCount": int64(3), "startedAt": stamp(12 * time.Minute), "syncResult": map[string]any{"revision": "9f2c1a7d", "resources": []any{
+		map[string]any{"group": "apps", "kind": "Deployment", "namespace": "prod", "name": "a", "status": "SyncFailed", "message": "field is immutable"}}}}
+	if got := run(state); got != "the last sync of Argo CD application shop failed, so what runs can be older than what is in Git: Deployment/prod/a field is immutable" {
+		t.Errorf("%q", got)
+	}
+	if got := run(map[string]any{"phase": "Succeeded", "startedAt": stamp(12 * time.Minute)}); got != "" {
+		t.Errorf("nothing failed: %q", got)
+	}
+}

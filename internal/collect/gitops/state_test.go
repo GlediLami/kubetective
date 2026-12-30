@@ -44,7 +44,12 @@ func TestStateOfTheWorkload(t *testing.T) {
 		"server-side apply":         {argo(fields{"operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api serverside-applied"}))}), "map[deploys:[" + newest + "]]"},
 		"changed by the first try":  {argo(fields{"operationState": op(1, api(fields{"status": "Synced", "message": "deployment.apps/api unchanged"}))}), "map[deploys:[" + newest + "]]"},
 		"its ConfigMap changed":     {argo(fields{"operationState": op(0, fields{"group": "", "kind": "ConfigMap", "namespace": "prod", "name": "settings", "status": "Synced", "message": "configmap/settings configured"})}), "map[deploys:[" + newest + "]]"},
-		"sync failed":               {argo(fields{"resources": []any{api(fields{"status": "OutOfSync"})}, "operationState": op(0, api(fields{"status": "SyncFailed", "message": "denied"}))}), "map[workload_sync:SyncFailed]"},
+		"sync failed":               {argo(fields{"resources": []any{api(fields{"status": "OutOfSync"})}, "operationState": op(0, api(fields{"status": "SyncFailed", "message": "denied"}))}), "map[sync_error:Deployment/prod/api denied workload_sync:SyncFailed]"},
+		"retries for hours":         {argo(fields{"sync": fields{"status": "OutOfSync"}, "operationState": fields{"phase": "Running", "retryCount": int64(3), "message": "one or more objects failed to apply"}}), "map[sync_error:one or more objects failed to apply]"},
+		"first try still runs":      {argo(fields{"sync": fields{"status": "OutOfSync"}, "operationState": fields{"phase": "Running", "message": "waiting for healthy state"}}), "map[]"},
+		"failed, and synced since":  {argo(fields{"sync": fields{"status": "Synced"}, "operationState": fields{"phase": "Failed", "message": "hook failed"}}), "map[]"},
+		"another resource failed":   {argo(fields{"sync": fields{"status": "OutOfSync"}, "operationState": op(0, fields{"kind": "Service", "namespace": "prod", "name": "x", "status": "SyncFailed", "message": "invalid port"})}), "map[sync_error:Service/prod/x invalid port]"},
+		"a dry run failed":          {argo(fields{"sync": fields{"status": "OutOfSync"}, "operationState": fields{"phase": "Failed", "message": "denied", "operation": fields{"sync": fields{"dryRun": true}}}}), "map[]"},
 
 		// The second entry of a digest is a new result, not a new deploy.
 		"flux history": {fluxed("Kustomization", fields{"history": []any{
@@ -53,7 +58,7 @@ func TestStateOfTheWorkload(t *testing.T) {
 		// A later commit with the same manifests takes over the entry.
 		"flux moves the revision": {fluxed("Kustomization", fields{"history": []any{
 			fields{"digest": "b", "firstReconciled": "2026-08-07T14:01:00Z", "lastReconciled": "2026-08-07T14:16:00Z", "lastReconciledDuration": "1m0s", "metadata": fields{"revision": "later"}}}}),
-			"map[deploys:[map[finished:2026-08-07T14:01:00Z started:2026-08-07T14:00:00Z]]]"},
+			"map[deploys:[map[finished:2026-08-07T14:01:00Z latest_at:2026-08-07T14:16:00Z latest_revision:later started:2026-08-07T14:00:00Z]]]"},
 		"helm history":         {fluxed("HelmRelease", fields{"history": []any{fields{"chartVersion": "1.2.0", "lastDeployed": "2026-08-07T14:00:00Z"}}}), "map[deploys:[map[finished:2026-08-07T14:00:00Z revision:1.2.0 started:2026-08-07T14:00:00Z]]]"},
 		"flux names it":        {fluxed("Kustomization", fields{"conditions": ready("HealthCheckFailed", "timeout waiting for: [Deployment/prod/api status: 'InProgress']")}), "map[workload_health:Failed]"},
 		"flux names another":   {fluxed("Kustomization", fields{"conditions": ready("HealthCheckFailed", "timeout waiting for: [Deployment/prod/api-2 status: 'InProgress']")}), "map[]"},

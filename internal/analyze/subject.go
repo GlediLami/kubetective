@@ -4,14 +4,16 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/GlediLami/kubetective/internal/hypothesis"
 	"github.com/GlediLami/kubetective/internal/model"
 )
 
 var workloadKinds = []string{"pod", "deployment", "statefulset", "daemonset", "job", "cronjob"}
 
 // Subject is the workload that a hypothesis is about. That is the target, unless
-// the target is a whole namespace. Then it is the workload of the first fact
-// behind the hypothesis, or the namespace when no fact is about a workload.
+// the target is a whole namespace. Then it is the workload that the ID names, or
+// else the one of the first fact behind the hypothesis. It is the namespace when
+// no fact is about a workload.
 func Subject(h *model.Hypothesis, target model.ResourceRef, evidence []model.Evidence, obs []model.Observation) model.ResourceRef {
 	if h == nil || target.Kind != "namespace" {
 		return target
@@ -21,6 +23,8 @@ func Subject(h *model.Hypothesis, target model.ResourceRef, evidence []model.Evi
 		facts[o.ID] = o.Resource
 	}
 	owner := ownerWorkload(obs)
+	_, named := hypothesis.SplitID(h.ID)
+	var first *model.ResourceRef
 	for _, e := range evidence {
 		if !slices.Contains(h.Evidence, e.ID) {
 			continue
@@ -30,11 +34,20 @@ func Subject(h *model.Hypothesis, target model.ResourceRef, evidence []model.Evi
 			if !slices.Contains(workloadKinds, strings.ToLower(ref.Kind)) {
 				continue
 			}
+			found := ref
 			if p := strings.Split(owner[strings.ToLower(ref.Kind)+"/"+ref.Namespace+"/"+ref.Name], "/"); len(p) == 3 {
-				return model.ResourceRef{Kind: p[0], Namespace: p[1], Name: p[2]}
+				found = model.ResourceRef{Kind: p[0], Namespace: p[1], Name: p[2]}
 			}
-			return ref
+			if ref.Name == named {
+				return found
+			}
+			if first == nil {
+				first = &found
+			}
 		}
+	}
+	if first != nil {
+		return *first
 	}
 	return target
 }

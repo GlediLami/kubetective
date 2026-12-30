@@ -14,20 +14,21 @@ import (
 //	workload_sync    Synced | OutOfSync | SyncFailed
 //	workload_health  as Argo CD says, or Failed for a health check of Flux
 //	deploys          the last changes, newest first: started, finished, revision
+//	sync_error       why the last sync of Argo CD failed, whatever it failed on
 //
 // What the tool does not say about the workload stays out of the payload.
 
 const maxDeploys = 10 // as many as Argo CD keeps
 
-// deploy adds one change. The times stay text, as the tool wrote them. The
-// revision is left out when it is not certain.
-func deploy(p map[string]any, started, finished, revision string) {
+// deploy adds one change and returns it. The times stay text, as the tool wrote
+// them. The revision is left out when it is not certain.
+func deploy(p map[string]any, started, finished, revision string) map[string]any {
 	list, _ := p["deploys"].([]any)
 	if started == "" {
 		started = finished
 	}
 	if started == "" || len(list) == maxDeploys {
-		return
+		return nil
 	}
 	d := map[string]any{"started": started}
 	if revision != "" {
@@ -37,6 +38,7 @@ func deploy(p map[string]any, started, finished, revision string) {
 		d["finished"] = finished
 	}
 	p["deploys"] = append(list, d)
+	return d
 }
 
 // entryOf finds an object in a list of Argo CD resources.
@@ -80,6 +82,9 @@ func argocdState(app *unstructured.Unstructured, objects []*object, p map[string
 	}
 	started := nestedString(app, "status", "operationState", "startedAt")
 	dry, _, _ := unstructured.NestedBool(app.Object, "status", "operationState", "operation", "sync", "dryRun")
+	if why := syncError(app, results, retries); why != "" && !dry {
+		p["sync_error"] = truncate(why, 160)
+	}
 	if touched && !dry {
 		deploy(p, started, nestedString(app, "status", "operationState", "finishedAt"),
 			nestedString(app, "status", "operationState", "syncResult", "revision"))
@@ -92,6 +97,28 @@ func argocdState(app *unstructured.Unstructured, objects []*object, p map[string
 		}
 		deploy(p, str(h, "deployStartedAt"), str(h, "deployedAt"), str(h, "revision"))
 	}
+}
+
+// syncError says why the last sync failed, or nothing. With retries the operation
+// stays Running for a long time. An app that is Synced has what is in Git, so an
+// older failure does not matter any more.
+func syncError(app *unstructured.Unstructured, results []any, retries int64) string {
+	if nestedString(app, "status", "sync", "status") == "Synced" {
+		return ""
+	}
+	for _, x := range results {
+		if r, _ := x.(map[string]any); str(r, "status") == "SyncFailed" {
+			return str(r, "kind") + "/" + str(r, "namespace") + "/" + str(r, "name") + " " + str(r, "message")
+		}
+	}
+	phase := nestedString(app, "status", "operationState", "phase")
+	if phase != "Failed" && phase != "Error" && (phase != "Running" || retries == 0) {
+		return ""
+	}
+	if why := nestedString(app, "status", "operationState", "message"); why != "" {
+		return why
+	}
+	return "phase " + phase
 }
 
 // unchanged reads the message of a sync. Client-side apply says "created",
@@ -133,13 +160,17 @@ func fluxState(u *unstructured.Unstructured, objects []*object, p map[string]any
 					}
 				}
 				meta, _ := h["metadata"].(map[string]any)
-				rev := str(meta, "revision")
-				if at != str(h, "lastReconciled") {
-					// The entry stays when a newer commit has the same manifests,
-					// and only its revision and this time move on.
-					rev = ""
+				rev, last := str(meta, "revision"), str(h, "lastReconciled")
+				if at == last {
+					deploy(p, started, at, rev)
+					continue
 				}
-				deploy(p, started, at, rev)
+				// The entry stays when a newer commit has the same manifests, and
+				// only its revision and this time move on. So the change came with
+				// this commit or with an earlier one.
+				if d := deploy(p, started, at, ""); d != nil && rev != "" && last != "" {
+					d["latest_revision"], d["latest_at"] = rev, last
+				}
 			}
 		}
 	}

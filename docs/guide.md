@@ -186,9 +186,12 @@ check of Flux fails for the same reason. The report blames a change, so it looks
 - The last sync that began before the version was made is the one that is named. A later sync,
   even seconds after it, is not. If two fit equally well, the report says "deployed a change".
 - Flux keeps one history entry for the same manifests. When a newer commit changes none of them,
-  the entry gets the name of that commit and keeps its old time. So the revision of a
-  Kustomization is named only while the entry was reconciled once. After that the report says
-  "deployed a change" with the time.
+  the entry gets the name of that commit and keeps its old time. So one revision of a
+  Kustomization is named only while the entry was reconciled once. After that there are two cases.
+  If Flux last reconciled the entry before the failure, the report says "deployed revision
+  main@sha1:9f2c1a7d or an earlier one with the same manifests". If Flux did so after the failure,
+  the commit can be younger than the failure. Then the report says "deployed a change" with the
+  time. That is the usual case when the pods fail as soon as they start.
 - These changes leave no proof, so the report only gives the hint: a rollback to an old
   version, a changed ConfigMap or Secret, a CronJob with one run left, and ReplicaSets that may
   not be read. The hint looks like this:
@@ -201,12 +204,16 @@ check of Flux fails for the same reason. The report blames a change, so it looks
   Argo CD 3 leaves the health out, unless `controller.resource.health.persist` is on. The
   verdict does not depend on it.
 
-A Kustomization or HelmRelease can fail while the workload runs well. Then the newest change did
-not arrive. That is no incident, but it is listed under EVIDENCE GAPS:
+A Kustomization, a HelmRelease or a sync of Argo CD can fail while the workload runs well. Then
+the newest change did not arrive. That is no incident, but it is listed under EVIDENCE GAPS:
 
 ```
 ! the newest change of Flux Kustomization bad-apps failed, so what runs can be older than what is in Git: Service/apps2/fbad dry-run failed (Invalid): Service "fbad" is invalid: spec.po… [change-not-applied]
+! the last sync of Argo CD application shop failed, so what runs can be older than what is in Git: Deployment/prod/a field is immutable [change-not-applied]
 ```
+
+Argo CD can try a failed sync again for a long time. It counts as failed from the first retry on.
+A failed sync of an app that is `Synced` again is not listed.
 
 If Flux or Argo CD manages the workload, a rollback in the cluster may not last. The
 advice is then to revert the change in Git, or to pause the sync first. This holds for every
@@ -410,7 +417,8 @@ the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD ca
   the log and posts the cause without the quote.
 - A GPU is known by what the node offers. Broken drivers show only as a GPU that is missing,
   or in the log of the application.
-- `namespace/...` reports only the strongest problem in the namespace. Use
+- `namespace/...` reports only the strongest problem in the namespace. The advice names its
+  workload, for example "for deployment/prod/web: fix the probe". Use
   `kubetective scan -n <namespace>` to see all of them.
 
 ## Benchmark
