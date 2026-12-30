@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -93,6 +94,59 @@ func TestAlertWithOneNamespaceAndArgoCD(t *testing.T) {
 			}
 			if strings.Contains(got, "Flux") || strings.Contains(got, "failed: ") {
 				t.Error("Flux is not installed, and errors do not belong in a reply")
+			}
+		})
+	}
+}
+
+// The name of an EKS context holds an account number.
+func TestAccountNumberStaysHere(t *testing.T) {
+	const arn = "arn:aws:eks:eu-central-1:123456789012:cluster/shop"
+	for name, c := range map[string]struct{ context, id, want string }{
+		"eks context":     {arn, "", "\nCluster: shop\n"},
+		"china":           {"arn:aws-cn:eks:cn-north-1:123456789012:cluster/shop", "", "\nCluster: shop\n"},
+		"other context":   {"team/cluster/shop", "", "\nCluster: team/cluster/shop\n"},
+		"set by the user": {"test", arn, "\nCluster: " + arn + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateAlertEnv(t)
+			t.Setenv("KUBETECTIVE_CLUSTER_ID", c.id)
+			var sent string
+			hook := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				sent = string(b)
+			}))
+			defer hook.Close()
+			t.Setenv("KUBETECTIVE_WEBHOOK_URL", hook.URL)
+			srv := httptest.NewServer(apiHandler(healthy("a")))
+			defer srv.Close()
+			path := filepath.Join(t.TempDir(), "kubeconfig")
+			writeFile(t, path, fmt.Sprintf(`{"apiVersion":"v1","kind":"Config","current-context":%q,"clusters":[{"name":"c","cluster":{"server":%q}}],"contexts":[{"name":%q,"context":{"cluster":"c","namespace":"prod"}}]}`, c.context, srv.URL, c.context))
+			p, err := alert.Parse(alert.Alertmanager, []byte(alertmanagerBody("HighLatency", "a")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := runInvestigationPipeline(context.Background(), p.Target, 30*time.Minute, investigateOptions{kubeconfig: path, alert: p.Firing()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply := report.Plain(res)
+			if !strings.Contains(reply, c.want) {
+				t.Errorf("missing %q:\n%s", c.want, reply)
+			}
+			var md strings.Builder
+			if err := report.Markdown(&md, res); err != nil {
+				t.Fatal(err)
+			}
+			if sent == "" {
+				t.Error("the webhook was not called")
+			}
+			if c.id == "" && strings.Contains(reply+md.String()+sent, "123456789012") {
+				t.Errorf("the account number is sent:\n%s\n%s\n%s", reply, md.String(), sent)
+			}
+			// The terminal and --format=json keep the full name.
+			if full := res.Meta.Cluster; c.id == "" && full != c.context {
+				t.Errorf("cluster = %q", full)
 			}
 		})
 	}

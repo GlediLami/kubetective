@@ -300,9 +300,11 @@ type ResultMeta struct {
 	SourcesConfigured []string `json:"sources_configured,omitempty"`
 	SourcesHit        []string `json:"sources_hit,omitempty"`
 	// Cluster is the cluster id that the user set, or the kubeconfig context.
-	Cluster   string `json:"cluster,omitempty"`
-	RecordID  string `json:"record_id,omitempty"` // incident record for replay
-	Truncated bool   `json:"truncated,omitempty"`
+	Cluster string `json:"cluster,omitempty"`
+	// ClusterByContext says that Cluster is a context and no id of the user.
+	ClusterByContext bool   `json:"-"`
+	RecordID         string `json:"record_id,omitempty"` // incident record for replay
+	Truncated        bool   `json:"truncated,omitempty"`
 }
 
 // Incident is the recorded investigation — the replay and benchmark substrate.

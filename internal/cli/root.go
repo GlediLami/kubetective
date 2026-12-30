@@ -481,7 +481,7 @@ func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, sin
 	if err != nil {
 		return nil, err
 	}
-	res.Alert, res.Meta.Cluster = opts.alert, choice.name()
+	res.Alert, res.Meta.Cluster, res.Meta.ClusterByContext = opts.alert, choice.name(), choice.namedID() == ""
 	// Record every investigation (replay substrate).
 	store := record.NewDefaultStore()
 	inc := record.BuildIncident(engine.Version, req, res, clusterID)

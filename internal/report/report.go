@@ -10,6 +10,7 @@ package report
 import (
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 
@@ -208,8 +209,8 @@ func Plain(res *api.InvestigationResult) string {
 	if len(res.Recommendations) > 0 {
 		line("Next: %s", res.Recommendations[0].Action)
 	}
-	if res.Meta.Cluster != "" {
-		line("Cluster: %s", res.Meta.Cluster)
+	if name := clusterName(res.Meta); name != "" {
+		line("Cluster: %s", name)
 	}
 	if id := recordName(res.Meta.RecordID); id != "" {
 		line("Record: %s", id)
@@ -266,6 +267,18 @@ func confidence(inc *model.IncidentSummary) string {
 		return "n/a"
 	}
 	return fmt.Sprintf("%.0f%%", inc.Confidence*100)
+}
+
+var eksContext = regexp.MustCompile(`^arn:[^:]+:eks:[^:]*:[^:]*:cluster/(.+)$`)
+
+// clusterName is the name for a text that leaves the machine. The AWS CLI names
+// a context after the ARN of the cluster, which holds the account number. An id
+// that the user set is what they want to show.
+func clusterName(meta model.ResultMeta) string {
+	if m := eksContext.FindStringSubmatch(meta.Cluster); m != nil && meta.ClusterByContext {
+		return m[1]
+	}
+	return meta.Cluster
 }
 
 // clean scrubs secrets and folds the text to one line.
