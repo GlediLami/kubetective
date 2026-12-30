@@ -54,6 +54,18 @@ func (c *run) allNodes(ctx context.Context) ([]corev1.Node, bool) {
 	return c.nodes.items, c.nodes.ok
 }
 
+// AllNodes lists the nodes for a scan, which shares the answer with its
+// investigations. ok is false when they cannot be listed or are too many.
+func AllNodes(ctx context.Context, client kubernetes.Interface) ([]corev1.Node, bool) {
+	list, err := collect.List(ctx, "nodes", func() (*corev1.NodeList, error) {
+		return client.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: nodeCap})
+	})
+	if err != nil || list.Continue != "" {
+		return nil, false
+	}
+	return list.Items, true
+}
+
 // placementObservation compares a pod that has no node with every node. A
 // candidate is a node with the right labels that is large enough.
 func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res model.ResourceRef) []model.Observation {

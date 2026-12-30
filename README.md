@@ -60,6 +60,9 @@ Access to one namespace is enough. `scan` then covers that namespace and says so
 - **Finds what failed silently.** `scan` also lists [updates](docs/guide.md#failed-updates) of
   Flux and Argo CD that did not go in while the old pods still run, and
   [custom resources](docs/guide.md#custom-resources) that are not ready.
+- **Finds what they share.** When many workloads fail at once, `scan` says what they
+  [have in common](docs/guide.md#what-broken-workloads-have-in-common): a node, a zone, a storage
+  class, a service that is down, a registry or a deploy. With the numbers of the healthy pods.
 - **Says who acts.** The owner of the workload, whoever set the rules of the cluster, or the
   team that runs it. If the facts do not settle it, the answer is
   [unclear](docs/guide.md#who-acts).

@@ -253,6 +253,7 @@ paths:
                         type: { type: string, enum: [workload, update, custom-resource], description: 'A broken workload, a failed update of Flux or Argo CD, or custom resources that are not ready.' }
                         target: { type: object, properties: { kind: { type: string }, namespace: { type: string }, name: { type: string } }, description: What to investigate. For custom resources the one that broke first. }
                         who: { $ref: '#/components/schemas/Who' }
+                        group: { type: string, description: The id of the group that this workload belongs to. }
                         since: { type: string, format: date-time, description: When an update or a custom resource began to fail. Missing when nothing says so. }
                         affects:
                           type: array
@@ -276,6 +277,35 @@ paths:
                     type: array
                     description: What can break soon or can stop other things. It is not counted as broken.
                     items: { $ref: '#/components/schemas/ScanRisk' }
+                  groups:
+                    type: array
+                    description: What several broken workloads have in common. Empty when nothing was found.
+                    items:
+                      type: object
+                      required: [id, kind, name, basis, text, workloads, who, next]
+                      properties:
+                        id: { type: string, description: 'The kind and the name, such as node/node-7. Items name it in `group`.' }
+                        kind: { type: string, enum: [service, registry, image, admission, node, zone, node-pool, storage-class, deploy] }
+                        name: { type: string }
+                        basis: { type: string, enum: [verdict, comparison], description: 'verdict means that the facts of each workload name the same object. comparison means that the broken pods share a trait that the healthy ones do not have. That is no proof of a cause.' }
+                        text: { type: string }
+                        facts: { type: array, items: { type: string } }
+                        counts:
+                          type: object
+                          description: The numbers for both sides. Missing when the healthy side cannot be counted.
+                          properties:
+                            of: { type: string, enum: [pods, workloads] }
+                            broken: { type: integer, description: 'Broken, with the trait, and in the group.' }
+                            broken_total: { type: integer }
+                            other_reason: { type: integer, description: 'Broken with the trait, but outside of the group, because their facts name another reason or they fail elsewhere too.' }
+                            healthy: { type: integer, description: Healthy ones with the trait. }
+                            healthy_total: { type: integer }
+                        workloads: { type: array, items: { type: string }, description: As kind/namespace/name. }
+                        root: { type: string, description: 'The broken workload behind a service, if the scan found it.' }
+                        not_investigated: { type: integer, description: Members that were over the limit of the scan. }
+                        also: { type: array, items: { type: string }, description: Other traits that exactly the same pods share. }
+                        who: { $ref: '#/components/schemas/Who' }
+                        next: { type: string }
                   pods_scanned: { type: integer }
                   skipped: { type: integer, description: Problems over the limit. They are not in the list. }
                   unchecked:

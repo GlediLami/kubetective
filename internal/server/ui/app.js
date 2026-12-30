@@ -715,11 +715,16 @@ function drawScan() {
         custom.limits?.length && `Not all custom resources were read: ${custom.limits.join(", ")}.`, r.notice && `${r.notice[0].toUpperCase()}${r.notice.slice(1)}.`,
         r.unchecked?.length && `Not checked, because this server could not read them: ${r.unchecked.join(", ")}.`,
         r.not_covered?.length && `A scan never checks: ${r.not_covered.join(", ")}.`].filter(Boolean).map((s) => h("p", {}, s));
-      out.replaceChildren(items.length ? part(count(items.length, own ? "broken workload" : "problem"), `${r.pods_scanned} pods checked${r.skipped ? `, ${r.skipped} more not analyzed` : ""}`, h("div", { class: "scroll" }, h("table", {},
+      const letter = (i) => String.fromCharCode(65 + i), groups = r.groups || [], inGroup = (x) => groups.findIndex((g) => g.id === x.group);
+      const common = groups.length ? part("What the broken workloads have in common", "", groups.map((g, i) => h("div", {}, h("p", {}, h("strong", {}, `${letter(i)}. ${g.text}.`)),
+        h("p", { class: "row-age" }, [g.basis === "comparison" && "A common trait, not a proven cause.", ...(g.facts || []).map((f) => `${f[0].toUpperCase()}${f.slice(1)}.`),
+          g.also?.length && `The same pods share ${g.also.join(" and ")}, so the numbers do not tell these apart.`, `Workloads: ${more(g.workloads)}.`].filter(Boolean).join(" ")),
+        h("p", {}, `Who acts: ${whoText(g.who)}. Next: ${g.next}`)))) : null;
+      out.replaceChildren(...[common, items.length ? part(count(items.length, own ? "broken workload" : "problem"), `${r.pods_scanned} pods checked${r.skipped ? `, ${r.skipped} more not analyzed` : ""}`, h("div", { class: "scroll" }, h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, own ? "Workload" : "What"), h("th", {}, "Cause"), h("th", {}, "Who acts"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
-        h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom, context(x) ? h("div", { class: "row-age" }, context(x)) : null), h("td", { title: x.who?.reason }, x.who ? whoText(x.who) : ""),
+        h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom, inGroup(x) >= 0 ? h("div", { class: "row-age" }, `Belongs to ${letter(inGroup(x))}.`) : null, context(x) ? h("div", { class: "row-age" }, context(x)) : null), h("td", { title: x.who?.reason }, x.who ? whoText(x.who) : ""),
           h("td", { class: "num" }, x.pods_total ? `${x.pods_failing} of ${x.pods_total}` : "None"), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, x.type === "custom-resource" ? null : h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
-        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...riskPart(r.risks || []), ...gaps);
+        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...riskPart(r.risks || []), ...gaps].filter(Boolean));
     } catch (e) { out.replaceChildren(note("The scan did not finish", h("p", {}, e.message))); }
     btn.disabled = false; btn.textContent = "Scan the cluster";
   };

@@ -74,6 +74,13 @@ refused. The investigations of one scan share the lists that several parts need,
 namespaces and applications (`collect.ShareLists`). Which condition is a problem is in `conditions.go`, with the project each type comes
 from.
 
+Then `groups.go` looks for what the broken workloads share. There are two ways. The verdicts of
+several workloads name the same object (`internal/together`). Or the pods that are broken share a
+node, a zone, a node pool, a storage class or a deploy that the healthy ones do not have. The
+second one is a comparison: `broken()` keeps a few facts of every pod, and an exact test of Fisher
+over workloads decides if chance explains the difference. It reads nodes and volume claims only
+when enough workloads are broken. A comparison never names a cause.
+
 The adoption gate and the causality discipline (no `CAUSED_BY` claims without
 mechanism, direction, and exclusivity) keep the output honest by construction.
 

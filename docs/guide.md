@@ -213,6 +213,59 @@ a scan never checks: Helm releases without Flux or Argo CD, volume usage, storag
 One cause is one line. In the example the Kustomization `web` failed its health check, because
 the pods of the Deployment `web` cannot start. So it is listed with the Deployment.
 
+#### What broken workloads have in common
+
+One thing can break many workloads. When a scan finds something that they share, it says so
+above the list. In this example a node is gone, a database is down, and `report` has nothing
+to do with either:
+
+```
+$ kubetective scan
+8 broken workload(s), 28 pods checked
+
+What the broken workloads have in common:
+
+  A. 3 of 8 broken workloads fail because service/prod/db is down
+     behind it is deployment/prod/db, which is broken too
+     healthy workloads that call it are not counted, because a scan does not look into them
+     3 workloads: deployment/prod/billing, deployment/prod/invoices, deployment/prod/orders
+     who acts: unclear
+     next: look at service/prod/db first: kubetective investigate service/db -n prod
+
+  B. 3 of 8 broken pods run on node node-4, and 0 of 20 healthy ones
+     the node is not ready since 2026-12-30 14:48 UTC
+     3 workloads: deployment/prod/cart, deployment/prod/mail, deployment/prod/search
+     who acts: platform
+     next: kubectl describe node node-4
+
+  1 problem(s) below belong to none of these
+...
+```
+
+There are two kinds of groups. The JSON calls them `basis`:
+
+| Basis | What it rests on |
+|---|---|
+| `verdict` | The facts of each workload name the same thing: a service that is down, a registry that does not answer, an image that does not exist, an admission webhook, a policy or a quota that refuses the pods, or a node that is not ready |
+| `comparison` | The broken pods share something that the healthy ones do not have: a node, a node pool, a zone, a storage class, or a deploy of Flux or Argo CD shortly before. The report calls it a common trait, not a proven cause |
+
+A comparison needs at least three broken workloads. These rules keep a coincidence out:
+
+- The numbers are always given for both sides. If more than half of the healthy pods have the
+  trait too, there is no group.
+- The trait must be far more common among broken pods, and the difference must be larger than
+  chance explains. Ten pods of one Deployment count as one there.
+- A workload whose own facts name another reason, such as a missing ConfigMap, stays outside.
+  So does one that also fails on other nodes.
+- If the same pods share a node pool and a zone, the group names both. The numbers cannot tell
+  them apart.
+- Two different images that are missing in one registry are two problems.
+
+Zones come from the label `topology.kubernetes.io/zone`. Node pools come from the labels of GKE,
+EKS, AKS, Karpenter, eksctl, Gardener, DigitalOcean, Scaleway, IBM Cloud and Cluster API.
+Workloads over the limit of `--max` count for a node, a zone, a pool, a storage class and a
+deploy. They have no verdict of their own, and the group says how many there are.
+
 #### Failed updates
 
 An update can fail for days while the old pods still run. Nothing looks broken then.

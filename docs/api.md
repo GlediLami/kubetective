@@ -52,6 +52,7 @@ The `scan` tool of the MCP server returns the same.
 | `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error. Each kind is there once |
 | `not_covered` | Areas that no scan looks at. Always there |
 | `risks` | [Risks](guide.md#risks), apart from `items`. Always there, and empty when there are none |
+| `groups` | What several broken workloads [have in common](guide.md#what-broken-workloads-have-in-common), with the numbers for both sides. An item names its group in `group` |
 | `notes` | Sentences for people about what is no problem, such as suspended updates |
 | `custom_resources` | How many kinds and objects of [custom resources](guide.md#custom-resources) were read. `not_allowed` lists the kinds that the account may not read, `limits` what stopped the reading early |
 

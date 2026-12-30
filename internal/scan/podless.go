@@ -58,6 +58,9 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 	meta := map[string]objectMeta{}
 	// note keeps what says who manages a broken workload.
 	note := func(ref model.ResourceRef, o metav1.Object) {
+		if ref.Kind != "job" {
+			opt.seen.workload(ref, o)
+		}
 		if !known[ref.String()] {
 			return
 		}

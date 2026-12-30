@@ -1,0 +1,145 @@
+// Package together names the one thing behind several verdicts. Two workloads
+// have the same cause only when the facts of each of them name the same object.
+// That they fail at the same time is no reason.
+package together
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/score"
+	"github.com/GlediLami/kubetective/internal/who"
+	"github.com/GlediLami/kubetective/pkg/api"
+)
+
+// The kinds of a common cause.
+const (
+	Service   = "service"
+	Registry  = "registry"
+	Image     = "image"
+	Admission = "admission"
+	Node      = "node"
+)
+
+// MinScore is how sure a verdict must be before others are compared with it.
+const MinScore = 0.75
+
+// Cause is an object that the verdict of an investigation blames.
+type Cause struct {
+	Kind string `json:"kind"`
+	// Name is unique for its kind: a service has its namespace in it.
+	Name string `json:"name"`
+	// Text completes "Several workloads fail because ...".
+	Text string `json:"text"`
+	// Next is what to do first.
+	Next string `json:"next"`
+	// Problem sorts a failed image pull, see analyze.PullProblem.
+	Problem string `json:"-"`
+}
+
+// Key tells two causes apart.
+func (c Cause) Key() string { return c.Kind + "/" + c.Name }
+
+var (
+	hookRE   = regexp.MustCompile(`the admission webhook (\S+) (denied|does not answer)`)
+	policyRE = regexp.MustCompile(`the admission policy (\S+) denied`)
+	quotaRE  = regexp.MustCompile(`the quota (\S+) is used up`)
+	nodeRE   = regexp.MustCompile(`^nodenotready\.(.+)$`)
+)
+
+// Of returns the object behind the verdict, or nil when the verdict is not sure,
+// or blames something that belongs to the workload alone.
+func Of(res *api.InvestigationResult) *Cause {
+	if res == nil || res.Incident == nil {
+		return nil
+	}
+	top := score.Top(res.Hypotheses)
+	if top == nil || top.Score == nil || top.Score.Score < MinScore {
+		return nil
+	}
+	switch top.Category {
+	case model.CatUpstream:
+		ref, ok := who.Upstream(res, top)
+		if !ok {
+			return nil
+		}
+		return &Cause{Kind: Service, Name: ref.Namespace + "/" + ref.Name, Text: ref.String() + " is down",
+			Next: "look at " + ref.String() + " first: kubetective investigate service/" + ref.Name + " -n " + ref.Namespace}
+	case model.CatNodeDown:
+		if g := nodeRE.FindStringSubmatch(top.ID); g != nil {
+			return OfNode(g[1])
+		}
+	case model.CatCreateBlocked:
+		return admission(top.Claim, res.Incident.Target.Namespace)
+	case model.CatImage:
+		return pull(res, top)
+	}
+	return nil
+}
+
+// OfNode is the cause of a node that is not ready.
+func OfNode(name string) *Cause {
+	return &Cause{Kind: Node, Name: name, Text: "node " + name + " is not ready", Next: "look at the node: kubectl describe node " + name}
+}
+
+func admission(claim, ns string) *Cause {
+	if g := hookRE.FindStringSubmatch(claim); g != nil {
+		c := &Cause{Kind: Admission, Name: g[1], Text: "the admission webhook " + g[1] + " refuses their pods", Next: "read which rule refuses them: kubectl get events -A --field-selector reason=FailedCreate"}
+		if g[2] != "denied" {
+			c.Text = "the admission webhook " + g[1] + " does not answer"
+			c.Next = "repair the webhook first. Do not delete it, because then nothing checks what it protects"
+		}
+		return c
+	}
+	if g := policyRE.FindStringSubmatch(claim); g != nil {
+		return &Cause{Kind: Admission, Name: g[1], Text: "the admission policy " + g[1] + " refuses their pods", Next: "read the policy: kubectl describe validatingadmissionpolicy " + g[1]}
+	}
+	// A quota counts for one namespace, and another one can have the same name.
+	if g := quotaRE.FindStringSubmatch(claim); g != nil && ns != "" {
+		return &Cause{Kind: Admission, Name: ns + "/" + g[1], Text: "the quota " + g[1] + " of namespace " + ns + " is used up", Next: "see what uses it: kubectl describe quota " + g[1] + " -n " + ns}
+	}
+	return nil
+}
+
+// pull blames the registry only when it did not answer. An image that is missing
+// or refused says nothing about another image of the same registry.
+func pull(res *api.InvestigationResult, top *model.Hypothesis) *Cause {
+	image := ""
+	for _, o := range res.Observations {
+		if o.Kind != "container.waiting" || o.Payload["context"] == true {
+			continue
+		}
+		if reason, _ := o.Payload["reason"].(string); strings.Contains(reason, "Image") || reason == "RegistryUnavailable" {
+			image, _ = o.Payload["image"].(string)
+			break
+		}
+	}
+	if image == "" {
+		return nil
+	}
+	text := top.Claim
+	for _, l := range top.Score.Lines {
+		text += "\n" + l.Label
+	}
+	switch p := analyze.PullProblem(text); p {
+	case "registry":
+		host := RegistryOf(image)
+		return &Cause{Kind: Registry, Name: host, Problem: p, Text: "the registry " + host + " does not answer", Next: "check that " + host + " can be reached from the nodes"}
+	case "missing":
+		return &Cause{Kind: Image, Name: image, Problem: p, Text: "the image " + image + " does not exist", Next: "check the tag of " + image + " in its registry"}
+	case "refused":
+		return &Cause{Kind: Image, Name: image, Problem: p, Text: "the registry refuses the pull of " + image, Next: "check the pull secret for " + RegistryOf(image)}
+	}
+	return nil
+}
+
+// RegistryOf is the host of an image, by the rules of the container runtimes.
+func RegistryOf(image string) string {
+	host, _, found := strings.Cut(image, "/")
+	if found && (strings.ContainsAny(host, ".:") || host == "localhost") {
+		return host
+	}
+	return "docker.io"
+}
