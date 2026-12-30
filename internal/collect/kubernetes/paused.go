@@ -3,16 +3,12 @@ package kubernetes
 import (
 	"context"
 	"strings"
-	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-
-	"github.com/GlediLami/kubetective/internal/collect"
-	"github.com/GlediLami/kubetective/internal/model"
 )
 
 // What is paused on purpose: a Job that waits for a queue, and a workload that a
@@ -34,38 +30,34 @@ var (
 	scaledObjectGVR  = schema.GroupVersionResource{Group: "keda.sh", Version: "v1alpha1", Resource: "scaledobjects"}
 )
 
-// refusedRead reports a read that did not work, and what is not known
-// without it. It has no time, so it stays out of the timeline.
-func refusedRead(gvr schema.GroupVersionResource, res model.ResourceRef, unknown string) model.Observation {
-	name := gvr.Resource + "." + gvr.Group
-	return collect.NewObservation("read.refused", model.SourceRef{System: "k8s", Query: "list " + name}, time.Time{}, res,
-		map[string]any{"refused_api": name, "refused_for": unknown}, 1.0)
-}
+// What a report says when the read of the queue or of KEDA failed.
+const (
+	lostQueue = "what the Job waits for in the queue. Its label only names the queue"
+	lostPause = "whether KEDA scaled the workload to 0 on purpose. Check its ScaledObject before you scale it up"
+)
 
 // pausedJob adds who holds a suspended Job back: a queue or a controller. It adds
-// nothing when nobody is named, because then a person may have done it. The
-// result is false when the reason of the queue could not be read.
-func (c *run) pausedJob(ctx context.Context, job *batchv1.Job, facts map[string]any) bool {
+// nothing when nobody is named, because then a person may have done it.
+func (c *run) pausedJob(ctx context.Context, job *batchv1.Job, facts map[string]any) {
 	// https://kubernetes.io/docs/concepts/workloads/controllers/job/#delegation-of-managing-a-job-object-to-external-controller
 	if by := deref(job.Spec.ManagedBy); by != "" && by != batchv1.JobControllerName {
 		facts["managed_by"] = by
 	}
 	queue := job.Labels[kueueQueueLabel]
 	if queue == "" {
-		return true
+		return
 	}
 	facts["queue"] = queue
-	w, err := c.kueueWorkload(ctx, job)
-	if w != nil {
+	if w := c.kueueWorkload(ctx, job); w != nil {
 		facts["queue_state"], facts["queue_reason"], facts["queue_message"] = queueState(w)
 	}
-	return err == nil
 }
 
-// kueueWorkload finds the Workload that Kueue made for a Job, or nil.
-func (c *run) kueueWorkload(ctx context.Context, job *batchv1.Job) (*unstructured.Unstructured, error) {
+// kueueWorkload finds the Workload that Kueue made for a Job, or nil. The label of
+// the Job shows that Kueue is in use, so a refusal is always worth a note.
+func (c *run) kueueWorkload(ctx context.Context, job *batchv1.Job) *unstructured.Unstructured {
 	if c.dyn == nil {
-		return nil, nil
+		return nil
 	}
 	for _, v := range kueueVersions {
 		list, err := c.dyn.Resource(kueueWorkloadGVR.GroupResource().WithVersion(v)).Namespace(job.Namespace).List(ctx, metav1.ListOptions{LabelSelector: kueueJobUIDLabel + "=" + string(job.UID)})
@@ -73,7 +65,8 @@ func (c *run) kueueWorkload(ctx context.Context, job *batchv1.Job) (*unstructure
 			continue // this version is not served
 		}
 		if err != nil {
-			return nil, err
+			c.unreadFor(err, nameOf(kueueWorkloadGVR), job.Namespace, lostQueue, "")
+			return nil
 		}
 		var newest *unstructured.Unstructured
 		for i := range list.Items {
@@ -85,9 +78,9 @@ func (c *run) kueueWorkload(ctx context.Context, job *batchv1.Job) (*unstructure
 				newest = w
 			}
 		}
-		return newest, nil
+		return newest
 	}
-	return nil, nil
+	return nil
 }
 
 // queueState reads how far a Workload is. The conditions are described in
@@ -169,11 +162,7 @@ func (c *run) onPurpose(ctx context.Context, kind, ns, name string, annotations 
 			return &zeroMarkers[i]
 		}
 	}
-	objects, err := c.scaledObjects(ctx, ns)
-	if err != nil {
-		c.unreadPauses[ns] = true
-		return nil
-	}
+	objects := c.scaledObjects(ctx, ns)
 	for i := range objects {
 		target, _, _ := unstructured.NestedString(objects[i].Object, "spec", "scaleTargetRef", "name")
 		targetKind, _, _ := unstructured.NestedString(objects[i].Object, "spec", "scaleTargetRef", "kind")
@@ -189,25 +178,17 @@ func (c *run) onPurpose(ctx context.Context, kind, ns, name string, annotations 
 
 // scaledObjects lists the ScaledObjects of a namespace. Discovery comes first,
 // because without permission a cluster without KEDA answers 403 and not 404.
-func (c *run) scaledObjects(ctx context.Context, ns string) ([]unstructured.Unstructured, error) {
+func (c *run) scaledObjects(ctx context.Context, ns string) []unstructured.Unstructured {
 	if c.dyn == nil {
-		return nil, nil
+		return nil
 	}
 	if c.keda == nil {
-		_, err := c.client.Discovery().ServerResourcesForGroupVersion(scaledObjectGVR.GroupVersion().String())
-		served := !apierrors.IsNotFound(err)
+		served := c.served(scaledObjectGVR)
 		c.keda = &served
 	}
 	if !*c.keda {
-		return nil, nil
-	}
-	return c.custom(ctx, scaledObjectGVR, ns)
-}
-
-// unreadPauseObservations says that KEDA may have paused what is at 0.
-func (c *run) unreadPauseObservations(target model.ResourceRef) []model.Observation {
-	if len(c.unreadPauses) == 0 {
 		return nil
 	}
-	return []model.Observation{refusedRead(scaledObjectGVR, target, "pause")}
+	list, _ := c.customFor(ctx, scaledObjectGVR, ns, lostPause) // it notes a failure
+	return list
 }

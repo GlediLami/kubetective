@@ -75,10 +75,9 @@ type run struct {
 	nodePods        map[string][]corev1.Pod // pods by node
 	sizes           map[string][]workloadSize
 	revisions       map[string][]appsv1.ControllerRevision
-	keda            *bool           // whether the cluster has KEDA, nil until asked
-	unreadPauses    map[string]bool // namespaces whose ScaledObjects could not be read
-	blind           []blindSpot     // reads that failed
-	crds            *crdCache       // the only cache that outlives a run
+	keda            *bool       // whether the cluster has KEDA, nil until asked
+	blind           []blindSpot // reads that failed
+	crds            *crdCache   // the only cache that outlives a run
 }
 
 type podList struct {
@@ -120,7 +119,6 @@ func (c *Collector) newRun(now time.Time) *run {
 		owned:   map[string]ownedWorkload{},
 		unready: map[string][]customObject{}, unreadCRDs: map[string][]string{}, nodePods: map[string][]corev1.Pod{},
 		sizes: map[string][]workloadSize{}, revisions: map[string][]appsv1.ControllerRevision{}, crds: &c.crds,
-		unreadPauses: map[string]bool{},
 	}
 	if r.now.IsZero() {
 		r.now = time.Now()
@@ -180,7 +178,6 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 			return obs, refs, err
 		}
 		obs = append(obs, c.blastRadius(ctx, t, o)...)
-		obs = append(obs, c.unreadPauseObservations(t)...)
 	}
 	// coreDNS availability (DNS-failure evidence): cheap and always fetched
 	// when RBAC allows; skipped silently otherwise (like the GitOps CRDs).

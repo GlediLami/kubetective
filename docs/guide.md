@@ -218,7 +218,12 @@ reason.
 
 The [cluster role](../deploy/rbac.yaml) lets KubeTective list the Workloads of Kueue and the
 ScaledObjects of KEDA. Without that right the verdict still names the queue, and the report
-lists what it could not read under "Evidence gaps".
+says what it could not read:
+
+```
+EVIDENCE GAPS
+  ! no permission to read workloads.kueue.x-k8s.io. Not checked: what the Job waits for in the queue. Its label only names the queue [permission]
+```
 
 ## How the score works
 

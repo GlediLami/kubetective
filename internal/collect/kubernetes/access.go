@@ -7,6 +7,7 @@ import (
 
 	authv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -21,6 +22,16 @@ type Read struct {
 	Cluster bool
 	// Optional is set for a kind that many clusters do not have.
 	Optional bool
+	// Qualified is set when the resource alone does not say whose it is.
+	Qualified bool
+}
+
+// Name is what reports call the kind.
+func (r Read) Name() string {
+	if r.Qualified {
+		return r.Resource + "." + r.Group
+	}
+	return r.Resource
 }
 
 // Reads is everything the collectors read. deploy/rbac.yaml grants the same, and
@@ -52,14 +63,25 @@ var Reads = []Read{
 	{Group: gatewayGVR.Group, Resource: "gateways", Verbs: []string{"get", "list"}, Lost: "Gateway problems", Optional: true},
 	{Group: gatewayGVR.Group, Resource: "httproutes", Verbs: []string{"get", "list"}, Lost: "HTTPRoute problems", Optional: true},
 	{Group: certificateGVR.Group, Resource: "certificates", Verbs: []string{"list"}, Lost: "TLS certificates that expired or were not issued", Optional: true},
+	{Group: kueueWorkloadGVR.Group, Resource: "workloads", Verbs: []string{"list"}, Lost: "what a Job in a Kueue queue waits for", Optional: true, Qualified: true},
+	{Group: scaledObjectGVR.Group, Resource: "scaledobjects", Verbs: []string{"list"}, Lost: "workloads that KEDA scaled to 0 on purpose", Optional: true, Qualified: true},
 	{Group: "kustomize.toolkit.fluxcd.io", Resource: "kustomizations", Verbs: []string{"list"}, Lost: "the state of Flux Kustomizations", Optional: true},
 	{Group: "helm.toolkit.fluxcd.io", Resource: "helmreleases", Verbs: []string{"list"}, Lost: "the state of Flux HelmReleases", Optional: true},
 	{Group: "argoproj.io", Resource: "applications", Verbs: []string{"list"}, Lost: "the state of Argo CD Applications", Cluster: true, Optional: true},
 }
 
+func nameOf(gvr schema.GroupVersionResource) string {
+	for _, r := range Reads {
+		if r.Group == gvr.Group && r.Resource == gvr.Resource {
+			return r.Name()
+		}
+	}
+	return gvr.Resource
+}
+
 func lost(resource string) string {
 	for _, r := range Reads {
-		if r.Resource == resource {
+		if r.Name() == resource {
 			return r.Lost
 		}
 	}

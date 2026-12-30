@@ -165,6 +165,22 @@ func TestDiagnoseKueue(t *testing.T) {
 	}
 }
 
+// One refused right is one line, and it says what to do without the answer.
+func TestPausedGapText(t *testing.T) {
+	job := diagnoseWith(t, fake.NewSimpleClientset(suspendedJob(nil)), extensions{refused: "workloads"}, "job", "train")
+	zero := int32(0)
+	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "prices", Namespace: "prod"}, Spec: appsv1.DeploymentSpec{Replicas: &zero}}
+	keda := diagnoseWith(t, fake.NewSimpleClientset(dep), extensions{served: []string{"keda.sh/v1alpha1"}, refused: "scaledobjects"}, "deployment", "prices")
+	for want, res := range map[string]*api.InvestigationResult{
+		"no permission to read workloads.kueue.x-k8s.io. Not checked: what the Job waits for in the queue. Its label only names the queue":                          job,
+		"no permission to read scaledobjects.keda.sh. Not checked: whether KEDA scaled the workload to 0 on purpose. Check its ScaledObject before you scale it up": keda,
+	} {
+		if g := res.EvidenceGaps; len(g) != 1 || g[0].Category != model.GapPermission || g[0].Description != want {
+			t.Errorf("gaps = %+v, want %q", g, want)
+		}
+	}
+}
+
 func TestDiagnoseSuspendedWithoutAQueue(t *testing.T) {
 	refusing := extensions{refused: "workloads"}
 	for name, change := range map[string]func(*batchv1.Job){

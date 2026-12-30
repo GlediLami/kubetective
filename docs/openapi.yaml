@@ -645,7 +645,7 @@ components:
       required: [description, category]
       properties:
         description: { type: string }
-        category: { type: string, examples: [permission, not-found, read-failed, read-refused, collector-down, no-metrics, analyzer-error], description: "permission: `expected` names what may not be read. not-found: the target does not exist." }
+        category: { type: string, examples: [permission, not-found, read-failed, collector-down, no-metrics, analyzer-error], description: "permission: `expected` names what may not be read. not-found: the target does not exist." }
         expected: { type: string }
 
     Recommendation:

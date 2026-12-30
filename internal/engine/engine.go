@@ -155,17 +155,6 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			break // the same for every pod
 		}
 	}
-	for _, o := range observations {
-		if o.Kind != "read.refused" {
-			continue
-		}
-		name, _ := o.Payload["refused_api"].(string)
-		unknown, _ := o.Payload["refused_for"].(string)
-		res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{
-			Category:    "read-refused",
-			Description: fmt.Sprintf("could not list %s, because of missing rights or time. %s", name, refusedText[unknown]),
-		})
-	}
 	if top := score.Top(hypotheses); top == nil {
 		// Nothing matched. If something is visibly broken, say that the cause
 		// is unknown. Naming a cause the evidence does not support is worse
@@ -197,12 +186,6 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		res.EvidenceGaps = append([]model.EvidenceGap{*g}, res.EvidenceGaps...)
 	}
 	return res, nil
-}
-
-// refusedText says what is not known after a read that did not work.
-var refusedText = map[string]string{
-	"queue": "The label of the Job names the queue. What the Job waits for there is not known",
-	"pause": "KEDA may have scaled the workload to 0 on purpose, so check its ScaledObject before you scale it up",
 }
 
 // clusterUnread reports whether a collector failed and no pod was seen.

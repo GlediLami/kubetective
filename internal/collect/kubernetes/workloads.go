@@ -70,11 +70,8 @@ func (c *run) jobObservations(ctx context.Context, ns, name string, w api.Window
 	state := jobStateObservation(job, c.now)
 	out := []model.Observation{state}
 	if state.Payload["suspended"] == true {
-		read := c.pausedJob(ctx, job, state.Payload)
+		c.pausedJob(ctx, job, state.Payload)
 		out[0] = collect.NewObservation(state.Kind, state.Source, state.Timestamp, state.Resource, state.Payload, 1.0)
-		if !read {
-			out = append(out, refusedRead(kueueWorkloadGVR, state.Resource, "queue"))
-		}
 	}
 	if evs, err := c.eventsFor(ctx, ns, "Job", name, w); err == nil {
 		out = append(out, evs...)

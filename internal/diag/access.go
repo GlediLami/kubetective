@@ -41,7 +41,7 @@ func summary(a *k8scollect.Access) string {
 	}
 	lines := []string{fmt.Sprintf("%s: %d of %d reads allowed", where, a.Total-len(a.Denied), a.Total)}
 	for _, r := range a.Denied {
-		lines = append(lines, fmt.Sprintf("%s unreadable: %s will be missing", r.Resource, r.Lost))
+		lines = append(lines, fmt.Sprintf("%s unreadable: %s will be missing", r.Name(), r.Lost))
 	}
 	return strings.Join(lines, "\n")
 }

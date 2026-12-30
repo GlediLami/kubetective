@@ -54,6 +54,11 @@ func (c *Collector) Dynamic() dynamic.Interface { return c.dyn }
 // custom lists objects of an extension API, once per collection. A cluster
 // without the API has none, which is not an error.
 func (c *run) custom(ctx context.Context, gvr schema.GroupVersionResource, ns string) ([]unstructured.Unstructured, error) {
+	return c.customFor(ctx, gvr, ns, lost(nameOf(gvr)))
+}
+
+// customFor is custom with its own text for what a failure hides.
+func (c *run) customFor(ctx context.Context, gvr schema.GroupVersionResource, ns, lost string) ([]unstructured.Unstructured, error) {
 	if c.dyn == nil {
 		return nil, nil
 	}
@@ -69,7 +74,7 @@ func (c *run) custom(ctx context.Context, gvr schema.GroupVersionResource, ns st
 	case apierrors.IsNotFound(err), refused(err) && !c.served(gvr):
 	default:
 		l.err = err
-		c.unread(err, gvr.Resource, ns)
+		c.unreadFor(err, nameOf(gvr), ns, lost, "")
 	}
 	c.extra[k] = l
 	return l.items, l.err

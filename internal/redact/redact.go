@@ -414,7 +414,6 @@ var structuralKeys = map[string]bool{
 	"health": true, "sync": true, "controller": true,
 	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "field": true, "blocked_direction": true,
 	"queue_state": true, "queue_reason": true, "scaled_down_by": true, "scaled_down_until": true,
-	"refused_api": true, "refused_for": true,
 	"resource": true, "lost": true, "need": true,
 }
 
