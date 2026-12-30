@@ -379,6 +379,25 @@ Remediation is read-only by default. `kubetective action <incident-id>` shows
 the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD can undo the change, it
 [says so](#flux-and-argo-cd).
 
+A rollback goes to the newest revision that has ready pods now. During a failed rollout that is
+mostly the version from before, because its pods still run. A revision whose pods fail, or that
+has the same bad image, is never offered. Kubernetes does not keep whether a revision without
+pods ever worked. If there is only such a revision, the risk is one level higher and the preview
+says so:
+
+```
+    risk:    MEDIUM
+    WARNING: revision 1 is not known to work. It has no ready pod on record, and Kubernetes does not keep whether it ever had one. Check its image and settings first
+```
+
+`--apply` asks the cluster for the change. It does not wait for the pods, so it names the command
+that shows the result:
+
+```
+act-c13d7ccb: rollback of deployment/shop to revision 1 requested (template from replicaset shop-old1)
+This does not say that it worked. Check it: kubectl rollout status deployment/shop -n prod
+```
+
 ## Known limits
 
 - The score is not a probability measured on real clusters. It adds up fixed
