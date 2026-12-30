@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/GlediLami/kubetective/internal/redact"
 )
 
 // Operators report the state of a custom resource in status.conditions. The API
@@ -190,7 +192,7 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 		if str("severity") == "Info" {
 			continue
 		}
-		f := fault{typ: typ, status: status, reason: str("reason"), message: str("message")}
+		f := fault{typ: typ, status: status, reason: str("reason"), message: redact.Credentials(str("message"))}
 		if doneRE.MatchString(f.reason) || pausedRE.MatchString(f.reason) {
 			return silent, fault{}
 		}

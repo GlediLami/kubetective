@@ -24,6 +24,10 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
+// requestTimeout ends a request that nobody answers. The API server gives up on its
+// own after 60 seconds, so a big list that is only slow still comes through.
+const requestTimeout = 75 * time.Second
+
 // Client builds a kubernetes.Interface and its rest.Config from the standard
 // kubeconfig loading rules (KUBECONFIG env / ~/.kube/config), with an
 // in-cluster fallback. kubeconfig and context are optional overrides ("" =
@@ -53,6 +57,9 @@ func Client(kubeconfig, context string) (kubernetes.Interface, *rest.Config, err
 	// short burst of small reads, and a scan runs several of them.
 	if cfg.QPS == 0 {
 		cfg.QPS, cfg.Burst = 30, 60
+	}
+	if cfg.Timeout == 0 {
+		cfg.Timeout = requestTimeout
 	}
 	// API deprecation notices are for developers. Printed between the report
 	// and the prompt they look like errors.

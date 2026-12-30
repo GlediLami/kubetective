@@ -430,17 +430,17 @@ func TestManages(t *testing.T) {
 status: {inventory: {entries: [{id: prod_api_apps_Deployment, v: v1}]}}
 `), testNow)
 	h := inspect(parse(t, releaseHead), testNow)
-	us := &Updates{}
+	us := &Updates{flux: []*unstructured.Unstructured{k.obj, h.obj}}
 	api := Workload{ResourceRef: model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "api"}}
-	if !us.Manages(k, api) || us.Manages(h, api) {
+	if !us.Managers(api)[k.Ref] || us.Managers(api)[h.Ref] {
 		t.Error("api belongs to the kustomization and to no release")
 	}
 	api.Name = "api-2"
-	if us.Manages(k, api) {
+	if us.Managers(api)[k.Ref] {
 		t.Error("api-2 only has a similar name")
 	}
 	api.Annotations = map[string]string{"meta.helm.sh/release-name": "shop", "meta.helm.sh/release-namespace": "prod"}
-	if !us.Manages(h, api) {
+	if !us.Managers(api)[h.Ref] {
 		t.Error("the annotations name the release")
 	}
 }

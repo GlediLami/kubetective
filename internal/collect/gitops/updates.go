@@ -59,7 +59,9 @@ type Updates struct {
 	// Missed are the kinds that could not be read.
 	Missed []string
 
-	apps []unstructured.Unstructured
+	apps  []unstructured.Unstructured
+	flux  []*unstructured.Unstructured
+	index *managers // made when somebody asks
 }
 
 // List reads all updates, or those that touch one namespace. A kind that the
@@ -90,6 +92,9 @@ func List(ctx context.Context, dyn dynamic.Interface, serves Serves, ns string, 
 			u := inspect(&list[i], now)
 			if found[u.Ref] == nil {
 				order = append(order, u.Ref)
+				if kind == "kustomization" || kind == "helmrelease" {
+					out.flux = append(out.flux, &list[i])
+				}
 			}
 			found[u.Ref] = &u
 		}
@@ -269,31 +274,6 @@ func (u *Update) attempted(source *Update) {
 	if t := artifactTime(source.obj); !t.IsZero() {
 		u.Since = earliest(u.Since, t.Time)
 	}
-}
-
-// Workload is something broken that an update can manage.
-type Workload struct {
-	model.ResourceRef
-	Labels, Annotations map[string]string
-}
-
-// Manages reports whether an update put the workload there, by the same rules as
-// an investigation of the workload.
-func (us *Updates) Manages(u Update, w Workload) bool {
-	if u.obj == nil {
-		return false
-	}
-	set := &objectSet{byKey: map[string]*object{}}
-	o := set.add(w.Kind, w.Namespace, w.Name, false)
-	o.labels, o.annotations = w.Labels, w.Annotations
-	switch u.Ref.Kind {
-	case "application":
-		o.app = trackingApp(o, us.apps)
-		return len(argocdMatch(u.obj, set.list).objects) > 0
-	case "kustomization", "helmrelease":
-		return !otherCluster(u.obj) && len(fluxMatch(u.obj, set.list).objects) > 0
-	}
-	return false
 }
 
 // serves returns which version of a kind the cluster serves. The kinds of Flux
