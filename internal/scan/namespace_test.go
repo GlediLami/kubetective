@@ -123,13 +123,15 @@ func TestCleanScanNamesItsLimits(t *testing.T) {
 	}
 }
 
-// blinkered investigates without the right to read nodes, and events time out.
+// blinkered investigates without the right to read Argo CD and Flux, which the
+// list of what a scan never checks names already, without the right to read nodes, and events time out.
 type blinkered struct{ verdicts }
 
 func (b *blinkered) Investigate(ctx context.Context, req *api.InvestigationRequest) (*api.InvestigationResult, error) {
 	res, err := b.verdicts.Investigate(ctx, req)
 	if err == nil {
-		res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{Category: model.GapPermission, Expected: "nodes"}, model.EvidenceGap{Category: model.GapReadFailed, Expected: "events"}, model.EvidenceGap{Category: "collector-down", Expected: "metrics"})
+		res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{Category: model.GapPermission, Expected: "nodes"}, model.EvidenceGap{Category: model.GapReadFailed, Expected: "events"}, model.EvidenceGap{Category: model.GapPermission, Expected: "applications.argoproj.io in argocd"},
+			model.EvidenceGap{Category: model.GapReadFailed, Expected: "helmreleases.helm.toolkit.fluxcd.io in flux-system, prod"}, model.EvidenceGap{Category: "collector-down", Expected: "metrics"})
 	}
 	return res, err
 }
