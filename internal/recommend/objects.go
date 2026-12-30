@@ -271,20 +271,43 @@ func ownValue(res *api.InvestigationResult, at model.ResourceRef, i analyze.Inje
 	return out
 }
 
-func refused(h *model.Hypothesis) string {
+func refused(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
 	if m := find(hookDenyRE, h.Claim); m != nil {
 		return fmt.Sprintf("change what the admission %s %s refuses, or ask its owner", m[1], m[2])
 	} else if m := find(hookDownRE, h.Claim); m != nil {
 		if m[2] != "" {
 			return fmt.Sprintf("repair the certificate of the admission webhook %s", m[1])
+		} else if a := behindHook(res, m[1]); a != "" {
+			return a + fmt.Sprintf(". The admission webhook %s needs it", m[1])
 		} else if s := find(hookSvcRE, h.Claim); s != nil {
 			return fmt.Sprintf("repair service/%s first. The admission webhook %s needs it", s[1], m[1])
 		}
 		return fmt.Sprintf("repair the service behind the admission webhook %s", m[1])
 	} else if m := find(levelRE, h.Claim); m != nil {
-		return fmt.Sprintf("make the pod fit the Pod Security level %s, or ask for another level on the namespace", m[1])
+		return fmt.Sprintf("make the pod fit the Pod Security level %s in %s, or ask for another level on the namespace", m[1], analyze.Workload(res.Observations, workloadOf(res, at)))
 	} else if m := find(priorityRE, h.Claim); m != nil {
 		return fmt.Sprintf("create the PriorityClass %s, or fix its name in the workload", m[1])
+	}
+	return ""
+}
+
+// behindHook is the advice for the workload that should answer for a webhook. Without
+// one, the Service is all there is to name.
+func behindHook(res *api.InvestigationResult, hook string) string {
+	for _, o := range res.Observations {
+		if o.Kind != "webhook.state" || o.Payload["webhook"] != hook {
+			continue
+		}
+		if ref, _ := o.Payload["scaled_down"].(string); ref != "" {
+			if p := strings.Split(ref, "/"); len(p) == 3 {
+				return fmt.Sprintf("scale %s/%s in %s up again", p[0], p[2], p[1])
+			}
+		}
+		for _, ref := range analyze.PayloadStrings(o.Payload, "backed_by") {
+			if kind, _, _ := strings.Cut(ref, "/"); kind != "pod" && investigates(kind) {
+				return lookAt(ref, "")
+			}
+		}
 	}
 	return ""
 }
@@ -424,8 +447,12 @@ func nameLookup(res *api.InvestigationResult, h *model.Hypothesis) []model.Recom
 		action := "repair the cluster DNS: kubectl get pods -n kube-system -l k8s-app=kube-dns"
 		if d := analyze.DNSState(res.Observations); d.Zero {
 			action = fmt.Sprintf("scale %s in %s up again. Nothing answers name lookups without it", d.Workload, d.Namespace)
-		} else if d.Workload != "" && safeRE.MatchString(d.Pod) && safeRE.MatchString(d.Namespace) {
-			action = fmt.Sprintf("repair %s in %s, and read why it fails: kubectl logs %s -n %s", d.Workload, d.Namespace, d.Pod, d.Namespace)
+		} else if d.Workload != "" {
+			at := model.ResourceRef{Namespace: d.Namespace, Name: d.Pod}
+			if at.Name == "" {
+				at.Name = d.Workload
+			}
+			action = read(fmt.Sprintf("repair %s in %s, and read why it fails", d.Workload, d.Namespace), "logs", at)
 		}
 		r = rule{Action: action, Risk: model.RiskHigh,
 			Reason: "nothing in the cluster can resolve names without it - restarting this workload does not help"}

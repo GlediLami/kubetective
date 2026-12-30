@@ -600,7 +600,7 @@ func (r *Redactor) payloadString(key, val string) string {
 		return val
 	case "namespace_selector", "object_selector", "match_conditions":
 		return "<redacted>"
-	case "similar", "used_by", "backed_by", "provisioner_workload", "source_object", "waits_for":
+	case "similar", "used_by", "backed_by", "provisioner_workload", "scaled_down", "source_object", "waits_for":
 		return r.resourceString(val)
 	case "queue_message": // names ClusterQueues, flavors and checks, which nothing else holds
 		if val == "" || r.opts.KeepMessages {

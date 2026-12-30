@@ -41,6 +41,7 @@ func For(res *api.InvestigationResult) []model.Recommendation {
 		named := a != "" && (top.Category != model.CatConfig || labelsOf(top)["commit"] != "")
 		InGit(&recs[0], top, target, m.Name, m.Revision, named)
 	}
+	recs[0].Action = nameObject(res, top, recs[0].Action)
 	if res.Incident.Target.Kind == "namespace" {
 		recs = Named(recs, top, target)
 	}
@@ -236,7 +237,7 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		} else if m := find(accountRE, h.Claim); m != nil {
 			return fmt.Sprintf("create the ServiceAccount %s, or fix its name in the workload", m[1])
 		}
-		return refused(h)
+		return refused(res, h, at)
 	case model.CatPermission:
 		if m := find(rightRE, h.Claim); m != nil {
 			kinds := "a Role and a RoleBinding"

@@ -702,3 +702,35 @@ func TestPendingBecauseTheNodeDoesNotReport(t *testing.T) {
 	full.Name, full.Status.Allocatable = "node-b", amount(corev1.ResourceMemory, "4Gi")
 	wantClaim(t, place("node.kubernetes.io/unreachable", corev1.ConditionUnknown, full), model.CatScheduling, "")
 }
+
+// Somebody acts on the next step alone.
+func TestNextStepNamesTheObject(t *testing.T) {
+	hook := func(more ...runtime.Object) *api.InvestigationResult {
+		objs := append([]runtime.Object{blockedDeployment(hookDown), policyHook("check.policy.example.com"),
+			&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "hook", Namespace: "policy"}, Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "rules"}}},
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "prod", Labels: map[string]string{"acme": "secret-team"}}}}, more...)
+		return diagnose(t, fake.NewSimpleClientset(objs...), "deployment", "api")
+	}
+	res := hook(operator("policy", "rules", 0, 0))
+	wantClaim(t, res, model.CatCreateBlocked, "deployment/rules is scaled to 0")
+	wantNext(t, res, "scale deployment/rules in policy up again", "check.policy.example.com")
+	notNext(t, res, "service/")
+
+	broken := operator("policy", "rules", 1, 0)
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "rules-5d78c-x1", Namespace: "policy", Labels: map[string]string{"app": "rules", "pod-template-hash": "5d78c"}, CreationTimestamp: ago(time.Hour),
+		OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "rules-5d78c", Controller: ptr(true)}}},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: "main", State: waiting("CrashLoopBackOff", "")}}}}
+	wantNext(t, hook(broken, pod), "deployment/policy/rules")
+
+	// Without a workload the Service is all there is.
+	wantNext(t, hook(), "service/policy/hook")
+	// Another Deployment of the namespace that is scaled to 0 has no part in it.
+	notNext(t, hook(operator("policy", "unrelated", 0, 0)), "unrelated")
+
+	level := diagnose(t, fake.NewSimpleClientset(blockedDeployment(`pods "api-1" is forbidden: violates PodSecurity "restricted:latest": allowPrivilegeEscalation != false`)), "deployment", "api")
+	wantNext(t, level, "deployment/api")
+
+	image := notReady("api", nil)
+	image.status = corev1.PodStatus{Phase: corev1.PodPending, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: waiting("ImagePullBackOff", `Back-off pulling image "app:9": not found`)}}}
+	wantNext(t, diagnose(t, fake.NewSimpleClientset(adds(image, func(*corev1.Pod) {})...), "deployment", "api"), "deployment/api")
+}

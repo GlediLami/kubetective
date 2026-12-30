@@ -56,6 +56,8 @@ func Read(o model.Observation) (Problem, bool) {
 		p.Why = "its Service " + at + " has no ready endpoints"
 		if pod := str("failing_pod"); pod != "" {
 			p.Why += fmt.Sprintf(" (pod %s: %s)", pod, str("failing_reason"))
+		} else if ref := strings.Split(str("scaled_down"), "/"); len(ref) == 3 {
+			p.Why += fmt.Sprintf(" (%s/%s is scaled to 0)", ref[0], ref[2])
 		} else if n, known := analyze.PayloadInt64(o.Payload, "pods"); known && n == 0 {
 			p.Why += " (it has no pods)"
 		}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -163,6 +164,9 @@ func (c *run) webhookStates(ctx context.Context, ns string, want func(string) bo
 				p["failing_pod"], p["failing_reason"] = b.pod, b.reason
 			} else if problem == "endpoints" {
 				p["pods"] = int64(len(b.pods))
+				if ref := c.scaledDownBehind(ctx, s.Namespace, s.Name); ref != "" {
+					p["scaled_down"] = ref
+				}
 			}
 		} else {
 			p["url"] = true
@@ -402,6 +406,29 @@ func AllNamespaces(ctx context.Context, client kubernetes.Interface) (*corev1.Na
 	return collect.List(ctx, "namespaces", func() (*corev1.NamespaceList, error) {
 		return client.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
 	})
+}
+
+// scaledDownBehind names the Deployment that a Service without pods belongs to, when it
+// was scaled to 0.
+func (c *run) scaledDownBehind(ctx context.Context, ns, name string) string {
+	svc := c.service(ctx, ns, name)
+	if svc == nil || len(svc.Spec.Selector) == 0 {
+		return ""
+	}
+	list, err := collect.List(ctx, "deployments/"+ns, func() (*appsv1.DeploymentList, error) {
+		return c.client.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{Limit: podListCap})
+	})
+	if err != nil {
+		c.unreadFor(err, "deployments", ns, "whether the workload behind a webhook is scaled to 0", needTrouble)
+		return ""
+	}
+	for i := range list.Items {
+		d := &list.Items[i]
+		if d.Spec.Replicas != nil && *d.Spec.Replicas == 0 && labelsMatch(svc.Spec.Selector, d.Spec.Template.Labels) {
+			return model.ResourceRef{Kind: "deployment", Namespace: ns, Name: d.Name}.String()
+		}
+	}
+	return ""
 }
 
 // backendRefs names the workloads behind the Service of a webhook, and the custom
