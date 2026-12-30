@@ -69,9 +69,9 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (101)
+## Current suite (102)
 
-**From a live cluster (66).** Recorded on real kind clusters with real kubelet
+**From a live cluster (67).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
 
 | Scenario | What it is | Engine 1.0 | Engine 1.1 |
@@ -188,6 +188,7 @@ The repeat of that test found more:
 |---|---|---|
 | `live-ready-after-failed-scheduling` | Nothing. The pod waited for a node for a few seconds, and runs since then. | said that the pod cannot be scheduled |
 | `live-liveness-port-closed` | The probe asks a port that the application never opens. | said that the application starts slowly |
+| `live-argocd-same-second` | A commit set an image that does not exist, and was synced twice within a second. | named the good commit before it |
 
 **From the fake cluster (14).** `upstream-dependency`, `upstream-two-hops`,
 `init-waits-for-dead-service`, `missing-configmap-key`,

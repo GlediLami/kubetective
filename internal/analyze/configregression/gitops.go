@@ -210,6 +210,10 @@ func changedBy(obs []model.Observation, g model.Observation) *deploy {
 	return nil
 }
 
+// controllerLag is how long the Deployment controller may take after a sync to
+// create the ReplicaSet.
+const controllerLag = 3 * time.Second
+
 // madeDuring finds the deploy that made a version: the last one that started
 // before it. Syncs can follow each other within seconds, and a later one that
 // changed something else must not be named.
@@ -226,6 +230,9 @@ func madeDuring(deploys []deploy, made time.Time) *deploy {
 		}
 		if i+1 < len(deploys) && deploys[i+1].started.Equal(d.started) && deploys[i+1].text() != d.text() {
 			d.unsure() // one of the two
+		}
+		if made.After(d.ended.Add(controllerLag)) {
+			d.unsure() // it had ended, so a later one can be missing from the list
 		}
 		return &d
 	}

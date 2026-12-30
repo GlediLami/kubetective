@@ -449,13 +449,13 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 The scenario suite runs on every commit:
 
 ```
-101/101 scenarios passed
-mutation gate: 78/78 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    101/101 verdicts held under 500 irrelevant observations
-calibration:   97 ground-truth points (0 incorrect), accuracy 100%
+102/102 scenarios passed
+mutation gate: 79/79 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    102/102 verdicts held under 500 irrelevant observations
+calibration:   98 ground-truth points (0 incorrect), accuracy 100%
 ```
 
-66 scenarios were recorded on a real cluster, with faults put there on purpose. The
+67 scenarios were recorded on a real cluster, with faults put there on purpose. The
 analyzers were written with the scenarios in view, so the 100% says that known bugs are
 fixed. It is not a measure of new incidents. For that there are three tests, where the
 engine saw the incidents for the first time:

@@ -44,7 +44,7 @@ func argoApp(name, health, ns, workload string) *unstructured.Unstructured {
 	return customObj("argoproj.io/v1alpha1", "Application", "argocd", name, map[string]any{
 		"spec": map[string]any{"destination": map[string]any{"server": "https://kubernetes.default.svc", "namespace": ns}},
 		"status": map[string]any{"health": map[string]any{"status": health}, "sync": map[string]any{"status": "Synced"},
-			"history":   []any{map[string]any{"revision": "9f2c1a7d", "deployStartedAt": stamp(12 * time.Minute), "deployedAt": stamp(11 * time.Minute)}},
+			"history":   []any{map[string]any{"revision": "9f2c1a7d", "deployStartedAt": stamp(12 * time.Minute), "deployedAt": stamp(10 * time.Minute)}},
 			"resources": []any{map[string]any{"group": "apps", "kind": "Deployment", "namespace": ns, "name": workload, "status": "Synced"}}}})
 }
 
@@ -148,7 +148,7 @@ func TestTroubleOfAnAppIsNoChange(t *testing.T) {
 			map[string]any{"group": "apps", "kind": "Deployment", "namespace": "prod", "name": "b", "status": "OutOfSync", "health": map[string]any{"status": "Degraded"}}}, "status", "resources")
 	}
 	operation := func(status, message string) func(*unstructured.Unstructured) {
-		return set(map[string]any{"startedAt": stamp(12 * time.Minute), "finishedAt": stamp(11 * time.Minute), "syncResult": map[string]any{"revision": "9f2c1a7d", "resources": []any{
+		return set(map[string]any{"startedAt": stamp(12 * time.Minute), "finishedAt": stamp(10 * time.Minute), "syncResult": map[string]any{"revision": "9f2c1a7d", "resources": []any{
 			map[string]any{"group": "apps", "kind": "Deployment", "namespace": "prod", "name": "a", "status": status, "message": message}}}}, "status", "operationState")
 	}
 	oos := set("OutOfSync", "status", "sync", "status")
@@ -168,7 +168,7 @@ func TestTroubleOfAnAppIsNoChange(t *testing.T) {
 		"no state per resource":     {crashing("a"), []change{synced(3*day, 3*day), oos}, "", false},
 		"synced after the failure":  {crashing("a"), []change{synced(5*time.Minute, 4*time.Minute)}, "", false},
 		"synced long before":        {crashing("a"), []change{synced(2*time.Hour, 2*time.Hour)}, "", false},
-		"pod older than the sync":   {old, []change{synced(12*time.Minute, 11*time.Minute)}, "", false},
+		"pod older than the sync":   {old, []change{synced(12*time.Minute, 10*time.Minute)}, "", false},
 		"sync changed other things": {crashing("a"), []change{operation("Synced", "deployment.apps/a unchanged")}, "", false},
 		"synced shortly before":     {crashing("a"), []change{operation("Synced", "deployment.apps/a configured")}, "a change preceded the incident. Argo CD application shop deployed revision 9f2c1a7d 2 minutes before the failure", true},
 		// The cause is not known then. It is a hint below the crash loop.
@@ -219,9 +219,9 @@ func TestRefusedGitOpsIsAGap(t *testing.T) {
 	}
 }
 
-// syncedNow is a sync that ended 11 minutes ago, with one message for a.
+// syncedNow is a sync that ended 10 minutes ago, with one message for a.
 func syncedNow(app *unstructured.Unstructured, message string) *unstructured.Unstructured {
-	_ = unstructured.SetNestedField(app.Object, map[string]any{"startedAt": stamp(12 * time.Minute), "finishedAt": stamp(11 * time.Minute), "syncResult": map[string]any{"revision": "9f2c1a7d", "resources": []any{
+	_ = unstructured.SetNestedField(app.Object, map[string]any{"startedAt": stamp(12 * time.Minute), "finishedAt": stamp(10 * time.Minute), "syncResult": map[string]any{"revision": "9f2c1a7d", "resources": []any{
 		map[string]any{"group": "apps", "kind": "Deployment", "namespace": "prod", "name": "a", "status": "Synced", "message": message}}}}, "status", "operationState")
 	return app
 }
@@ -405,7 +405,7 @@ const gitHash = "5cdf5240a400fac07b15062daa9ed1ea17f6cfc2"
 // A scan looks at one pod, and an investigation at the whole workload.
 func TestScanAgreesWithInvestigate(t *testing.T) {
 	app := argoApp("shop", "Degraded", "prod", "a")
-	_ = unstructured.SetNestedSlice(app.Object, []any{map[string]any{"revision": gitHash, "deployStartedAt": stamp(12 * time.Minute), "deployedAt": stamp(11 * time.Minute)}}, "status", "history")
+	_ = unstructured.SetNestedSlice(app.Object, []any{map[string]any{"revision": gitHash, "deployStartedAt": stamp(12 * time.Minute), "deployedAt": stamp(10 * time.Minute)}}, "status", "history")
 	dyn := func() *dynfake.FakeDynamicClient {
 		return dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 			{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}:             "ApplicationList",

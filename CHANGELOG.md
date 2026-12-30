@@ -6,6 +6,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-30
+
 Apply `deploy/rbac.yaml` again after the upgrade. The role has two new read rights: `workloads` of Kueue
 and `scaledobjects` of KEDA. If you use `deploy/scheduled-scan.yaml`, apply that again as well.
 

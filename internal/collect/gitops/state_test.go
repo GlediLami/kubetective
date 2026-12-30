@@ -36,10 +36,15 @@ func TestStateOfTheWorkload(t *testing.T) {
 		got  fields
 		want string
 	}{
-		"state per resource":        {argo(fields{"resources": []any{api(fields{"status": "Synced", "health": fields{"status": "Healthy"}})}}), "map[workload_health:Healthy workload_sync:Synced]"},
-		"health is not persisted":   {argo(fields{"resources": []any{api(fields{"status": "OutOfSync"})}}), "map[workload_sync:OutOfSync]"},
-		"changed by the last sync":  {argo(fields{"history": history, "operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api configured"}))}), "map[deploys:[" + newest + " " + oldest + "]]"},
-		"not changed by it":         {argo(fields{"history": history, "operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api unchanged"}))}), "map[deploys:[" + oldest + "]]"},
+		"state per resource":       {argo(fields{"resources": []any{api(fields{"status": "Synced", "health": fields{"status": "Healthy"}})}}), "map[workload_health:Healthy workload_sync:Synced]"},
+		"health is not persisted":  {argo(fields{"resources": []any{api(fields{"status": "OutOfSync"})}}), "map[workload_sync:OutOfSync]"},
+		"changed by the last sync": {argo(fields{"history": history, "operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api configured"}))}), "map[deploys:[" + newest + " " + oldest + "]]"},
+		"not changed by it":        {argo(fields{"history": history, "operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api unchanged"}))}), "map[deploys:[" + oldest + "]]"},
+		// The same commit was synced twice within a second, and the second sync found
+		// nothing to do. The first one stays in the list, or the commit before it
+		// would look like the last change.
+		"synced twice in a second": {argo(fields{"history": []any{history[0], fields{"revision": "new", "deployStartedAt": "2026-08-07T14:00:00Z", "deployedAt": "2026-08-07T14:01:00Z"}, history[1]},
+			"operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api unchanged"}))}), "map[deploys:[" + newest + " " + oldest + "]]"},
 		"unchanged, with a warning": {argo(fields{"operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api unchanged. Warning: something is deprecated"}))}), "map[]"},
 		"server-side apply":         {argo(fields{"operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api serverside-applied"}))}), "map[deploys:[" + newest + "]]"},
 		"changed by the first try":  {argo(fields{"operationState": op(1, api(fields{"status": "Synced", "message": "deployment.apps/api unchanged"}))}), "map[deploys:[" + newest + "]]"},

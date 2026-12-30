@@ -92,8 +92,10 @@ func argocdState(app *unstructured.Unstructured, objects []*object, p map[string
 	history, _, _ := unstructured.NestedSlice(app.Object, "status", "history")
 	for i := len(history) - 1; i >= 0; i-- { // the newest is the last
 		h, _ := history[i].(map[string]any)
-		if len(results) > 0 && !before(str(h, "deployedAt"), started) {
-			continue // the operation above, which says more
+		// The operation above has its own entry, and says more. Only the last one can
+		// be that: another sync can lie in the same second.
+		if i == len(history)-1 && len(results) > 0 && !before(str(h, "deployedAt"), started) {
+			continue
 		}
 		deploy(p, str(h, "deployStartedAt"), str(h, "deployedAt"), str(h, "revision"))
 	}
