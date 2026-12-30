@@ -132,6 +132,28 @@ func TestWhoMadeAVersion(t *testing.T) {
 	}
 }
 
+// kubectl scale leaves a manager without a time. Nobody may be named then, also not
+// another manager that wrote at about that time.
+func TestNoAuthorOfAScalingWithoutATime(t *testing.T) {
+	const size = `{"f:spec":{"f:replicas":{}}}`
+	timeless := wrote("kubectl", size, 0)
+	timeless.Time, timeless.Subresource = nil, "scale"
+	for name, tt := range map[string]struct {
+		edits []metav1.ManagedFieldsEntry
+		want  string
+	}{
+		"kubectl scale":                    {[]metav1.ManagedFieldsEntry{timeless}, ""},
+		"next to another owner":            {[]metav1.ManagedFieldsEntry{timeless, wrote("helm", size, 5*time.Minute)}, ""},
+		"a manager with a time":            {[]metav1.ManagedFieldsEntry{wrote("helm", size, 5*time.Minute)}, " (by helm)"},
+		"a timeless one of something else": {[]metav1.ManagedFieldsEntry{{Manager: "x", FieldsV1: metav1.NewFieldsV1(`{"f:metadata":{}}`)}, wrote("helm", size, 5*time.Minute)}, " (by helm)"},
+	} {
+		c := fake.NewSimpleClientset(deployment("web", 48*time.Hour, tt.edits...), replicaSet("web", "web-a", 1, 48*time.Hour, template("web:1")),
+			event("Deployment", "web", "ScalingReplicaSet", "Scaled up replica set web-a from 1 to 3", 5*time.Minute))
+		t.Log(name)
+		check(t, lines(list(t, c, Options{})), "11:55 deployment/prod/web scaled from 1 to 3 replicas"+tt.want)
+	}
+}
+
 // What ran before a version has the next lower number, and not the next older age.
 func TestWhatRanBefore(t *testing.T) {
 	rs := func(name string, n int, age time.Duration) *appsv1.ReplicaSet {

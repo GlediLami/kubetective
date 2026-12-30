@@ -46,7 +46,7 @@ func ownsContent(f metav1.ManagedFieldsEntry) bool {
 // that did more later has only that time, so it can have been this one too. Then the
 // answer is empty, because a wrong name blames somebody.
 func editor(o metav1.Object, at time.Time, path ...string) string {
-	return only(edits(o), at, rolloutSlack, func(f metav1.ManagedFieldsEntry) bool { return hasField(f, path...) })
+	return only(o.GetManagedFields(), at, rolloutSlack, func(f metav1.ManagedFieldsEntry) bool { return hasField(f, path...) })
 }
 
 // creator is the manager that made the object, if that is certain.
@@ -58,7 +58,13 @@ func creator(o metav1.Object) string {
 func only(list []metav1.ManagedFieldsEntry, at time.Time, slack time.Duration, can func(metav1.ManagedFieldsEntry) bool) string {
 	name, near := "", false
 	for _, f := range list {
-		if f.Time == nil || f.Subresource == "status" || slices.Contains(noise, f.Manager) || at.Sub(f.Time.Time) >= slack || !can(f) {
+		if f.Subresource == "status" || slices.Contains(noise, f.Manager) || !can(f) {
+			continue
+		}
+		if f.Time == nil {
+			return "" // it can have been this one. Kubernetes 1.36 keeps no time for kubectl scale
+		}
+		if at.Sub(f.Time.Time) >= slack {
 			continue
 		}
 		if name != "" && name != f.Manager {

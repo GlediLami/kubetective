@@ -68,7 +68,7 @@ var NotVisible = []string{
 	"Helm releases without Flux or Argo CD are not named, only the new versions of their workloads",
 	"a workload keeps only its last versions, and Flux and Argo CD keep only their last syncs, so older ones can be missing",
 	"a version keeps only its last number, so of several rollbacks to the same version only the last one is seen",
-	"a scaling by hand during a rollout looks like a part of it. It is only shown when a field manager proves it",
+	"a scaling by hand during a rollout looks like a part of it, and is seldom shown",
 	"between two versions, images, CPU and memory, variables, commands, probes, ports, volumes, container security, scheduling rules and the service account are compared. Other fields are not named",
 	"of a node, only joining, leaving, restarts and cordons are read, not its labels, its other taints or its version",
 	"other kinds are not read, such as Services, Ingresses, Jobs, CronJobs, PodDisruptionBudgets, RBAC, volumes, limit ranges, admission policies and namespaces",

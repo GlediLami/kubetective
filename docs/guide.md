@@ -763,7 +763,7 @@ This is a list and no verdict. A change before a failure is not always its cause
 10-01 11:46  node/node-1
              cordoned, so no new pods go there
 10-01 11:38  deployment/prod/orders
-             scaled from 3 to 1 replicas (by kubectl)
+             scaled from 3 to 1 replicas
 10-01 11:34  networkpolicy/prod/default-deny
              created (by kubectl-client-side-apply)
 10-01 11:30  application/argocd/shop
@@ -787,7 +787,7 @@ what this list cannot show:
   - Helm releases without Flux or Argo CD are not named, only the new versions of their workloads
   - a workload keeps only its last versions, and Flux and Argo CD keep only their last syncs, so older ones can be missing
   - a version keeps only its last number, so of several rollbacks to the same version only the last one is seen
-  - a scaling by hand during a rollout looks like a part of it. It is only shown when a field manager proves it
+  - a scaling by hand during a rollout looks like a part of it, and is seldom shown
   - between two versions, images, CPU and memory, variables, commands, probes, ports, volumes, container security, scheduling rules and the service account are compared. Other fields are not named
   - of a node, only joining, leaving, restarts and cordons are read, not its labels, its other taints or its version
   - other kinds are not read, such as Services, Ingresses, Jobs, CronJobs, PodDisruptionBudgets, RBAC, volumes, limit ranges, admission policies and namespaces
@@ -804,7 +804,7 @@ This is a list and no verdict. A change before a failure is not always its cause
              created (by kubectl-client-side-apply)
 10-01 11:36  ---- the time you asked for ----
 10-01 11:38  deployment/prod/orders
-             scaled from 3 to 1 replicas (by kubectl)
+             scaled from 3 to 1 replicas
 ...
 ```
 
@@ -823,6 +823,8 @@ This is a list and no verdict. A change before a failure is not always its cause
   object, and not what changed.
 - **`by`** is a field manager. It is named only when it owns the part that changed, for example the pod
   template, and when no other manager can have done it. Without that proof the name is missing.
+  A scaling mostly has no name. Kubernetes notes that `kubectl scale` set the number of pods, but in
+  current versions not when (seen with 1.36).
 - **A field manager can have the name of a person.** The terminal and `--format=json` show every name on
   your machine. Slack, Markdown, the REST API, the web console and the MCP tool name only known tools
   such as `kubectl`, `helm` and Argo CD. For all others they say `a manager that is not named here`.
