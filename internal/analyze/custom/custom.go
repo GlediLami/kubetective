@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ type Rule struct {
 	Title    string      `yaml:"title"`
 	Cause    string      `yaml:"cause"`
 	Action   string      `yaml:"action"`
+	Who      string      `yaml:"who"` // a model.Side, or ""
 	Severity string      `yaml:"severity"`
 	When     []Condition `yaml:"when"`
 	Unless   []Condition `yaml:"unless"`
@@ -174,6 +176,9 @@ func (r *Rule) check() error {
 	}
 	if _, ok := severities[r.Severity]; !ok {
 		return fmt.Errorf("unknown severity %q (critical, high, warning, info)", r.Severity)
+	}
+	if r.Who != "" && !slices.Contains(model.Sides, model.Side(r.Who)) {
+		return fmt.Errorf("unknown who %q (workload, cluster-setup, platform, unclear)", r.Who)
 	}
 	if r.Title == "" {
 		r.Title = r.RuleID
@@ -337,7 +342,7 @@ func (r *Rule) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Fi
 		}
 		cause := strings.NewReplacer("{kind}", o.Resource.Kind, "{name}", o.Resource.Name, "{namespace}", o.Resource.Namespace).Replace(r.Cause)
 		h := c.Hypothesis(cause, model.CatCustom)
-		h.Action = r.Action
+		h.Action, h.Side = r.Action, model.Side(r.Who)
 		hypotheses = append(hypotheses, h)
 		evidence = append(evidence, c.Evidence()...)
 		findings = append(findings, model.Finding{ID: r.ID() + "." + o.Resource.Name, Analyzer: r.ID(), Severity: severities[r.Severity], Title: r.Title, Description: cause, Timestamp: o.Timestamp})

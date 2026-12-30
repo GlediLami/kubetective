@@ -54,6 +54,16 @@ func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 	if top := topHypothesis(res); top != nil {
 		fmt.Fprintln(w, "\nROOT CAUSE")
 		fmt.Fprintf(w, "  %s\n", top.Claim)
+		if who := res.Who; who != nil {
+			fmt.Fprintln(w, "\nWHO ACTS")
+			fmt.Fprintf(w, "  %s. %s\n", who.Label(), who.Reason)
+			if text := who.OwnerText(); text != "" {
+				fmt.Fprintf(w, "  owner: %s\n", text)
+			}
+			if len(who.NotVisible) > 0 {
+				fmt.Fprintf(w, "  not visible: %s\n", strings.Join(who.NotVisible, ", "))
+			}
+		}
 		fmt.Fprintln(w, "\nEVIDENCE")
 		for _, line := range top.Score.Lines {
 			mark := "✓"

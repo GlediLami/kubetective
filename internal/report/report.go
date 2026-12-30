@@ -63,6 +63,15 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 	}
 	if top := score.Top(res.Hypotheses); top != nil {
 		p("\n### ROOT CAUSE\n\n**%s**\n", esc(top.Claim))
+		if who := res.Who; who != nil {
+			p("\n**WHO ACTS: %s.** %s\n", esc(who.Label()), esc(who.Reason))
+			if text := who.OwnerText(); text != "" {
+				p("\nOwner information: %s\n", esc(text))
+			}
+			if len(who.NotVisible) > 0 {
+				p("\nNot visible: %s\n", esc(strings.Join(who.NotVisible, ", ")))
+			}
+		}
 		p("\n### EVIDENCE\n\n")
 		for _, l := range top.Score.Lines {
 			mark := "✓"
@@ -179,6 +188,12 @@ func Plain(res *api.InvestigationResult) string {
 				mark = "-"
 			}
 			line("  %s %s", mark, l.Label)
+		}
+		if who := res.Who; who != nil {
+			line("Who acts: %s. %s", who.Label(), who.Reason)
+			if text := who.OwnerText(); text != "" {
+				line("Owner: %s", text)
+			}
 		}
 	case len(inc.Unexplained) > 0:
 		line("%s: broken, cause unknown", inc.Target)

@@ -47,6 +47,7 @@ func (c *run) ownedState(ctx context.Context, kind, ns, name string, w api.Windo
 				desired = *o.Spec.Replicas
 			}
 			out.uid, created = o.UID, o.CreationTimestamp
+			c.noteOwner(lower, ns, name, o.ObjectMeta)
 			payload["desired_replicas"], payload["replicas"] = desired, o.Status.Replicas
 			if desired == 0 {
 				c.onPurpose(ctx, lower, ns, name, o.Annotations).record(payload)
@@ -64,6 +65,7 @@ func (c *run) ownedState(ctx context.Context, kind, ns, name string, w api.Windo
 		o, err := c.client.AppsV1().DaemonSets(ns).Get(ctx, name, metav1.GetOptions{})
 		if out.err = err; err == nil {
 			out.uid, created = o.UID, o.CreationTimestamp
+			c.noteOwner(lower, ns, name, o.ObjectMeta)
 			payload["desired_replicas"], payload["replicas"] = o.Status.DesiredNumberScheduled, o.Status.CurrentNumberScheduled
 			if o.Status.UpdatedNumberScheduled < o.Status.DesiredNumberScheduled && o.Status.ObservedGeneration >= o.Generation {
 				payload["rollout_pending"], payload["updated_replicas"] = true, o.Status.UpdatedNumberScheduled

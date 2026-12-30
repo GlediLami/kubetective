@@ -63,6 +63,9 @@ const STATUS = {
 const statusText = (t) => STATUS[t] || (t ? t.charAt(0) + t.slice(1).toLowerCase() : "Not read");
 const LEVEL = { INFO: 0, WARNING: 1, HIGH: 2, CRITICAL: 3 };
 const levelText = (v) => (v ? v.charAt(0) + v.slice(1).toLowerCase() : "Info");
+const WHO = { workload: "Workload owner", "cluster-setup": "Cluster setup", platform: "Platform", unclear: "Unclear" };
+const whoText = (w) => (w.side === "workload" && w.resource ? `Owner of ${w.resource}` : WHO[w.side] || w.side);
+const ownerText = (w) => (w.owner?.length ? `${w.owner.map((o) => `${o.key} ${o.value}`).join(", ")} (${w.owner[0].from})` : "");
 const pct = (x) => Math.round((x || 0) * 100) + "%";
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const refText = (r) => (r.kind ? [r.kind, r.namespace, r.name].filter(Boolean).join("/") : "");
@@ -319,7 +322,10 @@ function drawCase() {
       sevIcon(inc.severity), h("strong", { "data-tone": inc.severity }, statusText(inc.status)),
       h("span", {}, `${t.kind} `, h("strong", {}, t.name), t.ns && ` in ${t.ns}`), h("span", { class: "grow" }),
       live && h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(inc.target), e.currentTarget) }, "Investigate again")),
-    h("h1", { class: "verdict" }, verdict), h("p", { class: "because" }, because),
+    h("h1", { class: "verdict" }, verdict),
+    r.who && h("p", { class: "because" }, h("b", {}, `Who acts: ${whoText(r.who)}. `), r.who.reason,
+      ownerText(r.who) && ` Owner information: ${ownerText(r.who)}.`, r.who.not_visible?.length > 0 && ` Not visible: ${r.who.not_visible.join(", ")}.`),
+    h("p", { class: "because" }, because),
     h("dl", { class: "facts-line" },
       cell("Severity", h("span", { "data-tone": inc.severity }, levelText(inc.severity))),
       cell("Score", top ? pct(top.score.score) : "None", "The points of the best explanation on a 0 to 100 scale. Not a probability."),
@@ -689,8 +695,8 @@ function drawScan() {
         r.unchecked?.length && `Not checked, because this server could not list them: ${r.unchecked.join(", ")}.`,
         r.not_covered?.length && `A scan never checks: ${r.not_covered.join(", ")}.`].filter(Boolean).map((s) => h("p", {}, s));
       out.replaceChildren(items.length ? part(count(items.length, "broken workload"), `${r.pods_scanned} pods checked${r.skipped ? `, ${r.skipped} more not analyzed` : ""}`, h("div", { class: "scroll" }, h("table", {},
-        h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, "Workload"), h("th", {}, "Cause"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
-        h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom),
+        h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, "Workload"), h("th", {}, "Cause"), h("th", {}, "Who acts"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
+        h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom), h("td", { title: x.who?.reason }, x.who ? whoText(x.who) : ""),
           h("td", { class: "num" }, x.pods_total ? `${x.pods_failing} of ${x.pods_total}` : "None"), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
         : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...gaps);
     } catch (e) { out.replaceChildren(note("The scan did not finish", h("p", {}, e.message))); }

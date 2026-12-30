@@ -414,6 +414,7 @@ func (c *run) collectRoute(ctx context.Context, scope *collect.ScopePlan, kind, 
 			c.unread(err, "ingresses", ns)
 			return nil, nil, fmt.Errorf("get ingress %s/%s: %w", ns, name, err)
 		}
+		c.noteOwner("ingress", ns, name, ing.ObjectMeta)
 		obs = append([]model.Observation{c.ingressState(ctx, ing, "")}, c.certificates(ctx, ingressRef(ing), ingressSecrets(ing))...)
 		backends = ingressBackends(ing)
 	} else {

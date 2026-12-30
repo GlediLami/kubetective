@@ -111,9 +111,11 @@ type Settings struct {
 	WebhookSecret string `yaml:"webhook_secret,omitempty"`
 	// Alerts answers alerts where they were raised.
 	// Rules is a file, or a directory of files, with your own rules.
-	Rules    string              `yaml:"rules,omitempty"`
-	Alerts   AlertSettings       `yaml:"alerts,omitempty"`
-	Clusters map[string]Settings `yaml:"clusters,omitempty"` // per-context overrides (v0.9)
+	Rules string `yaml:"rules,omitempty"`
+	// OwnerKeys are the labels and annotations that name an owner.
+	OwnerKeys []string            `yaml:"owner_keys,omitempty"`
+	Alerts    AlertSettings       `yaml:"alerts,omitempty"`
+	Clusters  map[string]Settings `yaml:"clusters,omitempty"` // per-context overrides (v0.9)
 }
 
 // ForContext returns the effective settings for a kubeconfig context: the
@@ -141,11 +143,32 @@ func (s Settings) merge(p Settings) Settings {
 	s.WebhookURL = FirstNonEmpty(p.WebhookURL, s.WebhookURL)
 	s.WebhookSecret = FirstNonEmpty(p.WebhookSecret, s.WebhookSecret)
 	s.Rules = FirstNonEmpty(p.Rules, s.Rules)
+	if len(p.OwnerKeys) > 0 {
+		s.OwnerKeys = p.OwnerKeys
+	}
 	s.Alerts = s.Alerts.merge(p.Alerts)
 	s.LLM.Model = FirstNonEmpty(p.LLM.Model, s.LLM.Model)
 	s.LLM.BaseURL = FirstNonEmpty(p.LLM.BaseURL, s.LLM.BaseURL)
 	s.LLM.APIKey = FirstNonEmpty(p.LLM.APIKey, s.LLM.APIKey)
 	return s
+}
+
+// OwnerKeysWithEnv returns the keys of KUBETECTIVE_OWNER_KEYS, separated by
+// commas, or else those of the file. Empty means the defaults.
+func (s Settings) OwnerKeysWithEnv() []string {
+	split := func(list []string) []string {
+		var out []string
+		for _, k := range list {
+			if k = strings.TrimSpace(k); k != "" {
+				out = append(out, k)
+			}
+		}
+		return out
+	}
+	if keys := split(strings.Split(os.Getenv("KUBETECTIVE_OWNER_KEYS"), ",")); len(keys) > 0 {
+		return keys
+	}
+	return split(s.OwnerKeys)
 }
 
 // SettingsPath returns the settings file location:

@@ -277,8 +277,9 @@ func OOMKilled(obs []model.Observation) map[string]bool {
 
 // Dependency is a Service a pod calls, as found by the Kubernetes collector.
 type Dependency struct {
-	Pod     model.ResourceRef
-	Service string
+	Pod       model.ResourceRef
+	Service   string
+	Namespace string
 	// ViaKind says where the reference was found: probe, init, env, config or args.
 	ViaKind string
 	Via     string
@@ -290,7 +291,9 @@ type Dependency struct {
 	FailingReason string
 	// RootService is set when the pods behind Service are themselves waiting
 	// for another service that is down.
-	RootService string
+	RootService   string
+	RootNamespace string
+	RootMissing   bool // it does not exist
 	// ScaledToZero is the workload behind the service, when it has no replicas.
 	ScaledToZero string
 	// OnPurpose says which controller did that, or "".
@@ -373,9 +376,19 @@ func DeadDependencies(obs []model.Observation) map[string][]Dependency {
 		total, _ := PayloadInt64(o.Payload, "total_endpoints")
 		exists, _ := o.Payload["exists"].(bool)
 		key := o.Resource.String()
+		ns, rootNS := str(o.Payload, "in_namespace"), str(o.Payload, "root_namespace")
+		if ns == "" {
+			ns = o.Resource.Namespace
+		}
+		if rootNS == "" {
+			rootNS = o.Resource.Namespace
+		}
 		out[key] = append(out[key], Dependency{
 			Pod:           o.Resource,
 			Service:       str(o.Payload, "service"),
+			Namespace:     ns,
+			RootNamespace: rootNS,
+			RootMissing:   o.Payload["root_missing"] == true,
 			ViaKind:       str(o.Payload, "via_kind"),
 			Via:           str(o.Payload, "via"),
 			Exists:        exists,

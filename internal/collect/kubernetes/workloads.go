@@ -34,6 +34,7 @@ func (c *run) collectJob(ctx context.Context, scope *collect.ScopePlan, ns, name
 		c.unread(err, "jobs", ns)
 		return nil, nil, fmt.Errorf("get job %s/%s: %w", ns, name, err)
 	}
+	c.noteOwner("job", ns, name, job.ObjectMeta)
 	refs := []model.SourceRef{jobRef(ns, name)}
 	obs := c.jobObservations(ctx, ns, name, scope.Window)
 	pods, err := c.podsInNamespace(ctx, ns)
@@ -67,6 +68,7 @@ func (c *run) jobObservations(ctx context.Context, ns, name string, w api.Window
 		c.unread(err, "jobs", ns)
 		return nil // no permission, or deleted: the pods still speak
 	}
+	c.noteOwner("job", ns, name, job.ObjectMeta)
 	state := jobStateObservation(job, c.now)
 	out := []model.Observation{state}
 	if state.Payload["suspended"] == true {
@@ -124,6 +126,7 @@ func (c *run) collectCronJob(ctx context.Context, scope *collect.ScopePlan, ns, 
 		c.unread(err, "cronjobs", ns)
 		return nil, nil, fmt.Errorf("get cronjob %s/%s: %w", ns, name, err)
 	}
+	c.noteOwner("cronjob", ns, name, cj.ObjectMeta)
 	refs := []model.SourceRef{{System: "k8s", Query: fmt.Sprintf("GET /apis/batch/v1/namespaces/%s/cronjobs/%s", ns, name)}}
 	obs, err := c.eventsFor(ctx, ns, "CronJob", name, scope.Window)
 	if err != nil {

@@ -152,7 +152,7 @@ func (m *MCPServer) tools() []toolSpec {
 				"since":     str("How far back to look, as a duration such as 30m or 2h. Default 30m. Use a longer one if the failure started earlier."),
 			}, "target")},
 		{Name: "scan", Annotations: readOnly("Scan for broken workloads", true),
-			Description: "List the workloads that are broken right now, ranked, each with its symptom, severity, confidence and most likely cause. " +
+			Description: "List the workloads that are broken right now, ranked, each with its symptom, severity, confidence, most likely cause and who has to act. " +
 				"Start here when no workload is named, then call investigate on an item for the full evidence. " +
 				"Analyzes up to 20 workloads over the last 30 minutes and reports how many it skipped, which kinds it was not allowed to read (unchecked) and what no scan looks at (not_covered). Reads the live cluster and changes nothing. " +
 				"An empty list means nothing broken was found in what was checked. If notice is set, only one namespace was scanned: tell the user.",

@@ -295,7 +295,7 @@ func buildLiveCollectors(kubeconfig, context, prometheusURL, gitRepo, lokiURL st
 	}
 
 	dyn, derr := dynamic.NewForConfig(cfg)
-	k8s := k8scollect.New(client)
+	k8s := k8scollect.New(client).WithOwnerKeys(effective.OwnerKeysWithEnv())
 	if derr == nil {
 		k8s = k8s.WithDynamic(dyn)
 	}

@@ -149,3 +149,21 @@ func TestDocs(t *testing.T) {
 		t.Errorf("found %d examples", n)
 	}
 }
+
+// A rule can say who has to act. A typo there would send the problem to nobody.
+func TestRuleSaysWhoActs(t *testing.T) {
+	text := strings.Replace(good, "    severity: critical\n", "    severity: critical\n    who: platform\n", 1)
+	rules, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := obs("log.snippet", "pod", "api-1", map[string]any{"lines": []any{"Vault is sealed"}})
+	node := obs("node.condition", "node", "n1", map[string]any{"reason": "KubeletReady"})
+	_, hs, _, _ := rules[0].Analyze(context.Background(), &analyze.AnalysisInput{Observations: []model.Observation{log, node}})
+	if len(hs) != 1 || hs[0].Side != model.SidePlatform {
+		t.Fatalf("%+v", hs)
+	}
+	if _, err := Parse([]byte(strings.Replace(text, "who: platform", "who: plattform", 1))); err == nil || !strings.Contains(err.Error(), "plattform") {
+		t.Errorf("err = %v", err)
+	}
+}

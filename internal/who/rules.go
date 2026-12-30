@@ -69,7 +69,7 @@ var rules = map[model.HypothesisCategory]rule{
 	model.CatTerminating:    {side: model.SideUnclear, why: "The deletion waits for something. Who runs the controller for it was not recorded.", decide: terminating},
 	model.CatAutoscaling:    {side: model.SideUnclear, why: "The autoscaler gets no metric. The metric can be wrong, or nothing serves it.", decide: autoscaling},
 	model.CatGPU:            {side: model.SideUnclear, why: "The program can ask for too much, and the GPU can be shared or have the wrong driver.", decide: gpu},
-	model.CatCustom:     {side: model.SideUnclear, why: "The rule does not say who has to act.", decide: customRule},
+	model.CatCustom:         {side: model.SideUnclear, why: "The rule does not say who has to act.", decide: customRule},
 	model.CatUnknown:        {side: model.SideUnclear, why: "The cause is not known."},
 }
 
@@ -219,7 +219,7 @@ func probe(v *view) answer {
 }
 
 func cpu(v *view) answer {
-	return workload("The workload has a %s, and its probes time out.", v.labels["limit"])
+	return workload("The workload has a CPU limit of %s, and its probes time out.", after(v.labels["limit"], "limit is "))
 }
 
 var missingRE = regexp.MustCompile(`^Missing (?:key "([^"]+)" in )?(\w+) "([^"]+)"`)
@@ -299,7 +299,10 @@ func upstream(v *view) answer {
 			d = x
 		}
 	}
-	name := m[1]
+	name, ns := m[1], d.Namespace
+	if ns == "" {
+		ns = v.at.Namespace
+	}
 	fact := "It has no ready endpoints."
 	switch {
 	case d.OnPurpose != "":
@@ -307,8 +310,10 @@ func upstream(v *view) answer {
 		return unclear("The service %s is down because %s scaled it to 0 on purpose.", name, tool)
 	case d.ScaledToZero != "":
 		fact = d.ScaledToZero + " behind it is scaled to 0."
+	case d.RootMissing:
+		fact = "It waits for the service " + d.RootService + ", which does not exist."
 	case d.RootService != "":
-		name = d.RootService
+		name, ns = d.RootService, d.RootNamespace
 		fact = "The service " + d.Service + " waits for it."
 	case laterRE.MatchString(d.FailingReason):
 		return unclear("The service %s is down, and its pod %s is %s. The reason for that was not looked at.", name, d.FailingPod, d.FailingReason)
@@ -316,7 +321,7 @@ func upstream(v *view) answer {
 		fact = "Its pod " + d.FailingPod + " fails (" + d.FailingReason + ")."
 	}
 	a := workload("The service %s is down, and this workload needs it. %s", name, fact)
-	a.resource = model.ResourceRef{Kind: "service", Namespace: v.at.Namespace, Name: name}.String()
+	a.resource = model.ResourceRef{Kind: "service", Namespace: ns, Name: name}.String()
 	return a
 }
 
@@ -384,9 +389,11 @@ func network(v *view) answer {
 	if strings.Contains(text, "networkattachmentdefinition") || strings.Contains(text, "network-attachment-definition") || strings.Contains(text, "runtimeclass") || strings.Contains(text, "runtime handler") {
 		return unclear("The pod asks for a network or a runtime by name, and the node cannot provide it.")
 	}
-	if strings.Contains(v.h.Claim, "network plugin") || strings.Contains(v.h.Claim, "no free IP") {
-		_, why, _ := strings.Cut(v.h.Claim, ": ")
-		return platform("%s.", sentenceStart(why))
+	switch {
+	case strings.Contains(v.h.Claim, "no free IP"):
+		return platform("The network of the cluster has no free IP address.")
+	case strings.Contains(v.h.Claim, "network plugin"):
+		return platform("The network plugin (CNI) fails on the node of the pod.")
 	}
 	return unclear("The node cannot create the sandbox of the pod, and the message names no reason.")
 }
@@ -484,7 +491,8 @@ func customRule(v *view) answer {
 	if v.h.Side == "" {
 		return answer{side: model.SideUnclear}
 	}
-	return answer{side: v.h.Side, reason: "Your rule says so."}
+	id, _, _ := strings.Cut(strings.TrimPrefix(v.h.ID, "rule-"), ".")
+	return answer{side: v.h.Side, reason: "Your rule " + id + " says so."}
 }
 
 // after returns the text behind a marker, or "".

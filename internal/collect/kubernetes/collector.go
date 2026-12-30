@@ -35,14 +35,17 @@ const maxServicePods = 20
 
 // Collector normalizes Kubernetes API state into Observations.
 type Collector struct {
-	crds   crdCache
-	client kubernetes.Interface
-	dyn    dynamic.Interface // optional, for the Gateway API and cert-manager
+	crds      crdCache
+	client    kubernetes.Interface
+	dyn       dynamic.Interface // optional, for the Gateway API and cert-manager
+	ownerKeys []string
 }
 
 var _ collect.Collector = (*Collector)(nil)
 
-func New(client kubernetes.Interface) *Collector { return &Collector{client: client} }
+func New(client kubernetes.Interface) *Collector {
+	return &Collector{client: client, ownerKeys: DefaultOwnerKeys}
+}
 
 // run is the state of one Collect call. Lists are cached here and not on the
 // Collector: the server keeps one Collector for its whole life and serves
@@ -78,6 +81,10 @@ type run struct {
 	keda            *bool     // whether the cluster has KEDA, nil until asked
 	blind           Unread    // reads that failed
 	crds            *crdCache // the only cache that outlives a run
+
+	ownerKeys  []string
+	owners     map[model.ResourceRef]bool // objects whose labels were looked at
+	ownerNotes []model.Observation
 }
 
 type podList struct {
@@ -119,6 +126,7 @@ func (c *Collector) newRun(now time.Time) *run {
 		owned:   map[string]ownedWorkload{},
 		unready: map[string][]customObject{}, unreadCRDs: map[string][]string{}, nodePods: map[string][]corev1.Pod{},
 		sizes: map[string][]workloadSize{}, revisions: map[string][]appsv1.ControllerRevision{}, crds: &c.crds,
+		ownerKeys: c.ownerKeys, owners: map[model.ResourceRef]bool{},
 	}
 	if r.now.IsZero() {
 		r.now = time.Now()
@@ -178,7 +186,13 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 			return obs, refs, err
 		}
 		obs = append(obs, c.blastRadius(ctx, t, o)...)
+		ns := t.Namespace
+		if ns == "" && model.CanonicalKind(t.Kind) == "namespace" {
+			ns = t.Name
+		}
+		c.namespaceOwner(ctx, ns)
 	}
+	obs = append(obs, c.ownerNotes...)
 	// coreDNS availability (DNS-failure evidence): cheap and always fetched
 	// when RBAC allows; skipped silently otherwise (like the GitOps CRDs).
 	for _, name := range []string{"coredns", "kube-dns"} {
@@ -232,6 +246,7 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 		System: "k8s",
 		Query:  fmt.Sprintf("GET /api/v1/namespaces/%s/pods/%s", ns, name),
 	}}
+	c.noteOwner("pod", ns, name, pod.ObjectMeta)
 	res := model.ResourceRef{Kind: "pod", Namespace: ns, Name: name}
 	obs := []model.Observation{podStateObservation(pod, res, refs[0], c.now)}
 	// Owner chain: emit one resource.owner observation per hop so the graph
@@ -299,6 +314,7 @@ func (c *run) collectDeployment(ctx context.Context, scope *collect.ScopePlan, n
 		c.unread(err, "deployments", ns)
 		return nil, nil, fmt.Errorf("get deployment %s/%s: %w", ns, name, err)
 	}
+	c.noteOwner("deployment", ns, name, dep.ObjectMeta)
 	refs := []model.SourceRef{{
 		System: "k8s",
 		Query:  fmt.Sprintf("GET /apis/apps/v1/namespaces/%s/deployments/%s", ns, name),
@@ -389,6 +405,7 @@ func (c *run) collectService(ctx context.Context, scope *collect.ScopePlan, ns, 
 		c.unread(err, "services", ns)
 		return nil, nil, fmt.Errorf("get service %s/%s: %w", ns, name, err)
 	}
+	c.noteOwner("service", ns, name, svc.ObjectMeta)
 	refs := []model.SourceRef{{System: "k8s", Query: fmt.Sprintf("GET /api/v1/namespaces/%s/services/%s", ns, name)}}
 	pods := c.podsSelectedBy(ctx, svc)
 	sort.SliceStable(pods, func(i, j int) bool { return PodProblem(pods[i]) != "" && PodProblem(pods[j]) == "" })
@@ -777,6 +794,7 @@ func (c *run) controllerStateObservation(ctx context.Context, pod *corev1.Pod, r
 				c.unread(err, "deployments", ns)
 				return nil
 			}
+			c.noteOwner("deployment", ns, owner.Name, dep.ObjectMeta)
 			depRes := model.ResourceRef{Kind: "deployment", Namespace: ns, Name: owner.Name}
 			out := []model.Observation{c.deploymentState(ctx, dep, depRes, ref)}
 			return append(out, c.rolloutObservations(ctx, dep, depRes, ref, window)...)

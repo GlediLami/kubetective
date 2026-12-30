@@ -202,3 +202,17 @@ func TestCheckedBaseURL(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerKeys(t *testing.T) {
+	s := Settings{OwnerKeys: []string{"team", " squad "}, Clusters: map[string]Settings{"prod": {OwnerKeys: []string{"none"}}}}
+	if got := strings.Join(s.OwnerKeysWithEnv(), ","); got != "team,squad" {
+		t.Errorf("file: %q", got)
+	}
+	if got := strings.Join(s.ForContext("prod").OwnerKeysWithEnv(), ","); got != "none" {
+		t.Errorf("profile: %q", got)
+	}
+	t.Setenv("KUBETECTIVE_OWNER_KEYS", "example.com/owner, contact,")
+	if got := strings.Join(s.OwnerKeysWithEnv(), ","); got != "example.com/owner,contact" {
+		t.Errorf("environment: %q", got)
+	}
+}

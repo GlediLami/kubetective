@@ -332,6 +332,10 @@ func (r *Redactor) Incident(inc *model.Incident) (*model.Incident, Report) {
 
 	out.Observations = make([]model.Observation, 0, len(inc.Observations))
 	for _, o := range inc.Observations {
+		// It names people or teams, and no verdict needs it.
+		if o.Kind == "resource.contact" {
+			continue
+		}
 		out.Observations = append(out.Observations, r.observation(o))
 	}
 	r.report.Observations = len(out.Observations)
@@ -504,7 +508,7 @@ func (r *Redactor) payloadString(key, val string) string {
 		return val
 	}
 	switch key {
-	case "in_namespace":
+	case "in_namespace", "root_namespace":
 		return r.namespaces.get(val)
 	case "similar":
 		return r.resourceString(val)

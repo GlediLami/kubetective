@@ -308,6 +308,9 @@ func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res m
 			"via":      r.via,
 			"exists":   r.exists,
 		}
+		if r.namespace != pod.Namespace {
+			payload["in_namespace"] = r.namespace
+		}
 		ts := pod.CreationTimestamp.Time
 		if r.exists {
 			svc := c.service(ctx, r.namespace, r.service)
@@ -331,14 +334,21 @@ func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res m
 				payload["via_kind"], payload["via"] = r.wrong.viaKind, r.wrong.via
 			}
 			if ready == 0 {
+				c.noteOwner("service", svc.Namespace, svc.Name, svc.ObjectMeta)
 				if len(c.podsSelectedBy(ctx, svc)) == 0 {
 					c.scaledToZero(ctx, svc.Namespace, svc.Spec.Selector, payload)
 				}
 				bad, reason := c.failingPodBehind(ctx, svc)
 				if bad != nil {
 					payload["failing_pod"], payload["failing_reason"] = bad.Name, reason
-					if root := c.rootService(ctx, bad, map[string]bool{r.service: true}, maxDependencyDepth-1); root != "" {
-						payload["root_service"] = root
+					if root := c.rootService(ctx, bad, map[string]bool{r.service: true}, maxDependencyDepth-1); root != nil {
+						payload["root_service"] = root.service
+						if root.namespace != pod.Namespace {
+							payload["root_namespace"] = root.namespace
+						}
+						if !root.exists {
+							payload["root_missing"] = true
+						}
 					}
 				}
 			}
@@ -351,9 +361,9 @@ func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res m
 }
 
 // rootService follows a failing pod to the service it waits for itself.
-func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]bool, depth int) string {
+func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]bool, depth int) *reference {
 	if depth <= 0 {
-		return ""
+		return nil
 	}
 	for _, r := range c.references(ctx, pod, true) {
 		if seen[r.service] {
@@ -361,7 +371,7 @@ func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]
 		}
 		seen[r.service] = true
 		if !r.exists {
-			return r.service
+			return &r
 		}
 		svc := c.service(ctx, r.namespace, r.service)
 		if svc == nil {
@@ -371,13 +381,14 @@ func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]
 			continue
 		}
 		if bad, _ := c.failingPodBehind(ctx, svc); bad != nil {
-			if deeper := c.rootService(ctx, bad, seen, depth-1); deeper != "" {
+			if deeper := c.rootService(ctx, bad, seen, depth-1); deeper != nil {
 				return deeper
 			}
 		}
-		return r.service
+		c.noteOwner("service", svc.Namespace, svc.Name, svc.ObjectMeta)
+		return &r
 	}
-	return ""
+	return nil
 }
 
 // failingPodBehind returns the first broken pod a service selects, by name.

@@ -59,6 +59,7 @@ type Item struct {
 	Category   model.HypothesisCategory `json:"category,omitempty"`
 	Cause      string                   `json:"cause"`
 	Dependents int                      `json:"dependents,omitempty"`
+	Who        *model.Who               `json:"who,omitempty"`
 	Error      string                   `json:"error,omitempty"`
 
 	pod    model.ResourceRef
@@ -344,7 +345,7 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 		it.Error = err.Error()
 		return
 	}
-	it.Dependents = len(res.Dependents)
+	it.Dependents, it.Who = len(res.Dependents), res.Who
 	for _, g := range res.EvidenceGaps {
 		if g.Category == model.GapPermission && g.Expected != "" {
 			it.unread = append(it.unread, g.Expected)
@@ -396,6 +397,12 @@ func (r *Result) Text(w io.Writer) {
 	for i, it := range r.Items {
 		fmt.Fprintf(w, "\n%2d. %-8s %s%s\n", i+1, it.Severity, it.Target, it.pods("  (%d/%d pods failing)"))
 		fmt.Fprintf(w, "    %s\n", it.line())
+		if s := it.who(); s != "" {
+			if o := it.Who.OwnerText(); o != "" {
+				s += ", " + o
+			}
+			fmt.Fprintf(w, "    who acts: %s\n", s)
+		}
 		if it.Dependents > 0 {
 			fmt.Fprintf(w, "    %d workload(s) call it\n", it.Dependents)
 		}
@@ -437,6 +444,14 @@ func (it Item) line() string {
 	return it.Cause
 }
 
+// who is who has to act, in a few words, or "" when the investigation failed.
+func (it Item) who() string {
+	if it.Who == nil {
+		return ""
+	}
+	return it.Who.Label()
+}
+
 func (it Item) command() string {
 	t := it.Target
 	switch t.Kind {
@@ -463,9 +478,9 @@ func (r *Result) Markdown(w io.Writer, esc func(string) string) {
 		r.mdNotes(w)
 		return
 	}
-	fmt.Fprintf(w, "## %d %sbroken workload(s)\n\n| # | Workload | Severity | Pods failing | Cause |\n|---|---|---|---|---|\n", len(r.Items)+r.Skipped, r.fresh())
+	fmt.Fprintf(w, "## %d %sbroken workload(s)\n\n| # | Workload | Severity | Pods failing | Cause | Who acts |\n|---|---|---|---|---|---|\n", len(r.Items)+r.Skipped, r.fresh())
 	for i, it := range r.Items {
-		fmt.Fprintf(w, "| %d | %s | %s | %s | %s |\n", i+1, esc(it.Target.String()), it.Severity, it.pods("%d/%d"), esc(it.line()))
+		fmt.Fprintf(w, "| %d | %s | %s | %s | %s | %s |\n", i+1, esc(it.Target.String()), it.Severity, it.pods("%d/%d"), esc(it.line()), esc(it.who()))
 	}
 	if r.Skipped > 0 {
 		fmt.Fprintf(w, "\n%d more not investigated.\n", r.Skipped)
