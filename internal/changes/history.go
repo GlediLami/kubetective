@@ -26,6 +26,14 @@ type version struct {
 	first  int64
 }
 
+// grace is how long its pods can take to end.
+func (v *version) grace() time.Duration {
+	if v.template == nil || v.template.Spec.TerminationGracePeriodSeconds == nil {
+		return 30 * time.Second
+	}
+	return time.Duration(*v.template.Spec.TerminationGracePeriodSeconds) * time.Second
+}
+
 // history has the versions of one workload.
 type history struct {
 	all    []version // by creation, after sort

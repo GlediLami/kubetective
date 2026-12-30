@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -38,7 +37,7 @@ type explained struct {
 	report.Answered
 	pointers int
 	heard    map[string]*heard // by workload
-	behind   string
+	behind   root
 }
 
 // topic is a cause that was explained, and what a notification says about it.
@@ -46,17 +45,17 @@ type topic struct {
 	*explained
 	text      string
 	facts     []affected
-	behind    string
+	behind    root
 	unnamed   []model.GroupedAlert
 	changed   []string
 	unrelated bool // an alert is known to be about something else
 }
 
-func newTopic(e *explained, text, behind string, facts []affected) topic {
+func newTopic(e *explained, text string, behind root, facts []affected) topic {
 	t := topic{explained: e, text: text, behind: behind, facts: facts}
 	t.unnamed, t.changed = e.news(facts)
-	if behind != "" && behind != e.behind {
-		t.changed = append(t.changed, report.Line(behind))
+	if behind.text != "" && !behind.cause.same(e.behind.cause) {
+		t.changed = append(t.changed, report.Line(behind.text))
 	}
 	t.unrelated = slices.ContainsFunc(facts, func(f affected) bool { return f.why == report.OtherMatter })
 	return t
@@ -164,7 +163,7 @@ func (a *answerer) answer(ctx context.Context, p *alert.Payload) error {
 	}
 	key, facts := causeKey(p, cause.Key(), cause.Text), factsOf(p, res)
 	if old := a.earlier(key); old != nil {
-		t := newTopic(old, cause.Text, "", facts)
+		t := newTopic(old, cause.Text, root{}, facts)
 		return a.point(ctx, p, []topic{t}, func(known []report.Answered) string {
 			said := func(f affected) bool { return slices.Contains(known[0].News, report.AlertLine(f.line())) }
 			return complete(p, slices.DeleteFunc(slices.Clone(facts), said), report.Pointer(res, known[0]))
@@ -221,7 +220,7 @@ func (a *answerer) many(ctx context.Context, p *alert.Payload, window time.Durat
 	known := map[string]report.Answered{}
 	for _, c := range ans.Group.Causes {
 		if e := a.earlier(causeKey(p, c.ID, c.Text)); e != nil {
-			t := newTopic(e, c.Text, behind(c), groupFacts(p, c, ans.Results))
+			t := newTopic(e, c.Text, behind(c, ans.Results), groupFacts(p, c, ans.Results))
 			old = append(old, t)
 			known[c.ID] = t.answered()
 		}
@@ -249,7 +248,9 @@ func (a *answerer) many(ctx context.Context, p *alert.Payload, window time.Durat
 			e = a.remember(key, c.Record, a.link(c.Record))
 		}
 		e.hear(a.now(), groupFacts(p, c, ans.Results))
-		e.behind = cmp.Or(behind(c), e.behind)
+		if b := behind(c, ans.Results); b.text != "" {
+			e.behind = b
+		}
 	}
 	if len(ans.Left) > 0 {
 		return alert.Left(ans.Left)
@@ -310,7 +311,9 @@ func (a *answerer) point(ctx context.Context, p *alert.Payload, old []topic, tex
 			})
 		}
 		t.hear(now, facts)
-		t.explained.behind = cmp.Or(t.behind, t.explained.behind)
+		if t.behind.text != "" {
+			t.explained.behind = t.behind
+		}
 	}
 	return nil
 }
@@ -360,7 +363,7 @@ func (a *answerer) remember(key, record, link string) *explained {
 // causeKey has the text of the cause too: a webhook that refuses pods and one
 // that does not answer are two causes with one name.
 func causeKey(p *alert.Payload, id, text string) string {
-	return channel(p) + " " + id + " " + text
+	return channel(p) + " " + id + " " + steady(text)
 }
 
 func (a *answerer) link(record string) string {

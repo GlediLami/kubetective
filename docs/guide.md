@@ -769,7 +769,7 @@ This is a list and no verdict. A change before a failure is not always its cause
 10-01 11:46  node/node-1
              cordoned, so no new pods go there
 10-01 11:38  deployment/prod/orders
-             scaled from 3 to 1 replicas (by kubectl)
+             scaled from 3 to 1 replicas
 10-01 11:34  networkpolicy/prod/default-deny
              created (by kubectl-client-side-apply)
 10-01 11:30  application/argocd/shop
@@ -786,14 +786,14 @@ changes that may belong here, but the time is not known:
     went back to an older version, now revision 7: image of app: agent:1.9 to agent:1.8. When is not known, only that it was after 2026-09-30 12:00 UTC
 
 what this list cannot show:
-  - events live about one hour, so scaling by hand, cordons and deletions before that can be missing
+  - events live about one hour, and Kubernetes combines or drops them when an object has many, so scaling by hand, cordons and deletions before that can be missing
   - changes of the values in ConfigMaps and Secrets are never read
   - an update that leaves no new version, no event and no time is invisible, and so is an earlier one when the same manager changed the object again
   - a deletion is only seen when an event names it
   - Helm releases without Flux or Argo CD are not named, only the new versions of their workloads
   - a workload keeps only its last versions, and Flux and Argo CD keep only their last syncs, so older ones can be missing
   - a version keeps only its last number, so of several rollbacks to the same version only the last one is seen
-  - a scaling by hand during a rollout looks like a part of it. It is only shown when a field manager proves it
+  - a scaling by hand during a rollout looks like a part of it, and is seldom shown
   - between two versions, images, CPU and memory, variables, commands, probes, ports, volumes, container security, scheduling rules and the service account are compared. Other fields are not named
   - of a node, only joining, leaving, restarts and cordons are read, not its labels, its other taints or its version
   - other kinds are not read, such as Services, Ingresses, Jobs, CronJobs, PodDisruptionBudgets, RBAC, volumes, limit ranges, admission policies and namespaces
@@ -810,7 +810,7 @@ This is a list and no verdict. A change before a failure is not always its cause
              created (by kubectl-client-side-apply)
 10-01 11:36  ---- the time you asked for ----
 10-01 11:38  deployment/prod/orders
-             scaled from 3 to 1 replicas (by kubectl)
+             scaled from 3 to 1 replicas
 ...
 ```
 
@@ -829,15 +829,25 @@ This is a list and no verdict. A change before a failure is not always its cause
   object, and not what changed.
 - **`by`** is a field manager. It is named only when it owns the part that changed, for example the pod
   template, and when no other manager can have done it. Without that proof the name is missing.
+  A scaling mostly has no name. Kubernetes notes that `kubectl scale` set the number of pods, but in
+  current versions not when (seen with 1.36).
 - **A field manager can have the name of a person.** The terminal and `--format=json` show every name on
   your machine. Slack, Markdown, the REST API, the web console and the MCP tool name only known tools
   such as `kubectl`, `helm` and Argo CD. For all others they say `a manager that is not named here`.
 - **Scaling** means the size of the whole Deployment. An event about one ReplicaSet during a rollout is
-  not shown as scaling. A rollout that began before the window has a line that says so.
+  not shown as scaling.
 - **What differs** is the difference to the version with the next lower number. When that version is
   gone, the line says that the change is not known.
 - When a kind could not be read, or when no change was found, a sentence above the list says that this
   proves nothing.
+- **Many events of one object.** After about ten different events, Kubernetes combines the later ones. It
+  keeps the text and the time of the last one, and counts the others. The list has the last one. Below the
+  list it says how many are lost, and between which times they were.
+- **A rollout that began before the window** has a line when it still went on or ended in the window. That
+  also comes from the status of the Deployment, so it does not need an event.
+- **A scaling soon after a rollout** can be a part of it. When nothing proves one or the other, the line is
+  a hint and says so. With the strategy `Recreate`, the step to 0 pods before a new version belongs to that
+  version.
 - **A rollback without a time** is not in the list of changes. It comes below it, with the limits that
   are known. It can be older than the window. One that is certainly outside of the window is left out.
 - Nodes, webhooks and custom resource definitions belong to the whole cluster. A list of one

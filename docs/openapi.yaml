@@ -463,7 +463,7 @@ paths:
                         hint: { type: boolean, description: True when the time or the kind of change is not certain. }
                   undated:
                     type: array
-                    description: 'Rollbacks that can be in the window, but whose time is not known. They are not in `changes` and not in `total`. Every page has the same ones, 50 at most.'
+                    description: 'Rollbacks, and events that Kubernetes combined, which can be in the window, but whose time is not known. They are not in `changes` and not in `total`. Every page has the same ones, 50 at most.'
                     items:
                       type: object
                       required: [object, text]

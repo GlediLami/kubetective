@@ -55,6 +55,8 @@ type Alerts struct {
 	ctx  context.Context // of the worker
 	stop context.CancelFunc
 	done chan struct{} // closed when the worker has ended
+	// stopping is closed when no more alerts are taken.
+	stopping chan struct{}
 
 	mu   sync.Mutex
 	open bool             // whether the queue takes alerts
@@ -84,11 +86,12 @@ func (a *Alerts) Enabled() bool { return a != nil && (a.Token != "" || a.SlackSi
 // Start runs the worker until ctx ends or Drain is called. Investigations run one at
 // a time, so a storm of alerts does not become a storm of API requests.
 func (a *Alerts) Start(ctx context.Context) {
-	ctx, stop := context.WithCancel(ctx)
+	stopping := make(chan struct{})
+	ctx, stop := context.WithCancel(alert.WithStopping(ctx, stopping))
 	queue, done := make(chan *alert.Payload, alertQueue), make(chan struct{})
 	a.mu.Lock()
 	a.queue, a.seen, a.open = queue, map[seenKey]seenAlert{}, true
-	a.ctx, a.stop, a.done = ctx, stop, done
+	a.ctx, a.stop, a.done, a.stopping = ctx, stop, done, stopping
 	a.mu.Unlock()
 	context.AfterFunc(ctx, a.close)
 	go func() {
@@ -111,6 +114,7 @@ func (a *Alerts) close() {
 	if a.open {
 		a.open = false
 		close(a.queue)
+		close(a.stopping)
 	}
 }
 

@@ -377,3 +377,27 @@ func TestCollectNamespaceTargetUsesName(t *testing.T) {
 		t.Errorf("pod from another namespace collected: %v", seen)
 	}
 }
+
+// Rules look at the beginning of a message, for example "Readiness probe failed".
+func TestCombinedEventsHaveTheirMessage(t *testing.T) {
+	at := time.Date(2026, 8, 7, 14, 6, 3, 0, time.UTC)
+	event := func(name, message string) *corev1.Event {
+		return &corev1.Event{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "prod"}, InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "a", Namespace: "prod"},
+			Type: "Warning", Reason: "Unhealthy", Message: message, Count: 14, LastTimestamp: metav1.Time{Time: at}}
+	}
+	client := fake.NewSimpleClientset(fakePod(t, "prod", "a"), fakeNode(), event("one", "Readiness probe failed: 500"), event("many", "(combined from similar events): Readiness probe failed: 503"))
+	obs, _, err := New(client).Collect(context.Background(), &collect.ScopePlan{Targets: []model.ResourceRef{{Kind: "pod", Namespace: "prod", Name: "a"}},
+		Window: api.Window{Start: at.Add(-time.Hour), End: at.Add(time.Hour)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[any]any{}
+	for _, o := range obs {
+		if o.Kind == "event.recorded" {
+			got[o.Payload["message"]] = o.Payload["combined"]
+		}
+	}
+	if len(got) != 2 || got["Readiness probe failed: 500"] != nil || got["Readiness probe failed: 503"] != true {
+		t.Errorf("events %v", got)
+	}
+}

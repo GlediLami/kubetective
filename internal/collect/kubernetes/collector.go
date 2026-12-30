@@ -932,17 +932,22 @@ func (c *run) eventsFor(ctx context.Context, ns, kind, name string, w api.Window
 		if !w.Contains(ts) {
 			continue
 		}
+		message, combined := collect.EventMessage(ev.Message)
+		payload := map[string]any{
+			"type":    ev.Type,
+			"reason":  ev.Reason,
+			"message": message,
+			"count":   ev.Count,
+		}
+		if combined { // the count is that of many texts
+			payload["combined"] = true
+		}
 		obs = append(obs, collect.NewObservation(
 			"event.recorded",
 			ref,
 			ts,
 			model.ResourceRef{Kind: strings.ToLower(kind), Namespace: ns, Name: name},
-			map[string]any{
-				"type":    ev.Type,
-				"reason":  ev.Reason,
-				"message": ev.Message,
-				"count":   ev.Count,
-			},
+			payload,
 			1.0,
 		))
 	}

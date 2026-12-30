@@ -355,6 +355,10 @@ dialog::backdrop { background: rgb(12 14 15 / .66); }
   .entry { grid-template-columns: 34px minmax(0, 1fr) 36px; }
   .entry-facts { display: none; }
   .sift button, .act { min-height: 32px; }
+  /* A hint in a field must be readable, so three fields do not share a line. */
+  .scan-form { flex-wrap: wrap; }
+  .scan-form .field { flex: 1 1 130px; min-width: 0; height: 32px; }
+  .scan-form .field:only-of-type { flex-basis: 210px; }
 }
 @media (min-width: 761px) { .back { display: none; } }
 @media (prefers-reduced-motion: no-preference) {

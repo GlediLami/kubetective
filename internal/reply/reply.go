@@ -103,30 +103,68 @@ func (c *Client) respond(ctx context.Context, raw, message string) error {
 // thread finds the message the alerting system posted and answers below it.
 // The alerting system posts to Slack at about the same time as it calls us, so
 // the message may not be there yet. The answer is already escaped.
+//
+// A server that stops has other alerts to answer. Then the answer goes to the channel
+// at once.
 func (c *Client) thread(ctx context.Context, p *alert.Payload, message string) (string, error) {
-	var ts string
-	var err error
-	for try := 0; try < 3 && ts == ""; try++ {
-		if try > 0 {
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case <-time.After(c.retryWait):
-			}
-		}
-		if ts, err = c.findAlert(ctx, p); err != nil {
-			break // a verdict outside the thread beats no verdict
-		}
+	ts, err := c.lookUp(ctx, p)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 	msg := map[string]any{"channel": c.SlackChannel, "text": message, "unfurl_links": false}
 	where := "slack channel (the alert message was not found)"
 	if ts != "" {
 		msg["thread_ts"] = ts
 		where = "slack thread"
+	} else if errors.Is(err, errStopping) {
+		where = "slack channel (the server stops, so nothing waited for the alert message)"
 	} else if err != nil {
 		where = fmt.Sprintf("slack channel (the thread could not be looked up: %v)", err)
 	}
 	return where, c.slack(ctx, http.MethodPost, "chat.postMessage", nil, msg, nil)
+}
+
+var errStopping = errors.New("the server stops")
+
+// lookUp looks for the message of the alert up to three times.
+func (c *Client) lookUp(ctx context.Context, p *alert.Payload) (ts string, err error) {
+	stopping := alert.Stopping(ctx)
+	look, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() { // a request that hangs must not hold up the others
+		select {
+		case <-stopping:
+			cancel()
+		case <-stop:
+		}
+	}()
+	for try := 0; try < 3 && ts == ""; try++ {
+		if try > 0 {
+			select {
+			case <-look.Done():
+			case <-time.After(c.retryWait):
+			}
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		select {
+		case <-stopping:
+			return "", errStopping
+		default:
+		}
+		if ts, err = c.findAlert(look, p); err != nil {
+			select {
+			case <-stopping:
+				return "", errStopping
+			default:
+				return "", err // a verdict outside the thread beats no verdict
+			}
+		}
+	}
+	return ts, nil
 }
 
 // findAlert returns the timestamp of the newest recent message that names the

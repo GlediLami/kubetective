@@ -61,14 +61,14 @@ const (
 
 // NotVisible are the holes in every list.
 var NotVisible = []string{
-	"events live about one hour, so scaling by hand, cordons and deletions before that can be missing",
+	"events live about one hour, and Kubernetes combines or drops them when an object has many, so scaling by hand, cordons and deletions before that can be missing",
 	"changes of the values in ConfigMaps and Secrets are never read",
 	"an update that leaves no new version, no event and no time is invisible, and so is an earlier one when the same manager changed the object again",
 	"a deletion is only seen when an event names it",
 	"Helm releases without Flux or Argo CD are not named, only the new versions of their workloads",
 	"a workload keeps only its last versions, and Flux and Argo CD keep only their last syncs, so older ones can be missing",
 	"a version keeps only its last number, so of several rollbacks to the same version only the last one is seen",
-	"a scaling by hand during a rollout looks like a part of it. It is only shown when a field manager proves it",
+	"a scaling by hand during a rollout looks like a part of it, and is seldom shown",
 	"between two versions, images, CPU and memory, variables, commands, probes, ports, volumes, container security, scheduling rules and the service account are compared. Other fields are not named",
 	"of a node, only joining, leaving, restarts and cordons are read, not its labels, its other taints or its version",
 	"other kinds are not read, such as Services, Ingresses, Jobs, CronJobs, PodDisruptionBudgets, RBAC, volumes, limit ranges, admission policies and namespaces",
