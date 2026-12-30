@@ -617,7 +617,7 @@ func (r *Redactor) payloadString(key, val string) string {
 			return val
 		}
 		return r.images.get(val)
-	case "sha", "revision", "applied_revision":
+	case "sha", "revision", "applied_revision", "latest_revision":
 		// A commit SHA identifies a repository as surely as its URL.
 		// The changes of one record still have to be told apart.
 		return r.revision(val)

@@ -146,7 +146,7 @@ func exitCode(v *view) string {
 
 // DeployRE reads the label of a deploy that the workload itself shows: a broken pod
 // runs a version that was made during it.
-var DeployRE = regexp.MustCompile(`^(.+) deployed (a change|a new revision|revision (\S+)) .+ before the failure$`)
+var DeployRE = regexp.MustCompile(`^(.+) deployed (a change|a new revision|revision \S+ or an earlier one with the same manifests|revision (\S+)) .+ before the failure$`)
 
 func regression(v *view) answer {
 	commit, _, _ := strings.Cut(v.labels["commit"], ":")

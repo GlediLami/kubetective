@@ -258,6 +258,12 @@ func Past(p model.PastIncident) string {
 	if p.Resolution != nil {
 		return s + ", fixed by: " + p.Resolution.Note
 	}
+	if p.Tried != nil && p.SameWorkload {
+		return s + ", tried before: " + p.Tried.Note + ", and it came back"
+	}
+	if p.Tried != nil {
+		return s + ", tried there: " + p.Tried.Note + ", not known to have helped"
+	}
 	return s + " (" + p.ID + ", no fix recorded)"
 }
 

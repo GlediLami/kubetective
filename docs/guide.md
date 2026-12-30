@@ -32,12 +32,11 @@ step, a command that shows whether the fix worked, and what was not checked:
 
 ```
 $ kubetective demo upstream
-deployment/prod/front: UPSTREAMDOWN, high, 95%
+deployment/prod/front: UPSTREAMDOWN, high, 80%
 
 CAUSE: Upstream dependency: service back has no ready endpoints, because it
   waits for service db, which is also down
-WHO ACTS: owner of service/prod/db. The service db is down, and this workload
-  needs it. The service back waits for it.
+WHO ACTS: unclear. The service db is down, and no broken pod was seen behind it.
 FACTS:
   + service back has no ready endpoints (0 of 1)
   + pod back-abc12-x1 behind it is failing (NotReady)
@@ -45,6 +44,7 @@ FACTS:
   + back in turn waits for service db, which is also down
 NEXT: look at service/prod/db first, not at this workload
 CHECK: kubectl get endpointslices -l kubernetes.io/service-name=db -n prod
+NOT CHECKED: nodes
 ```
 
 - `+` is a fact for the cause, `-` is one against it.
@@ -91,8 +91,11 @@ A failure without a known cause counts as `high`.
 ### Seen before
 
 When the same workload fails for the same reason again, the report says so and
-shows what fixed it last time. The fix comes from `kubetective incidents
-resolve`, or from an action applied with `kubetective action --apply`.
+shows what fixed it last time. The fix comes from `kubetective incidents resolve`.
+
+An action applied with `kubetective action --apply` was only tried. It counts as the fix
+when a later investigation finds the workload healthy, and the same cause does not return
+within an hour. Until then the report says `tried before: ..., and it came back`.
 
 ### With access to one namespace
 
@@ -301,8 +304,8 @@ nothing is broken (1 pods checked)
     Certificate web expires on 2026-10-21 12:00 UTC, in 20 days, and its renewal is 10 days late.
     3 attempt(s) to renew it failed. No Ingress or Gateway in its namespace uses it, as far as this account can see. Something else can.
     who acts: unclear
-    next: read why cert-manager does not renew Certificate web: kubectl describe certificate web -n prod
-    check: kubectl get certificate web -n prod
+    next: read why cert-manager does not renew Certificate web: kubectl describe certificates.cert-manager.io web -n prod
+    check: kubectl get certificates.cert-manager.io web -n prod
 
 a scan never checks: Helm releases without Flux or Argo CD, volume usage, storage systems, TLS Secrets without cert-manager
 ```
@@ -453,9 +456,12 @@ check of Flux fails for the same reason. The report blames a change, so it looks
 - The last sync that began before the version was made is the one that is named. A later sync,
   even seconds after it, is not. If two fit equally well, the report says "deployed a change".
 - Flux keeps one history entry for the same manifests. When a newer commit changes none of them,
-  the entry gets the name of that commit and keeps its old time. So the revision of a
-  Kustomization is named only while the entry was reconciled once. After that the report says
-  "deployed a change" with the time.
+  the entry gets the name of that commit and keeps its old time. So one revision of a
+  Kustomization is named only while the entry was reconciled once. After that there are two cases.
+  If Flux last reconciled the entry before the failure, the report says "deployed revision
+  main@sha1:9f2c1a7d or an earlier one with the same manifests". If Flux did so after the failure,
+  the commit can be younger than the failure. Then the report says "deployed a change" with the
+  time. That is the usual case when the pods fail as soon as they start.
 - These changes leave no proof, so the report only gives the hint: a rollback to an old
   version, a changed ConfigMap or Secret, a CronJob with one run left, and ReplicaSets that may
   not be read. The hint looks like this:
@@ -468,8 +474,8 @@ check of Flux fails for the same reason. The report blames a change, so it looks
   Argo CD 3 leaves the health out, unless `controller.resource.health.persist` is on. The
   verdict does not depend on it.
 
-A Kustomization or HelmRelease can fail while the workload runs well. Then the newest change did
-not arrive. That is no incident, but the short report has a HINT, and `--details` lists it under
+A Kustomization, a HelmRelease or a sync of Argo CD can fail while the workload runs well. Then
+the newest change did not arrive. That is no incident, but the short report has a HINT, and `--details` lists it under
 EVIDENCE GAPS. `kubetective scan` lists the same failure as a [failed update](#failed-updates):
 
 ```
@@ -481,6 +487,9 @@ HINT: the newest change of Flux Kustomization apps failed, so what runs can be
   update, because a field is not valid: Deployment/prod/b dry-run failed
   (Invalid): Deployment.apps "b" is invalid: spec.replicas: Invalid value: -1.
 ```
+
+Argo CD can try a failed sync again for a long time. It counts as failed from the first retry on.
+A failed sync of an app that is `Synced` again is not listed.
 
 If Flux or Argo CD manages the workload, a rollback in the cluster may not last. The
 advice is then to revert the change in Git, or to pause the sync first. If the facts name what to
@@ -504,7 +513,8 @@ the rights that are needed.
 There are 34 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
-  readiness probes, applications that need longer to start than a probe allows, CPU
+  readiness probes, applications that need longer to start than a probe allows (only when
+  the log stops in the middle of some work, else a closed port is named as the other reason), CPU
   throttling, failed Jobs and CronJobs, Jobs that their queue can never admit. Some causes are named from the log: a denied
   permission (RBAC), a program for another CPU, and a GPU that is missing or full.
 - **Pods that do not start:** image pulls, missing Secrets and ConfigMaps, blocked
@@ -567,7 +577,8 @@ CAUSE: job/prod/train waits in the Kueue queue team-a: couldn't assign flavors
 WHO ACTS: cluster setup. The Job waits in a Kueue queue, and the queue has no
   free quota.
 NEXT: wait for the queue team-a, or look at its quota and at what is ahead
-  (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job
+  (kubectl get workloads.kueue.x-k8s.io -n prod). Do not change spec.suspend of
+  the Job
 ```
 
 Sometimes waiting never helps. The queue does not exist, another setting is wrong, or the Job
@@ -626,7 +637,7 @@ ROOT CAUSE
   Service prices has no pods, because deployment/prices is scaled to 0. KEDA did that, because none of its triggers is active. It scales it up again when one is active
 
 RECOMMENDATION
-  check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobjects). Do not scale deployment/prices up by hand [LOW] - KEDA owns the number of replicas - it goes back to 0 while no trigger is active
+  check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobjects.keda.sh -n prod). Do not scale deployment/prices up by hand [LOW] - KEDA owns the number of replicas - it goes back to 0 while no trigger is active
 ```
 
 In all other cases the report says that the workload is scaled to 0, and nothing about the
@@ -676,19 +687,29 @@ The answer comes from the facts and not only from the kind of cause. Some exampl
 | The registry refuses the pull, and the pod has no pull secret | unclear |
 | A commit came first, and its diff changed the setting that failed | workload owner |
 | A commit came first, and the failure itself points at the workload, such as its memory limit | workload owner |
+| A deploy came first, and nothing says what in it breaks the pods | unclear |
 | A commit came first, and time is the only link | unclear |
-| Argo CD or Flux deployed the workload, and the broken pods run a version from that deploy | workload owner |
+| Argo CD or Flux deployed the broken version, and a pod of another version works | workload owner |
 | A controller holds a Job back, or KEDA has no work | unclear |
 | A Job waits for a Kueue queue that has no free quota | cluster setup |
 | A Job asks for more than its whole Kueue queue can give | workload owner |
 | A Job names a Kueue queue that does not exist | unclear |
 | A Kueue queue points to a ClusterQueue that does not exist | cluster setup |
 | The pod asks for more than the largest node has | workload owner |
+| The pod asks for more than the largest node has, and an autoscaler is at work | unclear |
 | Nodes have room, but they are full or tainted | unclear, or platform when a node is cordoned |
 | A container passed its memory limit | workload owner |
 | A pod was evicted because its node ran out of memory | unclear |
-| A crash whose log names no error | unclear |
+| A crash whose log names a panic, a missing setting, a syntax error or a missing module | workload owner |
+| A crash whose log names a connection, a full disk or another thing outside of the process | unclear |
+| A crash whose log says nothing that the tool knows, or no error | unclear |
+| Nothing listens at the port of the probe, or the answer is 404 | workload owner |
+| A probe times out, or the answer is a 5xx | unclear |
+| Any failed probe on a node with a bad condition | unclear |
 | An update asks for a chart version that does not exist | workload owner |
+| The manifests of an update cannot be built, and the message names the fault in them | workload owner |
+| The repo-server of Argo CD does not answer | platform |
+| The tool that builds the manifests is slow, or its disk is full | unclear |
 | A webhook refuses an object of an update, or it does not answer | cluster setup |
 | An update waits for a workload that does not get healthy | unclear |
 | A custom resource is not ready | unclear |
@@ -700,9 +721,15 @@ when:
 - a read was refused that could change the answer,
 - two causes with different owners are close in score.
 
-If another service is down because its image cannot be pulled, its owner is the answer only when
-the image is missing, its name is not valid, or a pull secret is refused. In all other cases the
-registry or the node can be the reason. The answer is unclear then. NEXT still names the service.
+The answer `workload owner` needs a fact that names the workload. That nothing else was seen is no
+such fact. So a log line that the tool does not know makes the answer unclear, and the reason
+quotes the line.
+
+If another service is down, its owner is the answer only when an investigation of that service
+would say so too. A pod in `CrashLoopBackOff` alone does not say why. NEXT still names the service.
+
+If several workloads on one node have the same symptom, a [scan](#what-a-scan-finds) gives none of
+them to its owner. The reason and a note under the list name the node.
 
 **Not visible** lists what the answer could not take into account. No collector reads the control
 plane. The report says so only when the answer is platform or unclear and the control plane could
@@ -767,6 +794,25 @@ the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD ca
 [says so](#flux-and-argo-cd). Inside of a cluster the account also needs
 [deploy/rbac-actions.yaml](../deploy/rbac-actions.yaml).
 
+A rollback goes to the newest revision that has ready pods now. During a failed rollout that is
+mostly the version from before, because its pods still run. A revision whose pods fail, or that
+has the same bad image, is never offered. Kubernetes does not keep whether a revision without
+pods ever worked. If there is only such a revision, the risk is one level higher and the preview
+says so:
+
+```
+    risk:    MEDIUM
+    WARNING: revision 1 is not known to work. It has no ready pod on record, and Kubernetes does not keep whether it ever had one. Check its image and settings first
+```
+
+`--apply` asks the cluster for the change. It does not wait for the pods, so it names the command
+that shows the result:
+
+```
+act-c13d7ccb: rollback of deployment/shop to revision 1 requested (template from replicaset shop-old1)
+This does not say that it worked. Check it: kubectl rollout status deployment/shop -n prod
+```
+
 ## Known limits
 
 - The score is not a probability measured on real clusters. It adds up fixed
@@ -807,7 +853,8 @@ the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD ca
   the log and posts the cause without the quote.
 - A GPU is known by what the node offers. Broken drivers show only as a GPU that is missing,
   or in the log of the application.
-- `namespace/...` reports only the strongest problem in the namespace. Use
+- `namespace/...` reports only the strongest problem in the namespace. The advice names its
+  workload, for example "for deployment/prod/web: fix the probe". Use
   `kubetective scan -n <namespace>` to see all of them.
 
 ## Benchmark
@@ -815,13 +862,13 @@ the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD ca
 The scenario suite runs on every commit:
 
 ```
-105/105 scenarios passed
-mutation gate: 82/82 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    105/105 verdicts held under 500 irrelevant observations
-calibration:   102 ground-truth points (0 incorrect), accuracy 100%
+108/108 scenarios passed
+mutation gate: 85/85 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    108/108 verdicts held under 500 irrelevant observations
+calibration:   104 ground-truth points (0 incorrect), accuracy 100%
 ```
 
-64 scenarios were recorded on a real cluster, with faults put there on purpose. The
+67 scenarios were recorded on a real cluster, with faults put there on purpose. The
 analyzers were written with the scenarios in view, so the 100% says that known bugs are
 fixed. It is not a measure of new incidents. For that there are three tests, where the
 engine saw the incidents for the first time:

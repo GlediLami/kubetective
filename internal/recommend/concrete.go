@@ -41,8 +41,8 @@ func For(res *api.InvestigationResult) []model.Recommendation {
 		named := a != "" && (top.Category != model.CatConfig || labelsOf(top)["commit"] != "")
 		InGit(&recs[0], top, target, m.Name, m.Revision, named)
 	}
-	if target != res.Incident.Target && !strings.Contains(recs[0].Action, target.String()) {
-		recs[0].Action = fmt.Sprintf("for %s: %s", target, recs[0].Action)
+	if res.Incident.Target.Kind == "namespace" {
+		recs = Named(recs, top, target)
 	}
 	return recs
 }
@@ -53,11 +53,12 @@ func subject(res *api.InvestigationResult, h *model.Hypothesis) model.ResourceRe
 	if res.Incident.Target.Kind != "namespace" {
 		return res.Incident.Target
 	}
+	// Another fact can carry the name when none of the cited ones does.
 	switch at := workloadOf(res, who.Subject(res, h)); at.Kind {
 	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob":
 		return at
 	}
-	return res.Incident.Target
+	return analyze.Subject(h, res.Incident.Target, res.Evidence, res.Observations)
 }
 
 // workloadOf is the owner of a pod, and anything else as it is.
