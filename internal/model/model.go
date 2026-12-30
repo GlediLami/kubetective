@@ -327,6 +327,9 @@ type Incident struct {
 	Observations []Observation         `json:"observations"`
 	Result       *IncidentResultRecord `json:"result,omitempty"`
 	Resolution   *Resolution           `json:"resolution,omitempty"`
+	// Tried is the last action that `kubetective action --apply` asked for. It says
+	// nothing about its effect.
+	Tried *Resolution `json:"tried,omitempty"`
 }
 
 type IncidentMeta struct {
@@ -357,6 +360,8 @@ type PastIncident struct {
 	// SameWorkload is false when another workload failed for the same reason.
 	SameWorkload bool        `json:"same_workload"`
 	Resolution   *Resolution `json:"resolution,omitempty"`
+	// Tried is an action without a sign that it helped.
+	Tried *Resolution `json:"tried,omitempty"`
 }
 
 // Dependent is a workload that calls the target.

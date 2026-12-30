@@ -41,8 +41,11 @@ A failure without a known cause counts as `high`.
 ### Seen before
 
 When the same workload fails for the same reason again, the report says so and
-shows what fixed it last time. The fix comes from `kubetective incidents
-resolve`, or from an action applied with `kubetective action --apply`.
+shows what fixed it last time. The fix comes from `kubetective incidents resolve`.
+
+An action applied with `kubetective action --apply` was only tried. It counts as the fix
+when a later investigation finds the workload healthy, and the same cause does not return
+within an hour. Until then the report says `tried before: ..., and it came back`.
 
 ### With access to one namespace
 
