@@ -6,6 +6,14 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+### Fixed
+
+- **v1.7.0 hid workloads whose pods are evicted again and again.** When each pod crosses its own storage
+  limit and the next one is ready at once, `investigate` said that nothing is wrong and `scan` did not
+  list the workload. v1.6.1 reported it. Both report it again, with the cause, how many pods failed in the
+  last 30 minutes, and that the workload is ready for now. It counts from 3 failed pods on, while the last
+  one failed in the last 10 minutes. One or two evictions, and pods that the node evicted, stay quiet.
+
 ## [1.7.0] - 2026-12-30
 
 ### Action needed

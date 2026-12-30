@@ -276,12 +276,33 @@ problem only while its work is missing.
 | A Job that was deleted | Nothing |
 | A Job that has tries left | [Too early to say](#too-early-to-say) |
 | A Job that failed, or an indexed Job with an index that has no tries left | A problem |
-| A Deployment, StatefulSet or DaemonSet with all replicas ready | Nothing |
+| A Deployment, StatefulSet or DaemonSet with all replicas ready | Nothing, unless its pods keep failing |
 | The same with a replica missing, or with a rollout that is not through | A problem |
 
 This covers pods that were evicted or preempted, and pods of a node that was shut down.
 `investigate` on the Job or the workload says the same, with a note that names the failed pods.
 Investigate the pod itself to see why it failed.
+
+**Pods that keep failing.** A workload without a readiness probe is ready as soon as its new pod
+runs, even when each pod is evicted seconds later. That is a problem while it goes on. It counts
+when all of this is true:
+
+- At least 3 pods of the workload failed in the last 30 minutes, and the last one in the last 10
+  minutes. So a workload that loses a pod every 10 minutes or more often is always found.
+- They failed by themselves. The pod crossed its own storage limit, which can also come from a
+  LimitRange or be the `sizeLimit` of an `emptyDir`, or its container ended with an error.
+- They are of a version that still runs. After a rollout that fixes it, the old ones do not count.
+
+`scan` and `investigate` then name the cause, and say how many failed and that the workload is ready
+for now:
+
+```
+ 1. HIGH     deployment/prod/own  (13/14 pods failed, ready for now)
+    Storage limit exceeded: the pod used more ephemeral storage than its limit and was evicted. 13 pods of deployment/prod/own failed like this in the last 30 minutes, the last one less than a minute ago. All replicas are ready for now, and the next pod can fail the same way (87%)
+```
+
+Pods that were evicted because the node was low on something, that were preempted or that were on
+a node that was shut down do not count here. That is about the node.
 
 #### Failed updates
 
@@ -1093,8 +1114,8 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
   DaemonSet or outside of the cluster is not found, and then the report only names it.
 - A mounted ConfigMap is linked to a log line by the path of the file. A program that does not log
   the path gives no link.
-- A workload whose pods are evicted again and again, each time with a new pod that gets ready, is
-  no problem in a scan. Pressure on the node is reported.
+- A workload that is ready and loses a pod less often than every 10 minutes can be missed. See
+  [pods that failed earlier](#pods-that-failed-earlier).
 - A CronJob with `Forbid` is reported from the second skipped run on, and only when the run takes
   longer than each finished run that is still there. A run that is younger than three minutes is
   never called stuck.

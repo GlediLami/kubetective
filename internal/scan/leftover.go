@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"fmt"
+	"sort"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -12,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -24,10 +26,12 @@ type deadPod struct {
 	old          bool
 	at           time.Time
 	owner        metav1.OwnerReference
+	own          bool   // it failed by itself, and nothing else stopped it
+	revision     string // of its workload
 }
 
 func deadPodOf(p *corev1.Pod, reason string, old bool) deadPod {
-	d := deadPod{name: p.Name, reason: reason, old: old, at: failedAt(p)}
+	d := deadPod{name: p.Name, reason: reason, old: old, at: k8scollect.FailedAt(p), own: k8scollect.OwnFailure(p), revision: k8scollect.RevisionHash(p)}
 	if len(p.OwnerReferences) > 0 {
 		d.owner = p.OwnerReferences[0]
 	}
@@ -93,6 +97,24 @@ func (c controllers) fate(w model.ResourceRef, d deadPod) fate {
 		return replaced
 	}
 	return stillMissing
+}
+
+// keepsFailing reports a workload that is ready and loses one pod after the other.
+// These pods come back with a sentence about it.
+func keepsFailing(g *group, replacedPods []deadPod, now time.Time) (pods []deadPod, text string) {
+	var ago []time.Duration
+	for _, d := range replacedPods {
+		if d.own && d.owner.Kind != "Job" && analyze.FailedLately(now.Sub(d.at)) && analyze.CurrentRevision(d.revision, g.revisions) {
+			pods, ago = append(pods, d), append(ago, now.Sub(d.at))
+		}
+	}
+	n, last, yes := analyze.KeepsFailing(ago)
+	if !yes {
+		return nil, ""
+	}
+	// The latest one has the most to say, such as its events.
+	sort.Slice(pods, func(i, j int) bool { return pods[i].at.After(pods[j].at) })
+	return pods, analyze.KeepsFailingText(g.Target.String(), n, last)
 }
 
 func (c controllers) jobFate(w model.ResourceRef, d deadPod) fate {
