@@ -5,11 +5,15 @@
 #   blind.sh change           # break what worked before
 #   blind.sh record <out-dir> # investigate each incident, 4 at a time
 #
+#   blind.sh second           # the second set, in the same cluster. Record it with
+#                             # ANSWERS=second/answers.md
+#
 # KT is the kubetective binary, NODES the kind cluster name.
 set -euo pipefail
 KT="${KT:-kubetective}"
 C="${NODES:-kt-blind}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+ANSWERS="${ANSWERS:-$HERE/answers.md}"
 case "${1:-}" in
 setup)
   # control-plane is the node to drain, worker has the GPU, worker2 runs the rest.
@@ -73,6 +77,11 @@ change)
   timeout 25 kubectl drain "$C-control-plane" --ignore-daemonsets --delete-emptydir-data \
     --pod-selector 'app in (session,reports)' >/dev/null 2>&1 || true
   ;;
+second)
+  python3 "$HERE/second/generate.py" | kubectl apply -f - 2>&1 | grep -v created || true
+  sleep 3
+  "$HERE/second/after.sh"
+  ;;
 record)
   OUT="${2:?usage: blind.sh record <out-dir>}"
   one() {
@@ -84,14 +93,14 @@ record)
   while read -r l; do
     one "$l" &
     [ "$(jobs -r | wc -l)" -lt 4 ] || wait -n
-  done < <(grep -E '^\| [0-9]+ ' "$HERE/answers.md")
+  done < <(grep -E '^\| [0-9]+ ' "$ANSWERS")
   wait
   while IFS='|' read -r _ n name _ want _; do
     name="$(echo "$name" | xargs)"
     printf '%s %s\n   want: %s\n   got:  %s [%s]\n' "$n" "$name" "$want" \
       "$(grep -A1 -E '^(ROOT CAUSE|PROBABLE|MOST LIKELY)' "$OUT/$name/report.txt" | tail -1 | cut -c1-230)" \
       "$(grep -E 'Status|Confidence' "$OUT/$name/report.txt" | tr -d '│\n' | xargs)"
-  done < <(grep -E '^\| [0-9]+ ' "$HERE/answers.md")
+  done < <(grep -E '^\| [0-9]+ ' "$ANSWERS")
   ;;
-*) sed -n 2,9p "$0"; exit 1 ;;
+*) sed -n 2,12p "$0"; exit 1 ;;
 esac
