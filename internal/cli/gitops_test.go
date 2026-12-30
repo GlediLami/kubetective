@@ -472,7 +472,7 @@ func TestFluxCannotApplyAndTheWorkloadIsHealthy(t *testing.T) {
 	d := customObj("apps/v1", "Deployment", "prod", "a", nil)
 	d.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": "apps", "kustomize.toolkit.fluxcd.io/namespace": "flux-system"})
 	for _, c := range []struct{ status, reason, message, want string }{
-		{"False", "ReconciliationFailed", `Service/prod/x dry-run failed (Invalid): Service "x" is invalid`, `the newest change of Flux Kustomization apps failed, so what runs can be older than what is in Git: Service/prod/x dry-run failed (Invalid): Service "x" is invalid`},
+		{"False", "ReconciliationFailed", `Service/prod/x dry-run failed (Invalid): Service "x" is invalid`, `the newest change of Flux Kustomization apps failed, so what runs can be older than what is in Git: The API server refuses service/prod/x of the update, because a field is not valid: Service/prod/x dry-run failed (Invalid): Service "x" is invalid`},
 		{"False", "HealthCheckFailed", "health check failed after 30s: timeout waiting for: [Deployment/prod/b status: 'InProgress']", ""},
 		{"True", "ReconciliationSucceeded", "Applied revision: main@sha1:" + gitHash, ""},
 		{"Unknown", "Progressing", "Reconciliation in progress", ""},

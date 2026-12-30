@@ -31,6 +31,8 @@ kubectl investigate deployment/checkout
    keeps a Flux or Argo CD object only with evidence that the object manages the target.
    The record says which evidence (`match`) and which workloads. The rules are in
    `internal/collect/gitops/match.go` and in the [guide](guide.md#flux-and-argo-cd).
+   When the target is an update itself, such as a HelmRelease, the same collector reads its
+   state into one fact (`gitops.update`), and the Kubernetes collector stays quiet.
 2. **Build.** The timeline anchors every observation in time. The evidence graph
    links resources (owns, runs-on, changed-before). The change detector answers
    "what changed?".
@@ -62,6 +64,15 @@ kubectl investigate deployment/checkout
    The owner text leaves the machine only when the user named the keys. `Who.Shared` does that for
    chats, markdown and MCP. Nothing of this is recorded, so a replay of an older record has it too.
 6. **Record.** The full investigation is appended to the incident store.
+
+A scan sits on top. `internal/scan` lists pods, objects without pods, updates
+(`internal/collect/gitops/updates.go`) and custom resources (`custom.go`), and folds together
+what has one cause. Then it runs steps 1 to 5 for each workload and update that is left. Custom
+resources are only listed. The kinds come from the discovery of the API server, which is two
+calls. One question for the rights of the account saves a request for every kind that would be
+refused. The investigations of one scan share the lists that several parts need, such as events,
+namespaces and applications (`collect.ShareLists`). Which condition is a problem is in `conditions.go`, with the project each type comes
+from.
 
 The adoption gate and the causality discipline (no `CAUSED_BY` claims without
 mechanism, direction, and exclusivity) keep the output honest by construction.

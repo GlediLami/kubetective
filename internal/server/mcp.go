@@ -151,17 +151,18 @@ func (m *MCPServer) tools() []toolSpec {
 				"Use it when you know which resource to look at. Use scan first when you do not, and replay for an incident that is already recorded. " +
 				"Reads pods, events, logs and owners from the live cluster, changes nothing and does not save the result.",
 			InputSchema: object(map[string]any{
-				"target":    str("Resource as kind/name or kind/namespace/name, e.g. deployment/checkout. Kinds: pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate, namespace. Prefer the deployment or service over a single pod."),
+				"target":    str("Resource as kind/name or kind/namespace/name, e.g. deployment/checkout. Kinds: pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate, namespace, and for failed updates kustomization, helmrelease and application. Prefer the deployment or service over a single pod."),
 				"namespace": str("Namespace of the target, e.g. prod. Leave out if the target already contains it."),
 				"since":     str("How far back to look, as a duration such as 30m or 2h. Default 30m. Use a longer one if the failure started earlier."),
 				"detail":    map[string]any{"type": "string", "enum": []string{"compact", "full"}, "default": "compact", "description": "compact (default since v1.7.0) is the short answer. full is the complete result, as it was the default before."},
 			}, "target")},
 		{Name: "scan", Annotations: readOnly("Scan for broken workloads", true),
-			Description: "List the workloads that are broken right now, ranked, each with its symptom, severity, confidence, most likely cause and who has to act. " +
-				"Start here when no workload is named, then call investigate on an item for the full evidence. " +
-				"Analyzes up to 20 workloads over 30 minutes. skipped, unchecked (kinds it may not read) and not_covered say what was not checked. Reads the live cluster and one log per workload, and changes nothing. A cause can quote a log line. " +
+			Description: "List what is broken right now, ranked, each with its severity, confidence, most likely cause and who has to act. " +
+				"type is workload, update (Flux or Argo CD could not apply it) or custom-resource (not ready). " +
+				"Start here when no workload is named, then call investigate on an item. " +
+				"skipped, unchecked (may not read) and not_covered say what was not checked. Reads the live cluster and one log per workload, and changes nothing. A cause can quote a log line. " +
 				"risks are not broken yet: webhooks that can stop new pods, certificates that are not renewed. " +
-				"An empty list of items means nothing broken was found in what was checked. If notice is set, only one namespace was scanned: tell the user.",
+				"No items means nothing broken was found in what was checked. If notice is set, only one namespace was scanned: tell the user.",
 			InputSchema: object(map[string]any{
 				"namespace": str("Only scan this namespace, e.g. prod. Default: all namespaces, which takes longer on a large cluster. Without cluster-wide read access, only the namespace of the kubeconfig context is scanned."),
 			})},

@@ -61,7 +61,9 @@ func (c *run) listHooks(ctx context.Context) ([]hook, error) {
 		}
 		out = append(out, h)
 	}
-	validating, err := api.ValidatingWebhookConfigurations().List(ctx, metav1.ListOptions{})
+	validating, err := collect.List(ctx, "validatingwebhookconfigurations", func() (*admissionv1.ValidatingWebhookConfigurationList, error) {
+		return api.ValidatingWebhookConfigurations().List(ctx, metav1.ListOptions{})
+	})
 	if err == nil {
 		for _, cfg := range validating.Items {
 			for _, w := range cfg.Webhooks {
@@ -70,7 +72,9 @@ func (c *run) listHooks(ctx context.Context) ([]hook, error) {
 			}
 		}
 	}
-	mutating, merr := api.MutatingWebhookConfigurations().List(ctx, metav1.ListOptions{})
+	mutating, merr := collect.List(ctx, "mutatingwebhookconfigurations", func() (*admissionv1.MutatingWebhookConfigurationList, error) {
+		return api.MutatingWebhookConfigurations().List(ctx, metav1.ListOptions{})
+	})
 	if merr == nil {
 		for _, cfg := range mutating.Items {
 			for _, w := range cfg.Webhooks {
@@ -91,6 +95,7 @@ type hookBackend struct {
 	unknown, starting bool
 	pod, reason       string
 	pods              []*corev1.Pod
+	refs              []any // see backendRefs
 }
 
 func (c *run) backendOf(ctx context.Context, ns, name string) hookBackend {
@@ -102,6 +107,7 @@ func (c *run) backendOf(ctx context.Context, ns, name string) hookBackend {
 		return hookBackend{problem: "missing"}
 	}
 	b := hookBackend{pods: c.podsSelectedBy(ctx, svc)}
+	b.refs = backendRefs(svc, b.pods)
 	ready, _, known := c.endpointsCount(ctx, svc)
 	if !known || svc.Spec.Type == corev1.ServiceTypeExternalName {
 		b.unknown = true
@@ -147,6 +153,9 @@ func (c *run) webhookStates(ctx context.Context, ns string, want func(string) bo
 			}
 			problem, starting = b.problem, b.starting
 			p["service"], p["service_namespace"] = s.Name, s.Namespace
+			if problem == "endpoints" && len(b.refs) > 0 {
+				p["backed_by"] = b.refs
+			}
 			if b.unknown {
 				p["backend_unknown"] = true
 			}
@@ -290,7 +299,7 @@ func (c *run) labelsOfNamespaces(ctx context.Context, ns string) map[string]map[
 		}
 		return nil
 	}
-	list, err := c.client.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+	list, err := AllNamespaces(ctx, c.client)
 	if err != nil {
 		c.unread(err, "namespaces", "")
 		return nil
@@ -386,4 +395,29 @@ func Risks(ctx context.Context, client kubernetes.Interface, dyn dynamic.Interfa
 		}
 	}
 	return obs, unchecked
+}
+
+// AllNamespaces lists the namespaces. The parts of a scan share the answer.
+func AllNamespaces(ctx context.Context, client kubernetes.Interface) (*corev1.NamespaceList, error) {
+	return collect.List(ctx, "namespaces", func() (*corev1.NamespaceList, error) {
+		return client.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+	})
+}
+
+// backendRefs names the workloads behind the Service of a webhook, and the custom
+// resource that an operator made the Service for. A scan finds the cause there.
+func backendRefs(svc *corev1.Service, pods []*corev1.Pod) []any {
+	out := []any{}
+	add := func(ref model.ResourceRef) {
+		if s := ref.String(); !slices.Contains(out, any(s)) {
+			out = append(out, s)
+		}
+	}
+	for _, p := range pods {
+		add(WorkloadOf(p))
+	}
+	if own := metav1.GetControllerOf(svc); own != nil {
+		add(model.ResourceRef{Kind: strings.ToLower(own.Kind), Namespace: svc.Namespace, Name: own.Name})
+	}
+	return out
 }

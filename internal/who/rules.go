@@ -72,6 +72,8 @@ var rules = map[model.HypothesisCategory]rule{
 	model.CatTerminating:    {side: model.SideUnclear, why: "The deletion waits for something. Who runs the controller for it was not recorded.", control: true, decide: terminating},
 	model.CatAutoscaling:    {side: model.SideUnclear, why: "The autoscaler gets no metric. The metric can be wrong, or nothing serves it.", control: true, decide: autoscaling},
 	model.CatGPU:            {side: model.SideUnclear, why: "The program can ask for too much, and the GPU can be shared or have the wrong driver.", decide: gpu},
+	model.CatFailedUpdate:   {side: model.SideUnclear, why: "The message of the controller does not say who has to act.", decide: failedUpdate},
+	model.CatUpdateWaiting:  {side: model.SideUnclear, why: "The update waits for another one. Look at that one first.", decide: updateWaiting},
 	model.CatCustom:         {side: model.SideUnclear, why: "The rule does not say who has to act.", decide: customRule},
 	model.CatUnknown:        {side: model.SideUnclear, why: "The cause is not known."},
 }
@@ -582,6 +584,54 @@ func gpu(v *view) answer {
 		return workload("The application needs a GPU, and the pod does not ask for one.")
 	}
 	return answer{side: model.SideUnclear}
+}
+
+// failedUpdate gives an owner only where the message names something that is
+// written in the update, or a rule that refused it.
+func failedUpdate(v *view) answer {
+	_, o, ok := analyze.UpdateFacts(v.res.Observations)
+	if !ok {
+		return unclear("")
+	}
+	f := analyze.FailedUpdate(o)
+	switch f.Class {
+	case analyze.UpdateValues:
+		return workload("The values of the release belong to the application.")
+	case analyze.UpdateBuild:
+		return workload("The manifests come from the source, and they cannot be built.")
+	case analyze.UpdateInvalid, analyze.UpdateImmutable:
+		return workload("The API server refuses a field that the update sets.")
+	case analyze.UpdateNotFound:
+		return workload("The update names a chart, a version, a branch or a path that the source does not have.")
+	case analyze.UpdateForbidden:
+		return setup("RBAC or a rule of the update tool does not allow the change.")
+	case analyze.UpdateProject:
+		return setup("The Argo CD project does not allow it.")
+	case analyze.UpdatePolicy:
+		return setup("A policy, a webhook or a quota of the cluster refuses the change.")
+	case analyze.UpdateWebhookDown:
+		return setup("A webhook of the cluster does not answer. Whoever runs it has to repair it.")
+	case analyze.UpdateHealth:
+		if f.Object.Name != "" {
+			return unclear("The update went in. Why %s is not healthy has its own cause.", f.Object)
+		}
+		return unclear("The update went in. Why something in it is not healthy has its own cause.")
+	case analyze.UpdateLogin:
+		return unclear("The source refuses the login. The credentials can be old, or the source took the access away.")
+	case analyze.UpdateUnreachable:
+		return unclear("The source does not answer. The address can be wrong, or the network or the source can be down.")
+	case analyze.UpdateNoKind:
+		return unclear("The kind is not in the cluster. The update can be wrong, or the CRD can be missing.")
+	}
+	return unclear("")
+}
+
+func updateWaiting(v *view) answer {
+	target, _, _ := analyze.UpdateFacts(v.res.Observations)
+	if on, _ := target.Payload["waits_for"].(string); on != "" {
+		return unclear("It waits for %s. Look at that one first.", on)
+	}
+	return unclear("")
 }
 
 func customRule(v *view) answer {

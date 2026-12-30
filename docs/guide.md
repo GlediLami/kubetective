@@ -20,7 +20,10 @@ kubetective doctor                     # check kubeconfig, permissions, store an
 ```
 
 Supported targets are `pod`, `deployment`, `statefulset`, `daemonset`, `job`,
-`cronjob`, `service`, `ingress`, `httproute`, `gateway`, `certificate` and `namespace`.
+`cronjob`, `service`, `ingress`, `httproute`, `gateway`, `certificate` and `namespace`. For
+[failed updates](#failed-updates) there are also `kustomization`, `helmrelease` and
+`application`, and the Flux sources `gitrepository`, `ocirepository`, `helmrepository`,
+`helmchart` and `bucket`.
 
 ### The report
 
@@ -100,7 +103,7 @@ refused, it scans the namespace of the current context and says so:
 $ kubetective scan
 only namespace team-a was scanned, because this account may not list pods in all namespaces. Problems elsewhere are not visible
 nothing is broken (2 pods checked)
-a scan never checks: Flux, Argo CD, Helm releases, volume usage, storage systems, TLS Secrets without cert-manager
+a scan never checks: Helm releases without Flux or Argo CD, volume usage, storage systems, TLS Secrets without cert-manager
 ```
 
 `kubetective scan -n team-a` picks a namespace. `kubetective scan -A` wants all of them and
@@ -109,8 +112,7 @@ like a quiet cluster.
 
 The last lines of a scan name what it did not check. A kind that could not be read is
 on a line of its own, because your account may not read it or because the API server gave an
-error, such as a timeout. Flux and Argo CD are only on the last line, because no scan looks at
-them. The areas that no scan looks at are always there.
+error, such as a timeout. The areas that no scan looks at are always there.
 
 `kubetective doctor` asks the API server what your account may read. This changes nothing.
 
@@ -156,6 +158,7 @@ deployment/wbe does not exist in namespace team-a. Did you mean deployment/web?
 |---|---|
 | [deploy/rbac.yaml](../deploy/rbac.yaml) | Reads in the whole cluster. No write verb |
 | [deploy/rbac-namespace.yaml](../deploy/rbac-namespace.yaml) | Reads in one namespace, with a Role instead of a ClusterRole |
+| [deploy/rbac-custom-resources.yaml](../deploy/rbac-custom-resources.yaml) | An example for the [custom resources](#custom-resources) of your operators. Add it to one of the two above |
 | [deploy/rbac-actions.yaml](../deploy/rbac-actions.yaml) | The two write verbs for `kubetective action --apply`, in one namespace |
 
 Each file has the namespace `prod` or `kubetective` in it. The comments at the top say what to
@@ -169,6 +172,113 @@ without a namespace. The comments list them, and a report names what it could no
   do not want it, remove it: `kubectl -n prod delete rolebinding,role kubetective-actions`.
 - Argo CD and Flux with pruning, and `kubectl apply --prune`, do delete it. If you use the
   actions, add `deploy/rbac-actions.yaml` first.
+
+### What a scan finds
+
+A scan lists three kinds of problems, worst first: broken workloads, updates that did not go
+in, and custom resources that are not ready.
+
+```
+$ kubetective scan
+6 problem(s): 1 broken workload(s), 4 failed update(s), 1 kind(s) of custom resources that are not ready, 1 pods checked
+
+ 1. HIGH     deployment/prod/web  (1/1 pods failing)
+    Image pull failure: ImagePullBackOff (Back-off pulling image) (89%)
+    also failing because of it: kustomization/flux-system/web
+    who acts: unclear
+    details: kubetective investigate deployment/web -n prod
+...
+ 4. HIGH     helmrelease/shop/redis
+    Flux cannot find what the update asks for: invalid chart reference: failed to get chart version for remote reference: no 'redis' chart with version matching '99.1.0' found (87%)
+    since 2026-12-20 14:26 UTC (10 days)
+    who acts: workload owner
+    details: kubetective investigate helmrelease/redis -n shop
+
+ 5. WARNING  externalsecret/shop/shop-11
+    12 externalsecrets.external-secrets.io are not ready (SecretSyncedError): could not get secret data from provider: AccessDeniedException
+    the first one since 2026-12-29 08:15 UTC (30 hours)
+    such as externalsecret/shop/shop-11, externalsecret/shop/shop-10, externalsecret/shop/shop-09, externalsecret/shop/shop-08, externalsecret/shop/shop-07
+    who acts: unclear
+    details: kubectl describe externalsecrets.external-secrets.io shop-11 -n shop
+
+ 6. WARNING  kustomization/flux-system/tenants
+    This update waits for kustomization/flux-system/infra, which is not ready (91%)
+    since 2026-12-28 13:26 UTC (2 days)
+    who acts: unclear
+    details: kubetective investigate kustomization/tenants -n flux-system
+
+a scan never checks: Helm releases without Flux or Argo CD, volume usage, storage systems, TLS Secrets without cert-manager
+```
+
+One cause is one line. In the example the Kustomization `web` failed its health check, because
+the pods of the Deployment `web` cannot start. So it is listed with the Deployment.
+
+#### Failed updates
+
+An update can fail for days while the old pods still run. Nothing looks broken then.
+
+| What Flux or Argo CD says | What the scan does |
+|---|---|
+| A Kustomization or HelmRelease is not ready for more than 5 minutes | A problem |
+| Its source or its chart cannot be fetched | A problem of the source. The updates that wait for it are listed with it. A chart of a HelmRelease counts as the HelmRelease |
+| It waits for another update (`dependsOn`) | A problem at the end of the list, behind the one it waits for |
+| The sync of an Application failed, or Argo CD cannot compare it | A problem |
+| `OutOfSync` with automated sync, and the last sync ended more than 30 minutes ago | A problem, if Git has a revision that was not applied |
+| `OutOfSync` without automated sync, or only objects to prune | Nothing |
+| `OutOfSync` with the newest revision applied | A note. Something in the cluster changes the object back |
+| Degraded | Listed with the broken workload that the Application manages. Without one it is a note |
+| Suspended | A note |
+
+- An update is listed with a broken workload only if it manages that workload and failed while
+  it waited for it. A build error or a refused manifest is a line of its own, because the
+  workload did not cause it.
+- A pod can wait for a ConfigMap that a failed update should have brought. Then the pod is
+  listed with the update.
+- With `-n`, a scan also reads the updates in `flux-system` and the Applications everywhere, and
+  keeps those that manage something in the namespace.
+
+`kubetective investigate kustomization/apps -n flux-system` says why it failed. The short names
+of `kubectl` work too, such as `ks/apps`, `hr/redis` and `app/shop`. The cause comes from the
+message of the controller, and the message is in the evidence. A message that KubeTective does
+not know is shown as it is, and who acts is `unclear`. An investigation of a workload that the
+update should have changed names the [same cause](#flux-and-argo-cd).
+
+If the fix is in the manifests, the next step says to change them in Git. A change in the cluster
+does not last. When the controller tells which revision fails, the next step names it.
+
+**Helm without Flux or Argo CD is not covered.** Helm keeps the state of a release in a Secret,
+and KubeTective never reads Secrets. `helm list -A --failed --pending` shows these releases.
+
+#### Custom resources
+
+Operators write into `status.conditions` whether an object works. A scan lists the custom
+resources and reports the ones that have been not ready for more than 10 minutes.
+
+| Status | Condition types |
+|---|---|
+| A problem when `False` | `Ready`, `Available`, `Healthy`, `Synced`, `Reconciled`, `ResourcesApplied`, `ResourcesHealthy`, `AllMembersReady`, `BackupReady` |
+| A problem when `True` | `Degraded`, `Failed`, `Stalled`, `Failure`, `NotReady` |
+
+Everything else is left alone, because `False` is often the good answer, such as for
+`Progressing`. `Unknown` is no problem either. You can
+[change the list](configuration.md#custom-resources-in-a-scan).
+
+- Objects of one kind with the same reason are one line, with a count, up to five names and the
+  oldest time. The oldest one comes first.
+- No line for objects that are finished, paused, suspended or being deleted. An object whose
+  reason is a word such as `Creating` gets one hour.
+- If a custom resource and one of its parts are both not ready, only the part is listed. A part
+  that is not ready under a ready owner is not listed, such as an old Revision of Knative.
+- If a broken workload belongs to the custom resource, it is listed with the workload.
+- Kinds without a `status` subresource are not read. Gateway, HTTPRoute and Certificate are
+  checked with the traffic from outside, and Flux and Argo CD as updates.
+
+A scan stops after 2000 objects of one kind, 10000 objects in total or 20 seconds. It says so
+when that happens. It asks for at most 8 kinds at the same time.
+
+[deploy/rbac.yaml](../deploy/rbac.yaml) grants no custom resources, because it cannot know your
+operators. [deploy/rbac-custom-resources.yaml](../deploy/rbac-custom-resources.yaml) is an
+example that you can fit to them. What the account may not read is one line of the scan.
 
 ### Risks
 
@@ -194,7 +304,7 @@ nothing is broken (1 pods checked)
     next: read why cert-manager does not renew Certificate web: kubectl describe certificate web -n prod
     check: kubectl get certificate web -n prod
 
-a scan never checks: Flux, Argo CD, Helm releases, volume usage, storage systems, TLS Secrets without cert-manager
+a scan never checks: Helm releases without Flux or Argo CD, volume usage, storage systems, TLS Secrets without cert-manager
 ```
 
 A risk is never counted as broken, and it does not change the exit code. `high` needs a look
@@ -218,7 +328,15 @@ the timeout. The report shows the rules and selectors. It does not evaluate
 `matchConditions`, it only says that there are some.
 
 When pods are refused already, `scan` and `investigate` name the webhook, its configuration and
-its Service as the cause.
+its Service as the cause. An update that the webhook stops is listed as a
+[failed update](#failed-updates), and the risk counts it.
+
+What is behind the Service can be in the list of the same scan. It can be a workload that crashes,
+or the custom resource that an operator made the Service for. The next step then names it:
+
+```
+    next: repair policyserver/policy/main first, which is in the list above. Do not delete the webhook, because then nothing checks what it protects
+```
 
 Repair the Service first. If that takes too long, a person who may change the cluster can set
 `failurePolicy: Ignore` for that one webhook. Until you set it back, nothing checks or changes the
@@ -259,7 +377,8 @@ KubeTective never reads Secrets.
 ### On a schedule
 
 `kubetective scan --state seen.json --slack` posts only the problems that an
-earlier scan did not report. [scheduled-scan.yaml](../deploy/scheduled-scan.yaml) runs
+earlier scan did not report. An update that fails for a new reason is not a new problem. It
+is one again when it went in and its workload does not get healthy. [scheduled-scan.yaml](../deploy/scheduled-scan.yaml) runs
 it every ten minutes in the cluster. It uses `-A`, so it fails when it may not read all
 namespaces.
 
@@ -350,10 +469,17 @@ check of Flux fails for the same reason. The report blames a change, so it looks
   verdict does not depend on it.
 
 A Kustomization or HelmRelease can fail while the workload runs well. Then the newest change did
-not arrive. That is no incident, but the short report has a HINT, and `--details` lists it under EVIDENCE GAPS:
+not arrive. That is no incident, but the short report has a HINT, and `--details` lists it under
+EVIDENCE GAPS. `kubetective scan` lists the same failure as a [failed update](#failed-updates):
 
 ```
-! the newest change of Flux Kustomization bad-apps failed, so what runs can be older than what is in Git: Service/apps2/fbad dry-run failed (Invalid): Service "fbad" is invalid: spec.po… [change-not-applied]
+deployment/prod/b: INVESTIGATED, info
+
+Nothing wrong was found.
+HINT: the newest change of Flux Kustomization apps failed, so what runs can be
+  older than what is in Git: The API server refuses deployment/prod/b of the
+  update, because a field is not valid: Deployment/prod/b dry-run failed
+  (Invalid): Deployment.apps "b" is invalid: spec.replicas: Invalid value: -1.
 ```
 
 If Flux or Argo CD manages the workload, a rollback in the cluster may not last. The
@@ -375,7 +501,7 @@ the rights that are needed.
 
 ## What it detects
 
-There are 33 analyzers:
+There are 34 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
   readiness probes, applications that need longer to start than a probe allows, CPU
@@ -401,6 +527,10 @@ There are 33 analyzers:
   service, port or class, or that no controller accepts, and cert-manager certificates
   that expired, were never issued or are [not renewed](#risks).
 - **Network policies:** a policy that blocks a call between two services, or DNS.
+- **Failed updates:** Flux and Argo CD objects that did not go in, with the reason: a chart or
+  a revision that does not exist, a login that is refused, values or manifests that are not
+  valid, an object that the API server, a webhook or missing rights refuse, or a workload that
+  does not get healthy.
 - **Changes:** a configuration regression linked to a Git or GitOps commit.
 - **Deletions:** pods and namespaces stuck in Terminating, also because an extension API
   of the cluster does not answer.
@@ -558,6 +688,10 @@ The answer comes from the facts and not only from the kind of cause. Some exampl
 | A container passed its memory limit | workload owner |
 | A pod was evicted because its node ran out of memory | unclear |
 | A crash whose log names no error | unclear |
+| An update asks for a chart version that does not exist | workload owner |
+| A webhook refuses an object of an update, or it does not answer | cluster setup |
+| An update waits for a workload that does not get healthy | unclear |
+| A custom resource is not ready | unclear |
 
 A wrong name is worse than none, because somebody forwards it. So the answer is `unclear`
 when:
@@ -662,6 +796,10 @@ the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD ca
   or by the name of a host the pod calls. The kubelet and the operator use other names
   sometimes, and then there is no link. The [cluster role](../deploy/rbac.yaml) does not
   include your custom resources. Add the groups you use.
+- A scan knows a custom resource by its conditions. An operator that reports its state in
+  another way, such as only in `status.phase`, is not seen.
+- Argo CD does not say since when an Application is `OutOfSync`. The end of the last sync is
+  used, so the time in the report can be too early.
 - A Job in a queue is recognised by the label of Kueue or by `spec.managedBy`. Other queue
   systems that suspend a Job without a mark look like a person did it.
 - Causes that only the log names need the log. With `--no-logs`, `scan` and `investigate` say
@@ -677,10 +815,10 @@ the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD ca
 The scenario suite runs on every commit:
 
 ```
-101/101 scenarios passed
-mutation gate: 78/78 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    101/101 verdicts held under 500 irrelevant observations
-calibration:   98 ground-truth points (0 incorrect), accuracy 100%
+105/105 scenarios passed
+mutation gate: 82/82 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    105/105 verdicts held under 500 irrelevant observations
+calibration:   102 ground-truth points (0 incorrect), accuracy 100%
 ```
 
 64 scenarios were recorded on a real cluster, with faults put there on purpose. The

@@ -1,0 +1,228 @@
+package scan
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// Operators report the state of a custom resource in status.conditions. The API
+// conventions leave the names open, and a type can be good when it is True or
+// when it is False:
+//
+//	https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
+//
+// So only types with one meaning in every project count. Where each comes from:
+//
+//	Ready             nearly all: cert-manager, Crossplane, CloudNativePG, Strimzi, Knative, External Secrets, Rook, KEDA, etcd-druid
+//	Available         Prometheus Operator, Cluster API, Argo Rollouts, OpenShift
+//	Healthy, Synced   Crossplane packages and resources
+//	Reconciled        Prometheus Operator
+//	ResourcesApplied  Gardener ManagedResource
+//	ResourcesHealthy  Gardener ManagedResource
+//	AllMembersReady   Gardener etcd-druid
+//	BackupReady       Gardener etcd-druid
+//	Degraded          OpenShift
+//	Failed, Stalled   kstatus and Flux
+//	Failure           Rook
+//	NotReady          Strimzi
+//
+// Unknown is never a fault: the conventions say that it means no answer yet.
+// Everything else is left alone. Progressing, Active, Paused, Upgradeable,
+// ResourcesProgressing or Fallback are often False on a good object.
+
+// badStatus says for each condition type which status is a problem.
+var badStatus = map[string]string{
+	"synced": "False", "reconciled": "False", "resourcesapplied": "False",
+	"degraded": "True", "failed": "True", "stalled": "True", "failure": "True", "notready": "True",
+	"resourceshealthy": "False", "allmembersready": "False", "backupready": "False",
+	"ready": "False", "healthy": "False", "available": "False",
+}
+
+// conditionOrder puts the types first that say why, and Ready behind them.
+var conditionOrder = []string{"synced", "reconciled", "resourcesapplied", "degraded", "failed", "stalled", "failure", "notready",
+	"resourceshealthy", "allmembersready", "backupready", "ready", "healthy", "available"}
+
+// pausedWhen are condition types that say that an operator was told to wait.
+var pausedWhen = map[string]bool{"paused": true, "suspended": true, "reconciliationpaused": true, "hibernated": true}
+
+// doneWhen are condition types of objects that run once.
+var doneWhen = map[string]bool{"complete": true, "completed": true, "succeeded": true, "finished": true}
+
+// pauseMarks are annotations that stop an operator, and the value that does it.
+// An empty value stands for any but "false".
+var pauseMarks = map[string]string{
+	"crossplane.io/paused":            "",
+	"cluster.x-k8s.io/paused":         "",
+	"strimzi.io/pause-reconciliation": "",
+	"autoscaling.keda.sh/paused":      "",
+	"resources.gardener.cloud/ignore": "",
+	"cnpg.io/hibernation":             "on",
+}
+
+var (
+	// startingRE are reasons of an operator that is still at work. A cloud
+	// database takes most of an hour.
+	startingRE = regexp.MustCompile(`(?i)^(creating|provisioning|progressing|pending|in-?progress|installing|initiali[sz]ing|reconciling|scaling|updating|upgrading|deploying|issuing|binding|waiting|starting|deleting)`)
+	pausedRE   = regexp.MustCompile(`(?i)paused|suspend|hibernat|scaledtozero`)
+	doneRE     = regexp.MustCompile(`(?i)^(\w*completed?|\w*succeeded|finished)$`)
+)
+
+const (
+	// DefaultGrace is how long an object may be not ready.
+	DefaultGrace  = 10 * time.Minute
+	startingGrace = time.Hour
+)
+
+// Conditions decide which custom resources a scan reports.
+type Conditions struct {
+	// Bad adds to the default list or changes it: a condition type, or
+	// Kind/Type for one kind, and the status that is a problem: "True", "False"
+	// or "ignore".
+	Bad map[string]string
+	// Ignore are kinds that are not read, as plural.group. * stands for any part.
+	Ignore []string
+	Grace  time.Duration
+}
+
+// Check reports settings that do not mean anything.
+func (c Conditions) Check() error {
+	for k, v := range c.Bad {
+		switch strings.ToLower(v) {
+		case "true", "false", "ignore":
+		default:
+			return fmt.Errorf("scan.conditions: %s is %q, and has to be True, False or ignore", k, v)
+		}
+	}
+	for _, p := range c.Ignore {
+		if _, err := path.Match(p, ""); err != nil {
+			return fmt.Errorf("scan.ignore_kinds: %q is no valid pattern", p)
+		}
+	}
+	return nil
+}
+
+func (c Conditions) ignores(plural, group string) bool {
+	name := strings.ToLower(plural + "." + group)
+	for _, p := range c.Ignore {
+		if ok, _ := path.Match(strings.ToLower(p), name); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// bad returns the status of a type that is a problem for a kind, or "".
+func (c Conditions) bad(kind, typ string) string {
+	out := badStatus[strings.ToLower(typ)]
+	for _, key := range []string{typ, kind + "/" + typ} { // the one for the kind wins
+		for k, v := range c.Bad {
+			if strings.EqualFold(k, key) {
+				out = v
+			}
+		}
+	}
+	if strings.EqualFold(out, "ignore") {
+		return ""
+	}
+	return out
+}
+
+func (c Conditions) grace() time.Duration {
+	if c.Grace > 0 {
+		return c.Grace
+	}
+	return DefaultGrace
+}
+
+// fault is a condition that says that an object does not work.
+type fault struct {
+	typ, status, reason, message string
+	since                        time.Time // zero when the operator does not say
+}
+
+type verdictOf int
+
+const (
+	silent verdictOf = iota // its conditions say nothing that counts
+	good
+	bad
+)
+
+// judge reads the conditions of a custom resource.
+func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictOf, fault) {
+	if u.GetDeletionTimestamp() != nil || pausedObject(u) {
+		return silent, fault{}
+	}
+	list, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
+	found := map[string]fault{}
+	var custom []string
+	verdict := silent
+	for _, x := range list {
+		m, _ := x.(map[string]any)
+		str := func(k string) string { s, _ := m[k].(string); return s }
+		typ, status := str("type"), str("status")
+		key := strings.ToLower(typ)
+		if strings.EqualFold(status, "True") && (pausedWhen[key] || doneWhen[key]) {
+			return silent, fault{}
+		}
+		want := c.bad(u.GetKind(), typ)
+		// The Prometheus Operator writes Degraded into the status of Available.
+		if want == "" || !strings.EqualFold(status, want) && !(key == "available" && status == "Degraded") {
+			if want != "" && (strings.EqualFold(status, "True") || strings.EqualFold(status, "False")) && verdict == silent {
+				verdict = good
+			}
+			continue
+		}
+		// Knative and Cluster API mark what is no error.
+		if str("severity") == "Info" {
+			continue
+		}
+		f := fault{typ: typ, status: status, reason: str("reason"), message: str("message")}
+		if doneRE.MatchString(f.reason) || pausedRE.MatchString(f.reason) {
+			return silent, fault{}
+		}
+		f.since, _ = time.Parse(time.RFC3339, str("lastTransitionTime"))
+		began := f.since
+		if began.IsZero() {
+			began = u.GetCreationTimestamp().Time
+		}
+		grace := c.grace()
+		if startingRE.MatchString(f.reason) {
+			grace = max(grace, startingGrace)
+		}
+		if now.Sub(began) < grace {
+			continue
+		}
+		found[key] = f
+		if badStatus[key] == "" {
+			custom = append(custom, key)
+		}
+	}
+	for _, key := range append(conditionOrder, custom...) {
+		if f, ok := found[key]; ok {
+			return bad, f
+		}
+	}
+	return verdict, fault{}
+}
+
+// pausedObject reports an object that somebody stopped, or that has finished.
+func pausedObject(u *unstructured.Unstructured) bool {
+	for _, f := range []string{"paused", "suspend", "suspended"} {
+		if on, _, _ := unstructured.NestedBool(u.Object, "spec", f); on {
+			return true
+		}
+	}
+	for k, want := range pauseMarks {
+		if v, ok := u.GetAnnotations()[k]; ok && (v == want || want == "" && v != "false") {
+			return true
+		}
+	}
+	phase, _, _ := unstructured.NestedString(u.Object, "status", "phase")
+	return doneRE.MatchString(phase)
+}

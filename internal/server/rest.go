@@ -183,6 +183,15 @@ var kinds = map[string]bool{
 	"ingress": true, "ing": true, "httproute": true, "gateway": true, "gtw": true, "certificate": true, "cert": true,
 }
 
+// namespaceFirst reports the older form. "app" and "application" are kinds, and
+// common names of a namespace too.
+func namespaceFirst(a, b string) bool {
+	if kinds[strings.ToLower(a)] {
+		return false
+	}
+	return kinds[strings.ToLower(b)] || model.IsUpdateKind(b) && !model.IsUpdateKind(a)
+}
+
 // parseRef accepts "kind/name", "kind/namespace/name" (the form incident
 // records and the CLI use), and the older "namespace/kind/name".
 func parseRef(raw, namespace string) (model.ResourceRef, error) {
@@ -193,7 +202,7 @@ func parseRef(raw, namespace string) (model.ResourceRef, error) {
 		ref.Kind, ref.Name = parts[0], parts[1]
 	case 3:
 		ref.Kind, ref.Namespace, ref.Name = parts[0], parts[1], parts[2]
-		if !kinds[strings.ToLower(parts[0])] && kinds[strings.ToLower(parts[1])] {
+		if namespaceFirst(parts[0], parts[1]) {
 			ref.Namespace, ref.Kind = parts[0], parts[1]
 		}
 		if ref.Namespace == "" { // "pod//name"

@@ -28,7 +28,7 @@ how many answers were right, unclear and wrong. An answer that is `unclear` wher
 side is allowed. A wrong side fails the gate, also in an advisory scenario:
 
 ```
-who acts:      77 right, 16 unclear, 0 wrong (only wrong ones fail the gate)
+who acts:      88 right, 17 unclear, 0 wrong (only wrong ones fail the gate)
 ```
 
 The mutation gate is the one worth explaining. A suite where every scenario
@@ -78,7 +78,7 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (101)
+## Current suite (105)
 
 **From a live cluster (64).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
@@ -191,7 +191,7 @@ is a mistake that version made.
 | `live-crash-before-rollout` | A setting is missing, before the last rollout and after it. | said that the rollout brought it |
 | `live-flux-change-not-applied` | Nothing. The newest commit was not applied, and the workload is healthy. | did not mention it |
 
-**From the fake cluster (18).** `upstream-dependency`, `upstream-two-hops`,
+**From the fake cluster (22).** `upstream-dependency`, `upstream-two-hops`,
 `init-waits-for-dead-service`, `missing-configmap-key`,
 `service-selects-nothing` and `unexplained-not-ready` are recorded from
 `internal/cli/diagnose_test.go`. The collector and the engine are the real ones.
@@ -213,6 +213,11 @@ without a queue and without a mark. There the advice to start them is right.
 Two come from `internal/cli/diagnose_risks_test.go`. `webhook-without-endpoints` is a
 Deployment whose pods are refused, because the policy engine behind a webhook crashes.
 `certificate-renewal-late` is a certificate that still works and is not renewed.
+
+Four come from `TestScanWithFluxAndOperators` in `internal/cli/scan_updates_test.go`.
+`flux-chart-version-missing`, `flux-webhook-denies`, `flux-health-check` and
+`flux-dependency-waits` are updates that Flux could not bring in. The messages are written
+after those in the source of the Flux controllers.
 
 `unexplained-not-ready` checks that the engine says `UNKNOWN` when nothing in the
 record names a cause.

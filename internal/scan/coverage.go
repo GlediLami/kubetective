@@ -9,24 +9,24 @@ import (
 
 // NotCovered are the areas that no scan looks at. Take one off the list when the
 // scan learns it. The text output, the JSON and the web console all read it here.
-var NotCovered = []string{"Flux", "Argo CD", "Helm releases", "volume usage", "storage systems", "TLS Secrets without cert-manager"}
+//
+// The state of a Helm release is in a Secret, and KubeTective reads no Secrets.
+var NotCovered = []string{"Helm releases without Flux or Argo CD", "volume usage", "storage systems", "TLS Secrets without cert-manager"}
 
 // narrowedTo is the notice of a scan that wanted every namespace and got one.
 func narrowedTo(ns string) string {
 	return fmt.Sprintf("only namespace %s was scanned, because this account may not list pods in all namespaces. Problems elsewhere are not visible", ns)
 }
 
-// notCoveredGroups are the API groups behind NotCovered.
-var notCoveredGroups = []string{"argoproj.io", "toolkit.fluxcd.io"}
-
-// uncheck notes what could not be read. What no scan looks at is on the other
-// list already.
+// uncheck notes what could not be read, each kind once. A whole kind stands for
+// the same kind in one namespace, which an investigation can add.
 func (r *Result) uncheck(kinds ...string) {
 	for _, k := range kinds {
-		if slices.ContainsFunc(notCoveredGroups, func(g string) bool { return strings.Contains(k, g) }) {
-			continue
+		if slices.Contains(r.NotCovered, "Flux") && (strings.Contains(k, "toolkit.fluxcd.io") || strings.Contains(k, "argoproj.io")) {
+			continue // on the other list already
 		}
-		if !slices.Contains(r.Unchecked, k) {
+		whole, _, _ := strings.Cut(k, " in ")
+		if !slices.Contains(r.Unchecked, k) && !slices.Contains(r.Unchecked, whole) {
 			r.Unchecked = append(r.Unchecked, k)
 		}
 	}
@@ -48,6 +48,17 @@ func (r *Result) mdNotes(w io.Writer) {
 
 // notes says what the scan could not see. Silence would read as good health.
 func (r *Result) notes(w io.Writer) {
+	for _, n := range r.Notes {
+		fmt.Fprintln(w, n)
+	}
+	if c := r.CustomResources; c != nil {
+		if n := len(c.NotAllowed); n > 0 {
+			fmt.Fprintf(w, "this account may not read %d kind(s) of custom resources, such as %s (see deploy/rbac-custom-resources.yaml)\n", n, strings.Join(c.NotAllowed[:min(n, 3)], ", "))
+		}
+		if len(c.Limits) > 0 {
+			fmt.Fprintf(w, "not all custom resources were read: %s\n", strings.Join(c.Limits, ", "))
+		}
+	}
 	if len(r.Unchecked) > 0 {
 		fmt.Fprintf(w, "not checked, because they could not be read: %s\n", strings.Join(r.Unchecked, ", "))
 	}

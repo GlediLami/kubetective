@@ -69,9 +69,8 @@ func (s *State) fresh(items []Item, now time.Time) (out []Item, known int) {
 	}
 	out = []Item{} // never null in JSON
 	for _, it := range items {
-		k := it.Target.String()
-		if _, ok := s.Seen[k]; ok {
-			s.Seen[k] = now
+		if _, ok := s.Seen[it.id()]; ok {
+			s.mark(now, append(it.seen, it.id())...)
 			known++
 			continue
 		}
@@ -83,6 +82,30 @@ func (s *State) fresh(items []Item, now time.Time) (out []Item, known int) {
 // report marks problems as reported.
 func (s *State) report(items []Item, now time.Time) {
 	for _, it := range items {
-		s.Seen[it.Target.String()] = now
+		if it.Type != TypeCustom { // that line stands for many objects
+			s.mark(now, it.id())
+		}
+		s.mark(now, it.seen...)
 	}
+}
+
+func (s *State) mark(now time.Time, keys ...string) {
+	for _, k := range keys {
+		s.Seen[k] = now
+	}
+}
+
+// freshCustom is fresh for custom resources. Each object counts by itself, so one
+// more behind the same reason is new, and another reason for a known one is not.
+func (s *State) freshCustom(faults []customFault, now time.Time) (out []customFault, known int) {
+	lines := map[string]bool{}
+	for _, f := range faults {
+		if _, ok := s.Seen[customKey(f)]; ok {
+			s.mark(now, append(f.alsoKeys, customKey(f))...)
+			lines[f.kind+" "+f.reason] = true
+			continue
+		}
+		out = append(out, f)
+	}
+	return out, len(lines)
 }

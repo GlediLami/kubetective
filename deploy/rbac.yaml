@@ -22,8 +22,8 @@
 #   disruption budgets, API services, custom resource definitions,
 #   validating and mutating webhook configurations,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
-#   plus CRDs: Flux Kustomization/HelmRelease, ArgoCD Application, Gateway API
-#   Gateway/HTTPRoute, cert-manager Certificate, Kueue Workload, KEDA
+#   plus CRDs: Flux Kustomization/HelmRelease and the Flux sources, ArgoCD
+#   Application, Gateway API Gateway/HTTPRoute, cert-manager Certificate, Kueue Workload, KEDA
 #   ScaledObject.
 #
 # The namespace kube-system is read for its UID, which tells two clusters apart.
@@ -88,7 +88,9 @@ rules:
     verbs: ["list"]
   # Custom resources, such as a database or an external secret, that a broken
   # pod waits for. Add the API groups of your operators here. Without them the
-  # pod is still diagnosed, only not the resource behind it.
+  # pod is still diagnosed, only not the resource behind it. A scan also looks for
+  # custom resources that are not ready. rbac-custom-resources.yaml is an example
+  # with common operators.
   # - apiGroups: ["external-secrets.io"]
   #   resources: ["externalsecrets"]
   #   verbs: ["list"]
@@ -109,6 +111,10 @@ rules:
     verbs: ["get", "list"]
   - apiGroups: ["helm.toolkit.fluxcd.io"]
     resources: ["helmreleases"]
+    verbs: ["get", "list"]
+  - apiGroups: ["source.toolkit.fluxcd.io"] # why Flux cannot fetch an update
+    resources:
+      ["gitrepositories", "ocirepositories", "helmrepositories", "helmcharts", "buckets"]
     verbs: ["get", "list"]
   - apiGroups: ["argoproj.io"]
     resources: ["applications"]

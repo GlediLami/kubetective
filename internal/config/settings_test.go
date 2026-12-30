@@ -232,3 +232,34 @@ func TestCertPercent(t *testing.T) {
 		}
 	}
 }
+
+func TestScanSettings(t *testing.T) {
+	t.Setenv("KUBETECTIVE_HOME", t.TempDir())
+	text := `
+scan:
+  grace: 15m
+  conditions: {ContinuousArchiving: false, Etcd/BackupReady: ignore}
+  ignore_kinds: ["*.velero.io"]
+clusters:
+  prod:
+    scan:
+      conditions: {ContinuousArchiving: ignore}
+`
+	if err := os.WriteFile(SettingsPath(), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := LoadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Scan.Conditions["ContinuousArchiving"] != "false" || s.Scan.Grace != "15m" {
+		t.Errorf("settings = %+v", s.Scan)
+	}
+	prod := s.ForContext("prod").Scan
+	if prod.Conditions["ContinuousArchiving"] != "ignore" || prod.Conditions["Etcd/BackupReady"] != "ignore" || len(prod.IgnoreKinds) != 1 {
+		t.Errorf("prod = %+v", prod)
+	}
+	if s.Scan.Conditions["ContinuousArchiving"] != "false" {
+		t.Error("the profile changed the defaults")
+	}
+}

@@ -108,6 +108,7 @@ function say(o) {
   const p = o.payload || {};
   switch (o.kind) {
     case "git.commit": return `Commit ${p.sha}: ${(p.message || "").split("\n")[0]}`;
+    case "gitops.update": return `The update is ${p.state}${p.reason ? ` (${p.reason})` : ""}${p.message ? `: ${p.message}` : ""}`;
     case "gitops.state": return `${p.controller || "GitOps"} reports ${[p.health, p.sync, p.condition].filter(Boolean).join(", ") || "its state"}`;
     case "read.failed": return `${p.refused ? "May" : "Could"} not read ${p.resource}`;
     case "container.terminated": return `${p.container} ended: ${p.reason || "no reason"}, exit code ${p.exit_code}`;
@@ -148,6 +149,7 @@ function roleOf(o) {
   const p = o.payload || {};
   // The state of the workload counts, if the tool gives it. The app holds more than that.
   const health = p.workload_health || p.health;
+  if (o.kind === "gitops.update") return ["failed", "waiting", "out-of-sync"].includes(p.state) ? "broke" : "changed";
   if (o.kind === "gitops.state") return !p.context && (health === "Degraded" || health === "Missing" || health === "Failed") ? "broke" : "changed";
   if (CHANGES.has(o.kind)) return "changed";
   switch (o.kind) {
@@ -703,20 +705,27 @@ function drawScan() {
     btn.disabled = true; btn.textContent = "Scanning";
     try {
       const r = await ask("/v1/scan", { namespace: ns.value.trim() }), items = r.items || [];
-      const gaps = [r.notice && `${r.notice[0].toUpperCase()}${r.notice.slice(1)}.`,
+      const more = (list) => list.length > 5 ? `${list.slice(0, 5).join(", ")} and ${list.length - 5} more` : list.join(", ");
+      const own = items.every((x) => !x.type || x.type === "workload");
+      const context = (x) => [x.since && `Since ${day.format(new Date(x.since))}.`, x.objects?.count > 1 && `Such as ${x.objects.examples.join(", ")}.`,
+        x.affects?.length && `Holds back ${more(x.affects)}.`, x.also_failing?.length && `Also failing because of it: ${more(x.also_failing)}.`].filter(Boolean).join(" ");
+      const custom = r.custom_resources || {};
+      const gaps = [...(r.notes || []).map((s) => `${s[0].toUpperCase()}${s.slice(1)}.`),
+        custom.not_allowed?.length && `This server may not read ${count(custom.not_allowed.length, "kind")} of custom resources: ${more(custom.not_allowed)}.`,
+        custom.limits?.length && `Not all custom resources were read: ${custom.limits.join(", ")}.`, r.notice && `${r.notice[0].toUpperCase()}${r.notice.slice(1)}.`,
         r.unchecked?.length && `Not checked, because this server could not read them: ${r.unchecked.join(", ")}.`,
         r.not_covered?.length && `A scan never checks: ${r.not_covered.join(", ")}.`].filter(Boolean).map((s) => h("p", {}, s));
-      out.replaceChildren(items.length ? part(count(items.length, "broken workload"), `${r.pods_scanned} pods checked${r.skipped ? `, ${r.skipped} more not analyzed` : ""}`, h("div", { class: "scroll" }, h("table", {},
-        h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, "Workload"), h("th", {}, "Cause"), h("th", {}, "Who acts"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
-        h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom), h("td", { title: x.who?.reason }, x.who ? whoText(x.who) : ""),
-          h("td", { class: "num" }, x.pods_total ? `${x.pods_failing} of ${x.pods_total}` : "None"), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
+      out.replaceChildren(items.length ? part(count(items.length, own ? "broken workload" : "problem"), `${r.pods_scanned} pods checked${r.skipped ? `, ${r.skipped} more not analyzed` : ""}`, h("div", { class: "scroll" }, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, own ? "Workload" : "What"), h("th", {}, "Cause"), h("th", {}, "Who acts"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
+        h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom, context(x) ? h("div", { class: "row-age" }, context(x)) : null), h("td", { title: x.who?.reason }, x.who ? whoText(x.who) : ""),
+          h("td", { class: "num" }, x.pods_total ? `${x.pods_failing} of ${x.pods_total}` : "None"), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, x.type === "custom-resource" ? null : h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
         : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...riskPart(r.risks || []), ...gaps);
     } catch (e) { out.replaceChildren(note("The scan did not finish", h("p", {}, e.message))); }
     btn.disabled = false; btn.textContent = "Scan the cluster";
   };
   btn.addEventListener("click", run);
   ns.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
-  $("case").replaceChildren(h("header", { class: "case-head" }, h("h1", { class: "verdict" }, "What is broken right now"), h("p", { class: "because" }, "Reads the cluster once and ranks every broken workload by severity and by how many others call it. Nothing is changed."), h("div", { class: "scan-form" }, ns, btn)), out);
+  $("case").replaceChildren(h("header", { class: "case-head" }, h("h1", { class: "verdict" }, "What is broken right now"), h("p", { class: "because" }, "Reads the cluster once and ranks every broken workload, failed update and unready custom resource by severity and by how many others it holds back. Nothing is changed."), h("div", { class: "scan-form" }, ns, btn)), out);
 }
 
 // ---- finder

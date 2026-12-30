@@ -31,6 +31,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/dns"
 	"github.com/GlediLami/kubetective/internal/analyze/drain"
 	"github.com/GlediLami/kubetective/internal/analyze/eviction"
+	"github.com/GlediLami/kubetective/internal/analyze/failedupdate"
 	"github.com/GlediLami/kubetective/internal/analyze/hpa"
 	"github.com/GlediLami/kubetective/internal/analyze/imagepull"
 	"github.com/GlediLami/kubetective/internal/analyze/initblocked"
@@ -185,7 +186,8 @@ evidence-backed explanation. Deterministic first, AI second.
 Install as a kubectl plugin (binary named kubectl-investigate) and run:
 
   kubectl investigate pod/checkout-7f84c9
-  kubectl investigate deployment/checkout --since=2h`,
+  kubectl investigate deployment/checkout --since=2h
+  kubectl investigate helmrelease/redis -n shop`,
 		SilenceUsage:  true,
 		SilenceErrors: true, // Execute() prints the error exactly once
 	}
@@ -264,6 +266,7 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(logcause.New())
 	ar.Register(readinessgate.New())
 	ar.Register(suspended.New())
+	ar.Register(failedupdate.New())
 	for _, r := range customRules {
 		ar.Register(r)
 	}
@@ -365,6 +368,7 @@ func newInvestigateCmd() *cobra.Command {
 		Short: "Investigate a resource or incident",
 		Example: `  kubectl investigate pod/checkout-7f84c9
   kubectl investigate deployment/checkout --since=2h
+  kubectl investigate helmrelease/redis -n shop
   kubectl investigate --namespace production --since=30m --prometheus-url=http://localhost:9090`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: gate.wrap(func(cmd *cobra.Command, args []string) error {

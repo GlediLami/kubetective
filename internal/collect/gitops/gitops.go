@@ -14,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -75,6 +76,14 @@ func (c *Collector) Collect(ctx context.Context, scope *collect.ScopePlan) ([]mo
 		return nil, nil, nil
 	}
 	r := &run{Collector: c}
+	if t := scope.Targets[0]; model.IsUpdateKind(t.Kind) {
+		if len(scope.EvidenceRequests) > 0 {
+			return nil, nil, nil // one read says everything
+		}
+		t.Kind = model.CanonicalKind(t.Kind)
+		r.target(ctx, t, scope.Now)
+		return append(r.obs, r.unread.Observations("gitops", t)...), r.refs, nil
+	}
 	r.objects = r.objectsOf(ctx, scope)
 	if len(r.objects) == 0 {
 		return nil, nil, nil
@@ -108,12 +117,12 @@ func (r *run) flux(ctx context.Context, gvr schema.GroupVersionResource) {
 		return
 	}
 	for _, ns := range r.fluxNamespaces() {
-		list, err := r.dyn.Resource(gvr).Namespace(ns).List(ctx, metav1.ListOptions{})
+		list, err := listPages(ctx, r.dyn, gvr, ns)
 		if r.failed(gvr, ns, err) {
 			continue
 		}
-		for i := range list.Items {
-			u := &list.Items[i]
+		for i := range list {
+			u := &list[i]
 			if m := fluxMatch(u, r.objects); len(m.objects) > 0 && !otherCluster(u) {
 				r.addFlux(u, m)
 			}
@@ -134,16 +143,16 @@ func (r *run) fluxNamespaces() []string {
 // argocd lists all Applications: they live in any namespace, and nothing on the
 // workload says in which one.
 func (r *run) argocd(ctx context.Context) {
-	list, err := r.dyn.Resource(argocdAppGVR).List(ctx, metav1.ListOptions{})
+	list, err := listPages(ctx, r.dyn, argocdAppGVR, "")
 	if r.failed(argocdAppGVR, "", err) {
 		return
 	}
 	for _, o := range r.objects {
-		o.app = trackingApp(o, list.Items)
+		o.app = trackingApp(o, list)
 	}
-	for i := range list.Items {
-		if m := argocdMatch(&list.Items[i], r.objects); len(m.objects) > 0 {
-			r.add(argocdObservation(&list.Items[i], m))
+	for i := range list {
+		if m := argocdMatch(&list[i], r.objects); len(m.objects) > 0 {
+			r.add(argocdObservation(&list[i], m))
 		}
 	}
 }
@@ -198,6 +207,9 @@ func (r *run) addFlux(u *unstructured.Unstructured, m match) {
 		"condition":  conditionSummary(u),
 	})
 	fluxState(u, m.objects, payload)
+	if up := inspect(u, time.Now()); up.Broken() {
+		payload["update"] = updatePayload(up)
+	}
 	if lower == "kustomization" {
 		payload["source_ref"] = nestedString(u, "spec", "sourceRef", "name")
 	}

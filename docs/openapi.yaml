@@ -236,7 +236,7 @@ paths:
                 namespace: { type: string, description: Empty means all namespaces. Without the right to read them all the namespace of the kubeconfig context is scanned and `notice` is set. }
       responses:
         '200':
-          description: Broken workloads, worst first.
+          description: What is broken, worst first.
           content:
             application/json:
               schema:
@@ -248,15 +248,36 @@ paths:
                     items:
                       type: object
                       additionalProperties: true
+                      required: [type, target]
                       properties:
+                        type: { type: string, enum: [workload, update, custom-resource], description: 'A broken workload, a failed update of Flux or Argo CD, or custom resources that are not ready.' }
+                        target: { type: object, properties: { kind: { type: string }, namespace: { type: string }, name: { type: string } }, description: What to investigate. For custom resources the one that broke first. }
                         who: { $ref: '#/components/schemas/Who' }
-                      description: One broken workload. `pods_total` is 0 when it has no pods.
+                        since: { type: string, format: date-time, description: When an update or a custom resource began to fail. Missing when nothing says so. }
+                        affects:
+                          type: array
+                          items: { type: string }
+                          description: Updates or workloads that wait for this update, as kind/namespace/name.
+                        also_failing:
+                          type: array
+                          items: { type: string }
+                          description: Updates and custom resources that fail because of this item. They have no item of their own.
+                        objects:
+                          type: object
+                          description: Only for custom resources. One item stands for all objects of a kind with the same reason.
+                          properties:
+                            kind: { type: string, description: As plural.group. }
+                            condition: { type: string, description: 'The type and the status, such as Ready=False.' }
+                            reason: { type: string }
+                            count: { type: integer }
+                            examples: { type: array, items: { type: string }, description: Up to 5. The one that broke first comes first. }
+                      description: One problem. `pods_total` is 0 when it has no pods.
                   risks:
                     type: array
                     description: What can break soon or can stop other things. It is not counted as broken.
-                    items: { $ref: '#/components/schemas/Risk' }
+                    items: { $ref: '#/components/schemas/ScanRisk' }
                   pods_scanned: { type: integer }
-                  skipped: { type: integer, description: Broken workloads over the limit. They were not investigated. }
+                  skipped: { type: integer, description: Problems over the limit. They are not in the list. }
                   unchecked:
                     type: array
                     items: { type: string }
@@ -267,6 +288,18 @@ paths:
                     type: array
                     items: { type: string }
                     description: Areas that no scan looks at. An empty `items` says nothing about them.
+                  notes:
+                    type: array
+                    items: { type: string }
+                    description: Sentences for people about what is no problem, such as suspended updates.
+                  custom_resources:
+                    type: object
+                    description: How far the look at custom resources went. Missing when the cluster has none that count.
+                    properties:
+                      kinds: { type: integer, description: Kinds that were read. }
+                      objects: { type: integer }
+                      not_allowed: { type: array, items: { type: string }, description: Kinds that this account may not list. }
+                      limits: { type: array, items: { type: string }, description: What stopped the reading early. Missing when nothing did. }
         '415':
           description: The content type is not `application/json`.
           content:
@@ -577,7 +610,7 @@ components:
         your own.
       enum: [workload, cluster-setup, platform, unclear]
 
-    Risk:
+    ScanRisk:
       type: object
       required: [kind, urgency, target, text, next]
       properties:
@@ -587,7 +620,8 @@ components:
         webhook: { type: string, description: Name of the webhook inside of its configuration. }
         text: { type: string }
         detail: { type: string }
-        blocks: { type: integer, description: Broken workloads of this scan that the webhook already stops. }
+        blocks: { type: integer, description: Items of this scan that the webhook already stops. }
+        same_as: { type: string, description: 'The item of this scan that is broken behind the webhook, as kind/namespace/name.' }
         who: { $ref: '#/components/schemas/Who' }
         next: { type: string }
         check: { type: string, description: A command that only reads. }

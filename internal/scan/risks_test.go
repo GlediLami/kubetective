@@ -355,3 +355,30 @@ func TestRiskCountsWhatItStops(t *testing.T) {
 		t.Errorf("risks = %+v", r.Risks)
 	}
 }
+
+// The list of what no scan checks does not name Flux and Argo CD any more, so a
+// refusal must be visible.
+func TestRefusedUpdatesAreNamed(t *testing.T) {
+	w := newWorld(t, []runtime.Object{pod("a")})
+	refuse(w.dyn, func(r, _ string) bool { return r == "kustomizations" || r == "applications" })
+	res := w.scan(t, &verdicts{}, Options{})
+	for _, want := range []string{"kustomizations.kustomize.toolkit.fluxcd.io", "applications.argoproj.io"} {
+		if n := strings.Count(strings.Join(res.Unchecked, " "), want); n != 1 {
+			t.Errorf("%s stands there %d times: %v", want, n, res.Unchecked)
+		}
+	}
+}
+
+// An update that the same webhook stops counts, and the cause behind the Service is
+// named only when it is in the list.
+func TestWebhookBehindAnUpdate(t *testing.T) {
+	refused := kustomization("api", "ReconciliationFailed", `Deployment/prod/api dry-run failed: failed calling webhook "check.policy.example.com": no endpoints available`)
+	w := newWorld(t, []runtime.Object{guard(), hookService(), space("policy", nil), hookPod(crashing)}, refused)
+	res := w.scan(t, &verdicts{}, Options{})
+	if len(res.Risks) != 1 || res.Risks[0].SameAs != "pod/policy/hook-0" {
+		t.Fatalf("%+v", res.Risks)
+	}
+	if !strings.Contains(textOf(res), "next: repair pod/policy/hook-0 first, which is in the list above") {
+		t.Error(textOf(res))
+	}
+}

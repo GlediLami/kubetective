@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/analyze/failedupdate"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/score"
 	"github.com/GlediLami/kubetective/internal/timeline"
@@ -311,17 +312,35 @@ func unprovenDeploy(obs []model.Observation, g model.Observation) *model.Evidenc
 // notApplied says that Flux could not apply its newest change. The workload can be
 // healthy then, and still run something older than what is in Git.
 func notApplied(g model.Observation) *model.EvidenceGap {
-	cond, _ := g.Payload["condition"].(string)
-	why, failed := strings.CutPrefix(cond, "Ready:False (")
-	if g.Payload["controller"] != "flux" || !failed || strings.Contains(strings.ToLower(why), "health check failed") {
+	why := failedUpdate(g)
+	if g.Payload["controller"] != "flux" || why == "" {
 		return nil
 	}
-	why = strings.TrimSuffix(why, ")")
 	return &model.EvidenceGap{
 		Category:    analyze.GapNotApplied,
 		Expected:    fmt.Sprintf("the newest change of %s, which failed", appName(g)),
 		Description: fmt.Sprintf("the newest change of %s failed, so what runs can be older than what is in Git: %s", appName(g), why),
 	}
+}
+
+// failedUpdate says why an update failed, in the words of an investigation of the
+// update itself. It is empty when the update went in, also if a health check then
+// failed.
+func failedUpdate(g model.Observation) string {
+	if p, _ := g.Payload["update"].(map[string]any); p != nil {
+		o := model.Observation{Kind: "gitops.update", Resource: g.Resource, Payload: p}
+		if class := analyze.FailedUpdate(o).Class; class == analyze.UpdateHealth || class == analyze.UpdateNotSeen {
+			return ""
+		}
+		return failedupdate.Claim(o)
+	}
+	// A record from before v1.7 has only the text of the condition.
+	cond, _ := g.Payload["condition"].(string)
+	why, failed := strings.CutPrefix(cond, "Ready:False (")
+	if !failed || strings.Contains(strings.ToLower(why), "health check failed") {
+		return ""
+	}
+	return strings.TrimSuffix(why, ")")
 }
 
 // Manager is an object of Flux or Argo CD that can undo a change made by hand.

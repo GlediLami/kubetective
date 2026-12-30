@@ -69,7 +69,12 @@ var Reads = []Read{
 	{Group: scaledObjectGVR.Group, Resource: "scaledobjects", Verbs: []string{"list"}, Lost: "workloads that KEDA scaled to 0 on purpose", Optional: true, Qualified: true},
 	{Group: "kustomize.toolkit.fluxcd.io", Resource: "kustomizations", Verbs: []string{"get", "list"}, Lost: "changes by Flux Kustomizations", Optional: true, Qualified: true},
 	{Group: "helm.toolkit.fluxcd.io", Resource: "helmreleases", Verbs: []string{"get", "list"}, Lost: "changes by Flux HelmReleases", Optional: true, Qualified: true},
-	{Group: "argoproj.io", Resource: "applications", Verbs: []string{"list"}, Lost: "changes by Argo CD", Cluster: true, Optional: true, Qualified: true},
+	{Group: "source.toolkit.fluxcd.io", Resource: "gitrepositories", Verbs: []string{"get", "list"}, Lost: "Git sources of Flux that cannot be fetched", Optional: true, Qualified: true},
+	{Group: "source.toolkit.fluxcd.io", Resource: "ocirepositories", Verbs: []string{"get", "list"}, Lost: "OCI sources of Flux that cannot be fetched", Optional: true, Qualified: true},
+	{Group: "source.toolkit.fluxcd.io", Resource: "helmrepositories", Verbs: []string{"get", "list"}, Lost: "Helm repositories of Flux that cannot be fetched", Optional: true, Qualified: true},
+	{Group: "source.toolkit.fluxcd.io", Resource: "helmcharts", Verbs: []string{"get", "list"}, Lost: "charts that Flux cannot fetch", Optional: true, Qualified: true},
+	{Group: "source.toolkit.fluxcd.io", Resource: "buckets", Verbs: []string{"get", "list"}, Lost: "buckets of Flux that cannot be fetched", Optional: true, Qualified: true},
+	{Group: "argoproj.io", Resource: "applications", Verbs: []string{"get", "list"}, Lost: "changes by Argo CD", Cluster: true, Optional: true, Qualified: true},
 }
 
 func nameOf(gvr schema.GroupVersionResource) string {

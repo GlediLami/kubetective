@@ -9,6 +9,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -95,6 +96,33 @@ func (a AlertSettings) CheckedBaseURL() (string, error) {
 	return strings.TrimRight(u.Scheme+"://"+u.Host+u.EscapedPath(), "/"), nil
 }
 
+// ScanSettings decide which custom resources a scan calls not ready.
+type ScanSettings struct {
+	// Conditions name a condition type, or Kind/Type, and the status that is a
+	// problem: "True", "False" or "ignore". They add to the default list.
+	Conditions map[string]string `yaml:"conditions,omitempty"`
+	// IgnoreKinds are not read, such as "backups.velero.io" or "*.example.com".
+	IgnoreKinds []string `yaml:"ignore_kinds,omitempty"`
+	// Grace is how long an object may be not ready, e.g. "10m".
+	Grace string `yaml:"grace,omitempty"`
+}
+
+func (a ScanSettings) merge(p ScanSettings) ScanSettings {
+	all := maps.Clone(a.Conditions)
+	if all == nil {
+		all = map[string]string{}
+	}
+	maps.Copy(all, p.Conditions)
+	if len(all) > 0 {
+		a.Conditions = all
+	}
+	if len(p.IgnoreKinds) > 0 {
+		a.IgnoreKinds = p.IgnoreKinds
+	}
+	a.Grace = FirstNonEmpty(p.Grace, a.Grace)
+	return a
+}
+
 // Settings is the user-facing configuration schema (kubetective.yaml).
 type Settings struct {
 	Kubeconfig    string      `yaml:"kubeconfig,omitempty"`
@@ -118,6 +146,7 @@ type Settings struct {
 	// CertPercent is how much of its life a certificate has left when it counts as
 	// urgent, from 1 to 90.
 	CertPercent int                 `yaml:"certificate_percent,omitempty"`
+	Scan        ScanSettings        `yaml:"scan,omitempty"`
 	Alerts      AlertSettings       `yaml:"alerts,omitempty"`
 	Clusters    map[string]Settings `yaml:"clusters,omitempty"` // per-context overrides (v0.9)
 }
@@ -153,6 +182,7 @@ func (s Settings) merge(p Settings) Settings {
 	if p.CertPercent != 0 {
 		s.CertPercent = p.CertPercent
 	}
+	s.Scan = s.Scan.merge(p.Scan)
 	s.Alerts = s.Alerts.merge(p.Alerts)
 	s.LLM.Model = FirstNonEmpty(p.LLM.Model, s.LLM.Model)
 	s.LLM.BaseURL = FirstNonEmpty(p.LLM.BaseURL, s.LLM.BaseURL)

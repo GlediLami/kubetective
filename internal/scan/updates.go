@@ -1,0 +1,286 @@
+package scan
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/collect/gitops"
+	"github.com/GlediLami/kubetective/internal/model"
+)
+
+// Types of an Item.
+const (
+	TypeWorkload = "workload"
+	TypeUpdate   = "update"
+	TypeCustom   = "custom-resource"
+)
+
+// beyond is what a scan finds besides broken workloads.
+type beyond struct {
+	updates []Item
+	custom  []customFault
+}
+
+// lookBeyond reads Flux, Argo CD and the custom resources. A failure that a
+// broken workload explains is added to that workload and gets no line.
+func lookBeyond(ctx context.Context, client kubernetes.Interface, opt Options, items []Item, meta map[string]objectMeta, res *Result) (*beyond, error) {
+	out := &beyond{}
+	if opt.Dynamic == nil {
+		res.NotCovered = append([]string{"Flux", "Argo CD", "custom resources"}, NotCovered...)
+		return out, nil
+	}
+	kinds, missed, err := served(client)
+	if err != nil {
+		res.uncheck("Flux, Argo CD and custom resources")
+		return out, nil
+	}
+	res.uncheck(missed...)
+	updates, err := gitops.List(ctx, opt.Dynamic, func(gr schema.GroupResource) (schema.GroupVersionResource, bool) {
+		k, ok := kinds[gr]
+		return k.GroupVersionResource, ok
+	}, opt.Namespace, opt.Now)
+	if err != nil {
+		return nil, err
+	}
+	res.uncheck(updates.Missed...)
+	custom, all, err := customResources(ctx, opt.Dynamic, kinds, listRights(ctx, client, opt.Namespace), opt)
+	if err != nil {
+		return nil, err
+	}
+	res.uncheck(custom.missed...)
+	if custom.stats.Kinds > 0 || len(custom.stats.NotAllowed) > 0 || len(custom.stats.Limits) > 0 {
+		res.CustomResources = &custom.stats
+	}
+	custom.causes(all)
+	custom.explained(items, meta, all)
+	out.custom = custom.faults
+	out.updates = updateItems(updates, items, meta, out, opt, res)
+	return out, nil
+}
+
+// updateItems makes a line for each failed update that nothing else explains.
+func updateItems(us *gitops.Updates, items []Item, meta map[string]objectMeta, seen *beyond, opt Options, res *Result) []Item {
+	managed := func(u gitops.Update, it *Item) bool {
+		m := meta[it.Target.String()]
+		return it.Type == TypeWorkload && us.Manages(u, gitops.Workload{ResourceRef: it.Target, Labels: m.labels, Annotations: m.annotations})
+	}
+	var out []Item
+	for _, f := range us.Failing {
+		fact := f.Fact(opt.Now)
+		class := analyze.FailedUpdate(fact).Class
+		key := f.Ref.String() + updateClass(class)
+		if behind := explains(class, analyze.UpdateObjects(fact), items, func(it *Item) bool { return managed(f.Update, it) }); len(behind) > 0 {
+			for _, it := range behind {
+				it.also(f.Ref.String(), key)
+			}
+			continue
+		}
+		if class == analyze.UpdateHealth && seen.holdsUp(analyze.UpdateObjects(fact), f.Ref.String(), key) {
+			continue
+		}
+		it := Item{Type: TypeUpdate, Target: f.Ref, Symptom: symptomOf(f.Update), pod: f.Ref, key: key, names: analyze.UpdateObjects(fact)}
+		if !f.Since.IsZero() {
+			at := f.Since.UTC()
+			it.Since = &at
+		}
+		for _, a := range f.Affects {
+			it.Affects = append(it.Affects, a.String())
+			// When the source is back, what it held back may fail for a moment more.
+			it.seen = append(it.seen, a.String()+waiting)
+		}
+		out = append(out, it)
+	}
+	var alone []string
+	for _, u := range us.Degraded {
+		found := false
+		for i := range items {
+			if managed(u, &items[i]) {
+				items[i].also(u.Ref.String(), "")
+				found = true
+			}
+		}
+		if !found {
+			alone = append(alone, u.Ref.String())
+		}
+	}
+	note := func(format string, refs []string) {
+		if len(refs) > 0 {
+			res.Notes = append(res.Notes, fmt.Sprintf(format, some(refs, maxExamples)))
+		}
+	}
+	note("Argo CD calls these Degraded, and no broken workload of this scan belongs to them: %s", alone)
+	note("suspended, so no update goes in: %s", names(us.Suspended))
+	note("OutOfSync, and not set to sync that by itself: %s", names(us.Drifted))
+	note("Flux cannot fetch these, and nothing uses them: %s", names(us.Unused))
+	return out
+}
+
+func names(refs []model.ResourceRef) []string {
+	var out []string
+	for _, r := range refs {
+		out = append(out, r.String())
+	}
+	return out
+}
+
+const waiting = "#waiting"
+
+// updateClass is the part of a state key that tells real changes apart. A new
+// message is no new problem. An update that waited and now fails itself is one,
+// and so is one that goes in again and whose pods then fail.
+func updateClass(class analyze.UpdateClass) string {
+	switch class {
+	case analyze.UpdateWaits, analyze.UpdateNoSource:
+		return waiting
+	case analyze.UpdateHealth, analyze.UpdateTimeout, analyze.UpdateTest:
+		return "#health"
+	}
+	return ""
+}
+
+func symptomOf(u gitops.Update) string {
+	if u.Reason == "" {
+		return u.State
+	}
+	return u.State + ": " + u.Reason
+}
+
+// explains finds the broken workloads that an update waits for. Only a health
+// check or a timeout can be their fault. A field that is not valid is not.
+func explains(class analyze.UpdateClass, named []model.ResourceRef, items []Item, managed func(*Item) bool) []*Item {
+	if class != analyze.UpdateHealth && class != analyze.UpdateTimeout {
+		return nil
+	}
+	var out []*Item
+	for i := range items {
+		if slices.Contains(named, items[i].Target) || len(named) == 0 && managed(&items[i]) {
+			out = append(out, &items[i])
+		}
+	}
+	return out
+}
+
+func (it *Item) also(ref, key string) {
+	it.AlsoFailing = append(it.AlsoFailing, ref)
+	if key != "" {
+		it.seen = append(it.seen, key)
+	}
+}
+
+// holdsUp reports whether a custom resource that is not ready holds an update up.
+// The resource keeps the line, because it has the reason.
+func (b *beyond) holdsUp(named []model.ResourceRef, update, key string) bool {
+	for i := range b.custom {
+		if f := &b.custom[i]; slices.Contains(named, f.id.ref()) {
+			f.also, f.alsoKeys = append(f.also, update), append(f.alsoKeys, key)
+			return true
+		}
+	}
+	return false
+}
+
+// explained drops the custom resources whose own workload is broken: the
+// Deployment that an operator made for them, or a pod that they own.
+func (s *customSet) explained(items []Item, meta map[string]objectMeta, all map[objectID]customObject) {
+	byRef := map[model.ResourceRef]objectID{}
+	for id := range all {
+		byRef[id.ref()] = id
+	}
+	behind := map[objectID]*Item{}
+	for i := range items {
+		it := &items[i]
+		id, ok := byRef[it.Target]
+		if m := meta[it.Target.String()]; !ok && m.owner.name != "" {
+			id = m.owner
+			_, ok = all[id]
+		}
+		for hop := 0; ok && hop < 5; hop++ {
+			if behind[id] == nil {
+				behind[id] = it
+			}
+			id, ok = ownerOf(id, all)
+		}
+	}
+	s.faults = slices.DeleteFunc(s.faults, func(f customFault) bool {
+		it := behind[f.id]
+		if it != nil {
+			it.also(f.id.ref().String(), customKey(f))
+		}
+		return it != nil
+	})
+}
+
+// missingRefRE is how an investigation names what a pod waits for.
+var missingRefRE = regexp.MustCompile(`^Missing (?:key "[^"]+" in )?(\w+) "([^"]+)"`)
+
+// foldMissing joins a workload that waits for a ConfigMap or Secret with the
+// update that failed to bring exactly that one.
+func foldMissing(items []Item) []Item {
+	folded := map[int]bool{}
+	for i, it := range items {
+		m := missingRefRE.FindStringSubmatch(it.Cause)
+		if m == nil || it.Category != model.CatMissingConfig && it.Category != model.CatMissingSecret {
+			continue
+		}
+		missing := model.ResourceRef{Kind: strings.ToLower(m[1]), Namespace: it.Target.Namespace, Name: m[2]}
+		for j := range items {
+			u := &items[j]
+			if u.Type != TypeUpdate || !slices.Contains(u.names, missing) {
+				continue
+			}
+			u.Affects = append(u.Affects, it.Target.String())
+			u.seen = append(append(u.seen, it.id()), it.seen...)
+			u.Pods, u.PodsTotal = u.Pods+it.Pods, u.PodsTotal+it.PodsTotal
+			folded[i] = true
+			break
+		}
+	}
+	out := []Item{}
+	for i, it := range items {
+		if !folded[i] {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// foldNamed drops the custom resources that a verdict already names. The pod that
+// waits for one is the problem that people feel.
+func foldNamed(items []Item, faults []customFault) []customFault {
+	return slices.DeleteFunc(faults, func(f customFault) bool {
+		for i := range items {
+			it := &items[i]
+			if it.Category == model.CatCustomResource && it.Target.Namespace == f.id.namespace && named(it.Cause, f.id.kind+" "+f.id.name) {
+				it.also(f.id.ref().String(), customKey(f))
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// named reports a whole name in a text. A longer name does not count.
+func named(text, name string) bool {
+	_, rest, ok := strings.Cut(text, name)
+	return ok && (rest == "" || strings.ContainsAny(rest[:1], ", :"))
+}
+
+// cut keeps the first max items and leaves some room for the updates. With many
+// broken pods they would never be seen, and nothing else shows them.
+func cut(work, updates []Item, most int) (kept, left []Item) {
+	room := min(len(updates), max(1, most/4))
+	if free := most - len(work); free > room {
+		room = min(len(updates), free)
+	}
+	room = min(room, most)
+	n := min(len(work), most-room)
+	kept = append(append([]Item{}, work[:n]...), updates[:room]...)
+	return kept, append(append([]Item{}, work[n:]...), updates[room:]...)
+}

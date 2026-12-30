@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -45,6 +46,10 @@ type Risk struct {
 	Who    *model.Who `json:"who,omitempty"`
 	Next   string     `json:"next"`
 	Check  string     `json:"check,omitempty"`
+	// SameAs is the item of this scan that is broken behind the webhook.
+	SameAs string `json:"same_as,omitempty"`
+
+	behind []string // what the Service of a webhook belongs to
 }
 
 func (k Risk) key() string { return "risk/" + k.Kind + "/" + k.Target.String() + "/" + k.Webhook }
@@ -56,7 +61,9 @@ func findRisks(ctx context.Context, client kubernetes.Interface, opt Options) ([
 	out := []Risk{} // never null in JSON
 	for _, o := range obs {
 		if p, ok := webhook.Read(o); ok {
-			out = append(out, webhookRisk(p))
+			r := webhookRisk(p)
+			r.behind = analyze.PayloadStrings(o.Payload, "backed_by")
+			out = append(out, r)
 		} else if r, ok := certificateRisk(o); ok {
 			out = append(out, r)
 		}
@@ -152,9 +159,17 @@ func sentence(s string) string {
 // addRisks links the risks to what is broken, and leaves out the known ones.
 func (r *Result) addRisks(risks []Risk, opt Options) {
 	for i := range risks {
+		k := &risks[i]
+		if k.Webhook == "" {
+			continue
+		}
 		for _, it := range r.Items {
-			if risks[i].Webhook != "" && strings.Contains(it.Cause, "the admission webhook "+risks[i].Webhook+" does not answer") {
-				risks[i].Blocks++
+			if strings.Contains(it.Cause, "webhook "+k.Webhook+" does not answer") {
+				k.Blocks++
+			}
+			if k.SameAs == "" && it.isBehind(k.behind) {
+				k.SameAs = it.Target.String()
+				k.Next = fmt.Sprintf("repair %s first, which is in the list above. Do not delete the webhook, because then nothing checks what it protects", k.SameAs)
 			}
 		}
 	}
@@ -162,6 +177,13 @@ func (r *Result) addRisks(risks []Risk, opt Options) {
 	if opt.State != nil {
 		r.Risks, r.KnownRisks = opt.State.freshRisks(risks, opt.Now)
 	}
+}
+
+// isBehind reports whether the item is one of the objects, or explains one.
+func (it Item) isBehind(refs []string) bool {
+	return slices.ContainsFunc(refs, func(ref string) bool {
+		return it.Target.String() == ref || slices.Contains(it.stands, ref) || slices.Contains(it.AlsoFailing, ref)
+	})
 }
 
 // freshRisks splits off the risks that were reported before. One that got more
@@ -206,7 +228,7 @@ func (k Risk) blocks() string {
 	if k.Blocks == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" It already stops %d workload(s) of the list above.", k.Blocks)
+	return fmt.Sprintf(" It already stops %d item(s) of the list above.", k.Blocks)
 }
 
 // risks writes the risks below what is broken.

@@ -145,6 +145,9 @@ func (c *Collector) newRun(now time.Time) *run {
 }
 
 func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Observation, []model.SourceRef, error) {
+	if len(scope.Targets) > 0 && model.IsUpdateKind(scope.Targets[0].Kind) {
+		return nil, nil, nil // the collector for Flux and Argo CD reads these
+	}
 	var obs []model.Observation
 	var refs []model.SourceRef
 
@@ -183,7 +186,7 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		case "":
 			o, r, err = c.collectNamespace(ctx, scope, t.Namespace)
 		default:
-			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate or namespace)", t.Kind)
+			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate, namespace, kustomization, helmrelease or application)", t.Kind)
 		}
 		obs = append(obs, o...)
 		refs = append(refs, r...)
@@ -638,7 +641,9 @@ func (c *run) hpaObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 	if controller == "" {
 		return nil
 	}
-	hpas, err := c.client.AutoscalingV2().HorizontalPodAutoscalers(pod.Namespace).List(ctx, metav1.ListOptions{})
+	hpas, err := collect.List(ctx, "horizontalpodautoscalers/"+pod.Namespace, func() (*autoscalingv2.HorizontalPodAutoscalerList, error) {
+		return c.client.AutoscalingV2().HorizontalPodAutoscalers(pod.Namespace).List(ctx, metav1.ListOptions{})
+	})
 	if err != nil {
 		c.unread(err, "horizontalpodautoscalers", pod.Namespace)
 		return nil
@@ -700,7 +705,9 @@ func (c *run) servicesInNamespace(ctx context.Context, ns string) ([]corev1.Serv
 	if cached, ok := c.services[ns]; ok {
 		return cached, nil
 	}
-	list, err := c.client.CoreV1().Services(ns).List(ctx, metav1.ListOptions{})
+	list, err := collect.List(ctx, "services/"+ns, func() (*corev1.ServiceList, error) {
+		return c.client.CoreV1().Services(ns).List(ctx, metav1.ListOptions{})
+	})
 	if err != nil {
 		c.unread(err, "services", ns)
 		return nil, err
@@ -828,7 +835,9 @@ func (c *run) controllerStateObservation(ctx context.Context, pod *corev1.Pod, r
 func (c *run) eventsFor(ctx context.Context, ns, kind, name string, w api.Window) ([]model.Observation, error) {
 	events, ok := c.events[ns]
 	if !ok {
-		list, lerr := c.client.CoreV1().Events(ns).List(ctx, metav1.ListOptions{})
+		list, lerr := collect.List(ctx, "events/"+ns, func() (*corev1.EventList, error) {
+			return c.client.CoreV1().Events(ns).List(ctx, metav1.ListOptions{})
+		})
 		events.err = lerr
 		c.unread(lerr, "events", ns)
 		if lerr == nil {

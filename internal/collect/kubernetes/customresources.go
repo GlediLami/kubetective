@@ -134,7 +134,7 @@ func (c *run) unreadyCustom(ctx context.Context, ns string) []customObject {
 func (c *run) definitions(ctx context.Context) ([]unstructured.Unstructured, error) {
 	c.crds.mu.Lock()
 	defer c.crds.mu.Unlock()
-	if c.crds.list == nil || time.Since(c.crds.at) > time.Minute {
+	if c.crds.at.IsZero() || time.Since(c.crds.at) > time.Minute {
 		l, err := c.dyn.Resource(crdGVR).List(ctx, metav1.ListOptions{Limit: 1000})
 		if err != nil {
 			return nil, err

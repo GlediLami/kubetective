@@ -77,7 +77,7 @@ var severities = map[string]model.Severity{
 // Kinds are the facts a rule can ask for.
 var Kinds = []string{
 	"certificate.state", "container.running", "container.spec", "container.terminated", "container.waiting", "dependency.dependent", "dependency.state",
-	"deployment.state", "event.recorded", "gateway.state", "git.commit", "gitops.state", "hpa.state", "job.state", "loadbalancer.state", "log.snippet",
+	"deployment.state", "event.recorded", "gateway.state", "git.commit", "gitops.state", "gitops.update", "hpa.state", "job.state", "loadbalancer.state", "log.snippet",
 	"metric.series", "network.dns", "node.capacity", "node.condition", "pod.state", "pvc.state", "resource.owner", "resource.terminating",
 	"rollout.changed", "route.state", "service.state", "webhook.state", "workload.state",
 }

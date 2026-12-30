@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,10 +41,12 @@ type nodeList struct {
 func (c *run) allNodes(ctx context.Context) ([]corev1.Node, bool) {
 	if c.nodes == nil {
 		l := &nodeList{}
-		list, err := c.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: nodeCap})
+		list, err := collect.List(ctx, "nodes", func() (*corev1.NodeList, error) {
+			return c.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: nodeCap})
+		})
 		c.unread(err, "nodes", "")
 		if err == nil && list.Continue == "" {
-			l.items, l.ok = list.Items, true
+			l.items, l.ok = slices.Clone(list.Items), true // the list can be shared
 			sort.Slice(l.items, func(i, j int) bool { return l.items[i].Name < l.items[j].Name })
 		}
 		c.nodes = l
@@ -380,7 +383,9 @@ func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.O
 	}
 	budgets, ok := c.budgets[pod.Namespace]
 	if !ok {
-		if list, err := c.client.PolicyV1().PodDisruptionBudgets(pod.Namespace).List(ctx, metav1.ListOptions{}); err == nil {
+		if list, err := collect.List(ctx, "poddisruptionbudgets/"+pod.Namespace, func() (*policyv1.PodDisruptionBudgetList, error) {
+			return c.client.PolicyV1().PodDisruptionBudgets(pod.Namespace).List(ctx, metav1.ListOptions{})
+		}); err == nil {
 			budgets = list.Items
 		} else if c.cordoned(ctx, pod.Spec.NodeName) { // a budget matters for nothing else
 			c.unread(err, "poddisruptionbudgets", pod.Namespace)

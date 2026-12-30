@@ -296,7 +296,9 @@ func discoveryFailure(ns *corev1.Namespace) *corev1.NamespaceCondition {
 func (c *run) replicaSetsOf(ctx context.Context, dep *appsv1.Deployment) ([]*appsv1.ReplicaSet, error) {
 	items, ok := c.sets[dep.Namespace]
 	if !ok {
-		list, err := c.client.AppsV1().ReplicaSets(dep.Namespace).List(ctx, metav1.ListOptions{})
+		list, err := collect.List(ctx, "replicasets/"+dep.Namespace, func() (*appsv1.ReplicaSetList, error) {
+			return c.client.AppsV1().ReplicaSets(dep.Namespace).List(ctx, metav1.ListOptions{})
+		})
 		if err != nil {
 			c.unread(err, "replicasets", dep.Namespace)
 			return nil, err

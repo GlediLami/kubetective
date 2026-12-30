@@ -10,6 +10,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/createblocked"
 	"github.com/GlediLami/kubetective/internal/analyze/dns"
 	"github.com/GlediLami/kubetective/internal/analyze/eviction"
+	"github.com/GlediLami/kubetective/internal/analyze/failedupdate"
 	"github.com/GlediLami/kubetective/internal/analyze/hpa"
 	"github.com/GlediLami/kubetective/internal/analyze/imagepull"
 	"github.com/GlediLami/kubetective/internal/analyze/initblocked"
@@ -53,7 +54,7 @@ func contractFactory(cs ...collect.Collector) api.Investigator {
 		eviction.New(), cputhrottle.New(), upstream.New(),
 		createblocked.New(), nodenotready.New(), loadbalancer.New(), volumeattach.New(),
 		sandbox.New(), containerstart.New(), job.New(), terminating.New(),
-		netpolicy.New(), route.New(), certificate.New(),
+		netpolicy.New(), route.New(), certificate.New(), failedupdate.New(),
 	} {
 		areg.Register(a)
 	}

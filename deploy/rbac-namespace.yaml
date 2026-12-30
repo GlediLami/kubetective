@@ -20,6 +20,7 @@
 #   custom resource definitions - databases and other resources a pod waits for
 #   webhook configurations - webhooks that can block every new pod
 #   Argo CD applications  - they usually live in the namespace of Argo CD
+#   Flux objects in flux-system - a scan reads them there too, for updates of this namespace
 #   the cluster DNS       - it runs in kube-system
 # A report names what it could not read. Whoever runs the cluster can add single
 # reads with a ClusterRole, for example only `nodes`.
@@ -91,6 +92,10 @@ rules:
     verbs: ["get", "list"]
   - apiGroups: ["helm.toolkit.fluxcd.io"]
     resources: ["helmreleases"]
+    verbs: ["get", "list"]
+  - apiGroups: ["source.toolkit.fluxcd.io"] # why Flux cannot fetch an update
+    resources:
+      ["gitrepositories", "ocirepositories", "helmrepositories", "helmcharts", "buckets"]
     verbs: ["get", "list"]
   - apiGroups: ["kueue.x-k8s.io"]
     resources: ["workloads"]

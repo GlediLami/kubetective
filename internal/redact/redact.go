@@ -280,6 +280,13 @@ func (r *Redactor) prepareWorkloads(inc *model.Incident) {
 		if !strings.EqualFold(o.Resource.Kind, "node") {
 			add(o.Resource.Name)
 		}
+		namespaces, named := updateNames(o)
+		for _, ns := range namespaces {
+			r.namespaces.get(ns)
+		}
+		for _, n := range named {
+			add(n)
+		}
 		for key, alias := range identityKeys {
 			if alias != "workload" {
 				continue
@@ -449,7 +456,32 @@ var structuralKeys = map[string]bool{
 	"health": true, "sync": true, "controller": true, "workload_health": true, "workload_sync": true,
 	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "root_failing_reason": true, "field": true, "blocked_direction": true,
 	"queue_state": true, "queue_reason": true, "held_by_kind": true, "scaled_down_by": true, "scaled_down_until": true,
-	"resource": true, "lost": true, "need": true,
+	"resource": true, "lost": true, "need": true, "state": true,
+}
+
+// refInText is how messages of Flux name an object: Deployment/prod/api,
+// 'prod/shop', release prod/shop.
+var refInText = regexp.MustCompile(`(?:\b[A-Z][A-Za-z]+/|'|release )([a-z0-9][a-z0-9-]*)/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)`)
+
+// updateNames are the names in a fact about an update that stand nowhere else.
+func updateNames(o model.Observation) (namespaces, names []string) {
+	p := o.Payload
+	if o.Kind == "gitops.state" {
+		p, _ = p["update"].(map[string]any)
+	} else if o.Kind != "gitops.update" {
+		return nil, nil
+	}
+	for _, k := range []string{"source_object", "waits_for"} {
+		ref, _ := p[k].(string)
+		if parts := strings.Split(ref, "/"); len(parts) == 3 {
+			namespaces, names = append(namespaces, parts[1]), append(names, parts[2])
+		}
+	}
+	message, _ := p["message"].(string)
+	for _, m := range refInText.FindAllStringSubmatch(message, -1) {
+		namespaces, names = append(namespaces, m[1]), append(names, m[2])
+	}
+	return namespaces, names
 }
 
 func (r *Redactor) payload(p map[string]any) map[string]any {
@@ -564,7 +596,7 @@ func (r *Redactor) payloadString(key, val string) string {
 		return val
 	case "namespace_selector", "object_selector", "match_conditions":
 		return "<redacted>"
-	case "similar", "used_by":
+	case "similar", "used_by", "backed_by", "source_object", "waits_for":
 		return r.resourceString(val)
 	case "queue_message": // names ClusterQueues, flavors and checks, which nothing else holds
 		if val == "" || r.opts.KeepMessages {
@@ -585,7 +617,7 @@ func (r *Redactor) payloadString(key, val string) string {
 			return val
 		}
 		return r.images.get(val)
-	case "sha", "revision":
+	case "sha", "revision", "applied_revision":
 		// A commit SHA identifies a repository as surely as its URL.
 		// The changes of one record still have to be told apart.
 		return r.revision(val)

@@ -67,7 +67,9 @@ func (c *run) customFor(ctx context.Context, gvr schema.GroupVersionResource, ns
 		return l.items, l.err
 	}
 	var l customList
-	list, err := c.dyn.Resource(gvr).Namespace(ns).List(ctx, metav1.ListOptions{})
+	list, err := collect.List(ctx, gvr.String()+"/"+ns, func() (*unstructured.UnstructuredList, error) {
+		return c.dyn.Resource(gvr).Namespace(ns).List(ctx, metav1.ListOptions{})
+	})
 	switch {
 	case err == nil:
 		l.items = list.Items
@@ -89,7 +91,9 @@ func (c *run) ingressesIn(ctx context.Context, ns string) ([]netv1.Ingress, erro
 	if l, ok := c.ingresses[ns]; ok {
 		return l, nil
 	}
-	list, err := c.client.NetworkingV1().Ingresses(ns).List(ctx, metav1.ListOptions{})
+	list, err := collect.List(ctx, "ingresses/"+ns, func() (*netv1.IngressList, error) {
+		return c.client.NetworkingV1().Ingresses(ns).List(ctx, metav1.ListOptions{})
+	})
 	if err != nil {
 		c.unread(err, "ingresses", ns)
 		return nil, err
@@ -172,7 +176,9 @@ func (c *run) ingressState(ctx context.Context, ing *netv1.Ingress, only string)
 		payload["class"], payload["class_exists"] = a, true // the old way needs no IngressClass
 	}
 	if _, known := payload["class_exists"]; !known {
-		if list, err := c.client.NetworkingV1().IngressClasses().List(ctx, metav1.ListOptions{}); err == nil {
+		if list, err := collect.List(ctx, "ingressclasses", func() (*netv1.IngressClassList, error) {
+			return c.client.NetworkingV1().IngressClasses().List(ctx, metav1.ListOptions{})
+		}); err == nil {
 			exists := false
 			for _, ic := range list.Items {
 				if ic.Name == class || (class == "" && ic.Annotations[defaultClassAnnotation] == "true") {

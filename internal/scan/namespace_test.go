@@ -111,7 +111,7 @@ func TestCleanScanNamesItsLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := Run(context.Background(), c, &verdicts{}, Options{Now: now, State: st})
+	res, err := Run(context.Background(), c, &verdicts{}, Options{Now: now, State: st, Dynamic: dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), routeLists)})
 	if err != nil {
 		t.Fatal(err)
 	}

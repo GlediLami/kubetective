@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -534,6 +535,29 @@ func WorkloadName(p *corev1.Pod) string {
 	return p.Name
 }
 
+// cronJobRE matches the Jobs of a CronJob, which end in the scheduled minute.
+var cronJobRE = regexp.MustCompile(`^(.+)-\d{8,}$`)
+
+// WorkloadOf is the controller a user would name: the Deployment, not its
+// ReplicaSet, and the CronJob, not one of its Jobs. A failed Job is kept until
+// the next one fails, so only the CronJob shows that later runs succeeded.
+func WorkloadOf(p *corev1.Pod) model.ResourceRef {
+	ref := model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name}
+	// Static pods are owned by their node, which is not a workload.
+	if len(p.OwnerReferences) == 0 || p.OwnerReferences[0].Kind == "Node" {
+		return ref
+	}
+	o := p.OwnerReferences[0]
+	ref.Kind, ref.Name = strings.ToLower(o.Kind), WorkloadName(p)
+	if o.Kind == "ReplicaSet" && ref.Name != o.Name {
+		ref.Kind = "deployment"
+	}
+	if m := cronJobRE.FindStringSubmatch(o.Name); o.Kind == "Job" && m != nil {
+		ref.Kind, ref.Name = "cronjob", m[1]
+	}
+	return ref
+}
+
 // PodProblem names what is wrong with a pod right now, or "" when nothing is.
 func PodProblem(p *corev1.Pod) string {
 	if p.Status.Phase == corev1.PodSucceeded || p.DeletionTimestamp != nil {
@@ -595,10 +619,12 @@ func (c *run) listPods(ctx context.Context, ns string) ([]corev1.Pod, error) {
 	if l, ok := c.pods[ns]; ok {
 		return l.items, l.err
 	}
-	list, err := c.client.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{Limit: podListCap})
+	list, err := collect.List(ctx, "pods/"+ns, func() (*corev1.PodList, error) {
+		return c.client.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{Limit: podListCap})
+	})
 	l := podList{err: err}
 	if err == nil {
-		l.items = list.Items
+		l.items = slices.Clone(list.Items)
 		sort.Slice(l.items, func(i, j int) bool { return l.items[i].Name < l.items[j].Name })
 	}
 	c.pods[ns] = l

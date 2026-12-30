@@ -106,6 +106,10 @@ debugging - only enable when you need a profile).`,
 					return fmt.Errorf("connect to cluster: %w", err)
 				}
 				kubeconfig, kubeCtx = choice.kubeconfig, choice.context
+				custom, err := scanConditions(choice.settings.Scan)
+				if err != nil {
+					return err
+				}
 				collectors, client, clusterID, err := buildLiveCollectors(kubeconfig, kubeCtx, "", "", "")
 				if err != nil {
 					return err
@@ -114,7 +118,7 @@ debugging - only enable when you need a profile).`,
 				rest = &server.REST{Inv: choice.investigator(live), Store: record.NewDefaultStore(), ClusterID: clusterID, Replay: replay}
 				rest.ClusterUID = func(ctx contextPkg.Context) string { return k8scollect.ClusterUID(ctx, client) }
 				rest.Scan = func(ctx contextPkg.Context, namespace string) (any, error) {
-					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), CertPercent: certPercentOf(collectors), Namespace: namespace, Fallback: choice.homeNamespace(), Since: 30 * time.Minute})
+					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), CertPercent: certPercentOf(collectors), Namespace: namespace, Fallback: choice.homeNamespace(), Since: 30 * time.Minute, Custom: custom})
 				}
 				if rest.Alerts, err = alertEndpoint(ctx, kubeconfig, kubeCtx); err != nil {
 					return err
@@ -332,6 +336,7 @@ func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
 		client     kubernetes.Interface
 		collectors []collect.Collector
 		fallback   string // the namespace of a scan that may not read all
+		custom     scan.Conditions
 	)
 	connect := func() error {
 		if live != nil {
@@ -344,6 +349,9 @@ func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
 		cs, c, clusterID, err := buildLiveCollectors(choice.kubeconfig, choice.context, "", "", "")
 		if err != nil {
 			return fmt.Errorf("no cluster connection: set KUBECONFIG or start the server with --kubeconfig (recorded incidents work without one): %w", err)
+		}
+		if custom, err = scanConditions(choice.settings.Scan); err != nil {
+			return err
 		}
 		collectors, client, mcp.ClusterID = cs, c, clusterID
 		live, fallback = choice.investigator(newEngine(cs...)), choice.homeNamespace()
@@ -359,7 +367,7 @@ func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
 		if err := connect(); err != nil {
 			return nil, err
 		}
-		return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: fallback, Since: 30 * time.Minute})
+		return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: fallback, Since: 30 * time.Minute, Custom: custom})
 	}
 	return mcp
 }
