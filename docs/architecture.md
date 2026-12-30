@@ -74,6 +74,11 @@ refused. The investigations of one scan share the lists that several parts need,
 namespaces and applications (`collect.ShareLists`). Which condition is a problem is in `conditions.go`, with the project each type comes
 from.
 
+`upgrade-check` is apart from the pipeline (`internal/upgrade`). It reads the cluster once and
+compares pods, nodes, volumes and budgets with plain rules. It has no score, because it says what
+the objects allow and not why something broke. It shares the comparison of a pod with a node with
+the investigation (`internal/collect/kubernetes/drain.go`), and it writes no record.
+
 The adoption gate and the causality discipline (no `CAUSED_BY` claims without
 mechanism, direction, and exclusivity) keep the output honest by construction.
 

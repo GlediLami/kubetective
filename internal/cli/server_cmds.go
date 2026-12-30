@@ -120,6 +120,7 @@ debugging - only enable when you need a profile).`,
 				rest.Scan = func(ctx contextPkg.Context, namespace string) (any, error) {
 					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), CertPercent: certPercentOf(collectors), Namespace: namespace, Fallback: choice.homeNamespace(), Since: 30 * time.Minute, Custom: custom})
 				}
+				rest.UpgradeCheck = upgradeChecker(client)
 				if rest.Alerts, err = alertEndpoint(ctx, kubeconfig, kubeCtx); err != nil {
 					return err
 				}
@@ -368,6 +369,12 @@ func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
 			return nil, err
 		}
 		return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: fallback, Since: 30 * time.Minute, Custom: custom})
+	}
+	mcp.UpgradeCheck = func(ctx contextPkg.Context, req server.UpgradeRequest) (any, error) {
+		if err := connect(); err != nil {
+			return nil, err
+		}
+		return upgradeChecker(client)(ctx, req)
 	}
 	return mcp
 }

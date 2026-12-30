@@ -62,6 +62,10 @@ kubetective scan --format=json          # add -n <namespace> to narrow it
 An empty list is not proof that all is well. Tell the user what `notice`, `unchecked` and
 `not_covered` say.
 
+Before a node is drained or a cluster is upgraded, use `kubetective upgrade-check --format=json` (1.8.0
+or later). `blocks` stops the drain, `hurts` loses something. Tell the user what `unchecked` and
+`not_covered` say.
+
 Supported targets are `pod/<name>`, `deployment/<name>`, `statefulset/<name>`,
 `daemonset/<name>`, `job/<name>`, `cronjob/<name>`, `service/<name>`,
 `ingress/<name>`, `httproute/<name>`, `gateway/<name>` and `namespace/<name>`. Prefer a

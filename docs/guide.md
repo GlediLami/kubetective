@@ -118,7 +118,7 @@ error, such as a timeout. The areas that no scan looks at are always there.
 
 ```
   WARN  access
-       team-a: 18 of 28 reads allowed
+       team-a: 18 of 29 reads allowed
        nodes unreadable: node causes will be missing
        leases and volumeattachments and csinodes unreadable: volumes that hang at a node, and its last sign of life will be missing
        ingressclasses unreadable: ingress classes that do not exist will be missing
@@ -367,6 +367,86 @@ certificate, with the message of cert-manager and with the Ingresses and Gateway
 
 A TLS Secret that cert-manager does not manage is not checked. Its expiry is only in the Secret, and
 KubeTective never reads Secrets.
+
+### Before an upgrade
+
+`kubetective upgrade-check` says what will happen when the nodes are drained one after the other, as
+an upgrade does. It drains and evicts nothing.
+
+```
+$ kubetective upgrade-check
+cluster: 3 node(s), and 6 pod(s) that a drain moves. Kubernetes v1.34.2, checked for an upgrade to 1.35
+1 thing(s) will stop a drain, and 2 more will hurt
+
+BLOCKS: the drain waits until somebody acts
+
+ 1. pdb/prod/web  [budget-never]
+    Budget web never allows an eviction: minAvailable 2 needs 2 of 2 pods.
+    on: node-a, node-b
+    who acts: workload owner
+    next: run one more replica than the budget needs, or let the budget allow one pod to go
+    check: kubectl get pdb web -n prod
+
+HURTS: the drain goes on, and something is lost, down or refused
+
+ 2. deployment/prod/search  [no-other-node]
+    Pod search-6d4cf56db6-aaaaa fits on none of the 2 other node(s): other labels than it asks for (2). It waits until its node is back or a new one comes.
+    on: node-c
+    who acts: unclear
+    next: add a node that has what the pod asks for, or change its rules
+    check: kubectl get pod search-6d4cf56db6-aaaaa -n prod -o wide
+
+ 3. validatingwebhookconfiguration/guard  [webhook-one-node]
+    Webhook check.guard.io has one pod behind Service prod/guard. While it moves, the new pods that the webhook matches are refused, because its failurePolicy is Fail.
+    on: node-a
+    who acts: cluster setup
+    next: run a second replica on another node before the upgrade
+    check: kubectl get endpointslices -l kubernetes.io/service-name=guard -n prod
+
+NOTES
+  - 2 workload(s) lose the content of an emptyDir: deployment/prod/api, deployment/prod/web
+  - 2 workload(s) with one pod and no budget are down while it moves: deployment/prod/guard, deployment/prod/search
+
+NOT CHECKED
+  ! metrics of the API server (they were not read): deprecated API versions that are still used
+
+assumed: one node is drained at a time, and it is back before the next one
+never checked: pod affinity and topology spread constraints, whether a cluster autoscaler adds a node, what your provider does when a drain takes too long, manifests in Git or Helm that name an old API version, custom resources and their operators
+```
+
+`kubetective upgrade-check node/worker-1` checks one node, and `--selector pool=general` checks a
+pool. `--to 1.36` names the version after the upgrade. Without it that is the next minor version.
+
+| Level | What it finds |
+|---|---|
+| `blocks` | A budget that never allows an eviction, that is used up now, or that has no room because its pods are broken. Two budgets for one pod. A budget that allows fewer evictions than there are pods that fit nowhere else. A pod that does not finish its deletion. A node that does not answer |
+| `hurts` | Pods without a controller. A hostPath that a pod can write to, and volumes that exist on one node only. Pods that fit on no other node, or nodes without enough room for all of them. A termination time of an hour or more. A webhook that refuses new pods while its only node is drained. A volume that hangs. A kubelet that is too old for the next API server |
+| `note` | One replica without a budget, an emptyDir, a hostPath that is only read, a termination time over 10 minutes, finalizers of pods, volumes that have to detach and attach again |
+
+- A pod fits on a node if the labels, the node affinity, the taints, the host ports, the required
+  anti-affinity, the zone of its volume and the free requests allow it. The check compares each pod
+  alone. For all pods of a node it only compares the sums of CPU and memory.
+- It does not play the upgrade through. The last line of the answer lists what it never checks. No
+  finding is no promise.
+- `who acts` is `unclear` more often than in an investigation, because nothing is broken yet.
+- Two levels stand in full in the text. The notes are one line for each kind, and `--format=json`
+  has all of them.
+
+**API versions that go away.** The API server counts requests for deprecated versions in its
+metric `apiserver_requested_deprecated_apis`. The check reads it when the account may `get` the path
+`/metrics`. [deploy/rbac.yaml](../deploy/rbac.yaml) has that rule as a comment, because it is not
+needed for anything else. The metric does not name the client. It starts at zero with each API
+server, so an empty list proves little. Without the metric the check says that it did not look. On a
+cluster older than 1.26 it then gives a hint: the version in which a client last wrote a budget, an
+HPA or a CronJob.
+
+**In a pipeline.** `--exit-code` returns 2 when something blocks, and `--exit-code=hurts` also when
+something hurts. It returns 3 when the check failed, or when it could not read something that can
+reach that level. A missing right to read the metrics of the API server does not count. Without the
+flag the exit code is 0.
+
+The check reads the whole cluster: nodes, pods, budgets, persistent volumes, volume attachments,
+webhook configurations and their Services. An account for one namespace cannot use it.
 
 ### In CI and in alerts
 

@@ -347,6 +347,12 @@ kubetective scan -n prod</code></pre>
       <a href="https://github.com/GlediLami/kubetective/blob/main/deploy/scheduled-scan.yaml">scheduled-scan.yaml</a>
       runs this every ten minutes inside the cluster.</p>
 
+      <h3>Check before an upgrade</h3>
+      <pre><code>kubetective upgrade-check                        # every node
+kubetective upgrade-check --selector pool=general</code></pre>
+      <p>It lists what stops a drain, such as a disruption budget that never lets a pod go, and what
+      it hurts, such as a pod that fits on no other node. It drains nothing.</p>
+
       <h3>Link the failure to a commit</h3>
       <p>Point it at the Git checkout of your manifests. Then it can name the commit that came
       right before the failure:</p>
@@ -583,8 +589,8 @@ open http://localhost:8080/                  # web console</code></pre>
 
       <h3>MCP server (for AI assistants)</h3>
       <p>Lets an assistant such as Claude call KubeTective. The tools are
-      <code>investigate</code>, <code>scan</code>, <code>replay</code>, <code>list_incidents</code>,
-      <code>read_incident</code> and <code>action_preview</code>. None of them changes the
+      <code>investigate</code>, <code>scan</code>, <code>upgrade_check</code>, <code>replay</code>,
+      <code>list_incidents</code>, <code>read_incident</code> and <code>action_preview</code>. None of them changes the
       cluster.</p>
       <pre><code># Claude Code
 claude mcp add kubetective -- kubetective mcp</code></pre>

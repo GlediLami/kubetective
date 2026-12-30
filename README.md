@@ -58,6 +58,9 @@ Access to one namespace is enough. `scan` then covers that namespace and says so
 - **Looks at one node.** `kubetective investigate node/worker-1` says why a node is not ready or
   takes no pods: a cordon, a taint, a GPU that is gone, no room, a volume that hangs. See
   [nodes](docs/guide.md#nodes).
+- **Checks before an upgrade.** `kubetective upgrade-check` lists what stops or hurts a drain:
+  budgets that never let a pod go, pods that fit nowhere else, data on a node. See
+  [before an upgrade](docs/guide.md#before-an-upgrade).
 - **Finds the change.** It reads commits from Git, Flux and Argo CD, and what the last rollout
   changed.
 - **Finds what failed silently.** `scan` also lists [updates](docs/guide.md#failed-updates) of

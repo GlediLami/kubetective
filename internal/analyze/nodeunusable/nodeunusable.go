@@ -275,7 +275,8 @@ func volumes(f *found, o model.Observation, list []model.Observation) {
 
 var versionRE = regexp.MustCompile(`^v?1\.(\d+)`)
 
-func minor(v string) (int, bool) {
+// Minor is the 34 in v1.34.2.
+func Minor(v string) (int, bool) {
 	m := versionRE.FindStringSubmatch(v)
 	if m == nil {
 		return 0, false
@@ -284,8 +285,8 @@ func minor(v string) (int, bool) {
 	return n, err == nil
 }
 
-// behind is how many minor versions a kubelet may be older than the API server.
-func behind(kubelet int) int {
+// Behind is how many minor versions a kubelet may be older than the API server.
+func Behind(kubelet int) int {
 	if kubelet < 25 {
 		return 2
 	}
@@ -294,9 +295,9 @@ func behind(kubelet int) int {
 
 func version(f *found, o model.Observation) {
 	node, api := text(o.Payload, "kubelet_version"), text(o.Payload, "server_version")
-	k, ok1 := minor(node)
-	s, ok2 := minor(api)
-	if !ok1 || !ok2 || k <= s && s-k <= behind(k) {
+	k, ok1 := Minor(node)
+	s, ok2 := Minor(api)
+	if !ok1 || !ok2 || k <= s && s-k <= Behind(k) {
 		return
 	}
 	claim := fmt.Sprintf("The kubelet of node %s is newer than the API server (%s and %s), which Kubernetes does not support", o.Resource.Name, node, api)
@@ -305,6 +306,6 @@ func version(f *found, o model.Observation) {
 	}
 	c := analyze.NewCase("nodeversion", o.Resource.Name)
 	c.For("versions", fmt.Sprintf("kubelet %s, API server %s", node, api), score.WeightPrimary)
-	c.For("policy", fmt.Sprintf("a kubelet may not be newer than the API server, and this one at most %d minor versions older", behind(k)), score.WeightCorroborating)
+	c.For("policy", fmt.Sprintf("a kubelet may not be newer than the API server, and this one at most %d minor versions older", Behind(k)), score.WeightCorroborating)
 	f.add(c, o, claim, model.CatNodeUnusable, model.SevWarning)
 }

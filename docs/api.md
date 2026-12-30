@@ -33,12 +33,13 @@ docker run -p 8081:8080 -e SWAGGER_JSON=/spec/openapi.yaml \
 | `GET` | `/v1/incidents/{id}` | Read a full incident record |
 | `GET` | `/v1/incidents/{id}/report` | The record analyzed by the running version: timeline, graph, evidence with its facts, next steps |
 | `POST` | `/v1/scan` | Rank everything that is broken right now. Body: `{"namespace": ""}`. See [what a scan covers](#what-a-scan-covers) |
+| `POST` | `/v1/upgrade-check` | What a drain of the nodes runs into. Body: `{"node": "", "selector": "", "to": ""}`, all optional. See [the upgrade check](#the-upgrade-check) |
 | `GET` | `/v1/server` | Version, cluster id, and whether a live cluster is connected |
 | `POST` | `/v1/alerts/{provider}` | Investigate an alert and answer in its thread. Only with a token, see [alerts](alerts.md) |
 | `GET` | `/openapi.json` | Description of this API |
 | `GET` | `/healthz` | Liveness |
 | `GET` | `/metrics` | Self-telemetry (expvar counters) |
-| `GET` | `/`, `/scan`, `/incidents/{id}` | [Web console](#web-console) |
+| `GET` | `/`, `/scan`, `/upgrade`, `/incidents/{id}` | [Web console](#web-console) |
 
 ### What a scan covers
 
@@ -72,6 +73,29 @@ inside of the webhook configuration. `blocks` counts the items of the same scan 
 already stops. `same_as` is the item of the scan that is broken behind the webhook.
 
 If not even one namespace can be read, the scan is an error that says what to do.
+
+### The upgrade check
+
+`POST /v1/upgrade-check` and `kubetective upgrade-check --format=json` give the same fields. The guide
+explains [what it finds](guide.md#before-an-upgrade).
+
+| Field | Meaning |
+|---|---|
+| `target` | `cluster`, `node/NAME` or `nodes with LABELS` |
+| `server_version`, `to_version` | The version now, and the one that was checked for |
+| `nodes`, `pods_moved` | The nodes that were checked, and how many pods a drain moves |
+| `counts` | `blocks`, `hurts` and `notes` |
+| `findings` | Worst first. Each has `kind`, `level`, `target`, `nodes`, `pods`, `text`, `who`, `next` and `check` |
+| `unchecked` | What could not be read: `resource`, `reason` and what is `missing` because of it |
+| `not_covered` | What this check never looks at |
+
+`kind` is a stable name: `budget-never`, `budget-full`, `budget-broken`, `budget-cannot-count`,
+`budget-twice`, `budget-runs-out`, `pod-does-not-end`, `node-not-ready`, `no-controller`, `host-path`,
+`host-path-read`, `local-volume`, `no-other-node`, `not-enough-room`, `only-node`, `long-termination`,
+`webhook-one-node`, `volume-stuck`, `volumes-move`, `kubelet-too-old`, `node-cordoned`,
+`single-replica`, `empty-dir`, `pod-finalizer`, `deprecated-api` and `deprecated-api-hint`.
+
+A node that does not exist or a selector that is not valid is a 400.
 
 ### Login and limits
 
@@ -121,7 +145,7 @@ investigates a target, `J` and `K` move through incidents, `N` and `P` through
 the evidence, and `?` lists the shortcuts.
 
 The console is part of the binary and loads nothing from other hosts. It can start
-an investigation or a scan, which only read. It cannot change the cluster: it
+an investigation, a scan or an [upgrade check](guide.md#before-an-upgrade), which only read. It cannot change the cluster: it
 shows the dry-run command and you run it. Set a [token](#login-and-limits) when
 others can reach it. Requests that another
 website starts in your browser are refused.
@@ -200,7 +224,7 @@ answer. Do not send it to a team.
 kubetective mcp   # JSON-RPC 2.0 over stdio
 ```
 
-Tools: `investigate`, `scan`, `replay`, `list_incidents`, `read_incident`,
+Tools: `investigate`, `scan`, `upgrade_check`, `replay`, `list_incidents`, `read_incident`,
 `action_preview`. All read-only.
 
 `investigate` returns a short answer since v1.7.0: `target`, `status`, `severity`, `cause`,
@@ -214,6 +238,10 @@ Flux could not apply. `note` says why there is no cause, for example that the wo
 ```
 
 `replay` always returns the whole result.
+
+`upgrade_check` returns the fields of [the upgrade check](#the-upgrade-check) with two differences.
+`findings` has only what blocks or hurts, with up to 5 names each. `notes` has one sentence for each
+kind of note.
 
 The answers go to a model provider. So no tool returns the
 [name of an owner](guide.md#the-name-of-the-owner) unless you set `owner_keys` or

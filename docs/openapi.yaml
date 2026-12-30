@@ -318,6 +318,50 @@ paths:
         '401': { $ref: '#/components/responses/NoToken' }
         '429': { $ref: '#/components/responses/TooMany' }
 
+  /v1/upgrade-check:
+    post:
+      tags: [investigate]
+      summary: Say what will block or hurt when nodes are drained for an upgrade
+      operationId: upgradeCheck
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                node: { type: string, description: Only this node. Empty means every node. }
+                selector: { type: string, description: Only nodes with these labels., examples: [pool=general] }
+                to: { type: string, description: The Kubernetes version after the upgrade. By default the next minor version., examples: ['1.36'] }
+      responses:
+        '200':
+          description: What was found, worst first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UpgradeCheck' }
+        '400':
+          description: 'Malformed JSON, a node that does not exist, or a selector or version that is not valid.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415':
+          description: The content type is not `application/json`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '501':
+          description: This server has no cluster.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: The cluster could not be read.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/NoToken' }
+        '429': { $ref: '#/components/responses/TooMany' }
+
   /v1/server:
     get:
       tags: [ops]
@@ -625,6 +669,36 @@ components:
         who: { $ref: '#/components/schemas/Who' }
         next: { type: string }
         check: { type: string, description: A command that only reads. }
+    UpgradeCheck:
+      type: object
+      required: [target, nodes, pods_moved, counts, findings, unchecked, not_covered]
+      properties:
+        target: { type: string, examples: [cluster, node/worker-1] }
+        server_version: { type: string }
+        to_version: { type: string }
+        nodes: { type: array, items: { type: string } }
+        pods_moved: { type: integer, description: Pods that a drain takes from these nodes. }
+        counts: { type: object, properties: { blocks: { type: integer }, hurts: { type: integer }, notes: { type: integer } } }
+        findings:
+          type: array
+          items:
+            type: object
+            required: [kind, level, target, text, who, next]
+            properties:
+              kind: { type: string, enum: [budget-never, budget-full, budget-broken, budget-cannot-count, budget-twice, budget-runs-out, pod-does-not-end, node-not-ready, no-controller, host-path, host-path-read, local-volume, no-other-node, not-enough-room, only-node, long-termination, webhook-one-node, volume-stuck, volumes-move, kubelet-too-old, node-cordoned, single-replica, empty-dir, pod-finalizer, deprecated-api, deprecated-api-hint] }
+              level: { type: string, enum: [blocks, hurts, note], description: 'blocks: the drain waits until somebody acts. hurts: something is lost, down or refused.' }
+              target: { $ref: '#/components/schemas/ResourceRef' }
+              nodes: { type: array, items: { type: string } }
+              pods: { type: array, items: { type: string }, description: As namespace/name. }
+              text: { type: string }
+              who: { $ref: '#/components/schemas/Who' }
+              next: { type: string }
+              check: { type: string, description: A command that only reads. }
+        unchecked:
+          type: array
+          items: { type: object, properties: { resource: { type: string }, reason: { type: string }, missing: { type: string } } }
+          description: What could not be read. Nothing is said about it.
+        not_covered: { type: array, items: { type: string }, description: What this check never looks at. }
     Who:
       type: object
       description: |

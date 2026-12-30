@@ -16,6 +16,7 @@
 # What a Role cannot give, because it has no namespace or is in another one:
 #   nodes                 - node causes, and nodes that have no room
 #   leases of nodes, volume attachments, CSI nodes - only for `investigate node/NAME`
+#   nodes and volumes     - all of `upgrade-check`
 #   ingress classes       - classes that do not exist
 #   API services          - an API that blocks a deletion
 #   custom resource definitions - databases and other resources a pod waits for

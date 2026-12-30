@@ -41,6 +41,7 @@ func TestGuardToken(t *testing.T) {
 		{"POST", "/v1/investigate", "Bearer s3cret", 200},
 		{"POST", "/v1/investigate", "bearer s3cret", 200},
 		{"POST", "/v1/scan", "", 401},
+		{"POST", "/v1/upgrade-check", "", 401},
 		{"GET", "/v1/incidents", "", 401},
 		{"GET", "/v1/incidents", "Bearer s3cret", 200},
 		{"GET", "/v1/server", "", 401},
@@ -134,7 +135,7 @@ func TestOpenAPIServed(t *testing.T) {
 		t.Fatalf("%v %q", err, doc.OpenAPI)
 	}
 	for path, method := range map[string]string{
-		"/v1/investigate": "post", "/v1/scan": "post", "/v1/incidents": "get", "/v1/incidents/{id}": "get",
+		"/v1/investigate": "post", "/v1/scan": "post", "/v1/upgrade-check": "post", "/v1/incidents": "get", "/v1/incidents/{id}": "get",
 		"/v1/incidents/{id}/report": "get", "/v1/server": "get", "/healthz": "get", "/openapi.json": "get",
 	} {
 		if doc.Paths[path][method] == nil {

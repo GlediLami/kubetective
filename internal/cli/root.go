@@ -194,6 +194,7 @@ Install as a kubectl plugin (binary named kubectl-investigate) and run:
 	}
 	root.AddCommand(newInvestigateCmd())
 	root.AddCommand(newScanCmd())
+	root.AddCommand(newUpgradeCheckCmd())
 	root.AddCommand(newDemoCmd())
 	root.AddCommand(newReplayCmd())
 	root.AddCommand(newBenchmarkCmd())
