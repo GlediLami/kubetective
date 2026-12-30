@@ -190,17 +190,25 @@ func taintNote(target model.ResourceRef, obs []model.Observation) string {
 // needs some minutes to notice a runtime that hangs or a disk that fills up.
 const nodeLead = 5 * time.Minute
 
-// EarlierThanNode reports a pod that was not ready before its node got a problem, so that
-// the node is not its cause. neverRan is a container that the kubelet could not start,
-// which it said while the node was fine.
-func EarlierThanNode(unready, problem time.Time, neverRan bool) bool {
-	if unready.IsZero() || problem.IsZero() {
+// Faults that a pod has on every node. Only with one of them its age says something: the
+// condition of a node has the time of its last change, and not of its first problem.
+const (
+	FaultSettings = "settings" // the kubelet could not start it, and said so while the node was fine
+	FaultImage    = "image"
+	FaultCrash    = "crash"
+	FaultLimit    = "limit"
+)
+
+// EarlierThanNode reports a pod whose own fault began before its node got a problem, so
+// that the node is not its cause.
+func EarlierThanNode(began, problem time.Time, fault string) bool {
+	if fault == "" || began.IsZero() || problem.IsZero() {
 		return false
 	}
-	if neverRan {
-		return unready.Before(problem)
+	if fault == FaultSettings {
+		return began.Before(problem)
 	}
-	return unready.Before(problem.Add(-nodeLead))
+	return began.Before(problem.Add(-nodeLead))
 }
 
 // neverRan reasons depend on the spec of the pod, and not on its node.
@@ -209,15 +217,9 @@ var neverRan = []string{"CreateContainerConfigError", "InvalidImageName"}
 // NeverRan reports such a reason.
 func NeverRan(reason string) bool { return contains(neverRan, reason) }
 
-// FailedBefore names a pod on the node that failed before the node did, when that holds
+// FailedBefore names a pod on the node that failed by itself before the node did, when that holds
 // for all of its pods here that are not ready.
 func FailedBefore(obs []model.Observation, node string, problem time.Time) (pod model.ResourceRef, lead time.Duration, ok bool) {
-	stuck := map[string]bool{}
-	for _, o := range obs {
-		if o.Kind == "container.waiting" && NeverRan(str(o.Payload, "reason")) {
-			stuck[o.Resource.String()] = true
-		}
-	}
 	for _, o := range obs {
 		if o.Kind != "pod.state" || str(o.Payload, "node") != node {
 			continue
@@ -226,7 +228,7 @@ func FailedBefore(obs []model.Observation, node string, problem time.Time) (pod 
 		if err != nil {
 			continue
 		}
-		if !EarlierThanNode(at, problem, stuck[o.Resource.String()]) {
+		if !EarlierThanNode(at, problem, str(o.Payload, "own_fault")) {
 			return model.ResourceRef{}, 0, false
 		}
 		if !ok {

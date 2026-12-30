@@ -12,12 +12,20 @@ import (
 // workloads that nobody investigated.
 func TestFailedBeforeTheZone(t *testing.T) {
 	broken := func(d time.Duration) func(*corev1.Pod) { return notReadySince(d) }
+	crashes := func(d time.Duration) func(*corev1.Pod) {
+		return func(p *corev1.Pod) {
+			crashing(p)
+			p.Status.ContainerStatuses[0].LastTerminationState.Terminated = &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 1, FinishedAt: ago(d)}
+		}
+	}
 	for name, c := range map[string]struct {
 		d    time.Duration
+		how  func(time.Duration) func(*corev1.Pod)
 		want string
 	}{
-		"long before the nodes": {3 * time.Hour, "zone/eu-c comparison 6/9 0/24 bad-0,bad-1,bad-2,bad-3,bad-4,bad-5"},
-		"with the nodes":        {58 * time.Minute, "zone/eu-c comparison 9/9 0/24 bad-0,bad-1,bad-2,bad-3,bad-4,bad-5,old-0,old-1,old-2"},
+		"long before the nodes": {3 * time.Hour, crashes, "zone/eu-c comparison 6/9 0/24 bad-0,bad-1,bad-2,bad-3,bad-4,bad-5"},
+		"not ready long before": {3 * time.Hour, broken, "zone/eu-c comparison 9/9 0/24 bad-0,bad-1,bad-2,bad-3,bad-4,bad-5,old-0,old-1,old-2"},
+		"with the nodes":        {58 * time.Minute, crashes, "zone/eu-c comparison 9/9 0/24 bad-0,bad-1,bad-2,bad-3,bad-4,bad-5,old-0,old-1,old-2"},
 	} {
 		objs := fleet()[:0]
 		for i := range 9 {
@@ -35,7 +43,7 @@ func TestFailedBeforeTheZone(t *testing.T) {
 		}
 		for i := range 3 {
 			n := fmt.Sprintf("old-%d", i)
-			objs = append(objs, pod(n, of(n), on(fmt.Sprintf("node-%d", 6+i)), broken(c.d)))
+			objs = append(objs, pod(n, of(n), on(fmt.Sprintf("node-%d", 6+i)), broken(c.d), c.how(c.d)))
 		}
 		res := newWorld(t, objs).scan(t, &verdicts{}, Options{Max: 50})
 		if got := groupsOf(res); got != c.want {

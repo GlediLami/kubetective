@@ -280,9 +280,13 @@ A comparison needs at least three broken workloads. These rules keep a coinciden
 - A workload whose own facts name another reason, such as a missing ConfigMap, stays outside.
   So does one that also fails on other nodes. A full volume or a memory limit goes with the workload
   to the next node, so it is no reason to blame a node. A full disk of the node is one.
-- A workload that failed before its node did stays outside too, and keeps its own cause. The kubelet
-  needs some minutes to notice a broken node. So a pod counts as earlier when it was not ready 5
-  minutes before the node. A container that never started because of its own settings needs no such
+- A workload that failed by itself before its node did stays outside too, and keeps its own cause. It
+  needs a fault that it has on every node: settings that keep its container from starting, an image that
+  does not exist, a crash loop with exit codes, or its own limit. A pod that is only not ready stays with
+  the node, however long ago that began. A node can break its pods first and stop to report later, and
+  then its condition has the later time. An exit by SIGKILL or SIGTERM is no such fault either.
+- The kubelet needs some minutes to notice a broken node. So the fault counts as earlier when it began 5
+  minutes before that of the node. A container that never started because of its own settings needs no such
   margin. A crash loop makes a pod ready for a moment at each restart. So its age comes from its
   restarts, and from how long the kubelet waits before the next one.
 - If the same pods share a node pool and a zone, the group names both. The numbers cannot tell

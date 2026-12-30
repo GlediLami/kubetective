@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -1053,66 +1052,13 @@ func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.Sourc
 	if h := RevisionHash(pod); h != "" {
 		payload["revision_hash"] = h
 	}
-	if at := UnreadySince(pod); !at.IsZero() {
+	if at, fault := UnreadySince(pod); !at.IsZero() {
 		payload["unready_since"] = at.UTC().Format(time.RFC3339)
+		if fault != "" {
+			payload["own_fault"] = fault
+		}
 	}
 	return collect.NewObservation("pod.state", ref, ts, res, payload, 1.0)
-}
-
-// UnreadySince is when the pod stopped being ready, never got ready or began to crash, and zero for one
-// that is ready or does not say. A node that goes down marks only the pods that were
-// ready, so an earlier time belongs to a fault that was there before.
-func UnreadySince(p *corev1.Pod) time.Time {
-	for _, c := range p.Status.Conditions {
-		if c.Type == corev1.PodReady && c.Status != corev1.ConditionTrue {
-			return firstCrash(p, c.LastTransitionTime.Time)
-		}
-	}
-	return time.Time{}
-}
-
-// firstCrash goes back to when a crash loop began. Each restart makes the pod ready for a
-// moment, so the time of that change is only the one of the last crash. The kubelet waits
-// longer before each restart, so their number says how long it takes at least.
-func firstCrash(p *corev1.Pod, unready time.Time) time.Time {
-	first := unready
-	for _, s := range slices.Concat(p.Status.InitContainerStatuses, p.Status.ContainerStatuses) {
-		t := s.LastTerminationState.Terminated
-		if t == nil || t.ExitCode == 0 || t.Reason == "Unknown" { // Unknown is a node that went down
-			continue
-		}
-		w, r := s.State.Waiting, s.State.Running
-		if (w == nil || w.Reason != "CrashLoopBackOff") && (r == nil || unready.Sub(r.StartedAt.Time) >= analyze.StartupGrace*time.Second) {
-			continue
-		}
-		at := t.FinishedAt.Time
-		for i, wait := int32(1), 10*time.Second; i < s.RestartCount && wait < backOff(w); i++ {
-			at, wait = at.Add(-wait), min(2*wait, 5*time.Minute)
-			if at.Before(p.CreationTimestamp.Time) {
-				at = p.CreationTimestamp.Time
-				break
-			}
-		}
-		if at.Before(first) {
-			first = at
-		}
-	}
-	return first
-}
-
-var backOffRE = regexp.MustCompile(`^back-off (\S+) restarting`)
-
-// backOff is the wait that the kubelet is at. A short one says that the loop is young, and
-// that the other restarts are of another time.
-func backOff(w *corev1.ContainerStateWaiting) time.Duration {
-	if w != nil {
-		if m := backOffRE.FindStringSubmatch(w.Message); m != nil {
-			if d, err := time.ParseDuration(m[1]); err == nil && d < 5*time.Minute {
-				return d
-			}
-		}
-	}
-	return time.Hour // at its longest, or not known
 }
 
 // closedGates lists the readiness gates that are not open, when they are the
