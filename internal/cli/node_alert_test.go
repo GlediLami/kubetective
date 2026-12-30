@@ -145,3 +145,16 @@ func TestCommandsOfGroupsAlertsAndChanges(t *testing.T) {
 		t.Errorf("a refused list: %v", err)
 	}
 }
+
+// The name of an EKS context holds an account number. A group answer and a list
+// of changes that go to a chat show only the name of the cluster.
+func TestGroupAnswerNamesTheClusterSafely(t *testing.T) {
+	const arn = "arn:aws:eks:eu-central-1:123456789012:cluster/shop"
+	text := report.Group(&model.AlertGroup{Alerts: 2, Targets: 2}, model.ResultMeta{Cluster: arn, ClusterByContext: true}, nil)
+	if !strings.Contains(text, "Cluster: shop") || strings.Contains(text, "123456789012") {
+		t.Errorf("group:\n%s", text)
+	}
+	if got := (clusterChoice{context: arn}).headline(); got != "Cluster: shop\n" {
+		t.Errorf("changes: %q", got)
+	}
+}

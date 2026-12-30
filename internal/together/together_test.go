@@ -67,3 +67,24 @@ func TestRegistryOf(t *testing.T) {
 		}
 	}
 }
+
+// A group blames a workload only when the facts of each member do.
+func TestWhoOfAGroup(t *testing.T) {
+	workload := &model.Who{Side: model.SideWorkload, Reason: "The tag does not exist."}
+	platform := &model.Who{Side: model.SidePlatform, Reason: "The node is not ready."}
+	for name, c := range map[string]struct {
+		members []*model.Who
+		want    model.Side
+	}{
+		"all have a fact":   {[]*model.Who{workload, workload}, model.SideWorkload},
+		"one has none":      {[]*model.Who{workload, {Side: model.SideUnclear}}, model.SideUnclear},
+		"one has no answer": {[]*model.Who{workload, nil}, model.SideUnclear},
+		"two owners":        {[]*model.Who{workload, platform}, model.SideUnclear},
+		"other workloads":   {[]*model.Who{workload, {Side: model.SideWorkload, Resource: "deployment/prod/db"}}, model.SideUnclear},
+		"all platform":      {[]*model.Who{platform, platform}, model.SidePlatform},
+	} {
+		if got := Who(c.members); got.Side != c.want {
+			t.Errorf("%s: %s, want %s", name, got.Side, c.want)
+		}
+	}
+}
