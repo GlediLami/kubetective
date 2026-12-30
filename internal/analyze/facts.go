@@ -30,6 +30,26 @@ type Symptom struct {
 	Text     string
 }
 
+// ClosedGates returns the readiness gates that keep a pod from being ready. A
+// load balancer needs a moment to open one, so a young pod has none.
+func ClosedGates(o model.Observation) []string {
+	age, _ := PayloadInt64(o.Payload, "age_seconds")
+	if o.Kind != "pod.state" || age < StartupGrace {
+		return nil
+	}
+	return PayloadStrings(o.Payload, "closed_gates")
+}
+
+// BrokenPods reports whether a pod is visibly broken.
+func BrokenPods(obs []model.Observation) bool {
+	for _, s := range Symptoms(obs) {
+		if s.Resource.Kind == "pod" {
+			return true
+		}
+	}
+	return false
+}
+
 // Symptoms lists what is visibly broken. The engine uses it to tell "healthy"
 // from "broken, and no analyzer knows why". Order follows the observations.
 func Symptoms(obs []model.Observation) []Symptom {
@@ -55,6 +75,9 @@ func Symptoms(obs []model.Observation) []Symptom {
 	for _, o := range obs {
 		switch o.Kind {
 		case "pod.state":
+			if gates := ClosedGates(o); len(gates) > 0 {
+				add(o.Resource, "%s waits for the readiness gate %s", o.Resource, strings.Join(gates, ", "))
+			}
 			switch str(o.Payload, "phase") {
 			case "Failed":
 				add(o.Resource, "%s failed %s", o.Resource, paren(str(o.Payload, "reason")))
@@ -268,7 +291,9 @@ type Dependency struct {
 	// RootService is set when the pods behind Service are themselves waiting
 	// for another service that is down.
 	RootService string
-	Observation model.Observation
+	// ScaledToZero is the workload behind the service, when it has no replicas.
+	ScaledToZero string
+	Observation  model.Observation
 }
 
 // BlockedDependencies returns, per pod, the services it calls that a
@@ -347,6 +372,7 @@ func DeadDependencies(obs []model.Observation) map[string][]Dependency {
 			FailingPod:    str(o.Payload, "failing_pod"),
 			FailingReason: str(o.Payload, "failing_reason"),
 			RootService:   str(o.Payload, "root_service"),
+			ScaledToZero:  str(o.Payload, "scaled_to_zero"),
 			Observation:   o,
 		})
 	}

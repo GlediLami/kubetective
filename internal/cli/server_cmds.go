@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/pprof"
 	"os"
@@ -44,19 +45,28 @@ func newServeCmd() *cobra.Command {
 		kubeCtx     string
 		enablePprof bool
 		demoData    bool
+		token       string
+		noAuth      bool
+		perMinute   int
 	)
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Run the web console and the REST API",
 		Long: `Runs the web console on / and the REST API. The console reads recorded
-incidents and never changes the cluster. There is no login, so keep the port
-private. Try it without a cluster: kubetective serve --demo
+incidents and never changes the cluster. Try it without a cluster:
+kubetective serve --demo
+
+Without a token everybody who reaches the port can read incidents and start
+investigations. Set KUBETECTIVE_SERVER_TOKEN (or --auth-token, which other
+users of the machine can see in the process list), and every request needs
+"Authorization: Bearer <token>". The console asks for it. Use TLS in front of it.
 
   POST /v1/investigate   run an investigation
   GET  /v1/incidents     list recorded incidents
   GET  /v1/incidents/{id} read a full incident record
   GET  /v1/incidents/{id}/report  the record, analyzed by this version
   POST /v1/scan          rank everything that is broken right now
+  GET  /openapi.json     description of this API
   GET  /healthz          liveness
   POST /v1/alerts/{alertmanager|grafana|pagerduty|slack}
                          investigate an alert and answer it in its thread.
@@ -67,6 +77,10 @@ Gracefully drains on SIGINT/SIGTERM. With --pprof, runtime profiling
 endpoints are exposed under /debug/pprof/ (cpu/mem dumps for on-call
 debugging - only enable when you need a profile).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			guard, err := serverGuard(token, cmd.Flags().Changed("auth-token"), noAuth || demoData && token == "", perMinute)
+			if err != nil {
+				return err
+			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			var rest *server.REST
@@ -107,7 +121,10 @@ debugging - only enable when you need a profile).`,
 				handler = mux
 			}
 
-			srv := &http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+			if guard.Token == "" && !noAuth && !loopback(listen) {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: no login, and %s can be reached from other machines. Set KUBETECTIVE_SERVER_TOKEN, listen on 127.0.0.1:8080, or say --no-auth\n", listen)
+			}
+			srv := &http.Server{Addr: listen, Handler: guard.Wrap(handler), ReadHeaderTimeout: 10 * time.Second}
 			errCh := make(chan error, 1)
 			go func() {
 				slog.Info("serve listening", "addr", listen, "pprof", enablePprof)
@@ -133,8 +150,35 @@ debugging - only enable when you need a profile).`,
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "kubeconfig path")
 	cmd.Flags().StringVar(&kubeCtx, "context", "", "kubeconfig context")
 	cmd.Flags().BoolVar(&demoData, "demo", false, "show sample incidents without a cluster, on 127.0.0.1")
+	cmd.Flags().StringVar(&token, "auth-token", "", "bearer token that every request needs (better: KUBETECTIVE_SERVER_TOKEN)")
+	cmd.Flags().BoolVar(&noAuth, "no-auth", false, "run without a login, even when KUBETECTIVE_SERVER_TOKEN is set")
+	cmd.Flags().IntVar(&perMinute, "rate-limit", 60, "investigations and scans per minute and client address (0 = no limit)")
+	cmd.MarkFlagsMutuallyExclusive("auth-token", "no-auth")
 	cmd.Flags().BoolVar(&enablePprof, "pprof", false, "expose pprof profiling endpoints on /debug/pprof/")
 	return cmd
+}
+
+// serverGuard reads who may use the server.
+func serverGuard(token string, given, noAuth bool, perMinute int) (*server.Guard, error) {
+	if perMinute < 0 {
+		return nil, fmt.Errorf("--rate-limit cannot be negative")
+	}
+	if !given && !noAuth {
+		token, given = os.LookupEnv("KUBETECTIVE_SERVER_TOKEN")
+	}
+	token = strings.TrimSpace(token)
+	if given && token == "" {
+		// A variable that was not filled in must not open the server.
+		return nil, fmt.Errorf("the server token is empty. Set one, unset KUBETECTIVE_SERVER_TOKEN, or say --no-auth")
+	}
+	return &server.Guard{Token: token, PerMinute: perMinute}, nil
+}
+
+// loopback reports whether only this machine can reach the address.
+func loopback(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	ip := net.ParseIP(host)
+	return err == nil && (host == "localhost" || ip != nil && ip.IsLoopback())
 }
 
 // demoServer serves the recordings of the demo command from dir.
@@ -301,16 +345,26 @@ func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
 func newIncidentsCmd() *cobra.Command {
 	var topN int
 	var cluster string
+	var only incidentFilter
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List recorded incidents, newest first",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ids, err := record.NewDefaultStore().List()
+			store := record.NewDefaultStore()
+			ids, err := store.List()
 			if err != nil {
 				return err
 			}
 			if len(ids) == 0 {
 				fmt.Println("no incidents recorded yet")
+				return nil
+			}
+			if ids, err = only.apply(cmd.Context(), store, ids); err != nil {
+				return err
+			}
+			if len(ids) == 0 {
+				fmt.Fprintln(cmd.ErrOrStderr(), "no incidents match the filters")
 				return nil
 			}
 			for _, id := range ids {
@@ -409,8 +463,12 @@ severity, and time window. Memory-before-AI: the same store that powers
 	cmd := &cobra.Command{
 		Use:   "incidents",
 		Short: "List recorded incidents",
+		Args:  cobra.NoArgs,
 		RunE:  list.RunE,
 	}
+	only.flags(cmd)
+	only.flags(list)
+	cmd.AddCommand(newIncidentsRmCmd(), newIncidentsPruneCmd())
 	var resolvedBy string
 	resolve := &cobra.Command{
 		Use:   "resolve <incident-id> <what fixed it>",

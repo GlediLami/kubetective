@@ -27,13 +27,16 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/crashloop"
 	"github.com/GlediLami/kubetective/internal/analyze/createblocked"
 	"github.com/GlediLami/kubetective/internal/analyze/custom"
+	"github.com/GlediLami/kubetective/internal/analyze/customresource"
 	"github.com/GlediLami/kubetective/internal/analyze/dns"
+	"github.com/GlediLami/kubetective/internal/analyze/drain"
 	"github.com/GlediLami/kubetective/internal/analyze/eviction"
 	"github.com/GlediLami/kubetective/internal/analyze/hpa"
 	"github.com/GlediLami/kubetective/internal/analyze/imagepull"
 	"github.com/GlediLami/kubetective/internal/analyze/initblocked"
 	"github.com/GlediLami/kubetective/internal/analyze/job"
 	"github.com/GlediLami/kubetective/internal/analyze/loadbalancer"
+	"github.com/GlediLami/kubetective/internal/analyze/logcause"
 	"github.com/GlediLami/kubetective/internal/analyze/missingref"
 	"github.com/GlediLami/kubetective/internal/analyze/netpolicy"
 	"github.com/GlediLami/kubetective/internal/analyze/nodenotready"
@@ -41,10 +44,13 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/oom"
 	"github.com/GlediLami/kubetective/internal/analyze/probe"
 	"github.com/GlediLami/kubetective/internal/analyze/pvc"
+	"github.com/GlediLami/kubetective/internal/analyze/readinessgate"
+	"github.com/GlediLami/kubetective/internal/analyze/rollout"
 	"github.com/GlediLami/kubetective/internal/analyze/route"
 	"github.com/GlediLami/kubetective/internal/analyze/sandbox"
 	"github.com/GlediLami/kubetective/internal/analyze/scheduling"
 	"github.com/GlediLami/kubetective/internal/analyze/service"
+	"github.com/GlediLami/kubetective/internal/analyze/suspended"
 	"github.com/GlediLami/kubetective/internal/analyze/terminating"
 	"github.com/GlediLami/kubetective/internal/analyze/upstream"
 	"github.com/GlediLami/kubetective/internal/analyze/volumeattach"
@@ -252,6 +258,12 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(route.New())
 	ar.Register(certificate.New())
 	ar.Register(configregression.New())
+	ar.Register(rollout.New())
+	ar.Register(drain.New())
+	ar.Register(customresource.New())
+	ar.Register(logcause.New())
+	ar.Register(readinessgate.New())
+	ar.Register(suspended.New())
 	for _, r := range customRules {
 		ar.Register(r)
 	}
@@ -551,28 +563,41 @@ func newBenchmarkCmd() *cobra.Command {
 	var (
 		scenariosDir string
 		adopt        bool
+		filter       string
+		verbose      bool
 	)
 	cmd := &cobra.Command{
 		Use:   "benchmark [suite]",
 		Short: "Run the scenario benchmark gate",
 		Long: `Replays every scenario in scenarios/ through the engine and asserts the
 ground truth (top hypothesis category, minimum score, expected findings).
-Exit code 1 if any scenario fails - this is the analyzer contribution gate.`,
+Exit code 1 if any scenario fails - this is the analyzer contribution gate.
+
+While you write an analyzer, run only its scenarios and look at the evidence:
+  kubetective benchmark --filter oom --verbose`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
 				scenariosDir = args[0]
 			}
-			suite, err := benchmark.RunSuite(cmd.Context(), scenariosDir, func(cs ...collect.Collector) api.Investigator {
+			if adopt && filter != "" {
+				return fmt.Errorf("--adopt needs the whole suite, not a part of it")
+			}
+			suite, err := benchmark.RunSome(cmd.Context(), scenariosDir, filter, func(cs ...collect.Collector) api.Investigator {
 				return newEngine(cs...)
 			})
 			if err != nil {
 				return err
 			}
+			if verbose {
+				renderEvidence(cmd.OutOrStdout(), suite)
+			}
 			return renderBenchmark(suite, adopt)
 		},
 	}
 	cmd.Flags().StringVar(&scenariosDir, "scenarios", "scenarios", "directory containing benchmark scenarios")
+	cmd.Flags().StringVar(&filter, "filter", "", "run only these scenarios: a name, a part of it, or a pattern such as 'oom*'")
+	cmd.Flags().BoolVar(&verbose, "verbose", false, "print every hypothesis with its evidence")
 	cmd.Flags().BoolVar(&adopt, "adopt", false, "persist the validated calibration temperature to the config file")
 	return cmd
 }

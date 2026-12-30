@@ -146,6 +146,15 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			})
 		}
 	}
+	for _, o := range observations {
+		if n, _ := analyze.PayloadInt64(o.Payload, "count"); o.Kind == "customresource.unread" && n > 0 {
+			res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{
+				Category:    "custom-resources-unread",
+				Description: fmt.Sprintf("could not list %d kind(s) of custom resources, such as %s, because of missing rights or time. If an operator should create what is missing, its resource was not checked", n, strings.Join(analyze.PayloadStrings(o.Payload, "resources"), ", ")),
+			})
+			break // the same for every pod
+		}
+	}
 	if top := score.Top(hypotheses); top == nil {
 		// Nothing matched. If something is visibly broken, say that the cause
 		// is unknown. Naming a cause the evidence does not support is worse

@@ -113,6 +113,17 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			severity = model.SevHigh
 			title = "Service selector mismatch - ready pods not in endpoints"
 		}
+		off, _ := s.obs.Payload["scaled_to_zero"].(string)
+		if off != "" {
+			claim := fmt.Sprintf("Service %s has no pods, because %s is scaled to 0", res.Name, off)
+			c := analyze.NewCase("service", res.Name)
+			c.For("scaled", off+" has the labels of the service and 0 replicas", weightNoEndpoints+weightMismatch)
+			c.For("noendpoints", "0 ready endpoints", weightPods)
+			hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatScaledDown))
+			evidence = append(evidence, c.Evidence()...)
+			findings = append(findings, model.Finding{ID: "service." + res.Name, Analyzer: a.ID(), Severity: model.SevWarning, Title: "The workload behind the service is scaled to 0", Description: claim, Timestamp: s.obs.Timestamp})
+			continue
+		}
 		if noMatch {
 			severity = model.SevHigh
 			title = "Service selector matches no pods"

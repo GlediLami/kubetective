@@ -1,0 +1,16 @@
+name: live-rbac-denied
+description: >-
+  RECORDED LIVE. A controller crashes, because its ServiceAccount may not list pods.
+ground_truth:
+  root_cause: >-
+    A Role for this ServiceAccount is missing.
+  top_hypothesis_category: permission-denied
+  min_score: 0.90
+  expected_finding_analyzers: [logcause]
+  expected_status: CRASHLOOPBACKOFF
+mutations:
+  - name: without-the-log
+    reason: >-
+      Only the log names the denied call.
+    remove_kinds: [log.snippet]
+    expect_category: crashloop

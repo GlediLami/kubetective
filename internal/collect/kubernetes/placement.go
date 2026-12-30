@@ -1,0 +1,473 @@
+package kubernetes
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/selection"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/klog/v2"
+
+	"github.com/GlediLami/kubetective/internal/collect"
+	"github.com/GlediLami/kubetective/internal/model"
+)
+
+// Where a pod could run, and what keeps a node from being drained. The message
+// of the scheduler only counts nodes per reason. It does not say that the one
+// node that would fit is the cordoned one, so the nodes are compared here.
+
+const (
+	// nodeCap: a list that is not complete cannot prove that no node fits.
+	nodeCap = 2000
+	// maxNames bounds every list of names in an observation.
+	maxNames = 5
+)
+
+type nodeList struct {
+	items []corev1.Node
+	ok    bool
+}
+
+// allNodes lists the nodes once per collection. ok is false when they cannot be
+// listed, or when there are too many to list.
+func (c *run) allNodes(ctx context.Context) ([]corev1.Node, bool) {
+	if c.nodes == nil {
+		l := &nodeList{}
+		if list, err := c.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: nodeCap}); err == nil && list.Continue == "" {
+			l.items, l.ok = list.Items, true
+			sort.Slice(l.items, func(i, j int) bool { return l.items[i].Name < l.items[j].Name })
+		}
+		c.nodes = l
+	}
+	return c.nodes.items, c.nodes.ok
+}
+
+// placementObservation compares a pod that has no node with every node. A
+// candidate is a node with the right labels that is large enough.
+func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res model.ResourceRef) []model.Observation {
+	if pod.Spec.NodeName != "" || pod.Status.Phase != corev1.PodPending || pod.DeletionTimestamp != nil {
+		return nil
+	}
+	ref := model.SourceRef{System: "k8s", Query: "GET /api/v1/nodes"}
+	emit := func(p map[string]any) []model.Observation {
+		return []model.Observation{collect.NewObservation("scheduling.nodes", ref, pod.CreationTimestamp.Time, res, p, 1.0)}
+	}
+	if len(pod.Spec.SchedulingGates) > 0 {
+		var gates []string
+		for _, g := range pod.Spec.SchedulingGates {
+			gates = append(gates, g.Name)
+		}
+		return emit(map[string]any{"gates": gates})
+	}
+	nodes, ok := c.allNodes(ctx)
+	if !ok || len(nodes) == 0 {
+		return nil
+	}
+	want := podRequests(pod)
+	matching := 0
+	var candidates []*corev1.Node
+	largest := corev1.ResourceList{}
+	offered := map[corev1.ResourceName]int{}
+	for i := range nodes {
+		n := &nodes[i]
+		if !nodeSelected(pod, n) {
+			continue
+		}
+		matching++
+		fits := true
+		for name, q := range want {
+			have := n.Status.Allocatable[name]
+			if !have.IsZero() {
+				offered[name]++
+			}
+			if cur, seen := largest[name]; !seen || have.Cmp(cur) > 0 {
+				largest[name] = have
+			}
+			fits = fits && q.Cmp(have) <= 0
+		}
+		if fits {
+			candidates = append(candidates, n)
+		}
+	}
+	payload := map[string]any{"nodes": len(nodes), "matching": matching, "candidates": len(candidates)}
+	if s := selectorText(pod); s != "" {
+		payload["selector"] = s
+	}
+	var resources []map[string]any
+	if matching > 0 {
+		for name, q := range want {
+			l := largest[name]
+			resources = append(resources, map[string]any{"name": string(name), "request": q.String(), "largest": l.String(), "offered_by": offered[name], "too_large": q.Cmp(l) > 0})
+		}
+		sort.Slice(resources, func(i, j int) bool { return resources[i]["name"].(string) < resources[j]["name"].(string) })
+		payload["resources"] = resources
+	}
+	var cordoned []string
+	var open []*corev1.Node
+	taints := map[string]int{}
+	for _, n := range candidates {
+		if n.Spec.Unschedulable && !tolerates(pod, &corev1.Taint{Key: corev1.TaintNodeUnschedulable, Effect: corev1.TaintEffectNoSchedule}) {
+			cordoned = append(cordoned, n.Name)
+			continue
+		}
+		if t := untolerated(pod, n); t != "" {
+			taints[t]++
+			continue
+		}
+		open = append(open, n)
+	}
+	payload["open"], payload["cordoned"] = len(open), len(cordoned)
+	if len(cordoned) > 0 {
+		payload["cordoned_nodes"] = firstNames(cordoned)
+	}
+	if len(taints) > 0 {
+		var list []map[string]any
+		for t, n := range taints {
+			list = append(list, map[string]any{"taint": t, "nodes": n})
+		}
+		sort.Slice(list, func(i, j int) bool { return list[i]["taint"].(string) < list[j]["taint"].(string) })
+		payload["untolerated"] = list
+	}
+	if h := c.holders(ctx, open, func(p *corev1.Pod) bool { return sharesDevice(want, podRequests(p)) }, hasDevice(want)); len(h) > 0 {
+		payload["holders"] = h
+	}
+	if ports := hostPorts(pod); len(ports) > 0 {
+		var names []string
+		for p := range ports {
+			names = append(names, p)
+		}
+		sort.Strings(names)
+		payload["host_ports"] = names
+		taken := map[string]bool{}
+		if h := c.holders(ctx, open, func(p *corev1.Pod) bool {
+			for port := range hostPorts(p) {
+				if ports[port] {
+					taken[port] = true
+				}
+			}
+			return sharesPort(ports, hostPorts(p))
+		}, true); len(h) > 0 {
+			payload["port_holders"] = h
+			names = nil
+			for p := range taken {
+				names = append(names, p)
+			}
+			sort.Strings(names)
+			payload["taken_ports"] = names
+		}
+	}
+	return emit(payload)
+}
+
+// extended reports a device such as nvidia.com/gpu, which a device plugin offers.
+func extended(name corev1.ResourceName) bool {
+	return strings.Contains(string(name), "/") && !strings.HasPrefix(string(name), "kubernetes.io/")
+}
+
+func hasDevice(l corev1.ResourceList) bool {
+	for name := range l {
+		if extended(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func sharesDevice(a, b corev1.ResourceList) bool {
+	for name := range a {
+		if q, ok := b[name]; ok && extended(name) && !q.IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
+func sharesPort(a, b map[string]bool) bool {
+	for p := range a {
+		if b[p] {
+			return true
+		}
+	}
+	return false
+}
+
+// hostPorts lists the ports a pod opens on its node, like "18080/TCP".
+func hostPorts(pod *corev1.Pod) map[string]bool {
+	out := map[string]bool{}
+	for i := range pod.Spec.Containers {
+		for _, p := range pod.Spec.Containers[i].Ports {
+			if p.HostPort > 0 {
+				proto := p.Protocol
+				if proto == "" {
+					proto = corev1.ProtocolTCP
+				}
+				out[fmt.Sprintf("%d/%s", p.HostPort, proto)] = true
+			}
+		}
+	}
+	return out
+}
+
+// holders names the pods on the given nodes that have what the pod needs. With
+// more than a few nodes the names say little, so they are left out.
+func (c *run) holders(ctx context.Context, nodes []*corev1.Node, has func(*corev1.Pod) bool, relevant bool) []string {
+	if !relevant || len(nodes) > maxNames {
+		return nil
+	}
+	var out []string
+	for _, n := range nodes {
+		pods, ok := c.nodePods[n.Name]
+		if !ok {
+			l, err := c.client.CoreV1().Pods("").List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + n.Name, Limit: podListCap})
+			if err == nil {
+				pods = l.Items
+			}
+			c.nodePods[n.Name] = pods
+		}
+		for i := range pods {
+			p := &pods[i]
+			if p.Spec.NodeName == n.Name && p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed && has(p) {
+				out = append(out, p.Namespace+"/"+p.Name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return firstNames(out)
+}
+
+func firstNames(l []string) []string {
+	if len(l) > maxNames {
+		return l[:maxNames]
+	}
+	return l
+}
+
+// podRequests is what the scheduler looks for: the sum of the containers, or
+// the largest init container if that needs more.
+func podRequests(pod *corev1.Pod) corev1.ResourceList {
+	sum := corev1.ResourceList{}
+	add := func(l corev1.ResourceList) {
+		for name, q := range l {
+			cur := sum[name]
+			cur.Add(q)
+			sum[name] = cur
+		}
+	}
+	for i := range pod.Spec.Containers {
+		add(requestsOf(&pod.Spec.Containers[i]))
+	}
+	for i := range pod.Spec.InitContainers {
+		if r := pod.Spec.InitContainers[i].RestartPolicy; r != nil && *r == corev1.ContainerRestartPolicyAlways {
+			add(requestsOf(&pod.Spec.InitContainers[i]))
+		}
+	}
+	for i := range pod.Spec.InitContainers {
+		for name, q := range requestsOf(&pod.Spec.InitContainers[i]) {
+			if cur := sum[name]; q.Cmp(cur) > 0 {
+				sum[name] = q
+			}
+		}
+	}
+	add(pod.Spec.Overhead)
+	for name, q := range sum {
+		if q.IsZero() {
+			delete(sum, name)
+		}
+	}
+	return sum
+}
+
+// requestsOf fills in the limit where no request is given, as the API server does.
+func requestsOf(ctr *corev1.Container) corev1.ResourceList {
+	out := corev1.ResourceList{}
+	for name, q := range ctr.Resources.Limits {
+		out[name] = q
+	}
+	for name, q := range ctr.Resources.Requests {
+		out[name] = q
+	}
+	return out
+}
+
+// nodeSelected reports whether the labels of a node are the ones the pod asks for.
+func nodeSelected(pod *corev1.Pod, n *corev1.Node) bool {
+	if !labelsMatch(pod.Spec.NodeSelector, n.Labels) {
+		return false
+	}
+	a := pod.Spec.Affinity
+	if a == nil || a.NodeAffinity == nil || a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
+		return true
+	}
+	for _, term := range a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
+		if len(term.MatchExpressions)+len(term.MatchFields) > 0 &&
+			expressionsMatch(term.MatchExpressions, n.Labels) && expressionsMatch(term.MatchFields, map[string]string{"metadata.name": n.Name}) {
+			return true
+		}
+	}
+	return false
+}
+
+var nodeOperators = map[corev1.NodeSelectorOperator]selection.Operator{
+	corev1.NodeSelectorOpIn: selection.In, corev1.NodeSelectorOpNotIn: selection.NotIn, corev1.NodeSelectorOpExists: selection.Exists,
+	corev1.NodeSelectorOpDoesNotExist: selection.DoesNotExist, corev1.NodeSelectorOpGt: selection.GreaterThan, corev1.NodeSelectorOpLt: selection.LessThan,
+}
+
+func expressionsMatch(list []corev1.NodeSelectorRequirement, have map[string]string) bool {
+	for _, e := range list {
+		r, err := labels.NewRequirement(e.Key, nodeOperators[e.Operator], e.Values)
+		if err != nil || !r.Matches(labels.Set(have)) {
+			return false
+		}
+	}
+	return true
+}
+
+func selectorText(pod *corev1.Pod) string {
+	var parts []string
+	for k, v := range pod.Spec.NodeSelector {
+		parts = append(parts, k+"="+v)
+	}
+	sort.Strings(parts)
+	if a := pod.Spec.Affinity; a != nil && a.NodeAffinity != nil && a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
+		for _, term := range a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
+			for _, e := range term.MatchExpressions {
+				parts = append(parts, strings.TrimSpace(e.Key+" "+string(e.Operator)+" "+strings.Join(e.Values, ",")))
+			}
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// untolerated returns the first taint that keeps the pod off a node.
+func untolerated(pod *corev1.Pod, n *corev1.Node) string {
+	for i := range n.Spec.Taints {
+		t := &n.Spec.Taints[i]
+		if t.Effect == corev1.TaintEffectPreferNoSchedule || t.Key == corev1.TaintNodeUnschedulable {
+			continue
+		}
+		if !tolerates(pod, t) {
+			return t.ToString()
+		}
+	}
+	return ""
+}
+
+func tolerates(pod *corev1.Pod, t *corev1.Taint) bool {
+	for i := range pod.Spec.Tolerations {
+		if pod.Spec.Tolerations[i].ToleratesTaint(klog.Background(), t, true) {
+			return true
+		}
+	}
+	return false
+}
+
+// budgetObservations reports a PodDisruptionBudget that keeps the pod on a node
+// that was cordoned, so a drain of that node cannot finish. A budget without
+// room is normal for one replica, and only matters then.
+func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.Observation {
+	if pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil {
+		return nil
+	}
+	budgets, ok := c.budgets[pod.Namespace]
+	if !ok {
+		if list, err := c.client.PolicyV1().PodDisruptionBudgets(pod.Namespace).List(ctx, metav1.ListOptions{}); err == nil {
+			budgets = list.Items
+		}
+		c.budgets[pod.Namespace] = budgets
+	}
+	var out []model.Observation
+	for i := range budgets {
+		b := &budgets[i]
+		if !BudgetFull(b) || !guards(b, pod) || !c.cordoned(ctx, pod.Spec.NodeName) {
+			continue
+		}
+		rule := ""
+		if v := b.Spec.MinAvailable; v != nil {
+			rule = "minAvailable " + v.String()
+		} else if v := b.Spec.MaxUnavailable; v != nil {
+			rule = "maxUnavailable " + v.String()
+		}
+		out = append(out, collect.NewObservation("pdb.blocking", model.SourceRef{System: "k8s", Query: "list poddisruptionbudgets"}, b.CreationTimestamp.Time,
+			model.ResourceRef{Kind: "pdb", Namespace: b.Namespace, Name: b.Name}, map[string]any{
+				"node": pod.Spec.NodeName, "pod": pod.Name, "rule": rule,
+				"healthy": b.Status.CurrentHealthy, "desired_healthy": b.Status.DesiredHealthy, "expected": b.Status.ExpectedPods,
+			}, 1.0))
+	}
+	return out
+}
+
+// BudgetFull reports a budget that allows no eviction right now.
+func BudgetFull(b *policyv1.PodDisruptionBudget) bool {
+	return b.Status.DisruptionsAllowed == 0 && b.Status.ExpectedPods > 0 && b.Status.ObservedGeneration >= b.Generation
+}
+
+// guards reports whether a budget without room keeps a drain from evicting a pod.
+func guards(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
+	if pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != "" {
+		return false // the eviction API ignores the budget for these
+	}
+	for _, o := range pod.OwnerReferences {
+		if o.Kind == "DaemonSet" || o.Kind == "Node" {
+			return false // a drain leaves them where they are
+		}
+	}
+	for _, cond := range pod.Status.Conditions {
+		if cond.Type == corev1.PodReady && cond.Status != corev1.ConditionTrue {
+			policy := b.Spec.UnhealthyPodEvictionPolicy
+			if policy != nil && *policy == policyv1.AlwaysAllow || b.Status.CurrentHealthy >= b.Status.DesiredHealthy {
+				return false
+			}
+		}
+	}
+	return budgetSelects(b, pod)
+}
+
+func budgetSelects(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
+	s, err := metav1.LabelSelectorAsSelector(b.Spec.Selector)
+	return err == nil && s.Matches(labels.Set(pod.Labels))
+}
+
+func (c *run) cordoned(ctx context.Context, name string) bool {
+	nodes, _ := c.allNodes(ctx)
+	for i := range nodes {
+		if nodes[i].Name == name {
+			return nodes[i].Spec.Unschedulable
+		}
+	}
+	return false
+}
+
+// DrainBlocked returns one pod per budget that has no room and guards a pod on a
+// cordoned node.
+func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []*policyv1.PodDisruptionBudget) []*corev1.Pod {
+	if len(budgets) == 0 {
+		return nil
+	}
+	c := New(client).newRun(time.Time{})
+	nodes, _ := c.allNodes(ctx)
+	any := false
+	for i := range nodes {
+		any = any || nodes[i].Spec.Unschedulable
+	}
+	if !any {
+		return nil
+	}
+	var out []*corev1.Pod
+	for _, b := range budgets {
+		pods, _ := c.podsInNamespace(ctx, b.Namespace)
+		for i := range pods {
+			if p := &pods[i]; guards(b, p) && c.cordoned(ctx, p.Spec.NodeName) {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	return out
+}

@@ -1,0 +1,712 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-queue}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-ledger}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-logs}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-hostport}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-frontdoor}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-search}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-single}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-pair}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-reports}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-vision}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-train}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-llm}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-embed}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-diffusion}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-ingest}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-api}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-batch}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-orders}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-dbs}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-operators}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-archive}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-secured}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-limits}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-scratch}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-cart}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-shared}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-identity}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-watcher}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-edgebin}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-healthy}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-idle}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: b-webhook}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: queue, namespace: b-queue}
+spec:
+  replicas: 3
+  serviceName: queue
+  selector: {matchLabels: {app: queue}}
+  template:
+    metadata: {labels: {app: queue}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","echo queue ready; sleep 36000"]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: ledger, namespace: b-ledger}
+spec:
+  replicas: 2
+  serviceName: ledger
+  selector: {matchLabels: {app: ledger}}
+  template:
+    metadata: {labels: {app: ledger}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","echo v1; sleep 36000"]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: shipper, namespace: b-logs}
+spec:
+  updateStrategy: {type: OnDelete}
+  selector: {matchLabels: {app: shipper}}
+  template:
+    metadata: {labels: {app: shipper}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","echo v1; sleep 36000"]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: proxy-a, namespace: b-hostport}
+spec:
+  selector: {matchLabels: {app: proxy-a}}
+  template:
+    metadata: {labels: {app: proxy-a}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+        ports: [{containerPort: 8080, hostPort: 18080}]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: proxy-b, namespace: b-hostport}
+spec:
+  selector: {matchLabels: {app: proxy-b}}
+  template:
+    metadata: {labels: {app: proxy-b}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+        ports: [{containerPort: 8080, hostPort: 18080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: frontdoor, namespace: b-frontdoor}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: frontdoor}}
+  template:
+    metadata: {labels: {app: frontdoor}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: search, namespace: b-search}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: search}}
+  template:
+    metadata: {labels: {app: search}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: page, namespace: b-search}
+data: {index.html: ok}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: session, namespace: b-single}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: session}}
+  template:
+    metadata: {labels: {app: session}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: drain}
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: session, namespace: b-single}
+spec: {minAvailable: 1, selector: {matchLabels: {app: session}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gateway, namespace: b-pair}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: gateway}}
+  template:
+    metadata: {labels: {app: gateway}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: drain}
+      volumes: [{name: shared, hostPath: {path: /tmp/b-pair, type: DirectoryOrCreate}}]
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","case $(hostname) in *) [ -f /shared/lock ] && { echo \"fatal: another instance holds /shared/lock\"; exit 1; }; touch /shared/lock; echo serving; sleep 36000;; esac"]
+        volumeMounts: [{name: shared, mountPath: /shared}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: gateway, namespace: b-pair}
+spec: {minAvailable: 1, selector: {matchLabels: {app: gateway}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: reports, namespace: b-reports}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: reports}}
+  template:
+    metadata: {labels: {app: reports}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: drain}
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: detector, namespace: b-vision}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: detector}}
+  template:
+    metadata: {labels: {app: detector}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+        resources: {limits: {amd.com/gpu: 1}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: trainer, namespace: b-train}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: trainer}}
+  template:
+    metadata: {labels: {app: trainer}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      tolerations: [{key: nvidia.com/gpu, operator: Exists}]
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+        resources: {limits: {nvidia.com/gpu: 1}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: chat, namespace: b-llm}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: chat}}
+  template:
+    metadata: {labels: {app: chat}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","for i in $(seq 1 60); do echo \"loading model weights: shard $i/60\"; sleep 3; done; exec httpd -f -p 8000"]
+        startupProbe: {httpGet: {path: /, port: 8000}, periodSeconds: 5, failureThreshold: 4}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: embedder, namespace: b-embed}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: embedder}}
+  template:
+    metadata: {labels: {app: embedder}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+        resources: {limits: {nvidia.com/gpu: 1}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: diffusion, namespace: b-diffusion}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: diffusion}}
+  template:
+    metadata: {labels: {app: diffusion}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","echo \"loading stable-diffusion-xl on cuda:0\"; sleep 4; echo \"torch.cuda.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.50 GiB. GPU 0 has a total capacity of 7.79 GiB of which 1.12 GiB is free.\" >&2; exit 1"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ingest, namespace: b-ingest}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: ingest}}
+  template:
+    metadata: {labels: {app: ingest}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+        resources: {requests: {cpu: 10m}}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: ingest, namespace: b-ingest}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: ingest}
+  minReplicas: 1
+  maxReplicas: 10
+  metrics: [{type: External, external: {metric: {name: queue_depth}, target: {type: AverageValue, averageValue: "10"}}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, namespace: b-api}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: api}}
+  template:
+    metadata: {labels: {app: api}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: api, namespace: b-api}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: api}
+  minReplicas: 1
+  maxReplicas: 5
+  metrics: [{type: Resource, resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: render, namespace: b-batch}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: render}}
+  template:
+    metadata: {labels: {app: render}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+        resources: {requests: {cpu: "96"}}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: databases.data.example.com}
+spec:
+  group: data.example.com
+  scope: Namespaced
+  names: {kind: Database, plural: databases, singular: database}
+  versions:
+  - name: v1
+    served: true
+    storage: true
+    subresources: {status: {}}
+    schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: database-operator, namespace: b-operators}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: database-operator}}
+  template:
+    metadata: {labels: {app: database-operator}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","echo starting database-operator; sleep 2; echo \"error: cannot read license key: LICENSE_KEY is empty\"; exit 1"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: orders, namespace: b-orders}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: orders}}
+  template:
+    metadata: {labels: {app: orders}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+        envFrom: [{secretRef: {name: orders-db-credentials}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: billing, namespace: b-dbs}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: billing}}
+  template:
+    metadata: {labels: {app: billing}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","echo waiting for database billing-db; sleep 36000"]
+        readinessProbe: {exec: {command: ["sh","-c","nc -z -w1 billing-db 5432"]}, periodSeconds: 5}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: old-exports, namespace: b-archive}
+data: {a: b}
+---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata: {name: v1.legacy.example.com}
+spec: {group: legacy.example.com, version: v1, groupPriorityMinimum: 100, versionPriority: 10, insecureSkipTLSVerify: true, service: {name: legacy-api, namespace: b-operators, port: 443}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: legacy-api, namespace: b-operators}
+spec: {selector: {app: legacy-api}, ports: [{port: 443, targetPort: 8443}]}
+---
+apiVersion: v1
+kind: LimitRange
+metadata: {name: small-pods, namespace: b-limits}
+spec: {limits: [{type: Container, max: {memory: 256Mi}}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cache, namespace: b-limits}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: cache}}
+  template:
+    metadata: {labels: {app: cache}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+        resources: {limits: {memory: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: transcode, namespace: b-scratch}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: transcode}}
+  template:
+    metadata: {labels: {app: transcode}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      volumes: [{name: scratch, emptyDir: {sizeLimit: 20Mi}}]
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","echo transcoding; dd if=/dev/zero of=/scratch/out bs=1M count=80 2>/dev/null; sleep 36000"]
+        volumeMounts: [{name: scratch, mountPath: /scratch}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: pricing, namespace: b-cart}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: pricing}}
+  template:
+    metadata: {labels: {app: pricing}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: pricing, namespace: b-cart}
+spec: {selector: {app: pricing}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cart, namespace: b-cart}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: cart}}
+  template:
+    metadata: {labels: {app: cart}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","echo cart up; sleep 36000"]
+        env: [{name: PRICING_URL, value: "http://pricing:9090"}]
+        readinessProbe: {exec: {command: ["sh","-c","nc -z -w2 pricing 9090"]}, periodSeconds: 5, timeoutSeconds: 4}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: uploads, namespace: b-shared}
+spec: {accessModes: [ReadWriteMany], resources: {requests: {storage: 100Mi}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: uploads, namespace: b-shared}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: uploads}}
+  template:
+    metadata: {labels: {app: uploads}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      volumes: [{name: u, persistentVolumeClaim: {claimName: uploads}}]
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+        volumeMounts: [{name: u, mountPath: /u}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tokens, namespace: b-identity}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: tokens}}
+  template:
+    metadata: {labels: {app: tokens}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      serviceAccountName: token-issuer
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: watcher, namespace: b-watcher}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: watcher}}
+  template:
+    metadata: {labels: {app: watcher}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","echo watching pods; sleep 2; echo 'Error from server (Forbidden): pods is forbidden: User \"system:serviceaccount:b-watcher:default\" cannot list resource \"pods\" in API group \"\" in the namespace \"b-watcher\"' >&2; exit 1"]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: bin, namespace: b-edgebin}
+binaryData: {agent: f0VMRgIBAQAAAAAAAAAAAAIAtwABAAAA}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: agent, namespace: b-edgebin}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: agent}}
+  template:
+    metadata: {labels: {app: agent}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      volumes: [{name: bin, configMap: {name: bin, defaultMode: 0755}}]
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["/opt/agent"]
+        volumeMounts: [{name: bin, mountPath: /opt}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: b-healthy}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web, namespace: b-healthy}
+spec: {selector: {app: web}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: promo, namespace: b-idle}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: promo}}
+  template:
+    metadata: {labels: {app: promo}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["sh","-c","mkdir -p /w; echo ok >/w/index.html; echo started; exec httpd -f -p 8080 -h /w"]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: promo, namespace: b-idle}
+spec: {selector: {app: promo}, ports: [{port: 80, targetPort: 8080}]}

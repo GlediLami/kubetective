@@ -17,8 +17,10 @@ out="$(grep -v '^#' "$MANIFEST" | sed -E \
   -e "s|^  version: .*|  version: ${TAG}|" \
   -e "s|/download/v[0-9.]+/kubetective_[0-9.]+_|/download/${TAG}/kubetective_${VERSION}_|")"
 
-for platform in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do
-  file="kubetective_${VERSION}_${platform}.tar.gz"
+for platform in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64 windows_arm64; do
+  ext=tar.gz
+  [[ "$platform" == windows_* ]] && ext=zip
+  file="kubetective_${VERSION}_${platform}.${ext}"
   sum="$(awk -v f="$file" '$2 == f {print $1}' "$SUMS")"
   [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "no sha256 for ${file} in ${SUMS}" >&2; exit 1; }
   out="${out//REPLACE_WITH_SHA256_${platform}/$sum}"

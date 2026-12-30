@@ -9,7 +9,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -94,6 +96,8 @@ type Result struct {
 	// chosen. The noise gate compares against this one: stability means the
 	// verdict does not move, not that it becomes correct.
 	TopCategory string
+	// Output is what the engine answered on the clean replay.
+	Output *api.InvestigationResult
 }
 
 // GateFailed reports whether this result should break CI. Advisory scenarios
@@ -134,6 +138,7 @@ func RunScenario(ctx context.Context, sc *Scenario, eng api.Investigator) (*Resu
 		return nil, fmt.Errorf("%s: investigate: %w", sc.Name, err)
 	}
 	res.Duration = time.Since(started)
+	res.Output = out
 	res.Status = ""
 	if out.Incident != nil {
 		res.Status = out.Incident.Status
@@ -318,6 +323,39 @@ type EngineFactory func(collectors ...collect.Collector) api.Investigator
 //
 // Ground truth is a property of the incident, not of the presentation layer.
 func RunSuite(ctx context.Context, scenariosDir string, factory EngineFactory) (*SuiteResult, error) {
+	return RunSome(ctx, scenariosDir, "", factory)
+}
+
+// match returns the scenarios a filter names: one exact name, a pattern such as
+// oom*, or else every name that contains it.
+func match(names []string, filter string) ([]string, error) {
+	if filter == "" || slices.Contains(names, filter) {
+		if filter != "" {
+			names = []string{filter}
+		}
+		return names, nil
+	}
+	if !strings.ContainsAny(filter, "*?[") {
+		filter = "*" + filter + "*"
+	}
+	var out []string
+	for _, n := range names {
+		ok, err := path.Match(filter, n)
+		if err != nil {
+			return nil, fmt.Errorf("filter %q: %w", filter, err)
+		}
+		if ok {
+			out = append(out, n)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no scenario matches %q", filter)
+	}
+	return out, nil
+}
+
+// RunSome is RunSuite for the scenarios that filter names.
+func RunSome(ctx context.Context, scenariosDir, filter string, factory EngineFactory) (*SuiteResult, error) {
 	defer score.PinTemperature(score.DefaultTemperature)()
 
 	entries, err := os.ReadDir(scenariosDir)
@@ -331,6 +369,9 @@ func RunSuite(ctx context.Context, scenariosDir string, factory EngineFactory) (
 		}
 	}
 	sort.Strings(dirs)
+	if dirs, err = match(dirs, filter); err != nil {
+		return nil, err
+	}
 
 	out := &SuiteResult{Robustness: &RobustnessReport{
 		Mutations: map[string][]MutationResult{},

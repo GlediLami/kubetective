@@ -1,0 +1,16 @@
+name: live-apiservice-down
+description: >-
+  RECORDED LIVE. A namespace cannot be deleted, because an extension API of the cluster has no backend.
+ground_truth:
+  root_cause: >-
+    The APIService does not answer, so nobody can list what is left.
+  top_hypothesis_category: stuck-terminating
+  min_score: 0.90
+  expected_finding_analyzers: [terminating]
+  expected_status: TERMINATING
+mutations:
+  - name: without-the-namespace
+    reason: >-
+      The condition of the namespace is the only trace.
+    remove_kinds: [resource.terminating]
+    expect_category: "-"

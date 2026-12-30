@@ -8,6 +8,7 @@
 # Read path (investigate):
 #   pods + logs, nodes, events, pvcs, services, endpoints, hpas,
 #   ingresses, ingress classes and network policies, ConfigMaps,
+#   disruption budgets, API services, custom resource definitions,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
 #   plus CRDs: Flux Kustomization/HelmRelease, ArgoCD Application, Gateway API
 #   Gateway/HTTPRoute, cert-manager Certificate.
@@ -52,6 +53,24 @@ rules:
   - apiGroups: ["autoscaling"]
     resources: ["horizontalpodautoscalers"]
     verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["controllerrevisions"] # what the last rollout of a StatefulSet or DaemonSet changed
+    verbs: ["list"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["list"]
+  - apiGroups: ["apiregistration.k8s.io"]
+    resources: ["apiservices"]
+    verbs: ["get"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["list"]
+  # Custom resources, such as a database or an external secret, that a broken
+  # pod waits for. Add the API groups of your operators here. Without them the
+  # pod is still diagnosed, only not the resource behind it.
+  # - apiGroups: ["external-secrets.io"]
+  #   resources: ["externalsecrets"]
+  #   verbs: ["list"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["ingresses", "ingressclasses", "networkpolicies"]
     verbs: ["get", "list"]

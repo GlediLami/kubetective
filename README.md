@@ -48,8 +48,9 @@ It only reads. A fix is a preview until you confirm it.
 
 ## What it does
 
-- **Finds the cause.** 27 analyzers for crashes, memory, images, probes, scheduling, storage,
-  nodes, Jobs, quotas, services, ingresses, certificates and network policies.
+- **Finds the cause.** 33 analyzers for crashes, memory, images, probes, scheduling, GPUs,
+  storage, nodes, rollouts, autoscalers, services, certificates, network policies and the
+  custom resources of operators.
 - **Finds the change.** It reads commits from Git, Flux and Argo CD, and what the last rollout
   changed.
 - **Follows dependencies.** If a database is down, it blames the database, not the application
@@ -69,13 +70,15 @@ It only reads. A fix is a preview until you confirm it.
 | Alerts | [Replies](docs/alerts.md) in Slack and PagerDuty, or a [scheduled scan](deploy/scheduled-scan.yaml) |
 
 Other ways to install: `go install github.com/GlediLami/kubetective/cmd/kubetective@latest`,
-or a binary, package or container image from the
+or a binary (Linux, macOS, and Windows from 1.6.0 on), package or container image from the
 [releases](https://github.com/GlediLami/kubetective/releases/latest).
 
 ## How good is it
 
-On 23 incidents it had never seen, version 1.3 got 18 right. That is the number to go by.
-65 recorded incidents, 32 of them from a real cluster, also run on every commit. All pass, but
+On 21 incidents it had never seen, version 1.6 named the cause of 15. In 4 it was partly right
+and in 2 it found nothing. That is the number to go by. The answers were
+[written down first](hack/live/blind/second/answers.md), and the misses are fixed since then.
+91 recorded incidents, 58 of them from a real cluster, also run on every commit. All pass, but
 the rules were written with them in view, so they only show that known bugs stay fixed. The
 [scenario notes](scenarios/README.md) list each one, and the [guide](docs/guide.md#known-limits)
 lists the limits.

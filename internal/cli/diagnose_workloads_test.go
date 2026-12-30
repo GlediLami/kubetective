@@ -258,7 +258,7 @@ func TestDiagnoseTerminating(t *testing.T) {
 	at := ago(time.Hour)
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "prod", DeletionTimestamp: &at, Finalizers: []string{"x"}}, Status: corev1.NamespaceStatus{Conditions: []corev1.NamespaceCondition{
 		{Type: corev1.NamespaceDeletionDiscoveryFailure, Status: corev1.ConditionTrue, Message: "unable to retrieve the complete list of server APIs: metrics.k8s.io/v1beta1"}}}}
-	wantTop(t, diagnose(t, fake.NewSimpleClientset(ns), "namespace", "prod"), model.CatTerminating, "API service of the cluster does not answer")
+	wantTop(t, diagnose(t, fake.NewSimpleClientset(ns), "namespace", "prod"), model.CatTerminating, "APIService v1beta1.metrics.k8s.io does not work")
 	// As a real API server reports it: both conditions, the vague one first.
 	ns.Status.Conditions = []corev1.NamespaceCondition{
 		{Type: corev1.NamespaceContentRemaining, Status: corev1.ConditionTrue, Message: "Some resources are remaining: configmaps. has 1 resource instances"},

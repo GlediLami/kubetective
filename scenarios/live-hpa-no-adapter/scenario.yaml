@@ -1,0 +1,16 @@
+name: live-hpa-no-adapter
+description: >-
+  RECORDED LIVE. An autoscaler uses an external metric that no adapter serves. The workload is healthy and never scales.
+ground_truth:
+  root_cause: >-
+    The external metrics API is not there.
+  top_hypothesis_category: autoscaling-broken
+  min_score: 0.85
+  expected_finding_analyzers: [hpa]
+  expected_status: INVESTIGATED
+mutations:
+  - name: without-the-autoscaler
+    reason: >-
+      The pods are fine. Only the autoscaler knows.
+    remove_kinds: [hpa.state]
+    expect_category: "-"

@@ -8,8 +8,10 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
@@ -31,6 +33,7 @@ const maxServicePods = 20
 
 // Collector normalizes Kubernetes API state into Observations.
 type Collector struct {
+	crds   crdCache
 	client kubernetes.Interface
 	dyn    dynamic.Interface // optional, for the Gateway API and cert-manager
 }
@@ -59,6 +62,18 @@ type run struct {
 	// configMaps holds values only while a collection runs. They never get into
 	// an observation.
 	configMaps map[string]map[string]string
+
+	nodes           *nodeList // nil until listed
+	budgets         map[string][]policyv1.PodDisruptionBudget
+	owned           map[string]ownedWorkload
+	unready         map[string][]customObject
+	unreadCRDs      map[string][]string // kinds that this account may not list
+	operatorsRead   bool
+	downDeployments []*appsv1.Deployment
+	nodePods        map[string][]corev1.Pod // pods by node
+	sizes           map[string][]workloadSize
+	revisions       map[string][]appsv1.ControllerRevision
+	crds            *crdCache // the only cache that outlives a run
 }
 
 type podList struct {
@@ -95,6 +110,11 @@ func (c *Collector) newRun(now time.Time) *run {
 		fronted:   map[string]bool{},
 
 		configMaps: map[string]map[string]string{},
+
+		budgets: map[string][]policyv1.PodDisruptionBudget{},
+		owned:   map[string]ownedWorkload{},
+		unready: map[string][]customObject{}, unreadCRDs: map[string][]string{}, nodePods: map[string][]corev1.Pod{},
+		sizes: map[string][]workloadSize{}, revisions: map[string][]appsv1.ControllerRevision{}, crds: &c.crds,
 	}
 	if r.now.IsZero() {
 		r.now = time.Now()
@@ -208,6 +228,9 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 	obs = append(obs, c.hpaObservations(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.dependencyObservations(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.dnsBlocked(ctx, pod, res, refs[0])...)
+	obs = append(obs, c.placementObservation(ctx, pod, res)...)
+	obs = append(obs, c.budgetObservations(ctx, pod)...)
+	obs = append(obs, c.customObservations(ctx, pod, res, scope.Logs)...)
 
 	if o, ok := terminatingObservation(pod, res, refs[0], c.now); ok {
 		obs = append(obs, o)
@@ -259,7 +282,7 @@ func (c *run) collectDeployment(ctx context.Context, scope *collect.ScopePlan, n
 		Query:  fmt.Sprintf("GET /apis/apps/v1/namespaces/%s/deployments/%s", ns, name),
 	}}
 	depRes := model.ResourceRef{Kind: "deployment", Namespace: ns, Name: name}
-	obs := []model.Observation{deploymentStateObservation(dep, depRes, refs[0], c.now)}
+	obs := []model.Observation{c.deploymentState(ctx, dep, depRes, refs[0])}
 
 	// Events on the deployment itself.
 	evs, err := c.eventsFor(ctx, ns, "Deployment", name, scope.Window)
@@ -299,42 +322,23 @@ func (c *run) collectDeployment(ctx context.Context, scope *collect.ScopePlan, n
 
 // collectOwned investigates the pods a StatefulSet or DaemonSet owns directly.
 func (c *run) collectOwned(ctx context.Context, scope *collect.ScopePlan, kind, ns, name string) ([]model.Observation, []model.SourceRef, error) {
-	var uid types.UID
-	var err error
-	var desired, current int32
-	var created time.Time
-	if kind == "StatefulSet" {
-		o, gerr := c.client.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
-		if err = gerr; gerr == nil {
-			uid, desired, current, created = o.UID, 1, o.Status.Replicas, o.CreationTimestamp.Time
-			if o.Spec.Replicas != nil {
-				desired = *o.Spec.Replicas
-			}
-		}
-	} else {
-		o, gerr := c.client.AppsV1().DaemonSets(ns).Get(ctx, name, metav1.GetOptions{})
-		if err = gerr; gerr == nil {
-			uid, desired, current, created = o.UID, o.Status.DesiredNumberScheduled, o.Status.CurrentNumberScheduled, o.CreationTimestamp.Time
-		}
-	}
+	w := c.ownedState(ctx, kind, ns, name, scope.Window)
 	lower := strings.ToLower(kind)
-	if err != nil {
-		return nil, nil, fmt.Errorf("get %s %s/%s: %w", lower, ns, name, err)
+	if w.err != nil {
+		return nil, nil, fmt.Errorf("get %s %s/%s: %w", lower, ns, name, w.err)
 	}
 	refs := []model.SourceRef{{System: "k8s", Query: fmt.Sprintf("GET /apis/apps/v1/namespaces/%s/%ss/%s", ns, lower, name)}}
 	obs, err := c.eventsFor(ctx, ns, kind, name, scope.Window)
 	if err != nil {
 		refs = append(refs, model.SourceRef{System: "k8s", Query: "list events", RawRef: err.Error()})
 	}
-	obs = append(obs, collect.NewObservation("workload.state", refs[0], created,
-		model.ResourceRef{Kind: lower, Namespace: ns, Name: name},
-		map[string]any{"desired_replicas": desired, "replicas": current, "age_seconds": secondsSince(created, c.now)}, 1.0))
+	obs = append(obs, w.obs...)
 	pods, err := c.podsInNamespace(ctx, ns)
 	if err != nil {
 		return nil, refs, fmt.Errorf("list pods in namespace %s: %w", ns, err)
 	}
 	for i := range pods {
-		if !ownedBy(pods[i].OwnerReferences, kind, uid) {
+		if !ownedBy(pods[i].OwnerReferences, kind, w.uid) {
 			continue
 		}
 		if o, r, perr := c.collectPod(ctx, scope, ns, pods[i].Name); perr == nil {
@@ -533,6 +537,11 @@ func (c *run) serviceState(ctx context.Context, svc *corev1.Service, ref model.S
 	if named, numbers := unmatchedPorts(svc, pods); len(named)+len(numbers) > 0 {
 		payload["missing_port_names"], payload["undeclared_ports"] = named, numbers
 	}
+	if len(pods) == 0 {
+		if w := c.scaledToZero(ctx, svc.Namespace, svc.Spec.Selector); w != "" {
+			payload["scaled_to_zero"] = w
+		}
+	}
 	return collect.NewObservation(
 		"service.state",
 		ref,
@@ -566,24 +575,44 @@ func (c *run) hpaObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 		if hpa.Spec.MinReplicas != nil {
 			minReplicas = int64(*hpa.Spec.MinReplicas)
 		}
-		obs = append(obs, collect.NewObservation(
-			"hpa.state",
-			ref,
-			hpa.CreationTimestamp.Time,
-			model.ResourceRef{Kind: "hpa", Namespace: pod.Namespace, Name: hpa.Name},
-			map[string]any{
-				"min_replicas":     minReplicas,
-				"max_replicas":     int64(hpa.Spec.MaxReplicas),
-				"current_replicas": current,
-				"desired_replicas": desired,
-				"target":           hpa.Spec.Metrics,
-				"workload":         controller,
-				"at_max":           current >= int64(hpa.Spec.MaxReplicas),
-			},
-			1.0,
-		))
+		payload := map[string]any{
+			"min_replicas":     minReplicas,
+			"max_replicas":     int64(hpa.Spec.MaxReplicas),
+			"current_replicas": current,
+			"desired_replicas": desired,
+			"target":           hpa.Spec.Metrics,
+			"workload":         controller,
+			"at_max":           current >= int64(hpa.Spec.MaxReplicas),
+		}
+		if cond := HPAProblem(hpa, c.now); cond != nil {
+			payload["inactive"] = map[string]any{"type": string(cond.Type), "reason": cond.Reason, "message": cond.Message}
+		}
+		obs = append(obs, collect.NewObservation("hpa.state", ref, hpa.CreationTimestamp.Time,
+			model.ResourceRef{Kind: "hpa", Namespace: pod.Namespace, Name: hpa.Name}, payload, 1.0))
 	}
 	return obs
+}
+
+// HPAProblem returns the condition that keeps an autoscaler from working, or nil.
+// A new one has no metrics for the first minute, and one that is switched off by
+// zero replicas is not broken.
+const hpaGrace = 3 * time.Minute
+
+func HPAProblem(hpa *autoscalingv2.HorizontalPodAutoscaler, now time.Time) *autoscalingv2.HorizontalPodAutoscalerCondition {
+	if now.Sub(hpa.CreationTimestamp.Time) < time.Minute {
+		return nil
+	}
+	for i := range hpa.Status.Conditions {
+		cond := &hpa.Status.Conditions[i]
+		if now.Sub(cond.LastTransitionTime.Time) < hpaGrace {
+			continue // one missed reading is normal
+		}
+		if cond.Status == corev1.ConditionFalse && cond.Reason != "ScalingDisabled" &&
+			(cond.Type == autoscalingv2.ScalingActive || cond.Type == autoscalingv2.AbleToScale) {
+			return cond
+		}
+	}
+	return nil
 }
 
 // servicesInNamespace lists a namespace's services, cached per Collect call.
@@ -668,12 +697,14 @@ func (c *run) controllerStateObservation(ctx context.Context, pod *corev1.Pod, r
 				return nil
 			}
 			depRes := model.ResourceRef{Kind: "deployment", Namespace: ns, Name: owner.Name}
-			out := []model.Observation{deploymentStateObservation(dep, depRes, ref, c.now)}
+			out := []model.Observation{c.deploymentState(ctx, dep, depRes, ref)}
 			return append(out, c.rolloutObservations(ctx, dep, depRes, ref, window)...)
 		case "Job":
 			return c.jobObservations(ctx, ns, owner.Name, window)
+		case "StatefulSet", "DaemonSet":
+			return c.ownedState(ctx, owner.Kind, ns, owner.Name, window).obs
 		default:
-			return nil // a StatefulSet or DaemonSet is read when it is the target
+			return nil
 		}
 	}
 	return nil
@@ -800,25 +831,59 @@ func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.Sourc
 	for _, s := range pod.Status.ContainerStatuses {
 		restarts += s.RestartCount
 	}
-	return collect.NewObservation(
-		"pod.state",
-		ref,
-		ts,
-		res,
-		map[string]any{
-			"phase":      string(pod.Status.Phase),
-			"reason":     pod.Status.Reason,
-			"message":    pod.Status.Message,
-			"node":       pod.Spec.NodeName,
-			"owner_kind": ownerKind,
-			"owner_name": ownerName,
-			"restarts":   restarts,
-			// How old the pod was when it was looked at. Without it, a pod
-			// that is still starting cannot be told from one that is stuck.
-			"age_seconds": secondsSince(ts, now),
-		},
-		1.0,
-	)
+	payload := map[string]any{
+		"phase":      string(pod.Status.Phase),
+		"reason":     pod.Status.Reason,
+		"message":    pod.Status.Message,
+		"node":       pod.Spec.NodeName,
+		"owner_kind": ownerKind,
+		"owner_name": ownerName,
+		"restarts":   restarts,
+		// How old the pod was when it was looked at. Without it, a pod
+		// that is still starting cannot be told from one that is stuck.
+		"age_seconds": secondsSince(ts, now),
+	}
+	if gates, why := closedGates(pod); len(gates) > 0 {
+		payload["closed_gates"] = gates
+		if why != "" {
+			payload["gate_message"] = why
+		}
+	}
+	if h := revisionHash(pod); h != "" {
+		payload["revision_hash"] = h
+	}
+	return collect.NewObservation("pod.state", ref, ts, res, payload, 1.0)
+}
+
+// closedGates lists the readiness gates that are not open, when they are the
+// only thing that keeps the pod from being ready, and what the controller of the
+// first one says.
+func closedGates(pod *corev1.Pod) (out []string, why string) {
+	if pod.Status.Phase != corev1.PodRunning || pod.DeletionTimestamp != nil {
+		return nil, ""
+	}
+	for i := range pod.Status.ContainerStatuses {
+		if !pod.Status.ContainerStatuses[i].Ready {
+			return nil, ""
+		}
+	}
+	set := map[corev1.PodConditionType]corev1.PodCondition{}
+	for _, cond := range pod.Status.Conditions {
+		set[cond.Type] = cond
+	}
+	for _, g := range pod.Spec.ReadinessGates {
+		cond, known := set[g.ConditionType]
+		if cond.Status == corev1.ConditionTrue {
+			continue
+		}
+		if known && len(out) == 0 {
+			if why = strings.Trim(cond.Reason+": "+cond.Message, ": "); why == "" {
+				why = "status " + string(cond.Status)
+			}
+		}
+		out = append(out, string(g.ConditionType))
+	}
+	return out, why
 }
 
 func containerSpecObservation(pod *corev1.Pod, ctr *corev1.Container, res model.ResourceRef, ref model.SourceRef, init bool) model.Observation {
@@ -835,7 +900,33 @@ func containerSpecObservation(pod *corev1.Pod, ctr *corev1.Container, res model.
 	if init {
 		payload["init"] = true
 	}
+	if p := probeFacts(ctr); len(p) > 0 {
+		payload["probes"] = p
+	}
 	return collect.NewObservation("container.spec", ref, ts, res, payload, 1.0)
+}
+
+// probeFacts says how long a container has until a probe kills it. The command
+// or path of a probe is not recorded.
+func probeFacts(ctr *corev1.Container) []map[string]any {
+	var out []map[string]any
+	for _, p := range []struct {
+		kind  string
+		probe *corev1.Probe
+	}{{"startup", ctr.StartupProbe}, {"liveness", ctr.LivenessProbe}} {
+		if p.probe == nil {
+			continue
+		}
+		period, failures := p.probe.PeriodSeconds, p.probe.FailureThreshold
+		if period == 0 {
+			period = 10
+		}
+		if failures == 0 {
+			failures = 3
+		}
+		out = append(out, map[string]any{"type": p.kind, "budget_seconds": p.probe.InitialDelaySeconds + period*failures})
+	}
+	return out
 }
 
 func containerStateObservation(pod *corev1.Pod, ctr *corev1.Container, res model.ResourceRef, ref model.SourceRef, init bool, now time.Time) model.Observation {

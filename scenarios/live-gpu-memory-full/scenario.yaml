@@ -1,0 +1,16 @@
+name: live-gpu-memory-full
+description: >-
+  RECORDED LIVE. A process ends because the memory of the GPU is full. The container is far from its memory limit.
+ground_truth:
+  root_cause: >-
+    The GPU has not enough memory.
+  top_hypothesis_category: gpu
+  min_score: 0.90
+  expected_finding_analyzers: [logcause]
+  expected_status: CRASHLOOPBACKOFF
+mutations:
+  - name: without-the-log
+    reason: >-
+      Only the log names the GPU.
+    remove_kinds: [log.snippet]
+    expect_category: crashloop

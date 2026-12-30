@@ -6,6 +6,41 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-30
+
+### Added
+
+- **Rollouts that do not move:** a paused Deployment, a partition, the strategy `OnDelete`, and a
+  StatefulSet that stops at its first broken pod. A crash or a failing probe that came with the last
+  rollout says what that rollout changed.
+- **Drains:** the PodDisruptionBudget that keeps a pod on a cordoned node.
+- **Pending pods with a plain reason:** GPUs that no node offers or that others use, requests larger
+  than every node, labels, taints, cordoned nodes, host ports, scheduling gates and spreading rules.
+- **Custom resources:** a pod that waits for something an operator should provide names that resource and
+  what it says. If the operator is down, the report says so.
+- **Causes named in the log:** denied permissions (RBAC), programs for another CPU, GPUs that are
+  missing, and GPU memory that is full.
+- Autoscalers that cannot read their metric, applications that start slower than a probe
+  allows, calls to a port the service does not have, workloads scaled to 0, suspended Jobs, readiness gates,
+  admission policies, and namespaces that hang because an extension API is down.
+- `serve` can ask for a token (`KUBETECTIVE_SERVER_TOKEN` or `--auth-token`). The console has a login.
+- `serve` has its API description under `/openapi.json`.
+- `incidents rm` and `incidents prune` remove records. Both only print them until you add `--yes`.
+- `incidents` has the filters `--status`, `--severity` and `--cluster`.
+- `benchmark --filter` runs a part of the suite, and `--verbose` prints the evidence.
+- Windows binaries for amd64 and arm64.
+- 26 scenarios from a real cluster.
+
+### Changed
+
+- `serve` lets one address start 60 investigations and scans per minute. `--rate-limit 0` turns that off.
+- `serve` warns when it has no login and other machines can reach it.
+- The cluster role in `deploy/rbac.yaml` also reads ControllerRevisions, PodDisruptionBudgets,
+  APIServices and CustomResourceDefinitions. Apply it again. Add the API groups of your operators
+  yourself: the report says when it was not allowed to read one that may matter.
+- `scan` also finds autoscalers, drains and namespaces that are stuck. It takes a bit longer.
+- Records are written in one step, so nobody reads half a file.
+
 ## [1.5.2] - 2026-12-30
 
 ### Changed

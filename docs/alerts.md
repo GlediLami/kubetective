@@ -50,8 +50,8 @@ The request returns at once and the investigation runs in the background, one at
 a time. The same target from the same sender is investigated once in ten minutes. Resolved alerts,
 acknowledgements and notes are ignored.
 
-The token protects only this endpoint. The rest of the server has no
-authentication, see the [API reference](api.md#things-worth-knowing).
+This token protects only this endpoint. The rest of the server has its own,
+`KUBETECTIVE_SERVER_TOKEN`, see the [API reference](api.md#login-and-limits).
 
 ## Where the answer goes
 

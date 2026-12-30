@@ -121,6 +121,10 @@ func (c *run) collectCronJob(ctx context.Context, scope *collect.ScopePlan, ns, 
 	if err != nil {
 		refs = append(refs, model.SourceRef{System: "k8s", Query: "list events", RawRef: err.Error()})
 	}
+	if cj.Spec.Suspend != nil && *cj.Spec.Suspend {
+		obs = append(obs, collect.NewObservation("cronjob.state", refs[0], cj.CreationTimestamp.Time,
+			model.ResourceRef{Kind: "cronjob", Namespace: ns, Name: name}, map[string]any{"suspended": true}, 1.0))
+	}
 	list, err := c.client.BatchV1().Jobs(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return obs, refs, fmt.Errorf("list jobs in namespace %s: %w", ns, err)
@@ -217,7 +221,7 @@ func (c *run) namespaceObservations(ctx context.Context, name string) []model.Ob
 		return nil
 	}
 	ns, err := c.client.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
-	if err != nil || !Overdue(ns.DeletionTimestamp, c.now) {
+	if err != nil || !NamespaceStuck(ns, c.now) {
 		return nil
 	}
 	var conditions []map[string]any
@@ -226,13 +230,34 @@ func (c *run) namespaceObservations(ctx context.Context, name string) []model.Ob
 			conditions = append(conditions, map[string]any{"type": string(cond.Type), "reason": cond.Reason, "message": cond.Message})
 		}
 	}
+	payload := map[string]any{
+		"overdue_seconds": secondsSince(ns.DeletionTimestamp.Time, c.now),
+		"finalizers":      append([]string{}, ns.Finalizers...),
+		"conditions":      conditions,
+	}
+	if cond := discoveryFailure(ns); cond != nil {
+		if api, why := c.brokenAPIService(ctx, cond.Message); api != "" {
+			payload["api_service"], payload["api_service_problem"] = api, why
+		}
+	}
 	return []model.Observation{collect.NewObservation("resource.terminating",
 		model.SourceRef{System: "k8s", Query: "GET /api/v1/namespaces/" + name}, ns.DeletionTimestamp.Time,
-		model.ResourceRef{Kind: "namespace", Name: name}, map[string]any{
-			"overdue_seconds": secondsSince(ns.DeletionTimestamp.Time, c.now),
-			"finalizers":      append([]string{}, ns.Finalizers...),
-			"conditions":      conditions,
-		}, 1.0)}
+		model.ResourceRef{Kind: "namespace", Name: name}, payload, 1.0)}
+}
+
+// NamespaceStuck reports a namespace whose deletion does not finish. A broken
+// API stops it at once, so there is nothing to wait for.
+func NamespaceStuck(ns *corev1.Namespace, now time.Time) bool {
+	return Overdue(ns.DeletionTimestamp, now) || (ns.DeletionTimestamp != nil && discoveryFailure(ns) != nil)
+}
+
+func discoveryFailure(ns *corev1.Namespace) *corev1.NamespaceCondition {
+	for i := range ns.Status.Conditions {
+		if cond := &ns.Status.Conditions[i]; cond.Type == corev1.NamespaceDeletionDiscoveryFailure && cond.Status == corev1.ConditionTrue {
+			return cond
+		}
+	}
+	return nil
 }
 
 // replicaSetsOf lists the ReplicaSets of a Deployment. The namespace is listed
@@ -290,7 +315,7 @@ func (c *run) rolloutObservations(ctx context.Context, dep *appsv1.Deployment, r
 		return nil
 	}
 	return []model.Observation{collect.NewObservation("rollout.changed", ref, cur.CreationTimestamp.Time, res, map[string]any{
-		"revision": revision(cur), "previous_revision": revision(prev), "changes": diff,
+		"revision": revision(cur), "previous_revision": revision(prev), "revision_hash": cur.Labels["pod-template-hash"], "changes": diff,
 	}, 1.0)}
 }
 

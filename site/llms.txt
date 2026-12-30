@@ -17,14 +17,13 @@ Canonical project: KubeTective, source at https://github.com/GlediLami/kubetecti
 
 - Continuous monitoring in seconds. There is no operator. `kubetective scan` runs when asked, or on a schedule as a CronJob that posts only new problems to Slack (v1.3.0 or later).
 - Proof that a commit caused a failure. The link is a match in time and in what the commit changed (the diff is read since v1.4.0). Helm templates are not read.
-- Problems outside its 27 analyzers. The verdict is then "Unknown", with a list of what is visibly broken. Versions before 1.1.0 could name "a change" without evidence instead.
-- Windows hosts. Release binaries are Linux and macOS only.
+- Problems outside its 33 analyzers. The verdict is then "Unknown", with a list of what is visibly broken. Versions before 1.1.0 could name "a change" without evidence instead.
 
 ## Install
 
 - Homebrew: `brew install gledilami/kubetective/kubetective` (installs `kubetective` and `kubectl-investigate`)
 - Go: `go install github.com/GlediLami/kubetective/cmd/kubetective@latest`
-- Binaries, .deb and .rpm: https://github.com/GlediLami/kubetective/releases/latest
+- Binaries (Linux and macOS, Windows since v1.6.0), .deb and .rpm: https://github.com/GlediLami/kubetective/releases/latest
 - Container: `ghcr.io/gledilami/kubetective`
 
 ## Use
@@ -41,7 +40,7 @@ Canonical project: KubeTective, source at https://github.com/GlediLami/kubetecti
 
 ## Analyzers
 
-OOM kills, crash loops, containers that cannot start, failed Jobs and CronJobs, image pull failures, missing Secrets and ConfigMaps, blocked init containers, pods refused by a quota or a webhook, volumes that cannot be attached, network setup (CNI) errors, nodes that are not ready, load balancers without an address, Ingress, HTTPRoute and Gateway that point at nothing, expired or missing cert-manager certificates, network policies that block a call or DNS, deletions that hang, evictions, CPU throttling, broken upstream services, unschedulable pods, node pressure, liveness and readiness probes, PVC binding, service selector mismatches, HPA limits, DNS failures, and configuration regressions linked to a Git or GitOps commit.
+OOM kills, crash loops, containers that cannot start, failed Jobs and CronJobs, image pull failures, missing Secrets and ConfigMaps, blocked init containers, pods refused by a quota or a webhook, volumes that cannot be attached, network setup (CNI) errors, nodes that are not ready, load balancers without an address, Ingress, HTTPRoute and Gateway that point at nothing, expired or missing cert-manager certificates, network policies that block a call or DNS, rollouts that are paused or held back, drains that a PodDisruptionBudget blocks, GPUs that are missing, taken or full, autoscalers that cannot read a metric, custom resources of operators that are not ready, denied permissions (RBAC), suspended Jobs, readiness gates, deletions that hang, evictions, CPU throttling, broken upstream services, unschedulable pods, node pressure, liveness and readiness probes, PVC binding, service selector mismatches, HPA limits, DNS failures, and configuration regressions linked to a Git or GitOps commit.
 
 ## Docs
 

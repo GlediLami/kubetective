@@ -1,0 +1,16 @@
+name: live-gpu-taint
+description: >-
+  RECORDED LIVE. The node with the GPU has a taint, and the pod does not tolerate it.
+ground_truth:
+  root_cause: >-
+    The taint of the GPU node keeps the pod away.
+  top_hypothesis_category: scheduling
+  min_score: 0.90
+  expected_finding_analyzers: [scheduling]
+  expected_status: PENDING
+mutations:
+  - name: without-the-pod-and-its-events
+    reason: >-
+      The verdict rests on the waiting pod and the message of the scheduler.
+    remove_kinds: [pod.state, event.recorded]
+    expect_category: "-"

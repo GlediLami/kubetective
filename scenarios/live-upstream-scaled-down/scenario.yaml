@@ -1,0 +1,16 @@
+name: live-upstream-scaled-down
+description: >-
+  RECORDED LIVE. A workload calls a service whose Deployment is scaled to 0.
+ground_truth:
+  root_cause: >-
+    The Deployment behind the service has 0 replicas.
+  top_hypothesis_category: upstream-dependency
+  min_score: 0.90
+  expected_finding_analyzers: [upstream]
+  expected_status: UPSTREAMDOWN
+mutations:
+  - name: without-the-call
+    reason: >-
+      Without the call only the failing probe is left.
+    remove_kinds: [dependency.state]
+    expect_category: probe

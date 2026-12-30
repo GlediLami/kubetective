@@ -1,0 +1,16 @@
+name: live-readiness-gate
+description: >-
+  RECORDED LIVE. All containers are ready and the pod is not, because nobody sets its readiness gate.
+ground_truth:
+  root_cause: >-
+    The controller that sets the condition of the readiness gate does not do it.
+  top_hypothesis_category: readiness-gate
+  min_score: 0.85
+  expected_finding_analyzers: [readinessgate]
+  expected_status: NOTREADY
+mutations:
+  - name: without-the-pod
+    reason: >-
+      The state of the pod is the only trace.
+    remove_kinds: [pod.state]
+    expect_category_not: readiness-gate

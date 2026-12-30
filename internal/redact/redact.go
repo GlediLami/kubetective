@@ -395,6 +395,13 @@ var identityKeys = map[string]string{
 	"blocked_by":       "workload",
 	"configmap":        "workload",
 	"missing_gateways": "workload",
+	"cordoned_nodes":   "node",
+	"holders":          "workload",
+	"port_holders":     "workload",
+	"scaled_to_zero":   "workload",
+	"operator":         "workload",
+	"link":             "workload",
+	"cr_name":          "workload",
 }
 
 // structuralKeys carry engine semantics ("OOMKilled", "Running", "MemoryPressure").
@@ -403,7 +410,7 @@ var structuralKeys = map[string]bool{
 	"reason": true, "phase": true, "status": true, "type": true,
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
 	"health": true, "sync": true, "controller": true,
-	"via_kind": true, "failing_reason": true, "field": true, "blocked_direction": true,
+	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "field": true, "blocked_direction": true,
 }
 
 func (r *Redactor) payload(p map[string]any) map[string]any {

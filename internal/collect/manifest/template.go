@@ -5,6 +5,7 @@ package manifest
 import (
 	"reflect"
 	"sort"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -51,7 +52,8 @@ func TemplateDiff(a, b *corev1.PodTemplateSpec) []map[string]any {
 				add(n.Name, "command or arguments", "", "")
 			}
 			if !reflect.DeepEqual(o.LivenessProbe, n.LivenessProbe) || !reflect.DeepEqual(o.ReadinessProbe, n.ReadinessProbe) || !reflect.DeepEqual(o.StartupProbe, n.StartupProbe) {
-				add(n.Name, "probes", "", "")
+				from, to := probeChange(o, n)
+				add(n.Name, "probes", from, to)
 			}
 			if !reflect.DeepEqual(o.Ports, n.Ports) {
 				add(n.Name, "ports", "", "")
@@ -108,4 +110,26 @@ func changedEnv(a, b []corev1.EnvVar) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// probeChange names the first HTTP probe that asks something else now, like
+// "readiness /healthz:8080". Commands are left out, because they can hold a password.
+func probeChange(o, n *corev1.Container) (from, to string) {
+	for _, p := range []struct {
+		name string
+		a, b *corev1.Probe
+	}{{"startup", o.StartupProbe, n.StartupProbe}, {"liveness", o.LivenessProbe, n.LivenessProbe}, {"readiness", o.ReadinessProbe, n.ReadinessProbe}} {
+		if x, y := httpProbe(p.a), httpProbe(p.b); x != y {
+			return p.name + " " + x, p.name + " " + y
+		}
+	}
+	return "", ""
+}
+
+func httpProbe(p *corev1.Probe) string {
+	if p == nil || p.HTTPGet == nil {
+		return "none"
+	}
+	path, _, _ := strings.Cut(p.HTTPGet.Path, "?")
+	return path + ":" + p.HTTPGet.Port.String()
 }

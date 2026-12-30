@@ -18,6 +18,7 @@ const (
 	weightWaiting  = score.WeightPrimary
 	weightExitCode = score.WeightSupporting
 	weightRestarts = score.WeightContextual
+	weightRollout  = score.WeightContextual    // the pod is of the version rolled out last
 	weightLogs     = score.WeightContextual    // container logs captured (adaptive collection)
 	weightOOM      = score.WeightCorroborating // contradiction: OOMKilled is the more specific explanation
 	weightUpstream = score.WeightCorroborating // contradiction: the app exits because something it needs is down
@@ -102,11 +103,14 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	dead := analyze.DeadDependencies(in.Observations)
 	kills := analyze.ProbeKills(in.Observations)
 	noDNS := analyze.DNSBlocked(in.Observations)
+	version := analyze.NewVersion(in.Observations)
+	ports := analyze.WrongPorts(in.Observations)
 	blocked := analyze.BlockedDependencies(in.Observations)
 	// Log snippets (adaptive collection): captured logs corroborate the crash
 	// and are kept for human inspection.
 	logLines := map[string]int{}
 	errorLine := map[string]string{}
+	lastLine := map[string]string{}
 	for _, o := range in.Observations {
 		if o.Kind == "log.snippet" {
 			if n, ok := analyze.PayloadInt64(o.Payload, "line_count"); ok {
@@ -115,6 +119,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			if l, ok := analyze.ErrorLine(o); ok {
 				errorLine[o.Resource.String()] = l
 			}
+			lastLine[o.Resource.String()] = analyze.LastLine(o)
 		}
 	}
 
@@ -222,6 +227,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, eKill)
 			terms = append(terms, score.EvidenceTerm{ID: eKill.ID, Label: fmt.Sprintf("contradicting: the kubelet killed it after failed probes (×%d), it did not exit on its own", n), Weight: weightUpstream, Strength: 1.0, Polarity: -1})
 		}
+		if w, ok := ports[key]; ok && len(dead[key]) == 0 {
+			ePort := model.Evidence{ID: fmt.Sprintf("crashloop.%s.port", res.Name), Claim: "this pod calls a port that the service does not have", Weight: weightUpstream, Strength: 1.0}
+			evs = append(evs, ePort)
+			terms = append(terms, score.EvidenceTerm{ID: ePort.ID, Label: fmt.Sprintf("contradicting: this pod calls port %s of service %s, which the service does not have", w.Port, w.Service), Weight: weightUpstream, Strength: 1.0, Polarity: -1})
+		}
 		if p := noDNS[key]; p != "" {
 			eDNS := model.Evidence{ID: fmt.Sprintf("crashloop.%s.dnspolicy", res.Name), Claim: "a NetworkPolicy blocks DNS and a lookup failed", Weight: weightUpstream, Strength: 1.0}
 			evs = append(evs, eDNS)
@@ -246,13 +256,30 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			label := fmt.Sprintf("container logs captured (%d lines)", n)
 			if l := errorLine[key]; l != "" {
 				label = fmt.Sprintf("log: %q", l)
+			} else if l := lastLine[key]; l != "" {
+				label = fmt.Sprintf("last log line: %q", l)
 			}
 			terms = append(terms, score.EvidenceTerm{ID: eLogs.ID, Label: label, Weight: weightLogs, Strength: 1.0, Polarity: +1})
 		}
 
+		claim := fmt.Sprintf("Application crash loop: container exits repeatedly (%s)", exitLabel)
+		// What the application said last is what a reader looks for. A process
+		// that was killed did not say why.
+		if l := errorLine[key]; l != "" && kills[key] == 0 && !oomOnResource[key] {
+			claim += fmt.Sprintf(". Its log says: %q", l)
+		} else if l := lastLine[key]; l != "" && kills[key] == 0 && !oomOnResource[key] {
+			claim += fmt.Sprintf(". The last line of its log: %q", l)
+		}
+		if v, ok := version[key]; ok {
+			claim += v.Note()
+			eNew := model.Evidence{ID: fmt.Sprintf("crashloop.%s.rollout", res.Name), Claim: "the pod came with the last rollout", Weight: weightRollout, Strength: 1.0}
+			evs = append(evs, eNew)
+			terms = append(terms, score.EvidenceTerm{ID: eNew.ID, Label: "this pod came with the last rollout, which changed " + analyze.Short(v.Text, 120), Weight: weightRollout, Strength: 1.0, Polarity: +1})
+		}
+
 		h := model.Hypothesis{
 			ID:       fmt.Sprintf("crashloop.%s", res.Name),
-			Claim:    fmt.Sprintf("Application crash loop: container exits repeatedly (%s)", exitLabel),
+			Claim:    claim,
 			Category: model.CatCrashLoop,
 			Status:   model.StatusLikely,
 			Score:    scoreBreakdown(terms),

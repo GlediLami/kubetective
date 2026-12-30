@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -43,7 +44,11 @@ type reference struct {
 	viaKind   string // probe | init | env | config | args
 	via       string
 	exists    bool
+	// wrong is a port the pod calls and the service does not have.
+	wrong *wrongPort
 }
+
+type wrongPort struct{ port, viaKind, via string }
 
 var viaRank = map[string]int{"probe": 0, "init": 1, "env": 2, "config": 3, "args": 4}
 
@@ -86,6 +91,38 @@ func mentions(text, name, ns string, loose bool) bool {
 	}
 }
 
+// calledPort returns the port that text uses with a service, or "": the one
+// written behind the name, or the default of an http or https address. With loose
+// set, "nc -z db 5432" counts too.
+func calledPort(text, name, ns string, loose bool) string {
+	gap := `:`
+	if loose {
+		gap = `(?::|\s+)`
+	}
+	host := regexp.QuoteMeta(name) + `(?:\.` + regexp.QuoteMeta(ns) + `(?:\.svc(?:\.cluster\.local)?)?)?`
+	for _, m := range regexp.MustCompile(`(^|[^\w.-])`+host+gap+`(\d{1,5})(?:[^\w.@]|$)`).FindAllStringSubmatchIndex(text, -1) {
+		before, port := text[:m[3]], text[m[4]:m[5]]
+		// postgres:16 is more likely an image than a call.
+		if n, _ := strconv.Atoi(port); n < 80 && !strings.HasSuffix(before, "://") && !strings.HasSuffix(before, "@") || imageFlagRE.MatchString(before) {
+			continue
+		}
+		return port
+	}
+	if m := regexp.MustCompile(`(https?)://(?:[^\s/@]*@)?` + host + `(?:[/?"'\s]|$)`).FindStringSubmatch(text); m != nil {
+		return map[string]string{"http": "80", "https": "443"}[m[1]]
+	}
+	return ""
+}
+
+var (
+	imageFlagRE = regexp.MustCompile(`(?i)image\S*[=:\s]\s*["']?$`)
+	userInfoRE  = regexp.MustCompile(`[^\s"'@]*:[^\s"']*@`)
+)
+
+// withoutLogin cuts user and password out of the addresses in a text. The user
+// can have the name of a service, and the password can look like a port.
+func withoutLogin(text string) string { return userInfoRE.ReplaceAllString(text, "@") }
+
 func isNameChar(b byte) bool {
 	return b == '-' || b == '_' || b == '.' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
@@ -98,6 +135,7 @@ func (c *run) references(ctx context.Context, pod *corev1.Pod, configMaps bool) 
 		return nil
 	}
 	found := map[string]reference{}
+	wrong := map[string]*wrongPort{}
 	note := func(r reference) {
 		key := r.namespace + "/" + r.service
 		cur, ok := found[key]
@@ -110,6 +148,7 @@ func (c *run) references(ctx context.Context, pod *corev1.Pod, configMaps bool) 
 		if text == "" {
 			return
 		}
+		text = withoutLogin(text)
 		for i := range services {
 			s := &services[i]
 			own := len(s.Spec.Selector) > 0 && labelsMatch(s.Spec.Selector, pod.Labels)
@@ -117,6 +156,13 @@ func (c *run) references(ctx context.Context, pod *corev1.Pod, configMaps bool) 
 				continue
 			}
 			if mentions(text, s.Name, s.Namespace, loose) {
+				if p := calledPort(text, s.Name, s.Namespace, loose); p != "" && s.Spec.ClusterIP != corev1.ClusterIPNone && len(s.Spec.Ports) > 0 && !hasPort(s, p) {
+					key := s.Namespace + "/" + s.Name
+					w := &wrongPort{p, viaKind, via}
+					if cur := wrong[key]; cur == nil || viaRank[viaKind] < viaRank[cur.viaKind] || (viaKind == cur.viaKind && via < cur.via) {
+						wrong[key] = w
+					}
+				}
 				note(reference{service: s.Name, namespace: s.Namespace, viaKind: viaKind, via: via, exists: true})
 			}
 		}
@@ -212,7 +258,8 @@ func (c *run) references(ctx context.Context, pod *corev1.Pod, configMaps bool) 
 		}
 	}
 	out := make([]reference, 0, len(found))
-	for _, r := range found {
+	for key, r := range found {
+		r.wrong = wrong[key]
 		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].service < out[j].service })
@@ -270,7 +317,20 @@ func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res m
 			if names, dir := c.serviceBlocked(ctx, pod, svc); len(names) > 0 {
 				payload["blocked_by"], payload["blocked_direction"] = names, dir
 			}
+			if r.wrong != nil {
+				var ports []string
+				for _, p := range svc.Spec.Ports {
+					ports = append(ports, fmt.Sprint(p.Port))
+				}
+				payload["missing_port"], payload["service_ports"] = r.wrong.port, ports
+				payload["via_kind"], payload["via"] = r.wrong.viaKind, r.wrong.via
+			}
 			if ready == 0 {
+				if len(c.podsSelectedBy(ctx, svc)) == 0 {
+					if w := c.scaledToZero(ctx, svc.Namespace, svc.Spec.Selector); w != "" {
+						payload["scaled_to_zero"] = w
+					}
+				}
 				bad, reason := c.failingPodBehind(ctx, svc)
 				if bad != nil {
 					payload["failing_pod"], payload["failing_reason"] = bad.Name, reason

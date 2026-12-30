@@ -11,8 +11,10 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
@@ -54,11 +56,29 @@ func TestProblemsWithoutPods(t *testing.T) {
 	stuck := func(name string) *corev1.Pod {
 		return pod(name, of("web"), func(p *corev1.Pod) { p.DeletionTimestamp, p.Finalizers = &deleted, []string{"x"} })
 	}
+	hpa := func(active corev1.ConditionStatus) *autoscalingv2.HorizontalPodAutoscaler {
+		return &autoscalingv2.HorizontalPodAutoscaler{ObjectMeta: meta("api", time.Hour),
+			Spec: autoscalingv2.HorizontalPodAutoscalerSpec{ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{Kind: "Deployment", Name: "api"}},
+			Status: autoscalingv2.HorizontalPodAutoscalerStatus{Conditions: []autoscalingv2.HorizontalPodAutoscalerCondition{
+				{Type: autoscalingv2.ScalingActive, Status: active, Reason: "FailedGetExternalMetric", LastTransitionTime: ago(time.Hour)}}}}
+	}
+	drained := func(cordoned bool) []runtime.Object {
+		return []runtime.Object{
+			&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Spec: corev1.NodeSpec{Unschedulable: cordoned}},
+			pod("db-1", of("db"), func(p *corev1.Pod) { p.Spec.NodeName, p.Labels["app"] = "n1", "db" }),
+			&policyv1.PodDisruptionBudget{ObjectMeta: meta("db", time.Hour), Spec: policyv1.PodDisruptionBudgetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "db"}}},
+				Status: policyv1.PodDisruptionBudgetStatus{ExpectedPods: 1, CurrentHealthy: 1, DesiredHealthy: 1}},
+		}
+	}
 	for _, c := range []struct {
 		name string
 		objs []runtime.Object
 		want string
 	}{
+		{"autoscaler without a metric", []runtime.Object{hpa(corev1.ConditionFalse)}, "deployment/prod/api 0/0 autoscaling does not work"},
+		{"autoscaler that works", []runtime.Object{hpa(corev1.ConditionTrue)}, ""},
+		{"drain blocked", drained(true), "deployment/prod/db 0/0 blocks the drain of node n1"},
+		{"budget without a drain", drained(false), ""},
 		{"quota", []runtime.Object{blocked}, "deployment/prod/api 0/0 pods cannot be created"},
 		{"no pods", []runtime.Object{&appsv1.StatefulSet{ObjectMeta: meta("db", time.Hour)}}, "statefulset/prod/db 0/0 no pods"},
 		{"just created", []runtime.Object{&appsv1.Deployment{ObjectMeta: meta("api", 10*time.Second)}}, ""},

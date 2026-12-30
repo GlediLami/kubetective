@@ -1,0 +1,16 @@
+name: live-sts-partition
+description: >-
+  RECORDED LIVE. A StatefulSet has a partition as high as its replica count. Every pod is healthy and runs the old version.
+ground_truth:
+  root_cause: >-
+    The partition of the update strategy keeps every pod on the old version.
+  top_hypothesis_category: rollout-held
+  min_score: 0.85
+  expected_finding_analyzers: [rollout]
+  expected_status: ROLLOUTHELD
+mutations:
+  - name: without-the-strategy
+    reason: >-
+      Only the state of the StatefulSet shows it. All pods are fine.
+    remove_kinds: [workload.state]
+    expect_category: "-"

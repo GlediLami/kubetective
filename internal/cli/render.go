@@ -213,6 +213,28 @@ func renderJSON(w io.Writer, res any) error {
 
 // renderBenchmark prints the scenario gate table + confidence calibration.
 // The validated temperature is persisted only when adopt is set.
+// renderEvidence prints the hypotheses of each scenario with their score lines.
+func renderEvidence(w io.Writer, suite *benchmark.SuiteResult) {
+	for _, r := range suite.Results {
+		fmt.Fprintf(w, "%s [%s]\n", r.Scenario, r.Status)
+		if r.Output == nil || len(r.Output.Hypotheses) == 0 {
+			fmt.Fprint(w, "  no hypothesis\n\n")
+			continue
+		}
+		for i := range r.Output.Hypotheses {
+			h := &r.Output.Hypotheses[i]
+			if h.Score == nil {
+				continue
+			}
+			fmt.Fprintf(w, "  %3.0f%%  %s: %s (%s)\n", h.Score.Score*100, h.Category, h.Claim, h.Status)
+			for _, l := range h.Score.Lines {
+				fmt.Fprintf(w, "       %+4.0f  %s\n", l.Delta, l.Label)
+			}
+		}
+		fmt.Fprintln(w)
+	}
+}
+
 func renderBenchmark(suite *benchmark.SuiteResult, adopt bool) error {
 	w := os.Stdout
 	results := suite.Results

@@ -265,7 +265,50 @@ var traceRules = map[string]traceRule{
 	"terminating.finalizers": {onSelf, kind("resource.terminating")},
 	"terminating.node":       {anywhere, nodeDown},
 
-	"service.port": {onSelf, kind("service.state")},
+	"readinessgate.gate":       {onSelf, kind("pod.state")},
+	"readinessgate.containers": {onSelf, kind("pod.state")},
+	"suspended.flag":           {onSelf, kind("job.state", "cronjob.state")},
+	"logcause.broken":          {onSelf, anyOf(kind("container.running", "pod.state"), waiting)},
+
+	"rollout.pods":   {anywhere, anyOf(failing, kind("container.running", "container.waiting", "pod.state"))},
+	"drain.pods":     {anywhere, anyOf(failing, kind("container.running", "container.waiting", "pod.state"))},
+	"logcause.later": {onSelf, kind("log.snippet")},
+	"logcause.oom":   {onSelf, kind("container.terminated")},
+
+	"rollout.held":   {onSelf, kind("deployment.state", "workload.state")},
+	"rollout.behind": {onSelf, kind("deployment.state", "workload.state")},
+
+	"drain.budget":    {onSelf, kind("pdb.blocking")},
+	"drain.node":      {onSelf, kind("pdb.blocking")},
+	"drain.unhealthy": {onSelf, kind("pdb.blocking")},
+
+	"customresource.link":     {onSelf, kind("customresource.state")},
+	"customresource.state":    {onSelf, kind("customresource.state")},
+	"customresource.operator": {onSelf, kind("customresource.state")},
+	"missingref.custom":       {onSelf, kind("customresource.state")},
+	"probe.custom":            {onSelf, kind("customresource.state")},
+
+	"logcause.line": {onSelf, kind("log.snippet")},
+	"logcause.exit": {onSelf, crash},
+
+	"crashloop.rollout": {onWorkload, kind("rollout.changed")},
+	"probe.rollout":     {onWorkload, kind("rollout.changed")},
+	"crashloop.port":    {onSelf, dependencyNamed},
+	"probe.port":        {onSelf, dependencyNamed},
+	"upstream.port":     {onSelf, dependencyNamed},
+	"upstream.portcall": {onSelf, dependencyNamed},
+	"upstream.scaled":   {onSelf, dependencyNamed},
+	"probe.budget":      {onSelf, anyOf(kind("container.spec"), kind("log.snippet"))},
+
+	"scheduling.nodes":   {onSelf, kind("scheduling.nodes")},
+	"scheduling.scaleup": {onSelf, event("NotTriggerScaleUp")},
+
+	"hpa.inactive": {onSelf, kind("hpa.state")},
+	"hpa.replicas": {onSelf, kind("hpa.state")},
+	"hpa.pods":     {anywhere, anyOf(failing, kind("container.running"))},
+
+	"service.scaled": {onSelf, kind("service.state")},
+	"service.port":   {onSelf, kind("service.state")},
 
 	"dns.events":  {anywhere, dnsEvent},
 	"dns.coredns": {anywhere, coreDNS},

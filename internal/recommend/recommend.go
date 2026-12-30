@@ -148,6 +148,51 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Risk:   model.RiskLow,
 			Reason: "a failed Job does not start again on its own",
 		},
+		model.CatSuspended: {
+			Action: "set spec.suspend to false, if it is meant to run",
+			Risk:   model.RiskLow,
+			Reason: "somebody or a queue controller suspended it - find out who before you change it",
+		},
+		model.CatReadinessGate: {
+			Action: "check the controller that sets this condition, usually the one of the load balancer",
+			Risk:   model.RiskLow,
+			Reason: "the application is fine - traffic starts as soon as the condition is True",
+		},
+		model.CatRollout: {
+			Action: "if the new version should go out: resume the Deployment, lower the partition, or delete the old pods one by one",
+			Risk:   model.RiskMedium,
+			Reason: "the update strategy does what it was told to - ask who set it before you change it",
+		},
+		model.CatDrain: {
+			Action: "run one more replica than the budget needs, wait until it is ready, then drain again",
+			Risk:   model.RiskLow,
+			Reason: "the budget protects the service - deleting it or the pod by hand causes the outage it is there to prevent",
+		},
+		model.CatAutoscaling: {
+			Action: "fix the metric named in the cause: add the resource request, or install the metrics adapter",
+			Risk:   model.RiskLow,
+			Reason: "without the metric the autoscaler changes nothing, however high the load is",
+		},
+		model.CatScaledDown: {
+			Action: "scale the workload up, if it is meant to run",
+			Risk:   model.RiskLow,
+			Reason: "somebody or something set it to 0 replicas - find out who before you change it",
+		},
+		model.CatCustomResource: {
+			Action: "read the status of the custom resource named in the cause, and the log of its operator",
+			Risk:   model.RiskLow,
+			Reason: "the pod recovers on its own once the operator has finished its work",
+		},
+		model.CatPermission: {
+			Action: "add a Role with exactly this verb and resource, and bind it to the ServiceAccount",
+			Risk:   model.RiskMedium,
+			Reason: "the API server refuses the call - a wider role than needed is a security problem",
+		},
+		model.CatGPU: {
+			Action: "compare what the application needs with the GPU it gets: memory, driver version and resource limits",
+			Risk:   model.RiskLow,
+			Reason: "the GPU is outside of the container's memory and CPU limits, so changing those does not help",
+		},
 		model.CatTerminating: {
 			Action: "find the controller that owns the finalizer or the node that does not answer, and fix that first",
 			Risk:   model.RiskMedium,

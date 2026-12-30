@@ -1,0 +1,16 @@
+name: live-drain-blocked
+description: >-
+  RECORDED LIVE. A node is drained, and the PodDisruptionBudget of a workload with one replica allows no eviction.
+ground_truth:
+  root_cause: >-
+    The budget wants one pod available, and there is only one.
+  top_hypothesis_category: drain-blocked
+  min_score: 0.85
+  expected_finding_analyzers: [drain]
+  expected_status: DRAINBLOCKED
+mutations:
+  - name: without-the-budget
+    reason: >-
+      The pod is healthy. Only the budget explains the drain.
+    remove_kinds: [pdb.blocking]
+    expect_category: "-"

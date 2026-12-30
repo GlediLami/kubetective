@@ -1,7 +1,10 @@
 .git
 bin
 dist
-docs
+# The server embeds the API description, so the docs package must be in the build.
+docs/*
+!docs/embed.go
+!docs/openapi.yaml
 Formula
 hack
 .github

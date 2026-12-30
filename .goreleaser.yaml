@@ -1,4 +1,4 @@
-# goreleaser configuration (roadmap v0.9): linux/darwin binaries, deb/rpm
+# goreleaser configuration (roadmap v0.9): linux/darwin/windows binaries, deb/rpm
 # packages, container image, checksums, SBOM. Release flow:
 #
 #   make release VERSION=v0.9.0        # bump, tag, push, formula, tap (CONTRIBUTING.md)
@@ -29,7 +29,7 @@ builds:
       - -X github.com/GlediLami/kubetective/internal/engine.Version={{ .Version }}
       - -X github.com/GlediLami/kubetective/internal/engine.Commit={{ .Commit }}
       - -X github.com/GlediLami/kubetective/internal/engine.BuildDate={{ .Date }}
-    goos: [linux, darwin]
+    goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
   - id: kubectl-investigate
     main: ./cmd/kubectl-investigate
@@ -40,12 +40,15 @@ builds:
       - -X github.com/GlediLami/kubetective/internal/engine.Version={{ .Version }}
       - -X github.com/GlediLami/kubetective/internal/engine.Commit={{ .Commit }}
       - -X github.com/GlediLami/kubetective/internal/engine.BuildDate={{ .Date }}
-    goos: [linux, darwin]
+    goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
 
 archives:
   - id: default
     formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
     files: [README.md, LICENSE]
 
 nfpms:

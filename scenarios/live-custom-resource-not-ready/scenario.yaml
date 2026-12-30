@@ -1,0 +1,16 @@
+name: live-custom-resource-not-ready
+description: >-
+  RECORDED LIVE. A pod waits for a database that an operator could not provision.
+ground_truth:
+  root_cause: >-
+    The Database resource is not ready, because its storage quota is used up.
+  top_hypothesis_category: custom-resource
+  min_score: 0.85
+  expected_finding_analyzers: [customresource]
+  expected_status: WAITSFORRESOURCE
+mutations:
+  - name: without-the-resource
+    reason: >-
+      Without it only the failing probe is left.
+    remove_kinds: [customresource.state]
+    expect_category: probe

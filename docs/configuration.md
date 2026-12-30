@@ -60,6 +60,7 @@ Precedence is CLI flag > environment variable > per-context profile
 | `KUBETECTIVE_LLM_API_KEY` | API key (local servers like Ollama don't need one) |
 | `KUBETECTIVE_WEBHOOK_URL` | POST a signed completion notification after every investigation (opt-in) |
 | `KUBETECTIVE_WEBHOOK_SECRET` | Shared HMAC secret; the webhook body is signed with it (verify on the receiver side) |
+| `KUBETECTIVE_SERVER_TOKEN` | Token that `serve` asks for on every request (see [login](api.md#login-and-limits)) |
 | `KUBETECTIVE_ALERT_TOKEN` | Bearer token for `POST /v1/alerts/{provider}`. Without it the endpoint is off |
 | `KUBETECTIVE_SLACK_SIGNING_SECRET` | Lets Slack slash commands reach that endpoint |
 | `KUBETECTIVE_SLACK_TOKEN`, `KUBETECTIVE_SLACK_CHANNEL` | Bot token and channel id for answers in Slack threads |
