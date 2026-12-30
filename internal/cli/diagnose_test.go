@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/engine"
@@ -114,7 +115,18 @@ func cluster(extra []runtime.Object, ws ...workload) *fake.Clientset {
 	for _, w := range ws {
 		objs = append(objs, w.objects()...)
 	}
-	return fake.NewSimpleClientset(objs...)
+	return answerLogs(fake.NewSimpleClientset(objs...))
+}
+
+// answerLogs answers log requests like the fake client does by itself. Without
+// it, the fake client first formats the request for an error that nobody sees.
+// That reads a nil time and recovers, which can crash the test binary on some
+// Windows machines (golang/go#81238).
+func answerLogs(c *fake.Clientset) *fake.Clientset {
+	c.PrependReactor("get", "pods/log", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &runtime.Unknown{Raw: []byte("fake logs")}, nil
+	})
+	return c
 }
 
 func diagnose(t *testing.T, c *fake.Clientset, kind, name string) *api.InvestigationResult {
@@ -123,7 +135,7 @@ func diagnose(t *testing.T, c *fake.Clientset, kind, name string) *api.Investiga
 		Target: model.ResourceRef{Kind: kind, Namespace: "prod", Name: name},
 		Window: api.Since(30 * time.Minute),
 	}
-	res, err := newEngine(k8scollect.New(c)).Investigate(context.Background(), req)
+	res, err := newEngine(k8scollect.New(answerLogs(c))).Investigate(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
