@@ -599,7 +599,12 @@ func (r *Redactor) payloadString(key, val string) string {
 		return val
 	case "namespace_selector", "object_selector", "match_conditions":
 		return "<redacted>"
-	case "similar", "used_by", "backed_by", "provisioner_workload", "scaled_down", "scaled_to_zero", "source_object", "waits_for", "issuer":
+	case "similar", "used_by", "backed_by", "provisioner_workload", "scaled_down", "source_object", "waits_for", "issuer":
+		return r.resourceString(val)
+	case "scaled_to_zero": // records of v1.6 and older hold only a name
+		if !strings.Contains(val, "/") {
+			return r.workloads.get(val)
+		}
 		return r.resourceString(val)
 	case "queue_message": // names ClusterQueues, flavors and checks, which nothing else holds
 		if val == "" || r.opts.KeepMessages {

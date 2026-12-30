@@ -859,6 +859,10 @@ The answer comes from the facts and not only from the kind of cause. Some exampl
 | A Job does not end because of its own sidecar | workload owner |
 | A Job does not end because of a sidecar that a webhook added | cluster setup |
 | The only nodes that fit do not report | platform |
+| A certificate is not issued or not renewed, because its ClusterIssuer does not work | cluster setup |
+| The ClusterIssuer that issued a certificate before is gone | cluster setup |
+| A certificate names an Issuer that is not in its namespace | workload owner |
+| A certificate is not renewed, and nothing says why | unclear |
 | Any failed probe on a node with a bad condition | unclear |
 | An update asks for a chart version that does not exist | workload owner |
 | The manifests of an update cannot be built, and the message names the fault in them | workload owner |
@@ -1032,7 +1036,6 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 - `namespace/...` reports only the strongest problem in the namespace. The advice names its
   workload, for example "for deployment/prod/web: fix the probe". Use
   `kubetective scan -n <namespace>` to see all of them.
-
 - The connection that a log names is read, not tested. An address outside of the cluster cannot be
   checked from the API.
 - A provisioner is found by the arguments and the name of its Deployment. One that runs as a
@@ -1040,7 +1043,8 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 - A mounted ConfigMap is linked to a log line by the path of the file. A program that does not log
   the path gives no link.
 - A CronJob with `Forbid` is reported from the second skipped run on, and only when the run takes
-  longer than each finished run that is still there.
+  longer than each finished run that is still there. A run that is younger than three minutes is
+  never called stuck.
 
 ## Benchmark
 
