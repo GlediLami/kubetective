@@ -45,7 +45,7 @@ kubetective doctor
 ```
 
 It checks kubeconfig, cluster access, the incident store and any configured
-Prometheus or Loki. It exits non-zero on a failure. Report the failing line
+Prometheus or Loki. It also lists what the account may not read. It exits non-zero on a failure. Report the failing line
 and fix that first (wrong context, no RBAC, unreachable URL). Confirm the
 current kube context with the user before investigating anything that looks
 like production.
@@ -58,6 +58,9 @@ that is broken:
 ```sh
 kubetective scan --format=json          # add -n <namespace> to narrow it
 ```
+
+An empty list is not proof that all is well. Tell the user what `notice`, `unchecked` and
+`not_covered` say.
 
 Supported targets are `pod/<name>`, `deployment/<name>`, `statefulset/<name>`,
 `daemonset/<name>`, `job/<name>`, `cronjob/<name>`, `service/<name>`,
@@ -107,7 +110,8 @@ From the JSON (or the text report) take:
   known. List what the report shows as broken, and suggest which source
   (`--git-repo`, Prometheus, Loki) or which manual check would narrow it down.
 - If the status is `NODATA`, the target could not be read. That is not a healthy
-  result. Check the name, the namespace and the permissions.
+  result. The first evidence gap says if the name does not exist. Check the name, the
+  namespace and the permissions.
 - "Upstream dependency" means the fault is in another service. Investigate that
   one next.
 - Mention the evidence gaps. A missing source can hide the real cause.

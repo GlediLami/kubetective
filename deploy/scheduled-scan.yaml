@@ -51,7 +51,7 @@ spec:
             - name: scan
               image: ghcr.io/gledilami/kubetective:1.6.0
               command: ["kubetective"]
-              args: ["scan", "--state", "/state/seen.json", "--slack"]
+              args: ["scan", "--all-namespaces", "--state", "/state/seen.json", "--slack"]
               env:
                 - name: KUBETECTIVE_SLACK_TOKEN
                   valueFrom:

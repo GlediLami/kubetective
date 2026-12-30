@@ -149,7 +149,11 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 			unchecked = append(unchecked, c.kind)
 		}
 	}
-	for _, p := range k8scollect.DrainBlocked(ctx, client, full) {
+	drains, ok := k8scollect.DrainBlocked(ctx, client, full)
+	if !ok {
+		unchecked = append(unchecked, "nodes")
+	}
+	for _, p := range drains {
 		add(workload(p), "blocks the drain of node "+p.Spec.NodeName, model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name})
 	}
 	routes, missed := k8scollect.Routes(ctx, client, opt.Dynamic, ns, opt.Now)

@@ -25,6 +25,9 @@
 # Write path (human-gated actions only, per namespace):
 #   deployments/update (rollback), pods/delete (restart).
 #
+# The same list is in internal/collect/kubernetes/access.go, and a test compares
+# the two. `kubetective doctor` checks an account against it.
+#
 # If something returns 403, fix the collector to skip it and produce an
 # evidence gap - never widen the role "just in case".
 apiVersion: rbac.authorization.k8s.io/v1

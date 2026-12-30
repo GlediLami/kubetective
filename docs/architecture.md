@@ -21,6 +21,10 @@ kubectl investigate deployment/checkout
 1. **Collect.** Observations are normalized facts (`pod.state`, `container.waiting`,
    `event.recorded`, `git.commit`, ...). Nothing raw (log lines, secrets,
    annotations) crosses this boundary.
+   A read that fails is a fact too (`read.failed`), so the report and a replay both show
+   it as an evidence gap. Everything the collectors read is on one list, `Reads` in
+   `internal/collect/kubernetes/access.go`. `doctor` checks that list, and a test compares
+   it with `deploy/rbac.yaml`.
 2. **Build.** The timeline anchors every observation in time. The evidence graph
    links resources (owns, runs-on, changed-before). The change detector answers
    "what changed?".

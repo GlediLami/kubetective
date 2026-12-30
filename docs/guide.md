@@ -16,7 +16,7 @@ kubetective incidents prune --older-than 30d   # what would be removed, --yes re
 kubetective replay <incident-id>       # run one again
 kubetective incidents resolve <incident-id> "rolled back 9f2c1a7"
 kubetective action <incident-id>       # preview a fix (read-only)
-kubetective doctor                     # check kubeconfig, store and sources
+kubetective doctor                     # check kubeconfig, permissions, store and sources
 ```
 
 Supported targets are `pod`, `deployment`, `statefulset`, `daemonset`, `job`,
@@ -34,7 +34,7 @@ Supported targets are `pod`, `deployment`, `statefulset`, `daemonset`, `job`,
 | 0 | No incident, or one below the threshold |
 | 1 | Wrong usage |
 | 2 | The verdict has at least the given severity (default `high`, or for example `--exit-code=critical`) |
-| 3 | No verdict: the cluster or the target could not be read |
+| 3 | No verdict: the cluster or the target could not be read, or the target does not exist |
 
 A failure without a known cause counts as `high`.
 
@@ -43,6 +43,61 @@ A failure without a known cause counts as `high`.
 When the same workload fails for the same reason again, the report says so and
 shows what fixed it last time. The fix comes from `kubetective incidents
 resolve`, or from an action applied with `kubetective action --apply`.
+
+### With access to one namespace
+
+You do not need rights for the whole cluster. `scan` tries all namespaces first. If that is
+refused, it scans the namespace of the current context and says so:
+
+```
+$ kubetective scan
+only namespace team-a was scanned, because this account may not list pods in all namespaces. Problems elsewhere are not visible
+nothing is broken (2 pods checked)
+a scan never checks: Flux, Argo CD, Helm releases, volume usage, storage systems
+```
+
+`kubetective scan -n team-a` picks a namespace. `kubetective scan -A` wants all of them and
+fails when that is not allowed. Use it for a scheduled scan, so that lost rights do not look
+like a quiet cluster.
+
+The last lines of a scan name what it did not check. A kind that your account may not list is
+on a line of its own. The areas that no scan looks at are always there.
+
+`kubetective doctor` asks the API server what your account may read. This changes nothing.
+
+```
+  WARN  access
+       team-a: 18 of 23 reads allowed
+       nodes unreadable: node causes will be missing
+       ingressclasses unreadable: ingress classes that do not exist will be missing
+       networkpolicies unreadable: network policies that block traffic will be missing
+       apiservices unreadable: why an API that blocks a deletion is down will be missing
+       customresourcedefinitions unreadable: custom resources that a pod waits for will be missing
+       no access to all namespaces: a scan covers team-a only
+```
+
+It fails only when pods cannot be read at all. `kubetective doctor -n <namespace>` checks
+another namespace. [deploy/rbac.yaml](../deploy/rbac.yaml) grants every read on the list.
+
+`investigate` works with the same rights. Each kind that was refused is one line under
+EVIDENCE GAPS:
+
+```
+EVIDENCE GAPS
+  ! no permission to read networkpolicies. Not checked: network policies that block traffic [permission]
+  ! no permission to read nodes. Not checked: node causes [permission]
+```
+
+Logs, ConfigMaps, network policies and old revisions can only explain a failure. When nothing
+is broken, a refusal of those is not listed. The DNS check is listed only when an event or a
+log is about DNS.
+
+A name that does not exist is the whole answer:
+
+```
+$ kubetective investigate deployment/wbe
+deployment/wbe does not exist in namespace team-a. Did you mean deployment/web?
+```
 
 ### In CI and in alerts
 
@@ -55,7 +110,8 @@ resolve`, or from an action applied with `kubetective action --apply`.
 
 `kubetective scan --state seen.json --slack` posts only the problems that an
 earlier scan did not report. [scheduled-scan.yaml](../deploy/scheduled-scan.yaml) runs
-it every ten minutes in the cluster.
+it every ten minutes in the cluster. It uses `-A`, so it fails when it may not read all
+namespaces.
 
 More evidence sources are optional. If a source is missing, the report lists
 it under EVIDENCE GAPS.

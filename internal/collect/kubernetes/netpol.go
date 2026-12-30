@@ -7,6 +7,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -29,11 +30,14 @@ func (c *run) policiesIn(ctx context.Context, ns string) []netv1.NetworkPolicy {
 	var items []netv1.NetworkPolicy
 	if list, err := c.client.NetworkingV1().NetworkPolicies(ns).List(ctx, metav1.ListOptions{}); err == nil {
 		items = list.Items
+	} else {
+		c.unreadFor(err, "networkpolicies", ns, lost("networkpolicies"), needTrouble)
 	}
 	c.policies[ns] = items
 	return items
 }
 
+// namespaceLabels returns nil when they cannot be read.
 func (c *run) namespaceLabels(ctx context.Context, ns string) map[string]string {
 	if l, ok := c.nsLabels[ns]; ok {
 		return l
@@ -43,6 +47,9 @@ func (c *run) namespaceLabels(ctx context.Context, ns string) map[string]string 
 		for k, v := range o.Labels {
 			l[k] = v
 		}
+	} else if !apierrors.IsNotFound(err) {
+		c.unreadFor(err, "namespaces", ns, "whether a network policy selects the namespace", needTrouble)
+		l = nil
 	}
 	c.nsLabels[ns] = l
 	return l
@@ -122,7 +129,9 @@ func (c *run) peerMatches(ctx context.Context, policyNS string, peers []netv1.Ne
 				return true
 			}
 		default:
-			if selects(p.NamespaceSelector, c.namespaceLabels(ctx, pod.Namespace)) && (p.PodSelector == nil || selects(p.PodSelector, pod.Labels)) {
+			l := c.namespaceLabels(ctx, pod.Namespace)
+			// With unknown labels the peer may be the one that is allowed.
+			if (l == nil || selects(p.NamespaceSelector, l)) && (p.PodSelector == nil || selects(p.PodSelector, pod.Labels)) {
 				return true
 			}
 		}
@@ -221,14 +230,27 @@ func (c *run) serviceBlocked(ctx context.Context, pod *corev1.Pod, svc *corev1.S
 	return names, direction
 }
 
+// limitsEgress reports whether a policy limits what a pod may call.
+func (c *run) limitsEgress(ctx context.Context, pod *corev1.Pod) bool {
+	for _, p := range c.policiesIn(ctx, pod.Namespace) {
+		if applies(&p, netv1.PolicyTypeEgress) && selects(&p.Spec.PodSelector, pod.Labels) {
+			return true
+		}
+	}
+	return false
+}
+
 // dnsBlocked reports policies that keep a pod from asking the cluster DNS. It is
 // the usual surprise of the first egress policy in a namespace.
 func (c *run) dnsBlocked(ctx context.Context, pod *corev1.Pod, res model.ResourceRef, ref model.SourceRef) []model.Observation {
 	if p := pod.Spec.DNSPolicy; (p != "" && p != corev1.DNSClusterFirst) || len(c.policiesIn(ctx, pod.Namespace)) == 0 {
 		return nil
 	}
-	pods, err := c.podsInNamespace(ctx, "kube-system")
+	pods, err := c.listPods(ctx, "kube-system")
 	if err != nil {
+		if c.limitsEgress(ctx, pod) {
+			c.unreadFor(err, "pods", "kube-system", "whether a network policy blocks DNS", needTrouble)
+		}
 		return nil
 	}
 	var names []string

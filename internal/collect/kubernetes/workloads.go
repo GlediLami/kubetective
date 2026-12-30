@@ -31,6 +31,7 @@ const (
 func (c *run) collectJob(ctx context.Context, scope *collect.ScopePlan, ns, name string) ([]model.Observation, []model.SourceRef, error) {
 	job, err := c.client.BatchV1().Jobs(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
+		c.unread(err, "jobs", ns)
 		return nil, nil, fmt.Errorf("get job %s/%s: %w", ns, name, err)
 	}
 	refs := []model.SourceRef{jobRef(ns, name)}
@@ -63,6 +64,7 @@ func (c *run) jobObservations(ctx context.Context, ns, name string, w api.Window
 	c.jobs[key] = nil
 	job, err := c.client.BatchV1().Jobs(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
+		c.unread(err, "jobs", ns)
 		return nil // no permission, or deleted: the pods still speak
 	}
 	out := []model.Observation{jobStateObservation(job, c.now)}
@@ -114,6 +116,7 @@ func jobStateObservation(job *batchv1.Job, now time.Time) model.Observation {
 func (c *run) collectCronJob(ctx context.Context, scope *collect.ScopePlan, ns, name string) ([]model.Observation, []model.SourceRef, error) {
 	cj, err := c.client.BatchV1().CronJobs(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
+		c.unread(err, "cronjobs", ns)
 		return nil, nil, fmt.Errorf("get cronjob %s/%s: %w", ns, name, err)
 	}
 	refs := []model.SourceRef{{System: "k8s", Query: fmt.Sprintf("GET /apis/batch/v1/namespaces/%s/cronjobs/%s", ns, name)}}
@@ -127,6 +130,7 @@ func (c *run) collectCronJob(ctx context.Context, scope *collect.ScopePlan, ns, 
 	}
 	list, err := c.client.BatchV1().Jobs(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
+		c.unread(err, "jobs", ns)
 		return obs, refs, fmt.Errorf("list jobs in namespace %s: %w", ns, err)
 	}
 	var runs []*batchv1.Job
@@ -174,6 +178,8 @@ func (c *run) podlessObservations(ctx context.Context, scope *collect.ScopePlan,
 					model.SourceRef{System: "k8s", Query: "list deployments"}, c.now))
 			}
 		}
+	} else {
+		c.unread(err, "deployments", ns)
 	}
 	services, _ := c.servicesInNamespace(ctx, ns)
 	for i := range services {
@@ -221,6 +227,7 @@ func (c *run) namespaceObservations(ctx context.Context, name string) []model.Ob
 		return nil
 	}
 	ns, err := c.client.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+	c.unread(err, "namespaces", name)
 	if err != nil || !NamespaceStuck(ns, c.now) {
 		return nil
 	}
@@ -267,6 +274,7 @@ func (c *run) replicaSetsOf(ctx context.Context, dep *appsv1.Deployment) ([]*app
 	if !ok {
 		list, err := c.client.AppsV1().ReplicaSets(dep.Namespace).List(ctx, metav1.ListOptions{})
 		if err != nil {
+			c.unread(err, "replicasets", dep.Namespace)
 			return nil, err
 		}
 		items = list.Items

@@ -84,6 +84,8 @@ func (c *run) revisionObservations(ctx context.Context, uid types.UID, kind stri
 	if !ok {
 		if list, err := c.client.AppsV1().ControllerRevisions(res.Namespace).List(ctx, metav1.ListOptions{}); err == nil {
 			revisions = list.Items
+		} else {
+			c.unreadFor(err, "controllerrevisions", res.Namespace, lost("controllerrevisions"), needTrouble)
 		}
 		c.revisions[res.Namespace] = revisions
 	}
@@ -177,17 +179,27 @@ func (c *run) scaledToZero(ctx context.Context, ns string, selector map[string]s
 	}
 	list, ok := c.sizes[ns]
 	if !ok {
+		complete := true
 		if deps, err := c.client.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{Limit: podListCap}); err == nil {
 			for i := range deps.Items {
 				d := &deps.Items[i]
 				list = append(list, workloadSize{"deployment/" + d.Name, d.Spec.Template.Labels, d.Spec.Replicas != nil && *d.Spec.Replicas == 0})
 			}
+		} else {
+			c.unread(err, "deployments", ns)
+			complete = false
 		}
 		if sets, err := c.client.AppsV1().StatefulSets(ns).List(ctx, metav1.ListOptions{Limit: podListCap}); err == nil {
 			for i := range sets.Items {
 				s := &sets.Items[i]
 				list = append(list, workloadSize{"statefulset/" + s.Name, s.Spec.Template.Labels, s.Spec.Replicas != nil && *s.Spec.Replicas == 0})
 			}
+		} else {
+			c.unread(err, "statefulsets", ns)
+			complete = false
+		}
+		if !complete {
+			list = nil // the other kind may be the one that should have pods
 		}
 		c.sizes[ns] = list
 	}
@@ -225,6 +237,7 @@ func (c *run) brokenAPIService(ctx context.Context, message string) (name, why s
 		}
 		u, err := c.dyn.Resource(apiServiceGVR).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
+			c.unread(err, "apiservices", "")
 			return name, ""
 		}
 		conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")

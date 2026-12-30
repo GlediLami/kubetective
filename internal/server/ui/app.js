@@ -301,8 +301,9 @@ function drawCase() {
     verdict = "Something is broken, and no rule explains it";
     because = (inc.unexplained || []).join(". ") + ".";
   } else if (inc.status === "NODATA") {
-    verdict = "The cluster could not be read";
-    because = "This says nothing about the health of the workload. The missing evidence is listed below.";
+    const gone = (r.evidence_gaps || []).find((g) => g.category === "not-found");
+    verdict = gone ? gone.description : "The cluster could not be read";
+    because = gone ? "Check the name and the namespace." : "This says nothing about the health of the workload. The missing evidence is listed below.";
   } else {
     verdict = "Nothing wrong was found";
     because = "No rule matched, and nothing in the record looks broken.";
@@ -681,12 +682,14 @@ function drawScan() {
     btn.disabled = true; btn.textContent = "Scanning";
     try {
       const r = await ask("/v1/scan", { namespace: ns.value.trim() }), items = r.items || [];
-      const gap = r.unchecked?.length ? h("p", {}, `Not checked, because this server could not list them: ${r.unchecked.join(", ")}.`) : null;
+      const gaps = [r.notice && `${r.notice[0].toUpperCase()}${r.notice.slice(1)}.`,
+        r.unchecked?.length && `Not checked, because this server could not list them: ${r.unchecked.join(", ")}.`,
+        r.not_covered?.length && `A scan never checks: ${r.not_covered.join(", ")}.`].filter(Boolean).map((s) => h("p", {}, s));
       out.replaceChildren(items.length ? part(count(items.length, "broken workload"), `${r.pods_scanned} pods checked${r.skipped ? `, ${r.skipped} more not analyzed` : ""}`, h("div", { class: "scroll" }, h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, "Workload"), h("th", {}, "Cause"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
         h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom),
           h("td", { class: "num" }, x.pods_total ? `${x.pods_failing} of ${x.pods_total}` : "None"), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
-        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...(gap ? [gap] : []));
+        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...gaps);
     } catch (e) { out.replaceChildren(note("The scan did not finish", h("p", {}, e.message))); }
     btn.disabled = false; btn.textContent = "Scan the cluster";
   };

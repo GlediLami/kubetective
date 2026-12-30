@@ -21,6 +21,7 @@ func newScanCmd() *cobra.Command {
 		since time.Duration
 		max   int
 		slack bool
+		all   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "scan",
@@ -30,6 +31,10 @@ per broken workload, and ranks the results. It also finds workloads that cannot
 create pods, load balancers without an address, failed Jobs and deletions that do
 not finish. A workload that fails because of another one is ranked below it.
 Read-only, and no incident records are written.
+
+Without -n it scans all namespaces. If this account may not do that, it scans the
+namespace of the current context and says so. With -A it fails instead, which is
+what a scheduled scan of a whole cluster should do.
 
 With --state, a scan reports only problems that an earlier scan with the same
 file did not report. A problem that was gone for an hour counts as new again. Use
@@ -54,11 +59,15 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 					return err
 				}
 			}
+			fallback := ""
+			if !all {
+				fallback = homeNamespace(kubeconfig, config.FirstNonEmpty(kubeCtx, os.Getenv("KUBETECTIVE_CONTEXT")))
+			}
 			collectors, client, _, err := buildLiveCollectors(kubeconfig, config.FirstNonEmpty(kubeCtx, os.Getenv("KUBETECTIVE_CONTEXT")), prometheusURL, gitRepo, lokiURL)
 			if err != nil {
 				return err
 			}
-			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Since: since, Max: max, State: state})
+			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: fallback, Since: since, Max: max, State: state})
 			if err != nil {
 				return err
 			}
@@ -87,6 +96,8 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 		},
 	}
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "kubernetes namespace (default: all namespaces)")
+	cmd.Flags().BoolVarP(&all, "all-namespaces", "A", false, "scan all namespaces, and fail when that is not allowed")
+	cmd.MarkFlagsMutuallyExclusive("namespace", "all-namespaces")
 	cmd.Flags().DurationVar(&since, "since", 30*time.Minute, "how far back a restart or an event still counts")
 	cmd.Flags().IntVar(&max, "max", 20, "most workloads to investigate")
 	cmd.Flags().StringVar(&statePath, "state", "", "report only problems that are not in this file yet, and update it")

@@ -233,7 +233,7 @@ paths:
             schema:
               type: object
               properties:
-                namespace: { type: string, description: Empty means all namespaces. }
+                namespace: { type: string, description: Empty means all namespaces. Without the right to read them all the namespace of the kubeconfig context is scanned and `notice` is set. }
       responses:
         '200':
           description: Broken workloads, worst first.
@@ -241,7 +241,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items, pods_scanned]
+                required: [items, pods_scanned, not_covered]
                 properties:
                   items:
                     type: array
@@ -255,6 +255,12 @@ paths:
                     type: array
                     items: { type: string }
                     description: Resource kinds that could not be listed, for example because of missing rights.
+                  namespace: { type: string, description: The namespace that was scanned. Missing when all were. }
+                  notice: { type: string, description: Set when the scan covers less than was asked for. One sentence for people. }
+                  not_covered:
+                    type: array
+                    items: { type: string }
+                    description: Areas that no scan looks at. An empty `items` says nothing about them.
         '415':
           description: The content type is not `application/json`.
           content:
@@ -639,7 +645,7 @@ components:
       required: [description, category]
       properties:
         description: { type: string }
-        category: { type: string, examples: [permission, collector-down, no-metrics, analyzer-error] }
+        category: { type: string, examples: [permission, not-found, read-failed, collector-down, no-metrics, analyzer-error], description: "permission: `expected` names what may not be read. not-found: the target does not exist." }
         expected: { type: string }
 
     Recommendation:
@@ -659,7 +665,7 @@ components:
       properties:
         id: { type: string }
         target: { $ref: '#/components/schemas/ResourceRef' }
-        status: { type: string, examples: [OOMKILLED, CRASHLOOPBACKOFF, PENDING, INVESTIGATED, UNKNOWN, NODATA], description: "INVESTIGATED: nothing wrong was found. UNKNOWN: broken, cause not known. NODATA: the target could not be read." }
+        status: { type: string, examples: [OOMKILLED, CRASHLOOPBACKOFF, PENDING, INVESTIGATED, UNKNOWN, NODATA], description: "INVESTIGATED: nothing wrong was found. UNKNOWN: broken, cause not known. NODATA: the target could not be read or does not exist, see `evidence_gaps`." }
         severity: { $ref: '#/components/schemas/Severity' }
         confidence: { type: number, minimum: 0, maximum: 1 }
         onset: { type: string, format: date-time }

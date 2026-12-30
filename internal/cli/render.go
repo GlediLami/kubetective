@@ -24,6 +24,10 @@ import (
 // "Collect more than you show".
 func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Explanation) error {
 	inc := res.Incident
+	if text := report.NotFound(res); text != "" {
+		fmt.Fprintln(w, text)
+		return nil
+	}
 
 	card := newCard(w)
 	card.top()
@@ -378,11 +382,15 @@ func renderDoctorReport(w *os.File, rep *diag.Report) error {
 		}
 		n++
 		fmt.Fprintf(w, "  %s  %s\n", c.Level, c.Name)
-		fmt.Fprintf(w, "       %s\n", c.Detail)
+		fmt.Fprintf(w, "       %s\n", strings.ReplaceAll(c.Detail, "\n", "\n       "))
 	}
 	fmt.Fprintln(w)
 	if rep.Failing() {
 		return fmt.Errorf("doctor found failures - see the FAIL checks above")
+	}
+	if rep.Limited() {
+		fmt.Fprintln(w, "no failures. See access above: some causes may not be found")
+		return nil
 	}
 	fmt.Fprintln(w, "all checks passed")
 	return nil

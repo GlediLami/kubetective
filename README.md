@@ -46,6 +46,9 @@ EVIDENCE
 
 It only reads. A fix is a preview until you confirm it.
 
+Access to one namespace is enough. `scan` then covers that namespace and says so, and
+`kubetective doctor` lists [what your account cannot see](docs/guide.md#with-access-to-one-namespace).
+
 ## What it does
 
 - **Finds the cause.** 33 analyzers for crashes, memory, images, probes, scheduling, GPUs,

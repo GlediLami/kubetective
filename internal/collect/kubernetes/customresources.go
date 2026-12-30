@@ -281,7 +281,7 @@ func (c *run) customObservations(ctx context.Context, pod *corev1.Pod, res model
 		} else if len(o.name) > 2 && podCalls(pod, o.name) {
 			// A service of that name that answers is all the pod needs.
 			if svc := c.service(ctx, pod.Namespace, o.name); svc != nil {
-				if ready, _ := c.endpointsCount(ctx, svc); ready > 0 {
+				if ready, _, _ := c.endpointsCount(ctx, svc); ready > 0 {
 					continue
 				}
 			}
@@ -395,6 +395,8 @@ func (c *run) brokenOperator(ctx context.Context, o customObject) (name, problem
 					c.downDeployments = append(c.downDeployments, d)
 				}
 			}
+		} else {
+			c.unreadFor(err, "deployments", "", "whether the operator of a custom resource runs", "")
 		}
 	}
 	for _, d := range c.downDeployments {
@@ -405,7 +407,8 @@ func (c *run) brokenOperator(ctx context.Context, o customObject) (name, problem
 			return d.Namespace + "/" + d.Name, "scaled to 0"
 		}
 		problem = "no pod is available"
-		pods, _ := c.podsInNamespace(ctx, d.Namespace)
+		pods, err := c.listPods(ctx, d.Namespace)
+		c.unreadFor(err, "pods", d.Namespace, "why the operator of a custom resource is down", "")
 		for i := range pods {
 			if labelsMatch(d.Spec.Template.Labels, pods[i].Labels) {
 				if r := PodProblem(&pods[i]); r != "" {
