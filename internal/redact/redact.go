@@ -590,6 +590,11 @@ func (r *Redactor) payloadString(key, val string) string {
 		return val
 	}
 	switch key {
+	case "scheduler":
+		if val == "default-scheduler" {
+			return val
+		}
+		return r.workloads.get(val)
 	case "in_namespace", "root_namespace", "app_namespace", "service_namespace":
 		return r.namespaces.get(val)
 	case "matches": // the API group of a custom resource names whose it is

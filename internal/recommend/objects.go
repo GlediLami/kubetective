@@ -72,6 +72,8 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			return fmt.Sprintf("find the node that still holds volume %s: kubectl get volumeattachments", m[1])
 		} else if m := find(mountRE, h.Claim); m != nil {
 			return read("read why volume "+m[1]+" cannot be mounted", "describe pod", at)
+		} else if at.Kind == "pod" {
+			return read("read why the node cannot use the volume", "describe pod", at)
 		}
 	case model.CatInit:
 		if m := find(initRE, h.Claim); m != nil && safeRE.MatchString(m[1]) {
@@ -114,6 +116,8 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 	case model.CatStorage:
 		if m := find(volumeRE, h.Claim); m != nil {
 			return fmt.Sprintf("raise the sizeLimit of volume %s above %s, or make the application write less", m[2], m[1])
+		} else if h.Claim == "The kubelet evicted the pod" {
+			return read("find out why the kubelet evicted the pod", "describe pod", at)
 		}
 	case model.CatNode:
 		if m := find(pressureRE, h.Claim); m != nil {

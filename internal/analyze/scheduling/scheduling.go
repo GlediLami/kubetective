@@ -173,6 +173,13 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, e)
 			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "contradicting: the only nodes that fit do not report", Weight: weightDown, Strength: 1.0, Polarity: -1})
 		}
+		unseen, isUnseen := analyze.UnseenPod(in.Observations, res)
+		if isUnseen {
+			g.placement = nil // nobody has compared it with the nodes yet
+			e := model.Evidence{ID: fmt.Sprintf("scheduling.%s.unseen", res.Name), Claim: "no scheduler has looked at the pod", Weight: weightNodes, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "the pod has no condition PodScheduled, which every scheduler sets", Weight: weightNodes, Strength: 1.0, Polarity: +1})
+		}
 		why, label := cause(g.placement, msg)
 		if why != "" {
 			eNodes := model.Evidence{ID: fmt.Sprintf("scheduling.%s.nodes", res.Name), Claim: "the pod compared with every node", Weight: weightNodes, Strength: 1.0}
@@ -209,13 +216,17 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 
 		missing := 0
-		if !g.hasMsg && why == "" {
+		if !g.hasMsg && why == "" && !isUnseen {
 			missing = 1 // no scheduler message collected → gap
 		}
 
+		claim := claimFor(why, msg, g.noScaleUp)
+		if isUnseen {
+			claim = unseen.Claim()
+		}
 		h := model.Hypothesis{
 			ID:       fmt.Sprintf("scheduling.%s", res.Name),
-			Claim:    claimFor(why, msg, g.noScaleUp),
+			Claim:    claim,
 			Category: model.CatScheduling,
 			Status:   model.StatusLikely,
 			Score:    breakdown(terms, missing),

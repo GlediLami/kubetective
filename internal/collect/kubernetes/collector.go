@@ -297,6 +297,7 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 	obs = append(obs, c.dependencyObservations(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.dnsBlocked(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.placementObservation(ctx, pod, res)...)
+	obs = append(obs, c.unseenByScheduler(ctx, pod, res)...)
 	obs = append(obs, c.budgetObservations(ctx, pod)...)
 	obs = append(obs, c.customObservations(ctx, pod, res, scope.Logs)...)
 

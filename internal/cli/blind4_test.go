@@ -7,6 +7,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 
@@ -98,6 +99,59 @@ func TestNoSecondStartupProbe(t *testing.T) {
 		res := said(t, append(adds(w, func(*corev1.Pod) {}), event("search-abc12-x1", "Unhealthy", strings.Replace(startupRefused, "Startup", "Liveness", 1), 90)), nil, "deployment", "search")
 		if got := topAction(res); !strings.Contains(got, want) {
 			t.Errorf("startup probe %v: %s", with, got)
+		}
+	}
+}
+
+// unplaced waits for a node, and no condition says that a scheduler saw it.
+func unplaced(age time.Duration, scheduler string) []runtime.Object {
+	w := healthy("bookings")
+	w.age = age
+	w.spec.SchedulerName = scheduler
+	w.status = corev1.PodStatus{Phase: corev1.PodPending}
+	return adds(w, func(p *corev1.Pod) { p.Spec.NodeName, p.Status.StartTime = "", nil })
+}
+
+func controlPlanePod(name string, ready corev1.ConditionStatus) *corev1.Pod {
+	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "kube-system", Name: name + "-cp", Labels: map[string]string{"component": name}},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: ready}}}}
+}
+
+func TestPodThatNoSchedulerHasSeen(t *testing.T) {
+	api := controlPlanePod("kube-apiserver", corev1.ConditionTrue)
+	for name, c := range map[string]struct {
+		objs  []runtime.Object
+		side  model.Side
+		claim string
+		next  string
+	}{
+		"06: the scheduler is gone": {append(unplaced(2*time.Minute, "default-scheduler"), api), model.SidePlatform, "no pod of kube-scheduler is there", "start kube-scheduler again"},
+		"it crashes":                {append(unplaced(2*time.Minute, ""), api, controlPlanePod("kube-scheduler", corev1.ConditionFalse)), model.SidePlatform, "Its pod kube-scheduler-cp in kube-system is not ready", "kubectl logs -n kube-system -l component=kube-scheduler"},
+		"a managed cluster":         {unplaced(5*time.Minute, "default-scheduler"), model.SidePlatform, "asks for the scheduler default-scheduler, and that one has not reacted for 5 minutes", "ask who runs the control plane"},
+		"another scheduler":         {append(unplaced(5*time.Minute, "volcano"), api), model.SideUnclear, "asks for the scheduler volcano", "check that the scheduler volcano runs, or correct schedulerName in deployment/bookings"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := said(t, c.objs, nil, "deployment", "bookings")
+			wantClaim(t, res, model.CatScheduling, "No scheduler has looked at the pod")
+			wantClaim(t, res, model.CatScheduling, c.claim)
+			wantNext(t, res, c.next)
+			if res.Who.Side != c.side {
+				t.Errorf("who = %+v", res.Who)
+			}
+			if text := res.Who.Reason + topAction(res); strings.Contains(text, "no room") || strings.Contains(text, "add a node") {
+				t.Errorf("a claim without a fact: %s", text)
+			}
+		})
+	}
+	seen := unplaced(5*time.Minute, "")
+	seen[2].(*corev1.Pod).Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable"}}
+	full := append(unplaced(5*time.Minute, ""), event("bookings-abc12-x1", "FailedScheduling", "0/1 nodes are available: 1 Insufficient cpu.", 3))
+	for name, objs := range map[string][]runtime.Object{"a scheduler set the condition": seen, "a scheduler logged an event": full, "half a minute": unplaced(30*time.Second, "")} {
+		res := said(t, objs, nil, "deployment", "bookings")
+		for _, h := range res.Hypotheses {
+			if strings.Contains(h.Claim, "No scheduler has looked") {
+				t.Errorf("%s: %s", name, h.Claim)
+			}
 		}
 	}
 }

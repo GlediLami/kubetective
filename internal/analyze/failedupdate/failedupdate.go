@@ -36,6 +36,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	fault := analyze.FailedUpdate(failed)
 	c := analyze.NewCase("failedupdate", target.Resource.Name)
 	reason, message := text(failed, "reason"), line(failed)
+	if reason == "" {
+		reason = "a failure"
+	}
 	c.For("state", fmt.Sprintf("%s reports %s for %s%s", analyze.UpdateTool(target), reason, failed.Resource, since(failed)), score.WeightPrimary)
 	if message != "" {
 		weight := score.WeightCorroborating

@@ -349,6 +349,7 @@ var traceRules = map[string]traceRule{
 	"upstream.scaled":   {onSelf, dependencyNamed},
 	"probe.budget":      {onSelf, anyOf(kind("container.spec"), kind("log.snippet"))},
 
+	"scheduling.unseen":  {onSelf, kind("scheduling.none")},
 	"scheduling.nodes":   {onSelf, kind("scheduling.nodes")},
 	"scheduling.scaleup": {onSelf, event("NotTriggerScaleUp")},
 

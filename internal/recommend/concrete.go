@@ -106,6 +106,7 @@ var (
 	logLineRE = regexp.MustCompile(`^log: (".*")$`)
 	rolledRE  = regexp.MustCompile(`which changed (.+)$`)
 	shortRE   = regexp.MustCompile(`Insufficient ([\w./-]*\w)`)
+	fullRE    = regexp.MustCompile(`Insufficient |is in use|less than \S+ of \S+ left|has that many free|asks for \S+ of \S+, and the largest`)
 	inUseRE   = regexp.MustCompile(`every (\S+) is in use, by (.+)$`)
 	limitRE   = regexp.MustCompile(`(?:configured: |limit is )(\S+)$`)
 )
@@ -506,6 +507,9 @@ func taintOf(o model.Observation) string {
 }
 
 func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
+	if u, ok := analyze.UnseenPod(res.Observations, at); ok {
+		return reachScheduler(u, analyze.Workload(res.Observations, at))
+	}
 	for _, o := range res.Observations {
 		if o.Kind != "scheduling.nodes" || o.Resource != at {
 			continue
@@ -542,7 +546,9 @@ func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		if m := find(inUseRE, h.Claim); m != nil {
 			return fmt.Sprintf("add a node with %s, or free one of those that %s uses", m[1], m[2])
 		}
-		return "add a node, or ask for less in the pod"
+		if num("candidates") == 0 || fullRE.MatchString(h.Claim) {
+			return "add a node, or ask for less in the pod"
+		}
 	}
 	// Without the nodes only the message of the scheduler is left.
 	m := shortRE.FindStringSubmatch(h.Claim)
@@ -552,7 +558,26 @@ func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 	case strings.Contains(h.Claim, "node affinity/selector"):
 		return "compare the node selector of the pod with the labels of the nodes: kubectl get nodes --show-labels"
 	}
-	return ""
+	return "read what the scheduler says about it" + describePod(at)
+}
+
+func describePod(at model.ResourceRef) string {
+	if at.Kind != "pod" || !safeRE.MatchString(at.Name) || !safeRE.MatchString(at.Namespace) {
+		return ""
+	}
+	return fmt.Sprintf(": kubectl describe pod %s -n %s", at.Name, at.Namespace)
+}
+
+func reachScheduler(u analyze.Unseen, owner string) string {
+	switch {
+	case u.Own:
+		return fmt.Sprintf("check that the scheduler %s runs, or correct schedulerName in %s", u.Scheduler, owner)
+	case u.Gone:
+		return "start kube-scheduler again on the node of the control plane. Its manifest is usually /etc/kubernetes/manifests/kube-scheduler.yaml"
+	case u.Pod != "" || u.Runs:
+		return "find out why kube-scheduler does not work: kubectl logs -n kube-system -l component=kube-scheduler"
+	}
+	return "ask who runs the control plane why default-scheduler places no pods. Its own pods are not visible in this cluster"
 }
 
 // isError reports a log line that names an error, and not just the last one.
