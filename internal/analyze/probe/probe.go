@@ -137,7 +137,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 				Weight: weightMessage, Strength: 1.0,
 			}
 			evs = append(evs, eMsg)
-			terms = append(terms, score.EvidenceTerm{ID: eMsg.ID, Label: fmt.Sprintf("probe: %s", truncate(msg, 80)), Weight: weightMessage, Strength: 1.0, Polarity: +1})
+			terms = append(terms, score.EvidenceTerm{ID: eMsg.ID, Label: fmt.Sprintf("probe: %s", analyze.ShortMessage(msg, 120)), Weight: weightMessage, Strength: 1.0, Polarity: +1})
 		}
 		if g.restarts > 0 {
 			eRestart := model.Evidence{
@@ -258,13 +258,6 @@ func slowClaim(s analyze.SlowStart) string {
 func breakdown(terms []score.EvidenceTerm) *model.ScoreBreakdown {
 	bd := score.Breakdown(model.Hypothesis{}, terms, 0)
 	return &bd
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n-1] + "…"
 }
 
 func (a *Analyzer) NeedsEvidence(_ model.Hypothesis) []analyze.EvidenceRequest { return nil }

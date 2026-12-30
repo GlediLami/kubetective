@@ -3,6 +3,7 @@ package analyze
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/model"
@@ -136,10 +137,50 @@ func LastLine(o model.Observation) string {
 	return ""
 }
 
-// CleanLine removes secrets and addresses from a log line and shortens it.
-func CleanLine(s string) string { return Short(redact.Scrub(s), 160) }
+// maxMessage bounds a message of a controller or a log. A list of allowed values at
+// its end still fits.
+const maxMessage = 240
 
-// Short cuts a text to n characters.
+// CleanLine removes secrets and addresses from a log line or a message and shortens it.
+func CleanLine(s string) string { return ShortMessage(redact.Scrub(s), maxMessage) }
+
+// Message is CleanLine for the words of Kubernetes, where addresses may stay.
+func Message(s string) string { return ShortMessage(strings.TrimSpace(s), maxMessage) }
+
+// ShortMessage cuts a message to n characters, in the middle. It begins with the
+// object, and the reason stands at the end, because each layer of a program puts its
+// own words in front of the error.
+func ShortMessage(s string, n int) string {
+	if len([]rune(s)) <= n {
+		return s
+	}
+	r := []rune(redact.Credentials(s)) // a half of a password looks like nothing
+	if len(r) <= n {
+		return string(r)
+	}
+	const gap = " … "
+	front := n * 2 / 5
+	back := len(r) - (n - front - len([]rune(gap)))
+	// Whole words, unless one word fills the text.
+	if i := lastSpace(r[:front+1]); i > front/2 {
+		front = i
+	}
+	if i := slices.Index(r[back-1:], ' '); i >= 0 && i < n/4 {
+		back += i
+	}
+	return strings.TrimSpace(string(r[:front])) + gap + strings.TrimSpace(string(r[back:]))
+}
+
+func lastSpace(r []rune) int {
+	for i := len(r) - 1; i >= 0; i-- {
+		if r[i] == ' ' {
+			return i
+		}
+	}
+	return -1
+}
+
+// Short cuts the end of a text. For messages there is ShortMessage.
 func Short(s string, n int) string {
 	if r := []rune(s); len(r) > n {
 		return string(r[:n-1]) + "…"

@@ -50,7 +50,7 @@ func anyOf(fs ...func(model.Observation, string) bool) func(model.Observation, s
 }
 
 // quoted matches facts whose message appears in the label. Labels cut long
-// messages and end them with an ellipsis.
+// messages, at the end or in the middle, and put an ellipsis there.
 func quoted(f func(model.Observation, string) bool) func(model.Observation, string) bool {
 	return func(o model.Observation, label string) bool {
 		msg := str(o.Payload, "message")
@@ -60,6 +60,11 @@ func quoted(f func(model.Observation, string) bool) func(model.Observation, stri
 		if cut, ok := strings.CutSuffix(label, "…"); ok {
 			_, cut, _ = strings.Cut(cut, ": ")
 			return cut != "" && strings.HasPrefix(msg, cut)
+		}
+		if front, back, ok := strings.Cut(label, " … "); ok {
+			_, front, _ = strings.Cut(front, ": ")
+			msg = strings.TrimSpace(msg)
+			return front != "" && strings.HasPrefix(msg, front) && strings.HasSuffix(msg, back)
 		}
 		return strings.Contains(label, msg)
 	}

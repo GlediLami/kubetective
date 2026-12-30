@@ -96,7 +96,7 @@ func Problems(o model.Observation) []Problem {
 			text += " (" + r + ")"
 		}
 		if m := get("message"); m != "" {
-			text += ": " + analyze.Short(m, 200)
+			text += ": " + analyze.Message(m)
 		}
 		add("condition", text, score.WeightDecisive)
 	}

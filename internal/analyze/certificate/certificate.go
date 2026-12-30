@@ -114,7 +114,7 @@ func Expiring(o model.Observation) (*Expiry, bool) {
 		e.Facts = append(e.Facts, Fact{"left", fmt.Sprintf("valid until %s. That is less than %d%% of its life", until, percent), score.WeightCorroborating})
 	}
 	if msg := message(o); msg != "" {
-		e.Facts = append(e.Facts, Fact{"message", "cert-manager says: " + analyze.Short(msg, 200), score.WeightSupporting})
+		e.Facts = append(e.Facts, Fact{"message", "cert-manager says: " + analyze.Message(msg), score.WeightSupporting})
 	}
 	if s := Issuer(o); s != "" {
 		e.Facts = append(e.Facts, Fact{"issuer", s, score.WeightStrong})
@@ -138,7 +138,7 @@ func Issuer(o model.Observation) string {
 	case "not-ready":
 		s := "its issuer " + name + " is not ready"
 		if m, _ := o.Payload["issuer_message"].(string); m != "" {
-			s += ": " + analyze.Short(m, 200)
+			s += ": " + analyze.Message(m)
 		}
 		return s
 	}
@@ -215,7 +215,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			c.For("missing", "cert-manager has not issued it", score.WeightPrimary)
 		}
 		if msg, _ := o.Payload["message"].(string); msg != "" && o.Payload["ready"] == false {
-			c.For("message", "cert-manager: "+analyze.Short(msg, 200), score.WeightSupporting)
+			c.For("message", "cert-manager: "+analyze.Message(msg), score.WeightSupporting)
 		}
 		if s := Issuer(o); s != "" {
 			c.For("issuer", s, score.WeightStrong)

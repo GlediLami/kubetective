@@ -97,7 +97,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 				Weight: weightMessage, Strength: 1.0,
 			}
 			evs = append(evs, eMsg)
-			terms = append(terms, score.EvidenceTerm{ID: eMsg.ID, Label: fmt.Sprintf("error: %s", truncate(msg, 80)), Weight: weightMessage, Strength: 1.0, Polarity: +1})
+			terms = append(terms, score.EvidenceTerm{ID: eMsg.ID, Label: fmt.Sprintf("error: %s", analyze.ShortMessage(msg, 120)), Weight: weightMessage, Strength: 1.0, Polarity: +1})
 		}
 		if img := images[key]; img != "" {
 			eImg := model.Evidence{
@@ -128,13 +128,6 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 func breakdown(terms []score.EvidenceTerm) *model.ScoreBreakdown {
 	bd := score.Breakdown(model.Hypothesis{}, terms, 0)
 	return &bd
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n-1] + "…"
 }
 
 func (a *Analyzer) NeedsEvidence(_ model.Hypothesis) []analyze.EvidenceRequest { return nil }

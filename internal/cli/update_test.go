@@ -61,7 +61,7 @@ func TestInvestigateAnUpdate(t *testing.T) {
 		claim, action, more string
 	}{
 		"field not valid": {fluxCondition("Ready", "False", "ReconciliationFailed", `Deployment/prod/api dry-run failed (Invalid): Deployment.apps "api" is invalid: spec.replicas: Invalid value: -1`),
-			model.SideWorkload, "refuses deployment/prod/api", "fix the field of deployment/prod/api that the message names. Change it in Git, or revert the last change there", ""},
+			model.SideWorkload, "refuses deployment/prod/api", "fix spec.replicas of deployment/prod/api. The API server does not accept -1. Change it in Git, or revert the last change there", ""},
 		"webhook": {fluxCondition("Ready", "False", "ReconciliationFailed", `Deployment/prod/api dry-run failed: admission webhook "validate.kyverno.svc-fail" denied the request: no`),
 			model.SideSetup, "validate.kyverno.svc-fail", "ask the owner of the rule. Change it in Git", ""},
 		"webhook that is down": {fluxCondition("Ready", "False", "ReconciliationFailed", `Deployment/prod/api dry-run failed: failed calling webhook "validate.kyverno.svc-fail": no endpoints available for service "kyverno"`),

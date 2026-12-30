@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/llm"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/report"
@@ -76,7 +77,7 @@ func writeShort(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 			if l.Delta < 0 {
 				mark = "-"
 			}
-			say("    ", "  %s %s", mark, cut(l.Label, maxFact))
+			say("    ", "  %s %s", mark, analyze.ShortMessage(l.Label, maxFact))
 		}
 	} else if len(inc.Unexplained) > 0 {
 		fmt.Fprintln(w, "FACTS:")
@@ -85,7 +86,7 @@ func writeShort(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 				say("    ", "  and %d more", len(inc.Unexplained)-i)
 				break
 			}
-			say("    ", "  + %s", cut(u, maxFact))
+			say("    ", "  + %s", analyze.ShortMessage(u, maxFact))
 		}
 	}
 	for _, hint := range report.Hints(res) {
@@ -116,13 +117,6 @@ func writeShort(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 		fmt.Fprintf(w, "All the evidence: kubetective replay %s --details\n", id)
 	}
 	return nil
-}
-
-func cut(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return strings.TrimSpace(string(r[:n-1])) + "…"
-	}
-	return s
 }
 
 // wrap breaks a text at the width of a terminal. A word that is longer, such as

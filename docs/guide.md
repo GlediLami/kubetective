@@ -308,6 +308,14 @@ message of the controller, and the message is in the evidence. A message that Ku
 not know is shown as it is, and who acts is `unclear`. An investigation of a workload that the
 update should have changed names the [same cause](#flux-and-argo-cd).
 
+A long message is cut in the middle, and `…` marks the place. It keeps the start and the end,
+because the reason stands at the end. When the message names the field that the API server does
+not accept, the next step names the field, the object and the value:
+
+```
+next: fix spec.type of service/newsletter/newsletter-podinfo. The API server does not accept "loadbalancer"
+```
+
 If the fix is in the manifests, the next step says to change them in Git. A change in the cluster
 does not last. When the controller tells which revision fails, the next step names it.
 

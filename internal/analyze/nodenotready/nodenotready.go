@@ -73,7 +73,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		c := analyze.NewCase("nodenotready", n)
 		c.For("condition", fmt.Sprintf("node condition: Ready=%s", status), score.WeightDecisive)
 		if msg != "" {
-			c.For("message", "node: "+analyze.Short(msg, 160), score.WeightSupporting)
+			c.For("message", "node: "+analyze.Message(msg), score.WeightSupporting)
 		}
 		if k := pods[n]; k > 0 {
 			c.For("pods", fmt.Sprintf("%d of the pods looked at run on it", k), score.WeightSupporting)
