@@ -346,6 +346,22 @@ func TestOnlyOneNamespace(t *testing.T) {
 	if _, err := List(context.Background(), fake.NewSimpleClientset(), Options{Now: testNow, Dynamic: dyn(), Namespace: "nope"}); err == nil || err.Error() != "namespace nope does not exist" {
 		t.Errorf("no namespace: %v", err)
 	}
+	// An empty list of a namespace that nobody could look at is no answer.
+	refusal := func(c *fake.Clientset) *fake.Clientset {
+		c.PrependReactor("get", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "", nil)
+		})
+		return c
+	}
+	const gap = "whether namespace nope exists"
+	if r := list(t, refusal(fake.NewSimpleClientset()), Options{Namespace: "nope"}); !slices.Contains(r.Unchecked, gap) {
+		t.Errorf("unchecked: %v", r.Unchecked)
+	}
+	there := deployment("api", time.Hour)
+	there.Namespace = "nope"
+	if r := list(t, refusal(fake.NewSimpleClientset(there)), Options{Namespace: "nope"}); slices.Contains(r.Unchecked, gap) {
+		t.Errorf("it has a deployment, unchecked: %v", r.Unchecked)
+	}
 }
 
 func TestPagesAndOrder(t *testing.T) {

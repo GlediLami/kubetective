@@ -180,6 +180,9 @@ func (c *check) versions() error {
 		if !ok {
 			return fmt.Errorf("%w: %q is no Kubernetes version such as 1.35", ErrInput, c.To)
 		}
+		if c.server == 0 {
+			c.unchecked("the version of the API server", whyNot(err), "whether "+c.To+" is newer, and hints about old API versions", Note)
+		}
 		if n < c.server {
 			return fmt.Errorf("%w: the cluster runs %s, which is newer than %s", ErrInput, c.res.ServerVersion, c.To)
 		}

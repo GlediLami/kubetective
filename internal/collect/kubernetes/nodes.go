@@ -34,6 +34,8 @@ const (
 	maxNamespaces = 20
 )
 
+var namespacesRead = fmt.Sprintf("only %d namespaces of a node are read", maxNamespaces)
+
 // compareTimeout is for the lists of other namespaces, all together. They only add to
 // the answer, and an API server that hangs would hold it up for each of them.
 var compareTimeout = 90 * time.Second
@@ -46,6 +48,7 @@ func (c *run) collectNode(ctx context.Context, scope *collect.ScopePlan, name st
 	}
 	refs := []model.SourceRef{{System: "k8s", Query: "GET /api/v1/nodes/" + name}}
 	res := model.ResourceRef{Kind: "node", Name: name}
+	c.cordons[name] = node.Spec.Unschedulable
 	pods, podsKnown := c.podsOn(ctx, name)
 	obs := nodeObservations(node, refs[0])
 	state := c.nodeState(ctx, node, pods, podsKnown, scope.Window.Start)
@@ -249,6 +252,9 @@ func (c *run) volumesOf(ctx context.Context, n *corev1.Node, res model.ResourceR
 	if err != nil {
 		return nil, nil
 	}
+	if list.Continue != "" {
+		c.capped("volumeattachments", "more volumes that do not get to the node or away from it", fmt.Sprintf("only the first %d are read", attachmentCap))
+	}
 	ref := model.SourceRef{System: "k8s", Query: "list volumeattachments"}
 	perDriver := map[string]int64{}
 	for i := range list.Items {
@@ -313,7 +319,7 @@ func (c *run) failingHere(ctx context.Context, n *corev1.Node, pods []*corev1.Po
 			continue
 		}
 		if namespaces[p.Namespace] = true; len(namespaces) > maxNamespaces {
-			c.capped("pods of other namespaces", "whether they fail only on this node")
+			c.capped("pods of other namespaces", "whether they fail only on this node", namespacesRead)
 			break
 		}
 		seen[at] = true
@@ -355,7 +361,7 @@ func (c *run) drainOf(ctx context.Context, pods []*corev1.Pod) []model.Observati
 	namespaces := map[string]bool{}
 	for _, p := range pods {
 		if namespaces[p.Namespace] = true; len(namespaces) > maxNamespaces {
-			c.capped("poddisruptionbudgets of other namespaces", "budgets there that hold up the drain")
+			c.capped("poddisruptionbudgets of other namespaces", "budgets there that hold up the drain", namespacesRead)
 			break
 		}
 		for _, o := range c.budgetObservations(ctx, p) {

@@ -326,6 +326,14 @@ func TestNoCleanVerdictWithAGap(t *testing.T) {
 	if err != nil || !strings.Contains(res.verdict(), "not complete. Not checked: the version of the API server, persistentvolumes") {
 		t.Errorf("%v %s", err, text(res))
 	}
+	// With --to the check still has to say that it does not know where the cluster is.
+	res, err = Run(context.Background(), c, Options{Now: now, To: "1.36"})
+	if err != nil || !strings.Contains(text(res), "whether 1.36 is newer") {
+		t.Errorf("%v %s", err, text(res))
+	}
+	if res := run(t, Options{To: "1.36"}, node("node-a")); strings.Contains(text(res), "whether 1.36 is newer") {
+		t.Error(text(res))
+	}
 	if res := run(t, Options{}, node("node-a")); strings.Contains(res.verdict(), "complete") {
 		t.Error("the metrics alone do not count: " + res.verdict())
 	}

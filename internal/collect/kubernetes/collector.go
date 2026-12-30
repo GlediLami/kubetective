@@ -80,7 +80,8 @@ type run struct {
 	configMaps map[string]map[string]string
 
 	nodes           *nodeList // nil until listed
-	budgets         map[string][]policyv1.PodDisruptionBudget
+	budgets         map[string]budgetList
+	cordons         map[string]bool // of single nodes that were read
 	owned           map[string]ownedWorkload
 	unready         map[string][]customObject
 	unreadCRDs      map[string][]string // kinds that this account may not list
@@ -107,6 +108,12 @@ type run struct {
 
 type podList struct {
 	items []corev1.Pod
+	next  string // set when there are more
+	err   error
+}
+
+type budgetList struct {
+	items []policyv1.PodDisruptionBudget
 	err   error
 }
 
@@ -142,7 +149,7 @@ func (c *Collector) newRun(now time.Time) *run {
 
 		configMaps: map[string]map[string]string{},
 
-		budgets: map[string][]policyv1.PodDisruptionBudget{},
+		budgets: map[string]budgetList{}, cordons: map[string]bool{},
 		owned:   map[string]ownedWorkload{},
 		unready: map[string][]customObject{}, unreadCRDs: map[string][]string{}, nodePods: map[string][]corev1.Pod{},
 		sizes: map[string][]workloadSize{}, revisions: map[string][]appsv1.ControllerRevision{}, crds: &c.crds,

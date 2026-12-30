@@ -645,7 +645,7 @@ func (c *run) listPods(ctx context.Context, ns string) ([]corev1.Pod, error) {
 	})
 	l := podList{err: err}
 	if err == nil {
-		l.items = slices.Clone(list.Items)
+		l.items, l.next = slices.Clone(list.Items), list.Continue
 		sort.Slice(l.items, func(i, j int) bool { return l.items[i].Name < l.items[j].Name })
 	}
 	c.pods[ns] = l

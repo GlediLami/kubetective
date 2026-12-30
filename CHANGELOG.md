@@ -53,6 +53,9 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 - A second alert on the same target was ignored for ten minutes. Now it is looked at when it is another alert, when
   its severity went up, or when it was resolved in between.
 - An alert about a machine led to the pod of the exporter that reported it.
+- **Blocked drains that nobody saw:** a scan was silent when it could not read the pods behind a disruption
+  budget. Now it names them as not checked. It also finds a blocked drain in a namespace with more than 1000 pods,
+  and `investigate` finds one in a cluster with more than 2000 nodes.
 - Alerts that waited when `serve` stopped were lost without a word. Now it answers them first, for up to 25 seconds,
   and logs the rest.
 

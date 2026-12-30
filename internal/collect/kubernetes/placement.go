@@ -35,6 +35,7 @@ const (
 type nodeList struct {
 	items []corev1.Node
 	ok    bool
+	many  bool // too many to list
 }
 
 // allNodes lists the nodes once per collection. ok is false when they cannot be
@@ -50,6 +51,7 @@ func (c *run) allNodes(ctx context.Context) ([]corev1.Node, bool) {
 			l.items, l.ok = slices.Clone(list.Items), true // the list can be shared
 			sort.Slice(l.items, func(i, j int) bool { return l.items[i].Name < l.items[j].Name })
 		}
+		l.many = err == nil && list.Continue != ""
 		c.nodes = l
 	}
 	return c.nodes.items, c.nodes.ok
@@ -411,20 +413,22 @@ func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.O
 	if pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil {
 		return nil
 	}
-	budgets, ok := c.budgets[pod.Namespace]
+	l, ok := c.budgets[pod.Namespace]
 	if !ok {
-		if list, err := collect.List(ctx, "poddisruptionbudgets/"+pod.Namespace, func() (*policyv1.PodDisruptionBudgetList, error) {
+		list, err := collect.List(ctx, "poddisruptionbudgets/"+pod.Namespace, func() (*policyv1.PodDisruptionBudgetList, error) {
 			return c.client.PolicyV1().PodDisruptionBudgets(pod.Namespace).List(ctx, metav1.ListOptions{})
-		}); err == nil {
-			budgets = list.Items
-		} else if c.cordoned(ctx, pod.Spec.NodeName) { // a budget matters for nothing else
-			c.unread(err, "poddisruptionbudgets", pod.Namespace)
+		})
+		if l.err = err; err == nil {
+			l.items = list.Items
 		}
-		c.budgets[pod.Namespace] = budgets
+		c.budgets[pod.Namespace] = l
+	}
+	if l.err != nil && c.cordoned(ctx, pod.Spec.NodeName) { // a budget matters for nothing else
+		c.unread(l.err, "poddisruptionbudgets", pod.Namespace)
 	}
 	var out []model.Observation
-	for i := range budgets {
-		b := &budgets[i]
+	for i := range l.items {
+		b := &l.items[i]
 		if !BudgetFull(b) || !guards(b, pod) || !c.cordoned(ctx, pod.Spec.NodeName) {
 			continue
 		}
@@ -512,20 +516,30 @@ func budgetSelects(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
 }
 
 func (c *run) cordoned(ctx context.Context, name string) bool {
+	if set, known := c.cordons[name]; known {
+		return set
+	}
 	nodes, _ := c.allNodes(ctx)
 	for i := range nodes {
 		if nodes[i].Name == name {
 			return nodes[i].Spec.Unschedulable
 		}
 	}
-	return false
+	if !c.nodes.many {
+		return false
+	}
+	n, err := c.client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
+	c.unread(err, "nodes", "")
+	c.cordons[name] = err == nil && n.Spec.Unschedulable
+	return c.cordons[name]
 }
 
 // DrainBlocked returns one pod per budget that has no room and guards a pod on a
-// cordoned node. ok is false when the nodes cannot be read.
-func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []*policyv1.PodDisruptionBudget) (out []*corev1.Pod, ok bool) {
+// cordoned node. missed names what could not be read, so that nobody takes an empty
+// answer for a free way.
+func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []*policyv1.PodDisruptionBudget) (out []*corev1.Pod, missed []string) {
 	if len(budgets) == 0 {
-		return nil, true
+		return nil, nil
 	}
 	c := New(client).newRun(time.Time{})
 	nodes, ok := c.allNodes(ctx)
@@ -533,11 +547,17 @@ func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []*p
 	for i := range nodes {
 		any = any || nodes[i].Spec.Unschedulable
 	}
+	if !ok {
+		return nil, []string{"nodes"}
+	}
 	if !any {
-		return nil, ok
+		return nil, nil
 	}
 	for _, b := range budgets {
-		pods, _ := c.podsInNamespace(ctx, b.Namespace)
+		pods, err := c.allPods(ctx, b.Namespace)
+		if what := "pods in " + b.Namespace; err != nil && !slices.Contains(missed, what) {
+			missed = append(missed, what)
+		}
 		for i := range pods {
 			if p := &pods[i]; guards(b, p) && c.cordoned(ctx, p.Spec.NodeName) {
 				out = append(out, p)
@@ -545,5 +565,20 @@ func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []*p
 			}
 		}
 	}
-	return out, ok
+	return out, missed
+}
+
+// allPods is listPods without its limit.
+func (c *run) allPods(ctx context.Context, ns string) ([]corev1.Pod, error) {
+	pods, err := c.listPods(ctx, ns)
+	l := c.pods[ns]
+	for err == nil && l.next != "" {
+		var more *corev1.PodList
+		if more, err = c.client.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{Limit: podListCap, Continue: l.next}); err == nil {
+			l.items, l.next = append(l.items, more.Items...), more.Continue
+			c.pods[ns] = l
+			pods = l.items
+		}
+	}
+	return pods, err
 }

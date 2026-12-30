@@ -214,6 +214,8 @@ func (r *run) collect(ctx context.Context) error {
 	if len(deps.seen) == 0 && r.opt.Namespace != "" {
 		if _, err := r.client.CoreV1().Namespaces().Get(ctx, r.opt.Namespace, metav1.GetOptions{}); apierrors.IsNotFound(err) {
 			return fmt.Errorf("namespace %s does not exist", r.opt.Namespace)
+		} else if err != nil {
+			r.uncheck("whether namespace " + r.opt.Namespace + " exists")
 		}
 	}
 	r.autoscalers(ctx, ev)

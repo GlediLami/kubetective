@@ -214,10 +214,8 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 	for _, j := range never {
 		add(jobOwner(j), "never admitted by its queue", model.ResourceRef{Kind: "job", Namespace: j.Namespace, Name: j.Name})
 	}
-	drains, ok := k8scollect.DrainBlocked(ctx, client, full)
-	if !ok {
-		unchecked = append(unchecked, "nodes")
-	}
+	drains, notRead := k8scollect.DrainBlocked(ctx, client, full)
+	unchecked = append(unchecked, notRead...)
 	for _, p := range drains {
 		add(k8scollect.WorkloadOf(p), "blocks the drain of node "+p.Spec.NodeName, model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name})
 	}

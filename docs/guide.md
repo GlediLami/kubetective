@@ -115,7 +115,9 @@ like a quiet cluster.
 
 The last lines of a scan name what it did not check. A kind that could not be read is
 on a line of its own, because your account may not read it or because the API server gave an
-error, such as a timeout. The areas that no scan looks at are always there.
+error, such as a timeout. `pods in prod` on that line means that a node is cordoned, and that nobody
+knows whether a disruption budget in `prod` holds up its drain. The areas that no scan looks at are
+always there.
 
 `kubetective doctor` asks the API server what your account may read. This changes nothing.
 
@@ -1034,8 +1036,8 @@ NOT CHECKED: the log of the kubelet and the host
   drain.
 - Pods that are not ready and younger than 60 seconds, and volumes that detach for less than 6 minutes,
   are no fault yet. The report names them under what was not checked, so ask again a moment later.
-- Budgets and failing pods are read in at most 20 namespaces of a node. The report says so when there
-  are more.
+- Budgets and failing pods are read in at most 20 namespaces of a node, and at most 5000
+  VolumeAttachments of the cluster. The report says so when there are more.
 - A taint that somebody set for a pool of nodes is no fault. It is a note, with who sets it when
   that is known:
 
