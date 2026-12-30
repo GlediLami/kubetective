@@ -340,7 +340,9 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 
 	// Logs: Stage B, on demand, capped.
 	if scope.Logs || scope.WantsHint("logs") {
-		obs = append(obs, c.logSnippets(ctx, scope, pod, res, refs[0])...)
+		logs := c.logSnippets(ctx, scope, pod, res, refs[0])
+		obs = append(obs, logs...)
+		obs = append(obs, c.absentName(ctx, pod, res, refs[0], logs, obs)...)
 	}
 	return obs, refs, nil
 }

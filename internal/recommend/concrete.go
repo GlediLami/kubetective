@@ -231,6 +231,16 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		if m := find(portsRE, labels["port"]); m != nil {
 			return fmt.Sprintf("call service %s on port %s and not on %s", m[1], m[2], m[3])
 		} else if m := find(absentRE, h.Claim); m != nil {
+			for _, d := range analyze.DeadDependencies(res.Observations)[at.String()] {
+				if d.Service != m[1] || d.Setting == "" {
+					continue
+				}
+				where := "in " + analyze.Workload(res.Observations, at)
+				if d.ConfigMap != "" {
+					where = "in ConfigMap " + d.ConfigMap
+				}
+				return fmt.Sprintf("correct %s %s, which holds the name %s, or create the Service %s", d.Setting, where, m[1], m[1])
+			}
 			return fmt.Sprintf("deploy service %s, or fix its name in this workload", m[1])
 		} else if up, ok := who.Upstream(res, h); ok {
 			return fmt.Sprintf("look at %s first, not at this workload", up)

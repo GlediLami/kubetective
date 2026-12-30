@@ -227,3 +227,52 @@ func TestServiceToAPortWhereNobodyListens(t *testing.T) {
 		t.Errorf("%+v", res.Hypotheses)
 	}
 }
+
+func TestNameThatNoServiceHas(t *testing.T) {
+	service := func(ns, name string) *corev1.Service {
+		return &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}, Spec: corev1.ServiceSpec{Selector: map[string]string{"app": name}, Ports: []corev1.ServicePort{{Port: 5432}}}}
+	}
+	start := func(env ...corev1.EnvVar) workload {
+		w := blockedInit(6*time.Minute, "sh", "-c", "until nc -z $DB_HOST $DB_PORT; do echo waiting for $DB_HOST:$DB_PORT; sleep 2; done")
+		w.spec.InitContainers[0].Env = env
+		return w
+	}
+	host := func(v string) corev1.EnvVar { return corev1.EnvVar{Name: "DB_HOST", Value: v} }
+	fromMap := corev1.EnvVar{Name: "DB_HOST", ValueFrom: &corev1.EnvVarSource{ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "db"}, Key: "host"}}}
+	const real = "nc: bad address 'fulfil-db'\nwaiting for fulfil-db:5432\nnc: bad address 'fulfil-db'\nwaiting for fulfil-db:5432"
+	for name, c := range map[string]struct {
+		w     workload
+		log   string
+		extra []runtime.Object
+		claim string // empty when the rule must stay silent
+		next  string
+	}{
+		"14: the Service was renamed":  {start(host("fulfil-db")), real, []runtime.Object{service("prod", "fulfil-postgres")}, "service fulfil-db does not exist, and this workload needs it. A similar name exists: fulfil-postgres", "correct DB_HOST in deployment/api, which holds the name fulfil-db"},
+		"nothing but the wait":         {start(host("ledger")), "waiting for ledger:5432", nil, "service ledger does not exist", "or create the Service ledger"},
+		"nslookup, from a ConfigMap":   {start(fromMap), "nslookup: can't resolve 'fulfil-db'", []runtime.Object{&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "db"}, Data: map[string]string{"host": "fulfil-db"}}}, "service fulfil-db does not exist", "correct host in ConfigMap db"},
+		"in another namespace":         {start(host("pg.data.svc.cluster.local")), "nc: bad address 'pg.data.svc.cluster.local'", []runtime.Object{service("data", "pg-main")}, "service pg does not exist, and this workload needs it. A similar name exists: pg-main", "correct DB_HOST"},
+		"the Service exists":           {start(), "nc: bad address 'fulfil-db'", []runtime.Object{service("prod", "fulfil-db")}, "", ""},
+		"a name outside":               {start(host("db.example.com")), "nc: bad address 'db.example.com'", nil, "", ""},
+		"two parts, and no namespace":  {start(host("db.corp")), "nc: bad address 'db.corp'", nil, "", ""},
+		"it waits for something else":  {start(), "waiting for migrations to finish", nil, "", ""},
+		"it got through after a while": {start(), "waiting for fulfil-db:5432\nconnected, now loading", nil, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := said(t, append(adds(c.w, func(*corev1.Pod) {}), c.extra...), map[string]string{"prod/wait": c.log}, "deployment", "api")
+			if c.claim == "" {
+				if top := topHypothesis(res); top == nil || strings.Contains(top.Claim, "does not exist") {
+					t.Errorf("%+v", top)
+				}
+				return
+			}
+			wantClaim(t, res, model.CatUpstream, c.claim)
+			wantNext(t, res, c.next)
+		})
+	}
+	// A pod that crashes over it.
+	w := notReady("api", nil, host("fulfil-db"))
+	w.status.ContainerStatuses[0] = corev1.ContainerStatus{Name: "app", RestartCount: 4, State: waiting("CrashLoopBackOff", "back-off"), LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", FinishedAt: ago(time.Minute)}}}
+	res := said(t, adds(w, func(*corev1.Pod) {}), map[string]string{"prod/app": "fatal: dial tcp: lookup fulfil-db on 10.96.0.10:53: no such host"}, "deployment", "api")
+	wantClaim(t, res, model.CatUpstream, "service fulfil-db does not exist")
+	wantNext(t, res, "correct DB_HOST in deployment/api")
+}

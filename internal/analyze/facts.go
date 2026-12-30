@@ -320,7 +320,11 @@ type Dependency struct {
 	// that it cannot start.
 	FailingMessage string
 	RootMessage    string
-	Observation    model.Observation
+	// Setting holds the name of a service that does not exist, in ConfigMap when that is
+	// set. Similar are the services with almost that name.
+	Setting, ConfigMap string
+	Similar            []string
+	Observation        model.Observation
 }
 
 // OnPurpose says which controller scaled a workload to 0 and when that ends, or
@@ -401,8 +405,13 @@ type Blocked struct {
 // endpoint.
 func DeadDependencies(obs []model.Observation) map[string][]Dependency {
 	out := map[string][]Dependency{}
+	noDNS, dnsDown := DNSBlocked(obs), DNSState(obs).Down
 	for _, o := range obs {
 		if o.Kind != "dependency.state" {
+			continue
+		}
+		// Without a DNS no name can be resolved, so the log says nothing about this one.
+		if o.Payload["looked_up"] == true && (dnsDown || noDNS[o.Resource.String()] != "") {
 			continue
 		}
 		ready, _ := PayloadInt64(o.Payload, "ready_endpoints")
@@ -425,6 +434,9 @@ func DeadDependencies(obs []model.Observation) map[string][]Dependency {
 			Namespace:     ns,
 			RootNamespace: rootNS,
 			RootMissing:   o.Payload["root_missing"] == true,
+			Setting:       str(o.Payload, "setting"),
+			ConfigMap:     str(o.Payload, "configmap"),
+			Similar:       PayloadStrings(o.Payload, "similar_services"),
 			ViaKind:       str(o.Payload, "via_kind"),
 			Via:           str(o.Payload, "via"),
 			Exists:        exists,

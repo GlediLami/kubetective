@@ -39,8 +39,11 @@ var (
 		regexp.MustCompile(`(?i)UnknownHostException: ([\w.-]+)`),
 		regexp.MustCompile(`(?i)host not found in upstream ['"]?([\w.-]+)`),
 		regexp.MustCompile(`(?i)failed to resolve ['"]?([\w.-]+)`),
+		regexp.MustCompile(`(?i)nslookup: can't resolve ['"]?([\w.-]+)`),
+		regexp.MustCompile(`(?i)server can't find ([\w.-]+): NXDOMAIN`),
 	}
-	unresolvedRE = regexp.MustCompile(`(?i)bad address|no such host|name resolution|name or service not known|nodename nor servname|could not (?:resolve|translate) host|getaddrinfo|\blookup \S+.* (?:timeout|timed out|i/o|refused|misbehaving)|server misbehaving|UnknownHostException|host not found in upstream|failed to resolve|unresolved address`)
+	awaitedRE    = regexp.MustCompile(`(?i)^\W*(?:\S+ )?waiting for (?:service )?['"]?([a-z0-9][a-z0-9.-]*[a-z0-9])(?::\d{2,5}\b|['"]? to resolve)`)
+	unresolvedRE = regexp.MustCompile(`(?i)bad address|no such host|name resolution|name or service not known|nodename nor servname|could not (?:resolve|translate) host|getaddrinfo|\blookup \S+.* (?:timeout|timed out|i/o|refused|misbehaving)|server misbehaving|UnknownHostException|host not found in upstream|failed to resolve|unresolved address|nslookup: can't resolve|server can't find \S+: NXDOMAIN`)
 )
 
 // UnreachedCalls finds, for every pod that is broken, the last call that failed. A pod
@@ -61,6 +64,22 @@ func UnreachedCalls(obs []model.Observation) map[string]Unreached {
 		}
 	}
 	return out
+}
+
+// AwaitedHost is the name that a log cannot resolve, or that it says it waits for, or "".
+func AwaitedHost(lines []string) string {
+	if line, lookup := lastUnreached(lines); lookup {
+		return targetOf(line, true)
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := strings.TrimSpace(lines[i]); l != "" {
+			if m := awaitedRE.FindStringSubmatch(l); m != nil {
+				return m[1]
+			}
+			return ""
+		}
+	}
+	return ""
 }
 
 func lastUnreached(lines []string) (line string, lookup bool) {

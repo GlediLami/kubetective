@@ -366,6 +366,9 @@ func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res m
 			}
 		} else {
 			payload["ready_endpoints"], payload["total_endpoints"] = 0, 0
+			if services, err := c.servicesInNamespace(ctx, r.namespace); err == nil {
+				c.whereNamed(ctx, pod, "", r.service, r.service, services, payload)
+			}
 		}
 		obs = append(obs, collect.NewObservation("dependency.state", ref, ts, res, payload, 1.0))
 	}
