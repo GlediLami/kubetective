@@ -219,6 +219,74 @@ func TestDiagnoseSuspendedManagedBy(t *testing.T) {
 	}
 }
 
+// The child Job of a JobSet is resumed by the JobSet, for example when Kueue
+// admits it. The Job of a CronJob has a controller too, and that never resumes it.
+func TestDiagnoseSuspendedWithAController(t *testing.T) {
+	owned := func(apiVersion, kind string) *api.InvestigationResult {
+		yes := true
+		return diagnoseWith(t, fake.NewSimpleClientset(suspendedJob(func(j *batchv1.Job) {
+			j.Labels = nil
+			j.OwnerReferences = []metav1.OwnerReference{{APIVersion: apiVersion, Kind: kind, Name: "nightly", UID: "o", Controller: &yes}}
+		})), extensions{}, "job", "train")
+	}
+	res := owned("jobset.x-k8s.io/v1alpha2", "JobSet")
+	wantTop(t, res, model.CatSuspended, "its controller JobSet nightly decides when it runs")
+	if do := advice(t, res); strings.Contains(do, byHand) || !strings.Contains(do, leaveJob) || !strings.Contains(do, "controller named in the cause") {
+		t.Errorf("advice %q", do)
+	}
+	res = owned("batch/v1", "CronJob")
+	wantTop(t, res, model.CatSuspended, resumes)
+	if do := advice(t, res); !strings.Contains(do, byHand) {
+		t.Errorf("advice %q", do)
+	}
+}
+
+// KEDA scales to 0 when there is no work, and takes back what a person changes.
+func TestDiagnoseKedaWithoutWork(t *testing.T) {
+	for name, c := range map[string]struct {
+		spec        map[string]any
+		active      string
+		annotations map[string]string
+		idle        bool
+	}{
+		"no work":               {map[string]any{"minReplicaCount": int64(0)}, "False", nil, true},
+		"no work, by default":   {nil, "False", nil, true},
+		"idle count":            {map[string]any{"minReplicaCount": int64(2), "idleReplicaCount": int64(0)}, "False", nil, true},
+		"active":                {nil, "True", nil, false},
+		"not known":             {nil, "Unknown", nil, false},
+		"no condition":          {nil, "", nil, false},
+		"never goes to 0":       {map[string]any{"minReplicaCount": int64(1)}, "False", nil, false},
+		"KEDA does nothing now": {nil, "False", map[string]string{"autoscaling.keda.sh/paused": "true"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := map[string]any{"scaleTargetRef": map[string]any{"name": "prices"}}
+			for k, v := range c.spec {
+				spec[k] = v
+			}
+			body := map[string]any{"spec": spec}
+			if c.active != "" {
+				body["status"] = map[string]any{"conditions": []any{cond("Active", c.active, "ScalerNotActive", "Scaling is not performed because triggers are not active")}}
+			}
+			so := customObj("keda.sh/v1alpha1", "ScaledObject", "prod", "so", body)
+			so.SetAnnotations(c.annotations)
+			ext := extensions{served: []string{"keda.sh/v1alpha1"}, objects: []runtime.Object{so}}
+			for target, cat := range map[string]model.HypothesisCategory{"service/prices": model.CatScaledDown, "deployment/shop": model.CatUpstream} {
+				kind, name, _ := strings.Cut(target, "/")
+				res := diagnoseWith(t, shopAndPrices(atZero(0, nil)), ext, kind, name)
+				wantTop(t, res, cat, "because deployment/prices is scaled to 0")
+				if got := strings.Contains(topHypothesis(res).Claim, "KEDA did that, because none of its triggers is active"); got != c.idle {
+					t.Errorf("claim %q", topHypothesis(res).Claim)
+				}
+				if got := strings.Contains(advice(t, res), "check the trigger of its ScaledObject"); got != c.idle {
+					t.Errorf("advice %q", advice(t, res))
+				}
+			}
+			// Nothing is wrong with a workload that waits for work.
+			quiet(t, diagnoseWith(t, shopAndPrices(atZero(0, nil)), ext, "deployment", "prices"))
+		})
+	}
+}
+
 const watchdogMark = "dependency-watchdog.gardener.cloud/meltdown-protection-active"
 
 func atZero(replicas int32, annotations map[string]string) *appsv1.Deployment {

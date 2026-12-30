@@ -401,6 +401,7 @@ var identityKeys = map[string]string{
 	"scaled_to_zero":   "workload",
 	"queue":            "workload",
 	"managed_by":       "workload",
+	"held_by":          "workload",
 	"operator":         "workload",
 	"link":             "workload",
 	"cr_name":          "workload",
@@ -414,7 +415,7 @@ var structuralKeys = map[string]bool{
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
 	"health": true, "sync": true, "controller": true, "workload_health": true, "workload_sync": true,
 	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "field": true, "blocked_direction": true,
-	"queue_state": true, "queue_reason": true, "scaled_down_by": true, "scaled_down_until": true,
+	"queue_state": true, "queue_reason": true, "held_by_kind": true, "scaled_down_by": true, "scaled_down_until": true,
 	"resource": true, "lost": true, "need": true,
 }
 

@@ -272,6 +272,7 @@ var traceRules = map[string]traceRule{
 	"suspended.reason":         {onSelf, kind("job.state")},
 	"suspended.deactivated":    {onSelf, kind("job.state")},
 	"suspended.managedby":      {onSelf, kind("job.state")},
+	"suspended.controller":     {onSelf, kind("job.state")},
 	"suspended.replicas":       {onSelf, kind("deployment.state", "workload.state")},
 	"suspended.onpurpose":      {onSelf, kind("deployment.state", "workload.state")},
 	"logcause.broken":          {onSelf, anyOf(kind("container.running", "pod.state"), waiting)},
@@ -315,6 +316,8 @@ var traceRules = map[string]traceRule{
 
 	"service.scaled":     {onSelf, kind("service.state")},
 	"service.onpurpose":  {onSelf, kind("service.state")},
+	"service.idle":       {onSelf, kind("service.state")},
+	"upstream.idle":      {onSelf, kind("dependency.state")},
 	"upstream.onpurpose": {onSelf, kind("dependency.state")},
 	"service.port":       {onSelf, kind("service.state")},
 

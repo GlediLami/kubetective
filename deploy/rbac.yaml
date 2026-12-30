@@ -100,7 +100,7 @@ rules:
     resources: ["workloads"] # why a queue has not started a Job
     verbs: ["list"]
   - apiGroups: ["keda.sh"]
-    resources: ["scaledobjects"] # whether KEDA was told to keep a workload at 0
+    resources: ["scaledobjects"] # whether KEDA was told to keep a workload at 0, or has no work for it
     verbs: ["list"]
 ---
 # Remediation verbs are namespaced: bind the Role in each namespace where
