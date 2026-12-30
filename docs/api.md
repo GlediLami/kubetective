@@ -51,6 +51,7 @@ The `scan` tool of the MCP server returns the same.
 | `notice` | Set when all namespaces were asked for and only one could be read. A sentence for people |
 | `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error. Each kind is there once |
 | `not_covered` | Areas that no scan looks at. Always there |
+| `restarted` | Workloads that [restarted once](guide.md#restarted-once) and are fine since then. They have the fields of an item, and they are not broken. Missing when there are none. `restarted_skipped` counts the ones over the limit of five |
 | `risks` | [Risks](guide.md#risks), apart from `items`. Always there, and empty when there are none |
 | `notes` | Sentences for people about what is no problem, such as suspended updates |
 | `custom_resources` | How many kinds and objects of [custom resources](guide.md#custom-resources) were read. `not_allowed` lists the kinds that the account may not read, `limits` what stopped the reading early |

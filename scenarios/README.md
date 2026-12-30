@@ -177,6 +177,10 @@ of the first run.
 | `live-job-suspended` | spec.suspend is true. | wrong (1.6) |
 | `live-unrelated-custom-resource` | The variable DATABASE_URL is not set. | right (1.6) |
 
+One is from the test of version 1.6.1 on a kind cluster: `live-restarted-once`. The container ended
+once with an error, and the pod is ready since then. The verdict was wrong at first, "something is
+broken".
+
 Two are from a kind cluster with Kueue, made for version 1.6.1: `live-kueue-queue-missing` (the
 LocalQueue does not exist) and `live-kueue-exceeds-max-quota` (the Job asks for more than the whole
 queue can give). The cause was right at first, and the advice to wait for the queue was wrong.

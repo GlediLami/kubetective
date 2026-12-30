@@ -278,6 +278,14 @@ paths:
                     items: { $ref: '#/components/schemas/ScanRisk' }
                   pods_scanned: { type: integer }
                   skipped: { type: integer, description: Problems over the limit. They are not in the list. }
+                  restarted:
+                    type: array
+                    description: Workloads that restarted once and are fine since then. They are not broken. At most five.
+                    items:
+                      type: object
+                      additionalProperties: true
+                      required: [target, cause]
+                  restarted_skipped: { type: integer, description: Workloads over the limit of `restarted`. }
                   unchecked:
                     type: array
                     items: { type: string }

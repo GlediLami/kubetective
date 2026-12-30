@@ -276,12 +276,41 @@ Everything else is left alone, because `False` is often the good answer, such as
 - Kinds without a `status` subresource are not read. Gateway, HTTPRoute and Certificate are
   checked with the traffic from outside, and Flux and Argo CD as updates.
 
+A list that the API server does not answer is asked for once per scan and not again for each
+workload. A request ends after 75 seconds, and the read of a log after 15 seconds. The scan then
+names what is missing.
+
 A scan stops after 2000 objects of one kind, 10000 objects in total or 20 seconds. It says so
 when that happens. It asks for at most 8 kinds at the same time.
 
 [deploy/rbac.yaml](../deploy/rbac.yaml) grants no custom resources, because it cannot know your
 operators. [deploy/rbac-custom-resources.yaml](../deploy/rbac-custom-resources.yaml) is an
 example that you can fit to them. What the account may not read is one line of the scan.
+
+#### Restarted once
+
+A container can crash once, start again and work since then. Nothing is broken then, so it is no
+problem of the scan. It gets a line below the problems:
+
+```
+$ kubetective scan
+nothing is broken (1 pods checked)
+
+restarted once, and not broken now: 1 workload(s):
+
+  deployment/prod/once
+    Container app of pod/prod/once-abc12-x1 restarted once, 4 minutes ago (Error, exit code 1). It runs and is ready since then. Before that it logged: "ERROR: first start"
+    details: kubetective investigate deployment/once -n prod
+...
+```
+
+- The container has to be ready and up for a minute or more. Until then it counts as broken.
+- With a second restart it counts as broken. That is how a crash loop begins.
+- If something around it is still broken, it is a problem with the severity WARNING. An example is
+  a service that it needs and that has no endpoints.
+- The scan investigates and shows five of these workloads. It posts nothing to Slack for them alone.
+- `investigate` says the same in a NOTE. When it knows the cause, such as an OOM kill, it names the
+  cause with the severity WARNING.
 
 ### Risks
 
@@ -346,7 +375,8 @@ Repair the Service first. If that takes too long, a person who may change the cl
 objects that it matches. Pods can then start that break your policies, or that miss an injected
 sidecar. Deleting the webhook has the same effect, and it is harder to undo.
 
-Not seen: a webhook with a `url` instead of a Service, a webhook whose pods are ready but answer with
+Not seen: a webhook with a `url` instead of a Service, a webhook whose Service has no selector and
+no Endpoints object (its addresses can be in an EndpointSlice, which is not read), a webhook whose pods are ready but answer with
 an error, and an expired certificate that the webhook itself serves, when cert-manager does not
 manage it. If the API server names one of these problems in an event, the investigation
 shows it.
@@ -384,6 +414,14 @@ earlier scan did not report. An update that fails for a new reason is not a new 
 is one again when it went in and its workload does not get healthy. [scheduled-scan.yaml](../deploy/scheduled-scan.yaml) runs
 it every ten minutes in the cluster. It uses `-A`, so it fails when it may not read all
 namespaces.
+
+**After an update from v1.6.** A scan of v1.6 did not look for failed updates, custom resources and
+risks. The first scan with the old file counts those that it finds as known, because they can be
+weeks old. It posts one line that says how many there are:
+
+```
+this version also looks for failed updates, custom resources that are not ready, and risks. It found 30, 1 and 1 of them. They count as known from now on, because they can be old. To see them, scan once without --state
+```
 
 More evidence sources are optional. If a source is missing, the report lists
 it under EVIDENCE GAPS.
