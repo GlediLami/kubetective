@@ -20,7 +20,7 @@ inputs:
     default: ""
   version:
     description: KubeTective release to use, v1.1.0 or later.
-    default: v1.6.1
+    default: v1.7.0
   context:
     description: Kubeconfig context. Empty means the current context.
     default: ""
