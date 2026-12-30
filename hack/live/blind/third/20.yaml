@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: products}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: products-api, namespace: products}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: products-api}}
+  template:
+    metadata: {labels: {app: products-api}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: search.acme.example/v1
+kind: SearchCluster
+metadata: {name: products, namespace: products}
+spec: {image: busybox, version: 1.36.1, nodes: 2}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: products-nodes, namespace: products}
+spec: {clusterIP: None, selector: {app: products-nodes}, ports: [{port: 8080}]}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: products-nodes, namespace: products, labels: {app.kubernetes.io/managed-by: search-operator}}
+spec:
+  replicas: 2
+  serviceName: products-nodes
+  selector: {matchLabels: {app: products-nodes}}
+  template:
+    metadata: {labels: {app: products-nodes}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: node
+        image: busybox:1.36.1
+        command: [sh, -c, "mkdir -p /w; echo ok >/w/index.html; exec httpd -f -p 8080 -h /w"]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}

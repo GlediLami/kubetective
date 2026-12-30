@@ -1,0 +1,70 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: catalog}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: team, namespace: catalog}
+spec: {hard: {pods: "3"}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: catalog, namespace: catalog}
+data:
+  app.json: |
+    {"listen": 8080, "cacheTTL": 300, "currency": "EUR"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: catalog, namespace: catalog}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: catalog}}
+  template:
+    metadata: {labels: {app: catalog}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      volumes: [{name: config, configMap: {name: catalog}}]
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          if ! grep -E '"cacheTTL": [0-9]+[,}]' /etc/app/app.json >/dev/null; then
+            echo "fatal: load /etc/app/app.json: json: cannot unmarshal string into Go struct field Config.cacheTTL of type int" >&2
+            exit 1
+          fi
+          mkdir -p /w
+          echo ok >/w/index.html
+          echo listening on 8080
+          exec httpd -f -p 8080 -h /w
+        volumeMounts: [{name: config, mountPath: /etc/app}]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: catalog, namespace: catalog}
+spec: {selector: {app: catalog}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: images, namespace: catalog}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: images}}
+  template:
+    metadata: {labels: {app: images}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}

@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: mailer}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: spool, namespace: mailer}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 100Mi}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mailer, namespace: mailer}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: mailer}}
+  template:
+    metadata: {labels: {app: mailer}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      volumes: [{name: spool, persistentVolumeClaim: {claimName: spool}}]
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          echo "mailer starting, spool is /spool"
+          echo $$ > /var/mailer.pid || exit 1
+          while true; do date > /spool/last-run; sleep 5; done
+        volumeMounts: [{name: spool, mountPath: /spool}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: templates, namespace: mailer}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: templates}}
+  template:
+    metadata: {labels: {app: templates}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
