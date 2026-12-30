@@ -21,17 +21,23 @@ func TestNodeThatDiedAMomentAgo(t *testing.T) {
 	for name, c := range map[string]struct {
 		ready  bool
 		refuse bool
+		joined time.Duration // the age of the node
 		early  string
 	}{
-		"the node is down":  {ready: false},
-		"the node is fine":  {ready: true, early: "stopped being ready less than a minute ago, too early to say"},
-		"nobody knows that": {refuse: true, early: "stopped being ready less than a minute ago, too early to say"},
+		"the node is down":     {ready: false},
+		"the node is fine":     {ready: true, early: "stopped being ready less than a minute ago, too early to say"},
+		"the node just joined": {joined: 40 * time.Second, early: "stopped being ready less than a minute ago, too early to say"},
+		"nobody knows that":    {refuse: true, early: "stopped being ready less than a minute ago, too early to say"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			objs := []runtime.Object{}
 			for _, o := range fleet() {
 				if n, ok := o.(*corev1.Node); ok && n.Name == "node-7" {
-					o = node("node-7", "eu-c", "small", c.ready)
+					n = node("node-7", "eu-c", "small", c.ready)
+					if c.joined > 0 {
+						n.CreationTimestamp = ago(c.joined)
+					}
+					o = n
 				}
 				if p, ok := o.(*corev1.Pod); !ok || p.Spec.NodeName != "node-7" {
 					objs = append(objs, o)

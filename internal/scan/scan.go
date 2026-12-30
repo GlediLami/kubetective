@@ -322,7 +322,7 @@ func (g *group) see(rank int, reason, pod string) {
 func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*podScan, error) {
 	res := &podScan{}
 	groups := map[string]*group{}
-	down := downNodes{known: map[string]bool{}}
+	down := downNodes{known: map[string]bool{}, now: opt.Now}
 	lost := map[string][]k8scollect.LostPod{} // by node
 	stuck := map[string]*Item{}               // deletions that do not finish, by workload
 	dead := map[string][]deadPod{}            // pods in phase Failed, by workload

@@ -42,9 +42,10 @@ func nodeRestarts(ctx context.Context, client kubernetes.Interface, lost map[str
 	return out, refused
 }
 
-// downNodes knows which nodes are not ready. It reads a node when a pod asks for it.
+// downNodes knows which nodes are not ready. One that just joined is still starting. It reads a node when a pod asks for it.
 type downNodes struct {
 	known   map[string]bool
+	now     time.Time
 	refused bool
 }
 
@@ -56,7 +57,7 @@ func (d *downNodes) has(ctx context.Context, client kubernetes.Interface, name s
 	if !ok {
 		n, err := client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
 		d.refused = d.refused || apierrors.IsForbidden(err)
-		down = err == nil && !k8scollect.NodeReady(n)
+		down = err == nil && !k8scollect.NodeReady(n) && d.now.Sub(n.CreationTimestamp.Time) > 2*analyze.StartupGrace*time.Second
 		d.known[name] = down
 	}
 	return down

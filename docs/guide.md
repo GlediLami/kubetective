@@ -322,7 +322,7 @@ too early to say, scan again in some minutes: 1
 | An update that is going in | Until Flux or Argo CD ends it. A sync of Argo CD that waits for something for 30 minutes is a problem |
 | A custom resource that is not ready | 10 minutes, or one hour while it starts |
 | A custom resource whose operator reports an error, such as `Error`, `Failed` or `ReconcileError` | 3 minutes |
-| A pod that is not ready | 1 minute. A workload with a pod that fails already is a problem, and so is a pod on a node that is not ready |
+| A pod that is not ready | 1 minute. A workload with a pod that fails already is a problem, and so is a pod on a node that is not ready, unless the node joined less than 2 minutes ago |
 | A pod whose startup probe still has time, or whose first readiness check is not due yet | Until that time is over |
 | A workload without pods, a load balancer without an address, an autoscaler without readings | A few minutes |
 | A disruption budget that changed, and whose pods Kubernetes has not counted since. Only when one of them is on a cordoned node | 2 minutes. After that the budget blocks the drain, and the platform has to look at kube-controller-manager |
