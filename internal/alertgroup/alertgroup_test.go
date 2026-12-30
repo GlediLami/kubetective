@@ -14,6 +14,7 @@ import (
 
 	"github.com/GlediLami/kubetective/internal/alert"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -238,6 +239,9 @@ func TestLimitsOfAnAnswer(t *testing.T) {
 	if err != nil || len(w.asked) != MaxTargets || len(ans.Left) != 40-MaxTargets || len(ans.Group.NotExplained) != 40-MaxTargets {
 		t.Fatalf("asked %d, left %d, %v", len(w.asked), len(ans.Left), err)
 	}
+	if text := report.Group(ans.Group, model.ResultMeta{}, nil); ans.Group.NotInvestigated != 40-MaxTargets || !strings.Contains(text, "40 alerts are firing for 40 targets. 30 of them were not looked at.") {
+		t.Errorf("%d not investigated:\n%s", ans.Group.NotInvestigated, text)
+	}
 	if r := ans.Group.NotExplained[0].Reason; r != "not looked at, because one answer covers 10 targets" {
 		t.Errorf("reason %q", r)
 	}
@@ -252,5 +256,24 @@ func TestLimitsOfAnAnswer(t *testing.T) {
 	}
 	if _, err := Run(context.Background(), payload(alert.Single{Target: dep("p")}, alert.Single{Target: dep("q")}), (&world{}).options()); err == nil {
 		t.Error("nothing could be investigated, and there is an answer")
+	}
+}
+
+// "No fault was found" is no news about something that could not be read, or that is
+// held back because it is too young.
+func TestNoFaultSaysWhatWasNotRead(t *testing.T) {
+	blind, young := noFault(), noFault()
+	blind.EvidenceGaps = []model.EvidenceGap{{Category: model.GapPermission, Expected: "nodes", Description: "no permission to read nodes"}}
+	young.Incident.Note = "One container failed 2 minutes ago."
+	w := &world{results: map[string]*api.InvestigationResult{"a": blind, "b": young, "c": noFault()}}
+	ans, err := Run(context.Background(), payload(alert.Single{Name: cpu, Target: dep("a")}, alert.Single{Name: cpu, Target: dep("b")}, alert.Single{Name: cpu, Target: dep("c")}), w.options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `not CPUThrottlingHigh a: no Kubernetes fault was found. Not checked: nodes (access denied)
+not CPUThrottlingHigh b: no Kubernetes fault was found. One container failed 2 minutes ago
+not CPUThrottlingHigh c: no Kubernetes fault was found`
+	if got := says(ans.Group); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }

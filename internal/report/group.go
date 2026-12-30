@@ -82,11 +82,8 @@ func Group(g *model.AlertGroup, meta model.ResultMeta, known map[string]Answered
 		list(head, g.NotExplained)
 	}
 	b.WriteString("\n")
-	if g.AnsweredBefore > 0 {
-		line("%d more alert(s) of this notification were about targets that were investigated a moment ago.", g.AnsweredBefore)
-	}
-	if g.Truncated > 0 {
-		line("The sender left %d more alert(s) out, so nothing is known about them.", g.Truncated)
+	if more := Omitted(g.AnsweredBefore, g.Truncated); more != "" {
+		b.WriteString(more + "\n")
 	}
 	if name := ClusterName(meta); name != "" {
 		line("Cluster: %s", name)
@@ -99,8 +96,23 @@ func Group(g *model.AlertGroup, meta model.ResultMeta, known map[string]Answered
 	return Visible(strings.TrimRight(b.String(), "\n"))
 }
 
+// Omitted says which alerts of a notification the answer does not look at.
+func Omitted(before, truncated int) string {
+	var out []string
+	if before > 0 {
+		out = append(out, fmt.Sprintf("%d more alert(s) of this notification were investigated a moment ago.", before))
+	}
+	if truncated > 0 {
+		out = append(out, fmt.Sprintf("The sender left %d more alert(s) out, so nothing is known about them.", truncated))
+	}
+	return strings.Join(out, "\n")
+}
+
 func groupHead(g *model.AlertGroup) string {
 	s := fmt.Sprintf("%d alerts are firing for %d targets.", g.Alerts, g.Targets)
+	if n := g.NotInvestigated; n > 0 { // a long list below leaves the reasons out
+		s += fmt.Sprintf(" %d of them were not looked at.", n)
+	}
 	if len(g.Causes) == 0 {
 		return s + " No common cause was found."
 	}
@@ -188,6 +200,9 @@ func AlertLine(a model.GroupedAlert) string {
 	if s == "" {
 		s = "an alert without a name"
 	}
+	if a.About != "" {
+		s += " (" + a.About + ")"
+	}
 	if a.Target != "" {
 		s += " on " + clean(a.Target)
 	}
@@ -235,8 +250,8 @@ func GroupMarkdown(g *model.AlertGroup) string {
 		list("Maybe explained", c.Possible)
 	}
 	list("Not explained", g.NotExplained)
-	if g.Truncated > 0 {
-		p("\nThe sender left %d more alert(s) out, so nothing is known about them.\n", g.Truncated)
+	if more := Omitted(g.AnsweredBefore, g.Truncated); more != "" {
+		p("\n%s\n", strings.ReplaceAll(more, "\n", "\n\n"))
 	}
 	return Visible(b.String() + "\n")
 }

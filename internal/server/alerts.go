@@ -32,6 +32,9 @@ const (
 	// raises several.
 	alertRepeat = 10 * time.Minute
 	slackMaxAge = 5 * time.Minute
+	// drainGrace is for an investigation to end after it was told to.
+	drainGrace   = 2 * time.Second
+	notAccepting = "not accepting alerts right now"
 )
 
 // Alerts receives alert webhooks, investigates in the background and answers
@@ -49,8 +52,13 @@ type Alerts struct {
 
 	queue chan *alert.Payload
 
+	ctx  context.Context // of the worker
+	stop context.CancelFunc
+	done chan struct{} // closed when the worker has ended
+
 	mu   sync.Mutex
-	ctx  context.Context  // of the worker, nil before Start
+	open bool             // whether the queue takes alerts
+	busy *alert.Payload   // what the worker looks at
 	now  func() time.Time // nil means time.Now
 	seen map[seenKey]seenAlert
 }
@@ -61,45 +69,120 @@ type seenKey struct {
 	kind   alert.Kind
 	target model.ResourceRef
 	name   string
+	series string
 }
 
 type seenAlert struct {
 	at, since time.Time
 	severity  string
+	truncated int
 }
 
 // Enabled reports whether any sender can be authenticated.
 func (a *Alerts) Enabled() bool { return a != nil && (a.Token != "" || a.SlackSigningSecret != "") }
 
-// Start runs the worker until ctx ends. Investigations run one at a time, so a
-// storm of alerts does not become a storm of API requests.
+// Start runs the worker until ctx ends or Drain is called. Investigations run one at
+// a time, so a storm of alerts does not become a storm of API requests.
 func (a *Alerts) Start(ctx context.Context) {
-	queue := make(chan *alert.Payload, alertQueue)
+	ctx, stop := context.WithCancel(ctx)
+	queue, done := make(chan *alert.Payload, alertQueue), make(chan struct{})
 	a.mu.Lock()
-	a.ctx, a.queue, a.seen = ctx, queue, map[seenKey]seenAlert{}
+	a.queue, a.seen, a.open = queue, map[seenKey]seenAlert{}, true
+	a.ctx, a.stop, a.done = ctx, stop, done
 	a.mu.Unlock()
+	context.AfterFunc(ctx, a.close)
 	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case p := <-queue:
-				if ctx.Err() != nil {
-					return
-				}
-				var left alert.Left
-				err := a.handle(ctx, p)
-				if errors.As(err, &left) {
-					a.forget(p.Kind, left)
-					slog.Info("alert answered in part", "provider", string(p.Kind), "targets_left", len(left))
-				} else if err != nil {
-					// The next repeat of the alert is another chance.
-					a.forget(p.Kind, p.Targets())
-					slog.Warn("alert not answered", "provider", string(p.Kind), "target", p.Target.String(), "error", err)
-				}
+		defer close(done)
+		defer stop()
+		for p := range queue {
+			if ctx.Err() != nil {
+				unanswered(p, p.Targets(), context.Cause(ctx))
+				continue
 			}
+			a.work(ctx, p)
 		}
 	}()
+}
+
+// close ends the queue. The worker still gets what is in it.
+func (a *Alerts) close() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.open {
+		a.open = false
+		close(a.queue)
+	}
+}
+
+// Drain takes no more alerts and answers the ones that wait. Their senders got a 202,
+// so they do not send them again soon. What is not answered when ctx ends is in the
+// log by name.
+func (a *Alerts) Drain(ctx context.Context) {
+	if a == nil || a.done == nil {
+		return
+	}
+	a.close()
+	select {
+	case <-a.done:
+		return
+	case <-ctx.Done():
+	}
+	a.stop()
+	select {
+	case <-a.done:
+	case <-time.After(drainGrace):
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.busy != nil {
+			unanswered(a.busy, a.busy.Targets(), ctx.Err())
+		}
+		for p := range a.queue {
+			unanswered(p, p.Targets(), ctx.Err())
+		}
+	}
+}
+
+func (a *Alerts) work(ctx context.Context, p *alert.Payload) {
+	a.setBusy(p)
+	defer a.setBusy(nil)
+	var left alert.Left
+	err := a.handle(ctx, p)
+	if errors.As(err, &left) {
+		a.forget(p, left)
+		slog.Info("alert answered in part", "provider", string(p.Kind), "targets_left", len(left), "targets", names(left))
+	} else if err != nil {
+		// The next repeat of the alert is another chance.
+		a.forget(p, p.Targets())
+		unanswered(p, p.Targets(), err)
+	}
+}
+
+func (a *Alerts) setBusy(p *alert.Payload) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.busy = p
+}
+
+// unanswered puts an alert into the log by name, so that somebody can look at it.
+func unanswered(p *alert.Payload, targets []model.ResourceRef, err error) {
+	alerts := []string{}
+	for _, one := range p.Alerts {
+		if n := one.Display(); n != "" && !slices.Contains(alerts, n) {
+			alerts = append(alerts, n)
+		}
+	}
+	if one := (alert.Single{Name: p.AlertName}); len(alerts) == 0 && p.AlertName != "" {
+		alerts = append(alerts, one.Display())
+	}
+	slog.Warn("alert not answered", "provider", string(p.Kind), "alerts", strings.Join(alerts, ", "), "targets", names(targets), "error", err)
+}
+
+func names(targets []model.ResourceRef) string {
+	var out []string
+	for _, t := range targets {
+		out = append(out, t.String())
+	}
+	return strings.Join(out, ", ")
 }
 
 // handle runs one investigation. Unlike a request handler, the worker has no
@@ -115,15 +198,29 @@ func (a *Alerts) handle(ctx context.Context, p *alert.Payload) (err error) {
 	return a.Handle(ctx, p)
 }
 
-// running returns the queue of the worker, or nil when nobody reads it: before
-// Start and after shutdown.
-func (a *Alerts) running() chan *alert.Payload {
+// takes reports whether the worker still answers. The end of its context closes the
+// queue a moment later. The caller holds a.mu.
+func (a *Alerts) takes() bool { return a.open && a.ctx.Err() == nil }
+
+func (a *Alerts) running() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.ctx == nil || a.ctx.Err() != nil {
-		return nil
+	return a.takes()
+}
+
+// enqueue gives an alert to the worker. If that is not possible, it says why.
+func (a *Alerts) enqueue(p *alert.Payload) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.takes() {
+		return notAccepting
 	}
-	return a.queue
+	select {
+	case a.queue <- p:
+		return ""
+	default:
+		return "too many alerts waiting"
+	}
 }
 
 // clock returns the current time. The caller must not hold a.mu.
@@ -173,9 +270,8 @@ func (a *Alerts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	queue := a.running()
-	if queue == nil {
-		writeErr(w, http.StatusServiceUnavailable, "not accepting alerts right now")
+	if !a.running() {
+		writeErr(w, http.StatusServiceUnavailable, notAccepting)
 		return
 	}
 	// A person who asks again wants a new answer.
@@ -183,13 +279,11 @@ func (a *Alerts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored", "reason": "this target was investigated a moment ago"})
 		return
 	}
-	select {
-	case queue <- p:
-	default:
+	if why := a.enqueue(p); why != "" {
 		if kind != alert.Slack { // a command did not register its target
-			a.forget(p.Kind, p.Targets())
+			a.forget(p, p.Targets())
 		}
-		writeErr(w, http.StatusServiceUnavailable, "too many alerts waiting")
+		writeErr(w, http.StatusServiceUnavailable, why)
 		return
 	}
 	if kind == alert.Slack {
@@ -250,39 +344,57 @@ func (a *Alerts) first(p *alert.Payload) bool {
 		}
 	}
 	repeat := func(one alert.Single) bool {
-		s, ok := a.seen[keyOf(p, one)]
-		return ok && !alert.Higher(one.Severity, s.severity) && (s.since.IsZero() || !one.Since.After(s.since))
+		return !slices.ContainsFunc(one.All(), func(x alert.Series) bool {
+			s, ok := a.seen[keyOf(p, one, x)]
+			return !ok || alert.Higher(one.Severity, s.severity) || !s.since.IsZero() && x.Since.After(s.since)
+		})
+	}
+	note := func(one alert.Single) {
+		for _, x := range one.All() {
+			a.seen[keyOf(p, one, x)] = seenAlert{at: now, since: x.Since, severity: one.Severity}
+		}
 	}
 	if len(p.Alerts) == 0 {
-		one := alert.Single{Name: p.AlertName, Target: p.Target}
+		one := alert.Single{Name: p.AlertName, Target: p.Target, Series: []alert.Series{{ID: p.Print}}}
 		if repeat(one) {
 			return false
 		}
-		a.seen[keyOf(p, one)] = seenAlert{at: now}
+		note(one)
 		return true
 	}
-	if !p.Without(repeat) {
+	// Nobody knows what the sender left out, so more of it is news.
+	more := p.Truncated > a.seen[leftOut(p)].truncated
+	if !p.Without(repeat) && !more {
 		return false
 	}
+	if more {
+		a.seen[leftOut(p)] = seenAlert{at: now, truncated: p.Truncated}
+	}
 	for _, one := range p.Alerts {
-		a.seen[keyOf(p, one)] = seenAlert{at: now, since: one.Since, severity: one.Severity}
+		note(one)
 	}
 	return true
 }
 
-func keyOf(p *alert.Payload, one alert.Single) seenKey {
-	k := seenKey{kind: p.Kind, target: one.Target, name: one.Name}
+// leftOut is the key for the number of alerts that the sender cut off.
+func leftOut(p *alert.Payload) seenKey {
+	return seenKey{kind: p.Kind, name: p.SourceID, series: "left out"}
+}
+
+func keyOf(p *alert.Payload, one alert.Single, x alert.Series) seenKey {
+	k := seenKey{kind: p.Kind, target: one.Target, name: one.Name, series: x.ID}
 	if p.Kind == alert.PagerDuty && p.SourceID != "" {
 		k.name = p.SourceID
 	}
 	return k
 }
 
-func (a *Alerts) forget(kind alert.Kind, targets []model.ResourceRef) {
+func (a *Alerts) forget(p *alert.Payload, targets []model.ResourceRef) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	delete(a.seen, leftOut(p))
 	for k := range a.seen {
-		if k.kind == kind && slices.Contains(targets, k.target) {
+		if k.kind == p.Kind && slices.Contains(targets, k.target) {
 			delete(a.seen, k)
 		}
 	}

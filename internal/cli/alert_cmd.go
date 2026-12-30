@@ -178,8 +178,8 @@ alerts it explains and which it does not explain.`,
 			if err != nil {
 				return err
 			}
-			if unplaced != "" {
-				fmt.Fprintln(textErr(cmd), "note:", unplaced)
+			if more := strings.TrimSpace(complete(p, factsOf(p, res), "")); more != "" {
+				fmt.Fprintln(textErr(cmd), "note:", more)
 			}
 			if answer {
 				sendAnswer(cmd, st, p, plainAnswer(p, res), report.Link(baseURL, res))

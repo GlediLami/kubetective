@@ -1,12 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -275,6 +277,38 @@ func TestAlertsDedupLetsNewsThrough(t *testing.T) {
 	}
 }
 
+// Alerts with one name and target can be about two disks, two containers or two claims.
+func TestAlertsAboutSeveralThingsOfOneTarget(t *testing.T) {
+	alertmanager := func(id, labels string) string {
+		return `{"groupKey":"g","truncatedAlerts":` + id + `,"alerts":[{"status":"firing","startsAt":"2026-10-01T11:58:00Z","labels":{"alertname":"X","namespace":"prod",` + labels + `}}]}`
+	}
+	legacy := func(labels string) string {
+		return `{"title":"X","ruleName":"X","state":"alerting","evalMatches":[{"tags":{"namespace":"prod",` + labels + `}}]}`
+	}
+	for name, tt := range map[string]struct {
+		provider      string
+		first, second string
+		want          string
+	}{
+		"disks":                         {"alertmanager", alertmanager("0", `"node":"node-7","mountpoint":"/"`), alertmanager("0", `"node":"node-7","mountpoint":"/data"`), "accepted"},
+		"containers":                    {"alertmanager", alertmanager("0", `"pod":"a","container":"app"`), alertmanager("0", `"pod":"a","container":"proxy"`), "accepted"},
+		"Grafana":                       {"grafana", alertmanager("0", `"pod":"a","container":"app"`), alertmanager("0", `"pod":"a","container":"proxy"`), "accepted"},
+		"legacy Grafana":                {"grafana", legacy(`"pod":"a","container":"app"`), legacy(`"pod":"a","container":"proxy"`), "accepted"},
+		"the same, legacy Grafana":      {"grafana", legacy(`"pod":"a","container":"app"`), legacy(`"container":"app","pod":"a"`), "ignored"},
+		"another replica of Prometheus": {"alertmanager", alertmanager("0", `"pod":"a","prometheus_replica":"0"`), alertmanager("0", `"pod":"a","prometheus_replica":"1"`), "ignored"},
+		"kube-state-metrics came back":  {"alertmanager", alertmanager("0", `"pod":"a","job":"kube-state-metrics","instance":"10.0.0.1:8080"`), alertmanager("0", `"pod":"a","job":"kube-state-metrics","instance":"10.0.0.2:8080"`), "ignored"},
+		"the sender leaves more out":    {"alertmanager", alertmanager("0", `"pod":"a"`), alertmanager("40", `"pod":"a"`), "accepted"},
+		"the sender leaves as many out": {"alertmanager", alertmanager("40", `"pod":"a"`), alertmanager("40", `"pod":"a"`), "ignored"},
+	} {
+		a, got, _ := startAlerts(t)
+		wantStatus(t, send(a, tt.provider, tt.first, bearer(testToken)), http.StatusAccepted, "accepted")
+		wantHandled(t, got)
+		if w := send(a, tt.provider, tt.second, bearer(testToken)); !strings.Contains(w.Body.String(), tt.want) {
+			t.Errorf("%s: got %s, want %s", name, w.Body, tt.want)
+		}
+	}
+}
+
 func TestAlertsEveryIncidentIsHandled(t *testing.T) {
 	a, got, _ := startAlerts(t)
 	body := func(id string) string {
@@ -382,6 +416,83 @@ func TestAlertsBeforeStartAndAfterShutdown(t *testing.T) {
 	wantStatus(t, send(a, "alertmanager", firing("b"), bearer(testToken)), http.StatusServiceUnavailable, "")
 }
 
+// The sender of a waiting alert got a 202, so it will not send it again soon.
+func TestDrain(t *testing.T) {
+	logged := func(t *testing.T) *lockedBuffer {
+		var b lockedBuffer
+		old := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&b, nil)))
+		t.Cleanup(func() { slog.SetDefault(old) })
+		return &b
+	}
+	start := func(t *testing.T, handle func(context.Context, *alert.Payload) error) *Alerts {
+		a := &Alerts{Token: testToken, Handle: handle}
+		a.Start(context.Background())
+		for _, pod := range []string{"a", "b", "c"} {
+			wantStatus(t, send(a, "alertmanager", firing(pod), bearer(testToken)), http.StatusAccepted, "")
+		}
+		return a
+	}
+	t.Run("in time", func(t *testing.T) {
+		b := logged(t)
+		var done []string
+		a := start(t, func(_ context.Context, p *alert.Payload) error {
+			time.Sleep(10 * time.Millisecond)
+			done = append(done, p.Target.Name)
+			return nil
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		a.Drain(ctx)
+		if got := strings.Join(done, " "); got != "a b c" || strings.Contains(b.String(), "not answered") {
+			t.Errorf("answered %q, log:\n%s", got, b)
+		}
+		wantStatus(t, send(a, "alertmanager", firing("d"), bearer(testToken)), http.StatusServiceUnavailable, "not accepting")
+		a.Drain(ctx) // twice does no harm
+	})
+	for name, stuck := range map[string]bool{"too late": false, "too late, and stuck": true} {
+		t.Run(name, func(t *testing.T) {
+			b := logged(t)
+			end := make(chan struct{})
+			a := start(t, func(ctx context.Context, _ *alert.Payload) error {
+				if stuck {
+					<-end
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+			defer cancel()
+			a.Drain(ctx)
+			defer func() { close(end); <-a.done }() // its log must not reach the next test
+			for _, pod := range []string{"a", "b", "c"} {
+				if got := strings.Count(b.String(), "alerts=X targets=pod/prod/"+pod+" "); got != 1 {
+					t.Errorf("%s is in the log %d times:\n%s", pod, got, b)
+				}
+			}
+		})
+	}
+	(*Alerts)(nil).Drain(context.Background())
+	(&Alerts{}).Drain(context.Background())
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 func TestAlertsConcurrentRepeats(t *testing.T) {
 	a, got, _ := startAlerts(t)
 	var wg sync.WaitGroup
@@ -399,7 +510,7 @@ func TestAlertsConcurrentRepeats(t *testing.T) {
 func TestRepeatKeyKeepsProvidersApart(t *testing.T) {
 	ref := model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "web"}
 	one := alert.Single{Name: "X", Target: ref}
-	if keyOf(&alert.Payload{Kind: alert.PagerDuty}, one) == keyOf(&alert.Payload{Kind: alert.Alertmanager}, one) {
+	if keyOf(&alert.Payload{Kind: alert.PagerDuty}, one, alert.Series{}) == keyOf(&alert.Payload{Kind: alert.Alertmanager}, one, alert.Series{}) {
 		t.Error("a PagerDuty incident would get no note after an Alertmanager alert")
 	}
 }

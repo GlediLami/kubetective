@@ -128,10 +128,10 @@ func isHost(ref model.ResourceRef) bool { return ref.Kind == "node" && net.Parse
 // fromLabels takes the target from the labels of a payload that has no list of alerts.
 func (p *Payload) fromLabels(labels map[string]any) bool {
 	ref, ok := targetFromLabels(labels)
-	p.Target = ref
+	p.Target, p.Print = ref, identity(labels)
 	if m := machineOf(labels); m.about && m.node == "" {
 		name, _ := labels["alertname"].(string)
-		p.Alerts = []Single{{Name: firstNonEmpty(p.AlertName, name), Target: ref, Host: m.host, Why: m.why}}
+		p.Alerts = []Single{{Name: firstNonEmpty(p.AlertName, name), Target: ref, Host: m.host, Why: m.why, Series: []Series{{ID: p.Print, About: aboutOf(labels, true)}}}}
 	}
 	return ok
 }

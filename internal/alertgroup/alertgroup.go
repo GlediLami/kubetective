@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -207,7 +208,7 @@ func group(p *alert.Payload, units []*unit) *model.AlertGroup {
 		return a.ID < b.ID
 	})
 	for _, a := range p.Alerts {
-		one := model.GroupedAlert{Alert: a.Display()}
+		one := model.GroupedAlert{Alert: a.Display(), About: a.About()}
 		if a.Target.Name == "" {
 			one.Reason = cmp.Or(a.Why, "it names no Kubernetes target")
 			g.NotExplained = append(g.NotExplained, one)
@@ -217,6 +218,7 @@ func group(p *alert.Payload, units []*unit) *model.AlertGroup {
 		u := of[a.Target]
 		if u.res == nil {
 			one.Reason = u.failed
+			g.NotInvestigated++
 			g.NotExplained = append(g.NotExplained, one)
 			continue
 		}
@@ -294,11 +296,24 @@ func own(u *unit, target model.ResourceRef) string {
 	case inc.Status == model.StatusNoData:
 		return "the target could not be read"
 	case score.Top(u.res.Hypotheses) == nil && len(inc.Unexplained) > 0:
-		return where + "it is broken, and the cause is unknown"
+		return where + "it is broken, and the cause is unknown" + unread(u.res)
 	case score.Top(u.res.Hypotheses) == nil:
-		return where + "no Kubernetes fault was found"
+		return where + "no Kubernetes fault was found" + unread(u.res)
 	}
 	return where + "another cause was found: " + claim(u.res)
+}
+
+// unread says what could not be read. Without it, "no fault was found" sounds as if
+// all was well.
+func unread(res *api.InvestigationResult) string {
+	out := ""
+	if res.Incident.Note != "" {
+		out = ". " + strings.TrimSuffix(res.Incident.Note, ".")
+	}
+	if s := report.Gaps(res); s != "" {
+		out += ". Not checked: " + s
+	}
+	return out
 }
 
 func claim(res *api.InvestigationResult) string {

@@ -155,7 +155,7 @@ Precedence is CLI flag > environment variable > per-context profile
 | `KUBETECTIVE_SLACK_TOKEN`, `KUBETECTIVE_SLACK_CHANNEL` | Bot token and channel id for answers in Slack threads, and for `scan --slack` and `changes --slack` |
 | `KUBETECTIVE_PAGERDUTY_TOKEN`, `KUBETECTIVE_PAGERDUTY_FROM` | API key and user email for notes on PagerDuty incidents |
 | `KUBETECTIVE_BASE_URL` | Address of the web console (`http` or `https`). Answers to alerts then [link to the incident](alerts.md#link-to-the-console) |
-| `KUBETECTIVE_LOG_FORMAT` | Structured logs to stderr: `json` or `text` (off unless set; same as `--log-format`) |
+| `KUBETECTIVE_LOG_FORMAT` | Structured logs to stderr: `json` or `text` (off unless set; same as `--log-format`). `serve` always logs warnings, as text |
 | `KUBETECTIVE_LOG_LEVEL` | Log level: `debug`, `info`, `warn` (default `info`) |
 | `KUBETECTIVE_HOME` | State directory (default `~/.kubetective`: incidents, config) |
 | `KUBETECTIVE_CONFIG` | Config file path (default `~/.kubetective/config.json`) |

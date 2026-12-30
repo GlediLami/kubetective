@@ -35,8 +35,11 @@ func meta(name string, age time.Duration, edits ...metav1.ManagedFieldsEntry) me
 }
 
 func edit(manager, sub string, age time.Duration) metav1.ManagedFieldsEntry {
-	t := ago(age)
-	return metav1.ManagedFieldsEntry{Manager: manager, Subresource: sub, Time: &t}
+	t, owns := ago(age), `{"f:metadata":{},"f:spec":{"f:template":{"f:spec":{}}}}`
+	if sub == "scale" {
+		owns = `{"f:spec":{"f:replicas":{}}}`
+	}
+	return metav1.ManagedFieldsEntry{Manager: manager, Subresource: sub, Time: &t, FieldsV1: metav1.NewFieldsV1(owns)}
 }
 
 func template(image string, env ...corev1.EnvVar) corev1.PodTemplateSpec {

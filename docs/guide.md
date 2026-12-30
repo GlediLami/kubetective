@@ -270,7 +270,8 @@ A comparison needs at least three broken workloads. These rules keep a coinciden
 - The trait must be far more common among broken pods, and the difference must be larger than
   chance explains. Ten pods of one Deployment count as one there.
 - A workload whose own facts name another reason, such as a missing ConfigMap, stays outside.
-  So does one that also fails on other nodes.
+  So does one that also fails on other nodes. A full volume or a memory limit goes with the workload
+  to the next node, so it is no reason to blame a node. A full disk of the node is one.
 - If the same pods share a node pool and a zone, the group names both. The numbers cannot tell
   them apart.
 - Two different images that are missing in one registry are two problems.
@@ -626,7 +627,8 @@ what this list cannot show:
   - a deletion is only seen when an event names it
   - Helm releases without Flux or Argo CD are not named, only the new versions of their workloads
   - a workload keeps only its last versions, and Flux and Argo CD keep only their last syncs, so older ones can be missing
-  - a rollback is only seen while its version is in use, not when a newer version followed
+  - a version keeps only its last number, so of several rollbacks to the same version only the last one is seen
+  - a scaling by hand during a rollout looks like a part of it. It is only shown when a field manager proves it
   - between two versions, images, CPU and memory, variables, commands, probes, ports, volumes, container security, scheduling rules and the service account are compared. Other fields are not named
   - of a node, only joining, leaving and cordons are read, not its labels, its other taints or its version
   - other kinds are not read, such as Services, Ingresses, Jobs, CronJobs, PodDisruptionBudgets, RBAC, volumes, limit ranges, admission policies and namespaces
@@ -659,7 +661,18 @@ This is a list and no verdict. A change before a failure is not always its cause
 | Deleted workloads | An event about an object that is not there any more |
 
 - **A hint** is not certain. Kubernetes keeps the last time at which each field manager changed an
-  object, and not what changed. `by` is that manager. It is a tool, and seldom a person.
+  object, and not what changed.
+- **`by`** is a field manager. It is named only when it owns the part that changed, for example the pod
+  template, and when no other manager can have done it. Without that proof the name is missing.
+- **A field manager can have the name of a person.** The terminal and `--format=json` show every name on
+  your machine. Slack, Markdown, the REST API, the web console and the MCP tool name only known tools
+  such as `kubectl`, `helm` and Argo CD. For all others they say `a manager that is not named here`.
+- **Scaling** means the size of the whole Deployment. An event about one ReplicaSet during a rollout is
+  not shown as scaling. A rollout that began before the window has a line that says so.
+- **What differs** is the difference to the version with the next lower number. When that version is
+  gone, the line says that the change is not known.
+- When a kind could not be read, or when no change was found, a sentence above the list says that this
+  proves nothing.
 - **A rollback without a time** is not in the list of changes. It comes below it, with the limits that
   are known. It can be older than the window. One that is certainly outside of the window is left out.
 - Nodes, webhooks and custom resource definitions belong to the whole cluster. A list of one

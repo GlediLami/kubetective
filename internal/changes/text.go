@@ -64,6 +64,18 @@ func (r *Result) notes() []string {
 	return out
 }
 
+// warning stands above the list. A reader who stops there must not think that
+// nothing happened.
+func (r *Result) warning() string {
+	switch {
+	case len(r.Unchecked) > 0 || len(r.Limits) > 0:
+		return "Not everything could be read, so changes can be missing. The end of the list says what."
+	case r.Total == 0:
+		return "That does not mean that nothing changed. The end of the list says what it cannot show."
+	}
+	return ""
+}
+
 const noVerdict = "This is a list and no verdict. A change before a failure is not always its cause."
 
 // Text renders the list for a terminal.
@@ -71,7 +83,11 @@ func (r *Result) Text(w io.Writer) {
 	if r.Notice != "" {
 		fmt.Fprintf(w, "note: %s\n\n", r.Notice)
 	}
-	fmt.Fprintf(w, "%s\n%s\n\n", r.heading(), noVerdict)
+	fmt.Fprintf(w, "%s\n%s\n", r.heading(), noVerdict)
+	if s := r.warning(); s != "" {
+		fmt.Fprintln(w, s)
+	}
+	fmt.Fprintln(w)
 	marked := r.Around == nil
 	mark := func() {
 		if !marked {
@@ -111,6 +127,9 @@ func (r *Result) Markdown(w io.Writer, esc func(string) string) {
 		fmt.Fprintf(w, "> %s\n\n", esc(r.Notice))
 	}
 	fmt.Fprintf(w, "## %s\n\n%s\n\n", r.heading(), noVerdict)
+	if s := r.warning(); s != "" {
+		fmt.Fprintf(w, "%s\n\n", s)
+	}
 	if len(r.Changes) > 0 {
 		fmt.Fprint(w, "| Time (UTC) | Object | Change | Seen in |\n|---|---|---|---|\n")
 	}
