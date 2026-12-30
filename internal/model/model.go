@@ -237,6 +237,13 @@ type EvidenceGap struct {
 	Expected    string `json:"expected,omitempty"` // what we wanted (e.g. metric memory.usage)
 }
 
+// FiringAlert is the alert that started an investigation. It fired whatever the
+// investigation finds.
+type FiringAlert struct {
+	Name     string `json:"name,omitempty"` // cleaned for display, empty when the payload has none
+	Provider string `json:"provider"`
+}
+
 // Recommendation is deterministic first (rule table); the LLM can paraphrase
 // but never invent actions outside the typed table.
 type Recommendation struct {
@@ -287,9 +294,14 @@ type ResultMeta struct {
 	EngineVersion string        `json:"engine_version"`
 	Started       time.Time     `json:"started"`
 	Duration      time.Duration `json:"duration"`
-	SourcesHit    []string      `json:"sources_hit,omitempty"`
-	RecordID      string        `json:"record_id,omitempty"` // incident record for replay
-	Truncated     bool          `json:"truncated,omitempty"`
+	// SourcesConfigured are the collectors that took part, also the ones that
+	// failed or found nothing.
+	SourcesConfigured []string `json:"sources_configured,omitempty"`
+	SourcesHit        []string `json:"sources_hit,omitempty"`
+	// Cluster is the cluster id that the user set, or the kubeconfig context.
+	Cluster   string `json:"cluster,omitempty"`
+	RecordID  string `json:"record_id,omitempty"` // incident record for replay
+	Truncated bool   `json:"truncated,omitempty"`
 }
 
 // Incident is the recorded investigation — the replay and benchmark substrate.

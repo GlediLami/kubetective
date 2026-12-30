@@ -1,7 +1,40 @@
 # Configuration
 
-KubeTective reads kubeconfig the same way kubectl does (`--kubeconfig`, `--context`,
-or the default loading rules).
+KubeTective reads kubeconfig the same way kubectl does (`--kubeconfig`, `KUBECONFIG`,
+or `~/.kube/config`).
+
+## Which cluster is used
+
+Every command that connects chooses the cluster in the same order:
+
+1. `--context`
+2. `KUBETECTIVE_CONTEXT`
+3. `context:` in `kubetective.yaml`
+4. the current context of the kubeconfig
+
+The file is chosen in this order: `--kubeconfig`, `KUBECONFIG`, `kubeconfig:` in
+`kubetective.yaml`, `~/.kube/config`.
+
+The chosen context also selects the profile under `clusters:`, the default namespace
+and the cluster name in answers to alerts. This holds for `investigate`, `scan`,
+`alert`, `serve`, `mcp`, `doctor` and `action`. `serve` chooses once, when it starts.
+
+A context that is not in the kubeconfig is an error:
+
+```
+context "nope" is not in the kubeconfig (it has prod, staging)
+```
+
+KubeTective never uses another cluster instead. Inside a pod it uses the cluster of the
+pod only if nobody named a context and there is no kubeconfig.
+
+`kubetective action <id>` names the cluster it would change. `--apply` compares it with
+the cluster of the incident and refuses if they differ. Some incidents cannot be
+compared, and then you see a note: old records without a cluster id, and records with a
+`cluster_id` that you set yourself. Set `cluster_id` per cluster under `clusters:`. At the
+top level all clusters share it.
+
+## Settings file
 
 `kubetective.yaml` in the state directory (`~/.kubetective/kubetective.yaml`) sets
 defaults for an investigation. Example:
@@ -16,12 +49,13 @@ prometheus_url: http://localhost:9090
 loki_url: http://localhost:3100
 git_repo: ~/code/payments-manifests
 rules: ~/code/kubetective-rules # your own rules, a file or a directory, see rules.md
-cluster_id: prod-eu # optional: override the auto-derived cluster identity
+# cluster_id: prod-eu # optional: a name for the only cluster you use. With several, set it below
 # webhook_url: https://ops.example.com/kubetective-hook   # opt-in completion notification
 # webhook_secret: s3cret                                # HMAC key for the notification signature
 # alerts:                          # answer alerts, see docs/alerts.md
 #   slack_channel: C0123456789
 #   pagerduty_from: oncall@example.com
+#   base_url: https://kubetective.example.com # web console, for links in answers
 #   # token, slack_signing_secret, slack_token and pagerduty_token work here
 #   # too. Prefer the environment variables for them.
 llm:
@@ -30,8 +64,8 @@ llm:
   base_url: https://api.openai.com/v1
   api_key: sk-...       # or rely on KUBETECTIVE_LLM_API_KEY
 
-# Per-context overrides: when --context (or KUBETECTIVE_CONTEXT) selects
-# one of these, the profile merges onto the top-level defaults field by
+# Per-context overrides: the key is the name of the context. When that context
+# is the chosen one, the profile merges onto the top-level defaults field by
 # field. Everything above is the fallback for any other context.
 clusters:
   staging:
@@ -53,8 +87,8 @@ Precedence is CLI flag > environment variable > per-context profile
 | `KUBETECTIVE_LOKI_URL` | Grafana Loki base URL for log evidence (same as `--loki-url`) |
 | `KUBETECTIVE_GIT_REPO` | Path to the manifests git checkout (same as `--git-repo`) |
 | `KUBETECTIVE_RULES` | File or directory with [your own rules](rules.md) (same as `--rules`) |
-| `KUBETECTIVE_CONTEXT` | kubeconfig context to target (same as `--context`) |
-| `KUBETECTIVE_CLUSTER_ID` | Override the incident-memory cluster id (default: sha256 of the API server host) |
+| `KUBETECTIVE_CONTEXT` | kubeconfig context to target (same as `--context`, see [which cluster is used](#which-cluster-is-used)) |
+| `KUBETECTIVE_CLUSTER_ID` | Override the incident-memory cluster id (default: sha256 of the API server host). Answers to alerts show it |
 | `KUBETECTIVE_LLM_MODEL` | LLM model name for the explainer |
 | `KUBETECTIVE_LLM_BASE_URL` | OpenAI-compatible API base URL (default `https://api.openai.com/v1`) |
 | `KUBETECTIVE_LLM_API_KEY` | API key (local servers like Ollama don't need one) |
@@ -65,6 +99,7 @@ Precedence is CLI flag > environment variable > per-context profile
 | `KUBETECTIVE_SLACK_SIGNING_SECRET` | Lets Slack slash commands reach that endpoint |
 | `KUBETECTIVE_SLACK_TOKEN`, `KUBETECTIVE_SLACK_CHANNEL` | Bot token and channel id for answers in Slack threads |
 | `KUBETECTIVE_PAGERDUTY_TOKEN`, `KUBETECTIVE_PAGERDUTY_FROM` | API key and user email for notes on PagerDuty incidents |
+| `KUBETECTIVE_BASE_URL` | Address of the web console (`http` or `https`). Answers to alerts then [link to the incident](alerts.md#link-to-the-console) |
 | `KUBETECTIVE_LOG_FORMAT` | Structured logs to stderr: `json` or `text` (off unless set; same as `--log-format`) |
 | `KUBETECTIVE_LOG_LEVEL` | Log level: `debug`, `info`, `warn` (default `info`) |
 | `KUBETECTIVE_HOME` | State directory (default `~/.kubetective`: incidents, config) |

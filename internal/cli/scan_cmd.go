@@ -3,12 +3,11 @@ package cli
 import (
 	"bytes"
 	"errors"
-	"os"
+	"fmt"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/GlediLami/kubetective/internal/config"
 	"github.com/GlediLami/kubetective/internal/reply"
 	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/internal/scan"
@@ -47,8 +46,11 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			if err := checkFormat(format); err != nil {
 				return err
 			}
-			st := currentSettings.ForContext(config.FirstNonEmpty(kubeCtx, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
-			poster := reply.New(replyConfig(st))
+			choice, err := chooseCluster(kubeconfig, kubeCtx)
+			if err != nil {
+				return fmt.Errorf("connect to cluster: %w", err)
+			}
+			poster := reply.New(replyConfig(choice.settings))
 			if slack && (poster.SlackToken == "" || poster.SlackChannel == "") {
 				return errors.New("--slack needs KUBETECTIVE_SLACK_TOKEN and KUBETECTIVE_SLACK_CHANNEL, see docs/alerts.md")
 			}
@@ -61,9 +63,9 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			}
 			fallback := ""
 			if !all {
-				fallback = homeNamespace(kubeconfig, config.FirstNonEmpty(kubeCtx, os.Getenv("KUBETECTIVE_CONTEXT")))
+				fallback = choice.homeNamespace()
 			}
-			collectors, client, _, err := buildLiveCollectors(kubeconfig, config.FirstNonEmpty(kubeCtx, os.Getenv("KUBETECTIVE_CONTEXT")), prometheusURL, gitRepo, lokiURL)
+			collectors, client, _, err := buildLiveCollectors(kubeconfig, kubeCtx, prometheusURL, gitRepo, lokiURL)
 			if err != nil {
 				return err
 			}

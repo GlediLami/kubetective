@@ -50,6 +50,12 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 	p("## INCIDENT: %s\n\n", code(inc.Target.String()))
 	p("| Status | Severity | Confidence |\n|---|---|---|\n| %s | %s | %s |\n", esc(inc.Status), esc(string(inc.Severity)), confidence(inc))
 
+	if lines := AlertLines(res); len(lines) > 0 {
+		p("\n### ALERT\n\n")
+		for _, l := range lines {
+			p("- %s\n", esc(l))
+		}
+	}
 	if top := score.Top(res.Hypotheses); top != nil {
 		p("\n### ROOT CAUSE\n\n**%s**\n", esc(top.Claim))
 		p("\n### EVIDENCE\n\n")
@@ -70,7 +76,7 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 		}
 	} else if inc.Status == model.StatusNoData {
 		p("\n**No verdict.** The target could not be read, so this says nothing about its health.\n")
-	} else {
+	} else if res.Alert == nil {
 		p("\nNothing is wrong as far as the evidence shows.\n")
 	}
 
@@ -136,7 +142,8 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 }
 
 // Plain writes a short plain-text answer for a chat thread or an incident
-// note: the verdict, the strongest evidence, and what to do.
+// note: the alert, the verdict, the strongest evidence, what was not checked,
+// and what to do.
 func Plain(res *api.InvestigationResult) string {
 	inc := res.Incident
 	if inc == nil {
@@ -147,10 +154,17 @@ func Plain(res *api.InvestigationResult) string {
 		b.WriteString(clean(fmt.Sprintf(format, args...)) + "\n")
 	}
 	top := score.Top(res.Hypotheses)
+	if res.Alert != nil && !quiet(res) {
+		b.WriteString(Firing(res.Alert) + "\n")
+	}
 	switch {
 	case top != nil:
 		line("%s: %s", inc.Target, inc.Status)
-		line("Cause (%s): %s", confidence(inc), top.Claim)
+		label := "Cause"
+		if found := foundWhere(res, top); found != "" {
+			label = "F" + found[1:]
+		}
+		line("%s (%s): %s", label, confidence(inc), top.Claim)
 		for i, l := range top.Score.Lines {
 			if i == 4 {
 				break
@@ -171,8 +185,13 @@ func Plain(res *api.InvestigationResult) string {
 		}
 	case inc.Status == model.StatusNoData:
 		line("%s: no verdict, the target could not be read", inc.Target)
+	case res.Alert != nil:
+		b.WriteString(AlertLines(res)[0] + "\n")
 	default:
-		line("%s: nothing is wrong right now", inc.Target)
+		line("%s: no Kubernetes fault found", inc.Target)
+	}
+	if n := NotChecked(res); n != "" {
+		b.WriteString("Not checked: " + n + "\n")
 	}
 	if len(res.SeenBefore) > 0 {
 		line("Seen before: %s", Past(res.SeenBefore[0]))
@@ -183,8 +202,11 @@ func Plain(res *api.InvestigationResult) string {
 	if len(res.Recommendations) > 0 {
 		line("Next: %s", res.Recommendations[0].Action)
 	}
-	if id := res.Meta.RecordID; id != "" {
-		line("Record: %s", strings.TrimSuffix(id[strings.LastIndexAny(id, `/\`)+1:], ".jsonl"))
+	if res.Meta.Cluster != "" {
+		line("Cluster: %s", res.Meta.Cluster)
+	}
+	if id := recordName(res.Meta.RecordID); id != "" {
+		line("Record: %s", id)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

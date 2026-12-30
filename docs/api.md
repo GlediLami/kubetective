@@ -193,6 +193,7 @@ API return all of it:
 | `dependents` | The blast radius: workloads that call the target |
 | `seen_before` | Earlier incidents with the same cause, and what fixed them |
 | `evidence_gaps` | What was expected and missing — never silent |
-| `meta` | Engine version, duration, sources hit, record id |
+| `alert` | The alert that started it: `name` and `provider`. Only from `kubetective alert`, and not for a Slack command |
+| `meta` | Engine version, duration, sources configured and hit, record id, and the cluster name: your `cluster_id`, or else the context (`kubetective investigate` and `alert`) |
 
 Schemas for all of them are in [`openapi.yaml`](openapi.yaml).

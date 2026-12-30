@@ -134,6 +134,8 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			Started:       started,
 			Duration:      time.Since(started),
 			SourcesHit:    sources,
+
+			SourcesConfigured: e.sourceIDs(),
 		},
 	}
 	// Declaring a container port is optional, so an undeclared one is a hint and
@@ -142,6 +144,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		if ports := analyze.PayloadStrings(o.Payload, "undeclared_ports"); o.Kind == "service.state" && req.Target.Kind == "service" && o.Resource.Name == req.Target.Name && len(ports) > 0 {
 			res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{
 				Category:    "unverified-port",
+				Expected:    fmt.Sprintf("whether the application listens on port %s", strings.Join(ports, ", ")),
 				Description: fmt.Sprintf("service %s sends traffic to port %s, which no container declares. That can still work, so check that the application listens there", o.Resource.Name, strings.Join(ports, ", ")),
 			})
 		}
@@ -150,6 +153,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		if n, _ := analyze.PayloadInt64(o.Payload, "count"); o.Kind == "customresource.unread" && n > 0 {
 			res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{
 				Category:    "custom-resources-unread",
+				Expected:    fmt.Sprintf("%d kind(s) of custom resources", n),
 				Description: fmt.Sprintf("could not list %d kind(s) of custom resources, such as %s, because of missing rights or time. If an operator should create what is missing, its resource was not checked", n, strings.Join(analyze.PayloadStrings(o.Payload, "resources"), ", ")),
 			})
 			break // the same for every pod
@@ -186,6 +190,14 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		res.EvidenceGaps = append([]model.EvidenceGap{*g}, res.EvidenceGaps...)
 	}
 	return res, nil
+}
+
+func (e *Engine) sourceIDs() []string {
+	var ids []string
+	for _, c := range e.collectors.All() {
+		ids = append(ids, c.ID())
+	}
+	return ids
 }
 
 // clusterUnread reports whether a collector failed and no pod was seen.

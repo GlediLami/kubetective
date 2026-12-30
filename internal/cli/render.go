@@ -19,7 +19,7 @@ import (
 )
 
 // renderText renders the narrow, human-visible slice of the result:
-// header card → ROOT CAUSE → EVIDENCE → TIMELINE → WHAT CHANGED →
+// header card → ALERT → ROOT CAUSE → EVIDENCE → TIMELINE → WHAT CHANGED →
 // RELATIONSHIPS → GAPS → RECOMMENDATION → AI SYNTHESIS (optional).
 // "Collect more than you show".
 func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Explanation) error {
@@ -40,6 +40,13 @@ func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 		}
 	}
 	card.bottom()
+
+	if lines := report.AlertLines(res); len(lines) > 0 {
+		fmt.Fprintln(w, "\nALERT")
+		for _, l := range lines {
+			fmt.Fprintf(w, "  %s\n", l)
+		}
+	}
 
 	if top := topHypothesis(res); top != nil {
 		fmt.Fprintln(w, "\nROOT CAUSE")
