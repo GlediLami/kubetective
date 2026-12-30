@@ -60,6 +60,9 @@ gh auth status              # push rights to both repos
 
 4. Watch the release workflow. It reruns the gates, builds with goreleaser,
    signs with cosign (keyless) and then verifies the release from scratch.
+   Signing tries four times, because the registry sometimes refuses an upload.
+   If the run still fails there and the release does not exist yet, start the
+   same run again: `gh run rerun <id> --failed`. The tag stays as it is.
 
    ```sh
    gh run watch $(gh run list --workflow=release --limit=1 --json databaseId -q '.[0].databaseId')

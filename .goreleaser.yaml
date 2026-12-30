@@ -106,7 +106,7 @@ dockers:
 # and verification stays a two-step check anyone can run.
 signs:
   - id: keyless
-    cmd: cosign
+    cmd: ./hack/cosign-retry.sh
     signature: "${artifact}.sig"
     certificate: "${artifact}.pem"
     args:
@@ -123,7 +123,7 @@ signs:
 # against ghcr.io without downloading anything first.
 docker_signs:
   - id: keyless-image
-    cmd: cosign
+    cmd: ./hack/cosign-retry.sh
     args: ["sign", "${artifact}", "--yes"]
     artifacts: all
     output: true
