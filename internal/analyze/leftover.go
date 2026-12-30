@@ -109,7 +109,7 @@ func WithoutLeftovers(target model.ResourceRef, obs []model.Observation) (kept [
 		return up
 	}
 	for _, o := range obs {
-		if h := str(o.Payload, "revision_hash"); o.Kind == "pod.state" && str(o.Payload, "phase") != "Failed" && h != "" {
+		if h := str(o.Payload, "revision_hash"); o.Kind == "pod.state" && !isOver(o) && h != "" {
 			running[workload(o)] = append(running[workload(o)], h)
 		}
 	}
@@ -143,8 +143,9 @@ func WithoutLeftovers(target model.ResourceRef, obs []model.Observation) (kept [
 	type owned struct{ name, why, reason string }
 	gone := map[string]bool{}
 	var first owned
+	what, evicted := "failed", evictions(obs)
 	for _, o := range obs {
-		if o.Kind != "pod.state" || str(o.Payload, "phase") != "Failed" || o.Resource == target {
+		if !isOver(o) || o.Resource == target {
 			continue
 		}
 		up := workload(o)
@@ -153,6 +154,12 @@ func WithoutLeftovers(target model.ResourceRef, obs []model.Observation) (kept [
 		}
 		if len(gone) == 0 {
 			first = owned{up, state[up], str(o.Payload, "reason")}
+			if _, ok := evicted[o.Resource]; ok && first.reason == "" {
+				first.reason = "Evicted"
+			}
+		}
+		if str(o.Payload, "phase") != "Failed" {
+			what = "ended"
 		}
 		gone[o.Resource.String()] = true
 	}
@@ -167,7 +174,36 @@ func WithoutLeftovers(target model.ResourceRef, obs []model.Observation) (kept [
 	if first.reason != "" {
 		first.reason = " (" + first.reason + ")"
 	}
-	return kept, fmt.Sprintf("%d pod(s) failed%s, such as one of %s, %s", len(gone), first.reason, first.name, first.why), again
+	return kept, fmt.Sprintf("%d pod(s) %s%s, such as one of %s, %s", len(gone), what, first.reason, first.name, first.why), again
+}
+
+// isOver reports a pod that does no work any more and whose controller makes another one.
+// A program that ends with 0 when its node evicts it leaves the phase Succeeded. For a Job
+// that is the work done.
+func isOver(o model.Observation) bool {
+	if o.Kind != "pod.state" {
+		return false
+	}
+	switch str(o.Payload, "phase") {
+	case "Failed":
+		return true
+	case "Succeeded":
+		k := str(o.Payload, "owner_kind")
+		return k != "" && k != "Job"
+	}
+	return false
+}
+
+// evictions are what the events say about evicted pods. Such a pod can have the phase
+// Succeeded and no reason.
+func evictions(obs []model.Observation) map[model.ResourceRef]string {
+	out := map[model.ResourceRef]string{}
+	for _, o := range obs {
+		if o.Kind == "event.recorded" && str(o.Payload, "reason") == "Evicted" {
+			out[o.Resource] = str(o.Payload, "message")
+		}
+	}
+	return out
 }
 
 const (

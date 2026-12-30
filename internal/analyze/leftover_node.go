@@ -33,6 +33,7 @@ func WithoutPast(target model.ResourceRef, obs []model.Observation) (kept []mode
 	}
 	past := map[string][]string{} // node to the pods that it ended
 	var nodes []string
+	evicted := evictions(obs)
 	for _, o := range obs {
 		n := str(o.Payload, "node")
 		if o.Kind != "pod.state" || n == "" || stays[n] {
@@ -41,7 +42,9 @@ func WithoutPast(target model.ResourceRef, obs []model.Observation) (kept []mode
 		if _, ok := past[n]; !ok {
 			nodes, past[n] = append(nodes, n), nil
 		}
-		if o.Payload["ended_by_node"] == true && !pods[o.Resource.String()] {
+		msg, byEvent := evicted[o.Resource]
+		byNode := o.Payload["ended_by_node"] == true || isOver(o) && byEvent && !EvictedByOwnLimit(msg)
+		if byNode && !pods[o.Resource.String()] {
 			past[n] = append(past[n], o.Resource.Name)
 		}
 	}
