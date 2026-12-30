@@ -13,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/GlediLami/kubetective/internal/alert"
 	"github.com/GlediLami/kubetective/internal/alertgroup"
@@ -41,6 +42,12 @@ func setLosing(name, node, message string) []runtime.Object {
 		ev("Pod", name+"-0", "Evicted", message), ev("StatefulSet", name, "RecreatingFailedPod", "StatefulSet prod/"+name+" is recreating failed Pod "+name+"-0")}
 }
 
+// kubeletOnly is a cluster like Kubernetes 1.36, whose controller deletes the failed pod
+// without an event.
+func kubeletOnly(objs []runtime.Object) []runtime.Object {
+	return slices.DeleteFunc(objs, func(o runtime.Object) bool { e, ok := o.(*corev1.Event); return ok && e.Reason != "Evicted" })
+}
+
 // A workload that ends its own pods keeps its cause on a node with pressure, also when its
 // pod is up there now. One that the node only evicted does not.
 func TestOwnLossesOnANodeUnderPressure(t *testing.T) {
@@ -54,8 +61,9 @@ func TestOwnLossesOnANodeUnderPressure(t *testing.T) {
 		"it fills the node":   {eater, true, model.CatNode},
 		"it was only evicted": {small, false, model.CatNode},
 	} {
-		for _, kind := range []string{"deployment", "statefulset"} {
+		for _, kind := range []string{"deployment", "statefulset", "statefulset without events of its controller"} {
 			t.Run(name+"/"+kind, func(t *testing.T) {
+				kind, _, quiet := strings.Cut(kind, " ")
 				objs, ws := downNode()
 				objs[0] = goodNode("node-a", underPressure)
 				if kind == "deployment" {
@@ -68,6 +76,9 @@ func TestOwnLossesOnANodeUnderPressure(t *testing.T) {
 					objs = append(objs, own...)
 				} else {
 					objs = append(objs, setLosing("own", "node-a", c.message)...)
+				}
+				if quiet {
+					objs = kubeletOnly(objs)
 				}
 				k := cluster(objs, ws...)
 				res := investigateTarget(t, answerLogs(k), model.ResourceRef{Kind: kind, Namespace: "prod", Name: "own"})
@@ -112,6 +123,7 @@ func TestNodeReportKnowsLossesAndJobs(t *testing.T) {
 		node bool
 	}{
 		"a StatefulSet over its limit":  {set(ownLimit), false},
+		"a StatefulSet, no other event": {kubeletOnly(set(ownLimit)), false},
 		"a StatefulSet that is evicted": {set(fmt.Sprintf(memoryLow, "20Mi", "0")), true},
 		"a Job that tries in vain":      {jobs(3), false},
 		"a Job with one failure":        {jobs(1), true},
@@ -132,19 +144,28 @@ func TestLossesInAnswersToManyAlerts(t *testing.T) {
 	objs[0] = goodNode("node-a", underPressure)
 	own := loses(1, evictedAt(fmt.Sprintf(memoryLow, "14Gi", "0"), every(2*time.Minute, time.Minute, 4)...)...)
 	k := cluster(append(objs, own...), ws...)
+	db := cluster(kubeletOnly(append(objs, setLosing("own", "node-a", ownLimit)...)), ws...)
+	set := `{"status":"firing","labels":{"alertname":"KubeStatefulSetReplicasMismatch","namespace":"prod","statefulset":"own","severity":"warning"}}`
 	workload := `{"status":"firing","labels":{"alertname":"KubeDeploymentReplicasMismatch","namespace":"prod","deployment":"own","severity":"warning"}}`
 	pod := strings.ReplaceAll(podAlert("own"), "own-abc12-x1", "own-abc12-aa")
-	for name, last := range map[string]string{"the workload": workload, "a failed pod": pod} {
-		p, err := alert.Parse(alert.Alertmanager, []byte(`{"alerts":[`+podAlert("api")+","+podAlert("web")+","+last+`]}`))
+	for name, c := range map[string]struct {
+		k          *fake.Clientset
+		last, want string
+	}{
+		"the workload":  {k, workload, "used much more than it asked for"},
+		"a failed pod":  {k, pod, "used much more than it asked for"},
+		"a StatefulSet": {db, set, "Storage limit exceeded"},
+	} {
+		p, err := alert.Parse(alert.Alertmanager, []byte(`{"alerts":[`+podAlert("api")+","+podAlert("web")+","+c.last+`]}`))
 		if err != nil {
 			t.Fatal(err)
 		}
-		ans, err := alertgroup.Run(context.Background(), p, alertgroup.Options{Investigate: answers(k)})
+		ans, err := alertgroup.Run(context.Background(), p, alertgroup.Options{Investigate: answers(c.k)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		g, text := ans.Group, report.Group(ans.Group, ans.Results[0].Meta, nil)
-		if len(g.Causes) != 1 || len(g.Causes[0].Explains) != 2 || len(g.NotExplained) != 1 || !strings.Contains(text, "used much more than it asked for") {
+		if len(g.Causes) != 1 || len(g.Causes[0].Explains) != 2 || len(g.NotExplained) != 1 || !strings.Contains(text, c.want) {
 			t.Errorf("%s: %s", name, text)
 		}
 	}

@@ -104,13 +104,17 @@ func TestOneStoryWithAGroup(t *testing.T) {
 // Losses that only events tell about are broken in a group too, unless the pods end by
 // themselves.
 func TestLossesCountInGroups(t *testing.T) {
+	all := func(objs []runtime.Object) []runtime.Object { return objs }
 	for name, c := range map[string]struct {
 		message string
 		want    int
+		events  func([]runtime.Object) []runtime.Object
 	}{
-		"evicted by the node": {fmt.Sprintf(lowMemory, "20Mi"), 5},
-		"its own limit":       {`Usage of EmptyDir volume "tmp" exceeds the limit "10Mi". `, 4},
-		"it fills the node":   {fmt.Sprintf(lowMemory, "14Gi"), 4},
+		"evicted by the node":               {fmt.Sprintf(lowMemory, "20Mi"), 5, all},
+		"evicted, only the kubelet says so": {fmt.Sprintf(lowMemory, "20Mi"), 5, kubeletOnly},
+		"own limit, only the kubelet":       {`Usage of EmptyDir volume "tmp" exceeds the limit "10Mi". `, 4, kubeletOnly},
+		"its own limit":                     {`Usage of EmptyDir volume "tmp" exceeds the limit "10Mi". `, 4, all},
+		"it fills the node":                 {fmt.Sprintf(lowMemory, "14Gi"), 4, all},
 	} {
 		t.Run(name, func(t *testing.T) {
 			objs := fleet()
@@ -118,7 +122,7 @@ func TestLossesCountInGroups(t *testing.T) {
 				n := fmt.Sprintf("bad-%d", i)
 				objs = append(objs, pod(n, of(n), on("node-7"), notReadySince(10*time.Minute)))
 			}
-			for _, o := range setWith(29*time.Minute, 75*time.Second, 20, c.message) {
+			for _, o := range c.events(setWith(29*time.Minute, 75*time.Second, 20, c.message)) {
 				if e, ok := o.(*corev1.Event); ok {
 					e.Source.Host = "node-7"
 				}

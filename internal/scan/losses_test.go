@@ -38,6 +38,12 @@ func setWith(first, last time.Duration, n int32, message string) []runtime.Objec
 	return objs
 }
 
+// kubeletOnly takes out the events of the controller. Kubernetes 1.36 on kind had none
+// about the failed pod.
+func kubeletOnly(objs []runtime.Object) []runtime.Object {
+	return slices.DeleteFunc(objs, func(o runtime.Object) bool { e, ok := o.(*corev1.Event); return ok && e.Reason != "Evicted" })
+}
+
 // waves are pods of the StatefulSet that a node evicts together, n times in ten minutes.
 func waves(n int32, pods ...string) []runtime.Object {
 	objs := setWith(2*time.Minute, 2*time.Minute, 1, "")[:2]
@@ -75,10 +81,6 @@ func TestPodsThatTheirControllerDeletes(t *testing.T) {
 				Reason: "FailedDaemonPod", Message: fmt.Sprintf("Found failed daemon pod prod/agent-%05d on node %s, will try to kill it", i, n), Count: 1, LastTimestamp: ago(time.Duration(i+1) * time.Minute)})
 		}
 		return objs
-	}
-	// Kubernetes 1.36 on kind had no event of the controller about the failed pod.
-	kubeletOnly := func(objs []runtime.Object) []runtime.Object {
-		return slices.DeleteFunc(objs, func(o runtime.Object) bool { e, ok := o.(*corev1.Event); return ok && e.Reason != "Evicted" })
 	}
 	for name, c := range map[string]struct {
 		objs []runtime.Object
