@@ -1,0 +1,22 @@
+name: live-volume-provisioner-down
+description: >-
+  RECORDED LIVE. A claim waits for a volume. The Deployment of the provisioner is scaled to 0. The
+  event names the provisioner. What is known about its Deployment was added by hand, because
+  the version that recorded it did not look there.
+
+ground_truth:
+  root_cause: >-
+    The provisioner rancher.io/local-path makes the volumes, and its Deployment is scaled to 0.
+  who: platform
+  top_hypothesis_category: pvc
+  min_score: 0.80
+  expected_finding_analyzers: [pvc]
+  expected_status: PVCUNBOUND
+  names: rancher.io/local-path has to make it
+
+mutations:
+  - name: without-the-claim
+    reason: >-
+      Without the state of the claim, only the message of the scheduler is left.
+    remove_kinds: [pvc.state]
+    expect_category: scheduling

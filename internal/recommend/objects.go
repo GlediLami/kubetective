@@ -207,9 +207,9 @@ func logNames(res *api.InvestigationResult, h *model.Hypothesis, at model.Resour
 		}
 		switch f.Key {
 		case "configfile":
-			return fmt.Sprintf("correct key %s in %s%s, then restart %s", f.File, object, in(at.Namespace), owner)
+			return fmt.Sprintf("correct key %s in %s in namespace %s, then restart %s", f.File, object, at.Namespace, owner)
 		case "missingfile":
-			return fmt.Sprintf("add %s to %s%s, or fix the path in %s", f.File, object, in(at.Namespace), owner)
+			return fmt.Sprintf("add %s to %s in namespace %s, or fix the path in %s", f.File, object, at.Namespace, owner)
 		case "readonly":
 			if f.Name != "" {
 				return fmt.Sprintf("put %s on a volume of its own in %s, for example an emptyDir. A mount of %s is always read-only", path, owner, object)

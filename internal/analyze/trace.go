@@ -365,7 +365,7 @@ var traceRules = map[string]traceRule{
 	"dns.events":  {anywhere, dnsEvent},
 	"dns.coredns": {anywhere, coreDNS},
 	"dns.lookup":  {onSelf, kind("log.snippet")},
-	"dns.symptom": {onSelf, anyOf(crash, waiting)},
+	"dns.symptom": {onSelf, anyOf(crash, waiting, event("Unhealthy"), kind("log.snippet"))},
 	"dns.oom":     {onSelf, oomKill},
 }
 
