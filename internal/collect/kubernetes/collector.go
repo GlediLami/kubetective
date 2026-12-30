@@ -1062,7 +1062,22 @@ func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.Sourc
 	if h := revisionHash(pod); h != "" {
 		payload["revision_hash"] = h
 	}
+	if at := UnreadySince(pod); !at.IsZero() {
+		payload["unready_since"] = at.UTC().Format(time.RFC3339)
+	}
 	return collect.NewObservation("pod.state", ref, ts, res, payload, 1.0)
+}
+
+// UnreadySince is when the pod stopped being ready, or never got ready, and zero for one
+// that is ready or does not say. A node that goes down marks only the pods that were
+// ready, so an earlier time belongs to a fault that was there before.
+func UnreadySince(p *corev1.Pod) time.Time {
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodReady && c.Status != corev1.ConditionTrue {
+			return c.LastTransitionTime.Time
+		}
+	}
+	return time.Time{}
 }
 
 // closedGates lists the readiness gates that are not open, when they are the

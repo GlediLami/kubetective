@@ -185,3 +185,58 @@ func taintNote(target model.ResourceRef, obs []model.Observation) string {
 	}
 	return ""
 }
+
+// nodeLead is how long before its node a pod can fail because of that node. The kubelet
+// needs some minutes to notice a runtime that hangs or a disk that fills up.
+const nodeLead = 5 * time.Minute
+
+// EarlierThanNode reports a pod that was not ready before its node got a problem, so that
+// the node is not its cause. neverRan is a container that the kubelet could not start,
+// which it said while the node was fine.
+func EarlierThanNode(unready, problem time.Time, neverRan bool) bool {
+	if unready.IsZero() || problem.IsZero() {
+		return false
+	}
+	if neverRan {
+		return unready.Before(problem)
+	}
+	return unready.Before(problem.Add(-nodeLead))
+}
+
+// neverRan reasons depend on the spec of the pod, and not on its node.
+var neverRan = []string{"CreateContainerConfigError", "InvalidImageName"}
+
+// NeverRan reports such a reason.
+func NeverRan(reason string) bool { return contains(neverRan, reason) }
+
+// FailedBefore names a pod on the node that failed before the node did, when that holds
+// for all of its pods here that are not ready.
+func FailedBefore(obs []model.Observation, node string, problem time.Time) (pod model.ResourceRef, lead time.Duration, ok bool) {
+	stuck := map[string]bool{}
+	for _, o := range obs {
+		if o.Kind == "container.waiting" && NeverRan(str(o.Payload, "reason")) {
+			stuck[o.Resource.String()] = true
+		}
+	}
+	for _, o := range obs {
+		if o.Kind != "pod.state" || str(o.Payload, "node") != node {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, str(o.Payload, "unready_since"))
+		if err != nil {
+			continue
+		}
+		if !EarlierThanNode(at, problem, stuck[o.Resource.String()]) {
+			return model.ResourceRef{}, 0, false
+		}
+		if !ok {
+			pod, lead, ok = o.Resource, problem.Sub(at), true
+		}
+	}
+	return pod, lead, ok
+}
+
+// BeforeNode words it.
+func BeforeNode(pod model.ResourceRef, lead time.Duration) string {
+	return fmt.Sprintf("%s was not ready %s before that, so the node is not the reason", pod, Moments(lead))
+}

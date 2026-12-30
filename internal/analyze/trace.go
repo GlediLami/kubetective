@@ -218,6 +218,7 @@ var traceRules = map[string]traceRule{
 	"upstream.behind":    {onSelf, dependencyNamed},
 	"upstream.root":      {onSelf, dependencyNamed},
 	"upstream.noanswer":  {onSelf, event("Unhealthy")},
+	"upstream.neverran":  {onSelf, waiting},
 	"upstream.oom":       {onSelf, oomKill},
 
 	"nodepressure.message":            {onSelf, condition("")},
@@ -264,6 +265,8 @@ var traceRules = map[string]traceRule{
 	"stuckrun.log":           {onWorkload, kind("log.snippet")},
 	"stuckrun.ended":         {onWorkload, kind("container.terminated")},
 	"stuckrun.sidecar":       {onWorkload, kind("container.running")},
+	"nodenotready.before":    {anywhere, kind("pod.state")},
+	"nodepressure.before":    {anywhere, kind("pod.state")},
 	"nodenotready.pods":      {anywhere, kind("pod.state")},
 	"nodenotready.lease":     {onSelf, kind("node.state")},
 	"nodenotready.event":     {onSelf, quoted(func(o model.Observation, _ string) bool { return NodeTrouble(o) })},

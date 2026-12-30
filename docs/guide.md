@@ -280,6 +280,10 @@ A comparison needs at least three broken workloads. These rules keep a coinciden
 - A workload whose own facts name another reason, such as a missing ConfigMap, stays outside.
   So does one that also fails on other nodes. A full volume or a memory limit goes with the workload
   to the next node, so it is no reason to blame a node. A full disk of the node is one.
+- A workload that failed before its node did stays outside too, and keeps its own cause. The kubelet
+  needs some minutes to notice a broken node. So a pod counts as earlier when it was not ready 5
+  minutes before the node. A container that never started because of its own settings needs no such
+  margin.
 - If the same pods share a node pool and a zone, the group names both. The numbers cannot tell
   them apart.
 - Two different images that are missing in one registry are two problems.

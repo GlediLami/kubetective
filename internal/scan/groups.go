@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -99,6 +100,8 @@ type podFact struct {
 	claims   []string // namespace/name
 	images   []string
 	created  time.Time
+	unready  time.Time // since when it is not ready
+	neverRan bool
 	broken   bool
 	// restarted is a pod that crashed and is ready again. It is no broken one, and no
 	// sign that all is well where it runs.
@@ -118,7 +121,7 @@ type seen struct {
 }
 
 func factOf(p *corev1.Pod, w model.ResourceRef) podFact {
-	f := podFact{workload: w.String(), node: p.Spec.NodeName, created: p.CreationTimestamp.Time}
+	f := podFact{workload: w.String(), node: p.Spec.NodeName, created: p.CreationTimestamp.Time, unready: k8scollect.UnreadySince(p), neverRan: analyze.NeverRan(k8scollect.PodProblem(p))}
 	for _, v := range p.Spec.Volumes {
 		if v.PersistentVolumeClaim != nil {
 			f.claims = append(f.claims, p.Namespace+"/"+v.PersistentVolumeClaim.ClaimName)
@@ -524,6 +527,7 @@ func (g *grouping) label(p podFact, of func(*corev1.Node) (string, string)) []st
 func (g *grouping) compare(kind string, of func(podFact) []string, done map[string]bool) []trait {
 	type side struct{ broken, other, healthy int }
 	at := map[string]map[string]*side{} // value, workload
+	earlier := g.beforeNode(kind)       // workloads that failed before their node did
 	outside := map[string]bool{}        // workloads that also fail without the value they have elsewhere
 	values := map[string]map[string]bool{}
 	var brokenPods, healthyPods int
@@ -568,7 +572,7 @@ func (g *grouping) compare(kind string, of func(podFact) []string, done map[stri
 	// does not say something else.
 	fits := func(w string) bool {
 		it, investigated := g.verdict[w]
-		return g.broken[w] && !outside[w] && !done[w] && len(values[w]) == 1 && !(investigated && ownReason(kind, it))
+		return g.broken[w] && !outside[w] && !earlier[w] && !done[w] && len(values[w]) == 1 && !(investigated && ownReason(kind, it))
 	}
 	var allBroken, allHealthy int
 	for _, ws := range at {
@@ -627,6 +631,28 @@ func (g *grouping) compare(kind string, of func(podFact) []string, done map[stri
 		}
 		return out[i].name < out[j].name
 	})
+	return out
+}
+
+// beforeNode finds the workloads whose broken pods all failed before their node did. A
+// node, a pool or a zone that is down does not explain them.
+func (g *grouping) beforeNode(kind string) map[string]bool {
+	out := map[string]bool{}
+	if kind == GroupStorageClass {
+		return out
+	}
+	later := map[string]bool{}
+	for _, p := range g.pods {
+		if !p.broken {
+			continue
+		}
+		if analyze.EarlierThanNode(p.unready, downSince(g.nodes[p.node]), p.neverRan) {
+			out[p.workload] = true
+		} else {
+			later[p.workload] = true
+		}
+	}
+	maps.DeleteFunc(out, func(w string, _ bool) bool { return later[w] })
 	return out
 }
 
@@ -807,15 +833,22 @@ func restartsOnNode(opt Options, listed []Item, groups []Group, notes []string) 
 
 // notReady says since when a node is not ready, or "" when it is.
 func notReady(n *corev1.Node) string {
+	if at := downSince(n); !at.IsZero() {
+		return at.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	return ""
+}
+
+func downSince(n *corev1.Node) time.Time {
 	if n == nil {
-		return ""
+		return time.Time{}
 	}
 	for _, c := range n.Status.Conditions {
 		if c.Type == corev1.NodeReady && c.Status != corev1.ConditionTrue {
-			return c.LastTransitionTime.UTC().Format("2006-01-02 15:04 UTC")
+			return c.LastTransitionTime.Time
 		}
 	}
-	return ""
+	return time.Time{}
 }
 
 // storageClasses maps the claims to their class. They are read only when enough

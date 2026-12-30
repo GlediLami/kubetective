@@ -86,8 +86,15 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			c.For("waiting", fmt.Sprintf("%d of the pods looked at stay Pending, because no other node fits them", k), score.WeightSupporting)
 			claim += ". Pods stay Pending, because no other node fits them"
 		}
+		pod, lead, before := analyze.FailedBefore(in.Observations, n, o.Timestamp)
+		if before {
+			c.Against("before", analyze.BeforeNode(pod, lead), score.WeightDecisive)
+		}
 		hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatNodeDown))
 		evidence = append(evidence, c.Evidence()...)
+		if before {
+			continue // the status of the target is the one of its own fault
+		}
 		findings = append(findings, model.Finding{ID: "nodenotready." + n, Analyzer: a.ID(), Severity: model.SevCritical, Title: "Node not ready", Description: claim, Timestamp: o.Timestamp})
 	}
 	return findings, hypotheses, evidence, nil
