@@ -258,6 +258,10 @@ Also affected:
 - An alert on a known workload is posted when its `severity` label or the severity of the fault went
   up, when the cause reads different, when the alert was resolved and fires again, when one more alert
   with the same name fires, or when nobody knows what the alert means. Such a line begins with `New:`.
+- "The cause reads different" is about the object and the reason. Another pod name, count, age or time
+  is not new, and neither is a state that changes by itself, such as `ErrImagePull` and
+  `ImagePullBackOff`. A crash loop that turns out to be out of memory is not new either, but `OOMKilled`
+  after another error is.
 - That an alert fires again is read from `startsAt`, which Alertmanager and Grafana send. You do not
   need `send_resolved`. An alert that flaps gets a line each time.
 - Two alerts with one name can be about two disks of a node, or about two containers of a pod. Their

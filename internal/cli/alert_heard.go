@@ -23,7 +23,7 @@ type heard struct {
 	at         time.Time
 	severities []string // labels of its alerts
 	verdict    model.Severity
-	claim      string
+	cause      cause
 	// alerts has when each series of each alert began to fire.
 	alerts map[string]map[string]time.Time
 }
@@ -78,7 +78,9 @@ func (e *explained) hear(now time.Time, facts []affected) {
 		if severityRank(sev) > severityRank(h.verdict) {
 			h.verdict = sev
 		}
-		h.claim = cmp.Or(claim, h.claim)
+		if claim != "" {
+			h.cause = causeOf(f.res)
+		}
 		series := h.alerts[f.name()]
 		if series == nil {
 			series = map[string]time.Time{}
@@ -117,7 +119,7 @@ func (e *explained) news(facts []affected) (unnamed []model.GroupedAlert, change
 		if severityRank(sev) > severityRank(h.verdict) && h.verdict != "" {
 			add(report.Line(fmt.Sprintf("%s: the fault is %s now, it was %s", f.target(), sev, h.verdict)))
 		}
-		if claim != "" && h.claim != "" && claim != h.claim {
+		if claim != "" && h.cause != (cause{}) && !h.cause.same(causeOf(f.res)) {
 			add(report.Line(fmt.Sprintf("%s: the cause reads different now: %s", f.target(), claim)))
 		}
 		if known := h.alerts[f.name()]; known != nil {
@@ -199,9 +201,21 @@ func groupFacts(p *alert.Payload, c model.SharedCause, results []*api.Investigat
 	return out
 }
 
-func behind(c model.SharedCause) string {
+// root is what was found behind a cause.
+type root struct {
+	text  string
+	cause cause
+}
+
+func behind(c model.SharedCause, results []*api.InvestigationResult) root {
 	if c.Behind == "" {
-		return ""
+		return root{}
 	}
-	return "Behind it is " + c.Behind + ": " + c.BehindCause
+	r := root{text: "Behind it is " + c.Behind + ": " + c.BehindCause, cause: cause{what: steady(c.BehindCause)}}
+	for _, res := range results {
+		if res.Incident.Target.String() == c.Behind {
+			r.cause = causeOf(res)
+		}
+	}
+	return r
 }

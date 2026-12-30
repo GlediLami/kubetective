@@ -55,6 +55,9 @@ func newChat() *chat {
 			switch {
 			case strings.HasPrefix(target.Name, "svc-"):
 				h.ID, h.Category, h.Claim = "upstream.db", model.CatUpstream, "Upstream dependency: service db has no ready endpoints"
+				if o, ok := c.other[target.Name]; ok {
+					h.Claim = o.Claim
+				}
 				res.Observations = []model.Observation{{ID: "o1", Kind: "dependency.state", Resource: model.ResourceRef{Kind: "service", Namespace: "prod", Name: "db"}}}
 			case target.Name == "own-db":
 				res.Dependents = []model.Dependent{{Workload: "deployment/prod/svc-a", Service: "db"}}
