@@ -161,6 +161,20 @@ var traceRules = map[string]traceRule{
 	"crashloop.probekill": {onSelf, func(o model.Observation, _ string) bool { return probeKill(o) }},
 	"probe.kill":          {onSelf, func(o model.Observation, _ string) bool { return probeKill(o) }},
 
+	"crashloop.dnsdown":     {anywhere, coreDNS},
+	"crashloop.configfile":  {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"crashloop.missingfile": {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"crashloop.readonly":    {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"crashloop.denied":      {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"job.configfile":        {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"job.missingfile":       {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"job.readonly":          {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"job.denied":            {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"unreached.call":        {onSelf, kind("log.snippet")},
+	"unreached.probe":       {onSelf, event("Unhealthy")},
+	"unreached.broken":      {onSelf, kind("container.running", "pod.state")},
+	"probe.unreached":       {onSelf, kind("log.snippet")},
+
 	"probe.event":    {onSelf, event("Unhealthy")},
 	"probe.message":  {onSelf, quoted(event("Unhealthy"))},
 	"probe.restart":  {onSelf, hasRestarts},
@@ -338,6 +352,7 @@ var traceRules = map[string]traceRule{
 
 	"dns.events":  {anywhere, dnsEvent},
 	"dns.coredns": {anywhere, coreDNS},
+	"dns.lookup":  {onSelf, kind("log.snippet")},
 	"dns.symptom": {onSelf, anyOf(crash, waiting)},
 	"dns.oom":     {onSelf, oomKill},
 }
@@ -358,7 +373,7 @@ func createRefused(o model.Observation, _ string) bool {
 func nodeDown(o model.Observation, _ string) bool { return NodeDown(o) }
 
 func coreDNS(o model.Observation, _ string) bool {
-	return o.Kind == "deployment.state" && (strings.Contains(o.Resource.Name, "coredns") || strings.Contains(o.Resource.Name, "kube-dns"))
+	return o.Kind == "dns.state" || o.Kind == "deployment.state" && (strings.Contains(o.Resource.Name, "coredns") || strings.Contains(o.Resource.Name, "kube-dns"))
 }
 
 func dnsEvent(o model.Observation, _ string) bool {

@@ -88,8 +88,8 @@ type run struct {
 	nodePods        map[string][]corev1.Pod // pods by node
 	sizes           map[string][]workloadSize
 	revisions       map[string][]appsv1.ControllerRevision
-	keda            *bool     // whether the cluster has KEDA, nil until asked
-	blind           Unread    // reads that failed
+	keda            *bool  // whether the cluster has KEDA, nil until asked
+	blind           Unread // reads that failed
 	templates       map[string]*corev1.PodTemplateSpec
 	limitRanges     map[string][]corev1.LimitRange
 	crds            *crdCache // the only cache that outlives a run
@@ -232,6 +232,7 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		o.Payload["context"] = true
 		obs = append(obs, collect.NewObservation(o.Kind, ref, o.Timestamp, res, o.Payload, 1.0))
 	}
+	obs = append(obs, c.clusterDNS(ctx, obs, scope.Logs || scope.WantsHint("logs"))...)
 	if len(scope.Targets) > 0 {
 		obs = append(obs, c.blind.Observations("k8s", scope.Targets[0])...)
 	}
@@ -1059,6 +1060,15 @@ func (c *run) containerSpec(ctx context.Context, pod *corev1.Pod, ctr *corev1.Co
 	}
 	if l := c.injections(ctx, pod, ctr); len(l) > 0 {
 		payload["injected"] = l
+	}
+	if l := c.configMounts(ctx, pod, ctr); len(l) > 0 {
+		payload["config_mounts"] = l
+	}
+	if readOnlyRoot(ctr) {
+		payload["read_only_root"] = true
+		if l := volumePaths(pod, ctr); len(l) > 0 {
+			payload["volume_paths"] = l
+		}
 	}
 	return collect.NewObservation("container.spec", ref, ts, res, payload, 1.0)
 }

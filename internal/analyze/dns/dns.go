@@ -97,7 +97,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			symptom = true
 		}
 	}
-	if len(dnsEvents) == 0 && len(coredns) == 0 {
+	state := analyze.DNSState(in.Observations)
+	lookups := failedLookups(in.Observations)
+	if len(dnsEvents) == 0 && len(coredns) == 0 && !state.Down {
 		return nil, nil, nil, nil
 	}
 	// The claim is about the workload whose events we saw; fall back to the
@@ -105,11 +107,13 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	res := model.ResourceRef{Kind: "pod", Name: "unknown"}
 	if len(dnsEvents) > 0 {
 		res = dnsEvents[0].Resource
+	} else if len(lookups) > 0 {
+		res = lookups[0].Pod
 	}
 
-	down := false
+	down := state.Down
 	for _, o := range coredns {
-		if available, ok := analyze.PayloadInt64(o.Payload, "available_replicas"); ok && available == 0 {
+		if available, ok := analyze.PayloadInt64(o.Payload, "available_replicas"); ok && available == 0 && !(state.Known && !state.Down) {
 			down = true
 			break
 		}
@@ -136,7 +140,16 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		evs = append(evs, e)
 		terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "DNS-resolution errors observed", Weight: weightDNSEvents, Strength: 1.0, Polarity: +1})
 	}
-	if symptom {
+	named := down && len(lookups) > 0
+	if named {
+		c := analyze.NewCase("dns", res.Name)
+		c.For("lookup", fmt.Sprintf("log: %q", analyze.CleanLine(lookups[0].Line)), weightDNSEvents)
+		c.HasLog()
+		e := c.Evidence()[0]
+		evs = append(evs, e)
+		terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: fmt.Sprintf("log: %q", analyze.CleanLine(lookups[0].Line)), Weight: weightDNSEvents, Strength: 1.0, Polarity: +1, Log: true})
+	}
+	if symptom || named {
 		e := model.Evidence{ID: fmt.Sprintf("dns.%s.symptom", res.Name), Claim: "mechanism: workload failing after DNS errors", Weight: weightSymptom, Strength: 1.0}
 		evs = append(evs, e)
 		terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "mechanism: workload failing after DNS errors", Weight: weightSymptom, Strength: 1.0, Polarity: +1})
@@ -183,7 +196,27 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		Score:    breakdown(terms),
 		Evidence: evidenceIDs(evs),
 	}
+	if named {
+		name := lookups[0].Target
+		if name == "" {
+			name = "a name"
+		}
+		h.Claim = fmt.Sprintf("DNS resolution failure: %s cannot resolve %s, and %s", res, name, state.Text(true))
+		h.ClaimNoLog = fmt.Sprintf("DNS resolution failure: %s cannot resolve names, and %s", res, state.Text(false))
+	}
 	return []model.Finding{finding}, []model.Hypothesis{h}, evs, nil
+}
+
+// failedLookups are the pods whose log ends with a name that could not be resolved.
+func failedLookups(obs []model.Observation) []analyze.Unreached {
+	calls := analyze.UnreachedCalls(obs)
+	var out []analyze.Unreached
+	for _, o := range obs {
+		if u, ok := calls[o.Resource.String()]; ok && u.Lookup && o.ID == u.Fact {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 func evidenceIDs(evs []model.Evidence) []string {

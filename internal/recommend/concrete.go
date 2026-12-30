@@ -127,6 +127,9 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 	if a := foreignSetting(res, h, at); a != "" {
 		return a
 	}
+	if a := logNames(res, h, at); a != "" {
+		return a
+	}
 	switch h.Category {
 	case model.CatMissingConfig, model.CatMissingSecret:
 		if m := find(missingRE, h.Claim); m != nil && m[1] != "" {
@@ -161,7 +164,7 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 			again = ", then create the Job again"
 		}
 		if m := find(rolledRE, labels["rollout"]); m != nil {
-			return fmt.Sprintf("check the last rollout, which changed %s", m[1])
+			return fmt.Sprintf("check the last rollout of %s, which changed %s", analyze.Workload(res.Observations, at), m[1])
 		}
 		for _, key := range []string{"logs", "log"} {
 			if m := find(logLineRE, labels[key]); m != nil && isError(m[1]) {

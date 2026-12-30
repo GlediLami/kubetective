@@ -88,6 +88,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	ports := analyze.WrongPorts(in.Observations)
 	version := analyze.NewVersion(in.Observations)
 	custom := analyze.WaitsForCustom(in.Observations)
+	unreached := analyze.UnreachedCalls(in.Observations)
 	slowStart := analyze.SlowStarts(in.Observations)
 	for _, o := range in.Observations {
 		g := groups[o.Resource.String()]
@@ -129,7 +130,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		evs = append(evs, eEvent)
 		terms = append(terms, score.EvidenceTerm{ID: eEvent.ID, Label: fmt.Sprintf("Unhealthy event ×%d", len(g.events)), Weight: weightEvent, Strength: 1.0, Polarity: +1})
 
-		if msg != "" {
+		if says(msg) {
 			eMsg := model.Evidence{
 				ID:     fmt.Sprintf("probe.%s.message", res.Name),
 				Claim:  "probe failure message",
@@ -165,7 +166,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			e := model.Evidence{ID: fmt.Sprintf("probe.%s.budget", res.Name), Claim: "the application was still starting", Weight: weightBudget, Strength: 1.0}
 			evs = append(evs, e)
 			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: fmt.Sprintf("the %s probe allows about %d s, and the log stops in the middle of its work", s.Probe, s.Budget), Weight: weightBudget, Strength: 1.0, Polarity: +1})
-		} else if v, ok := version[key]; ok {
+		} else if v, ok := version[key]; ok && v.Explains(msg, true) && !has(unreached, key) {
 			claim += v.Note()
 			if noLog != "" {
 				noLog += v.Note()
@@ -202,6 +203,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if r, ok := custom[key]; ok {
 			against("custom", fmt.Sprintf("this pod waits for %s, which is not ready", r.Name()), weightExplained)
 		}
+		if has(unreached, key) && len(dead[key]) == 0 && len(blocked[key]) == 0 {
+			against("unreached", "the log names a call that failed", weightExplained)
+		}
 		if code, ok := alone[key]; ok {
 			against("exit", fmt.Sprintf("the process ended by itself (exit code %d), the kubelet did not kill it", code), weightExit)
 		}
@@ -227,6 +231,18 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		evidence = append(evidence, evs...)
 	}
 	return findings, hypotheses, evidence, nil
+}
+
+// says reports a message with a reason in it. A command that prints nothing leaves only
+// "Readiness probe failed: ".
+func says(msg string) bool {
+	_, why, ok := strings.Cut(msg, "probe failed:")
+	return msg != "" && (!ok || strings.TrimSpace(why) != "")
+}
+
+func has(m map[string]analyze.Unreached, key string) bool {
+	_, ok := m[key]
+	return ok
 }
 
 func slowClaim(s analyze.SlowStart) string {

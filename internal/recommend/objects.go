@@ -151,6 +151,47 @@ func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 	return ""
 }
 
+// logNames is the advice when the log names a setting of the pod or a failed call. That
+// comes before the last rollout, which only came first.
+func logNames(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
+	owner := analyze.Workload(res.Observations, at)
+	if f, ok := who.FaultOf(res, h); ok {
+		object := f.Kind + " " + f.Name
+		path := f.Path
+		if path == "" {
+			path = "what it writes"
+		}
+		switch f.Key {
+		case "configfile":
+			return fmt.Sprintf("correct key %s in %s%s, then restart %s", f.File, object, in(at.Namespace), owner)
+		case "missingfile":
+			return fmt.Sprintf("add %s to %s%s, or fix the path in %s", f.File, object, in(at.Namespace), owner)
+		case "readonly":
+			if f.Name != "" {
+				return fmt.Sprintf("put %s on a volume of its own in %s, for example an emptyDir. A mount of %s is always read-only", path, owner, object)
+			}
+			return fmt.Sprintf("put %s on a volume in %s, for example an emptyDir, or take readOnlyRootFilesystem back there", path, owner)
+		case "denied":
+			return fmt.Sprintf("give the process the right to use %s, or take the change of the security context back in %s", path, owner)
+		}
+	}
+	u, ok := analyze.UnreachedCalls(res.Observations)[at.String()]
+	labels := labelsOf(h)
+	if !ok || u.Target == "" || labels["call"] == "" && h.Category != model.CatCrashLoop {
+		return ""
+	}
+	if u.Lookup {
+		return fmt.Sprintf("check whether the name %s exists, and where %s gets it from", u.Target, owner)
+	}
+	if name, ns := u.Service(); name != "" {
+		return lookAt("service/"+ns+"/"+name, "")
+	}
+	if u.Outside() {
+		return fmt.Sprintf("test the connection to %s from another pod and from outside of the cluster, and ask its owner. %s cannot work without it", u.Target, owner)
+	}
+	return fmt.Sprintf("test the connection to %s from another pod, and find out what should answer there. %s cannot work without it", u.Target, owner)
+}
+
 // foreignSetting is the advice for a value that the workload does not set itself.
 func foreignSetting(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
 	i, ok := who.InjectedIn(res, h)
@@ -336,7 +377,13 @@ func nameLookup(res *api.InvestigationResult, h *model.Hypothesis) []model.Recom
 	r := rule{Action: "check the name that the log cannot resolve, and the DNS settings of the pod", Risk: model.RiskLow,
 		Reason: "the cluster DNS was not seen to be down"}
 	if labelsOf(h)["coredns"] != "" {
-		r = rule{Action: "repair the cluster DNS: kubectl get pods -n kube-system -l k8s-app=kube-dns", Risk: model.RiskHigh,
+		action := "repair the cluster DNS: kubectl get pods -n kube-system -l k8s-app=kube-dns"
+		if d := analyze.DNSState(res.Observations); d.Zero {
+			action = fmt.Sprintf("scale %s in %s up again. Nothing answers name lookups without it", d.Workload, d.Namespace)
+		} else if d.Workload != "" && safeRE.MatchString(d.Pod) && safeRE.MatchString(d.Namespace) {
+			action = fmt.Sprintf("repair %s in %s, and read why it fails: kubectl logs %s -n %s", d.Workload, d.Namespace, d.Pod, d.Namespace)
+		}
+		r = rule{Action: action, Risk: model.RiskHigh,
 			Reason: "nothing in the cluster can resolve names without it - restarting this workload does not help"}
 	}
 	return []model.Recommendation{{ID: "rec-dns-" + res.Incident.Target.Name, Action: r.Action, Risk: r.Risk, Reason: r.Reason, Evidence: h.Evidence}}

@@ -93,11 +93,47 @@ func memory(v *view) answer {
 	return unclear("The container was killed for memory, and no memory limit was recorded. The node can be short of memory too.")
 }
 
+// ofTheSpec answers when the log names a setting of the pod.
+func ofTheSpec(v *view) (answer, bool) {
+	f, ok := FaultOf(v.res, v.h)
+	if !ok {
+		return answer{}, false
+	}
+	obs, owner := v.res.Observations, analyze.Workload(v.res.Observations, v.at)
+	switch {
+	case f.Name != "" && analyze.InjectedRef(obs, v.at, f.Kind, f.Name):
+		return setup("%s does not ask for the %s %s. Something in the cluster adds it to the pods.", owner, f.Kind, f.Name), true
+	case f.Key == "readonly" && f.Name == "":
+		if i, ok := analyze.Injected(obs, v.at, f.Container, "readOnlyRootFilesystem"); ok {
+			return fromInjection(i, owner), true
+		}
+	}
+	return workload("%s.", f.Claim), true
+}
+
+// FaultOf is the setting of the pod that the log behind a cause names. The evidence of
+// the cause has to hold it.
+func FaultOf(res *api.InvestigationResult, h *model.Hypothesis) (analyze.SpecFault, bool) {
+	v := look(res, h)
+	for pod, f := range analyze.SpecFaults(res.Observations) {
+		if v.has(f.Key) && (pod == v.at.String() || h.Category == model.CatJob && strings.Contains(pod, "/"+v.at.Name+"-")) {
+			return f, true
+		}
+	}
+	return analyze.SpecFault{}, false
+}
+
 func crash(v *view) answer {
+	if a, ok := ofTheSpec(v); ok {
+		return a
+	}
 	return ended(v, exitCode(v), v.about("log.snippet"))
 }
 
 func job(v *view) answer {
+	if a, ok := ofTheSpec(v); ok {
+		return a
+	}
 	if strings.Contains(v.h.Claim, "activeDeadlineSeconds") {
 		return unclear("The Job did not finish in the time that its own activeDeadlineSeconds allows. What took so long was not recorded.")
 	}
@@ -377,6 +413,15 @@ func Upstream(res *api.InvestigationResult, h *model.Hypothesis) (model.Resource
 
 func upstream(v *view) answer {
 	switch {
+	case v.has("call"):
+		u := analyze.UnreachedCalls(v.res.Observations)[v.at.String()]
+		switch {
+		case u.Lookup:
+			return unclear("The log names a host that cannot be resolved, and the cluster DNS was not seen to be down. The name can be wrong, or its owner took it away.")
+		case u.Outside():
+			return unclear("The connection goes to an address outside of the cluster. The other side, the way to it or the address itself can be the reason.")
+		}
+		return unclear("The log names a connection that fails. The other side, the network or the address itself can be the reason.")
 	case v.has("noanswer"):
 		return unclear("The probe asks another address and gets no answer. What is behind it was not recorded.")
 	case v.has("port"):
