@@ -399,7 +399,7 @@ func TestDiagnoseStatefulSetScaledToZeroOnPurpose(t *testing.T) {
 // still give the same verdict.
 func TestPausedRecordsWithoutNames(t *testing.T) {
 	obs := []model.Observation{{ID: "1", Kind: "job.state", Resource: model.ResourceRef{Kind: "job", Namespace: "prod", Name: "train"},
-		Payload: map[string]any{"suspended": true, "queue": "team-secret", "queue_state": "evicted", "queue_message": "team-secret is full", "managed_by": "corp.example/batcher"}},
+		Payload: map[string]any{"suspended": true, "queue": "team-secret", "queue_state": "evicted", "queue_message": "ClusterQueue secret-bank-ml is inactive", "managed_by": "corp.example/batcher"}},
 		{ID: "2", Kind: "deployment.state", Resource: model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "keda"},
 			Payload: map[string]any{"scaled_down_by": "KEDA"}}}
 	inc, _ := redact.New(redact.Options{}).Incident(&model.Incident{Meta: record.BuildIncident("x", &api.InvestigationRequest{}, &api.InvestigationResult{Incident: &model.IncidentSummary{}}, "c").Meta, Observations: obs})
@@ -408,6 +408,9 @@ func TestPausedRecordsWithoutNames(t *testing.T) {
 		if s, _ := p[k].(string); s == "" || strings.Contains(s, "secret") || strings.Contains(s, "corp") {
 			t.Errorf("%s = %q", k, s)
 		}
+	}
+	if kept, _ := redact.New(redact.Options{KeepMessages: true}).Incident(&model.Incident{Observations: obs}); !strings.Contains(kept.Observations[0].Payload["queue_message"].(string), "is inactive") {
+		t.Error("--keep-messages lost the message")
 	}
 	if p["queue_state"] != "evicted" || inc.Observations[1].Payload["scaled_down_by"] != "KEDA" {
 		t.Errorf("payloads = %+v", inc.Observations)

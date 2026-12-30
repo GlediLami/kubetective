@@ -512,6 +512,12 @@ func (r *Redactor) payloadString(key, val string) string {
 		return r.namespaces.get(val)
 	case "similar":
 		return r.resourceString(val)
+	case "queue_message": // names ClusterQueues, flavors and checks, which nothing else holds
+		if val == "" || r.opts.KeepMessages {
+			return val
+		}
+		r.report.TextFields++
+		return "<redacted>"
 	}
 	switch key {
 	case "image", "image_from", "image_to":
