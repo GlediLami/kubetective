@@ -303,11 +303,15 @@ type Dependency struct {
 	Idle bool
 	// Pull is why the image of the failing pod cannot be pulled, and RootReason
 	// and RootPull say what is wrong with the pod behind RootService.
-	Pull        *Pull
-	RootPod     string
-	RootReason  string
-	RootPull    *Pull
-	Observation model.Observation
+	Pull       *Pull
+	RootPod    string
+	RootReason string
+	RootPull   *Pull
+	// FailingMessage and RootMessage are what the runtime says about a container
+	// that it cannot start.
+	FailingMessage string
+	RootMessage    string
+	Observation    model.Observation
 }
 
 // OnPurpose says which controller scaled a workload to 0 and when that ends, or
@@ -428,6 +432,9 @@ func DeadDependencies(obs []model.Observation) map[string][]Dependency {
 			RootReason:    str(o.Payload, "root_failing_reason"),
 			RootPull:      pullOf(o, "root_failing_", str(o.Payload, "root_failing_reason")),
 			Observation:   o,
+
+			FailingMessage: str(o.Payload, "failing_message"),
+			RootMessage:    str(o.Payload, "root_failing_message"),
 		})
 	}
 	return out
@@ -477,7 +484,7 @@ func CPUStarved(obs []model.Observation) map[string]Starvation {
 		key := o.Resource.String()
 		switch o.Kind {
 		case "event.recorded":
-			if str(o.Payload, "reason") == "Unhealthy" && timedOut(str(o.Payload, "message")) {
+			if str(o.Payload, "reason") == "Unhealthy" && TimedOut(str(o.Payload, "message")) {
 				p := get(key)
 				n, ok := PayloadInt64(o.Payload, "count")
 				if !ok || n < 1 {
@@ -533,7 +540,8 @@ func CPUStarved(obs []model.Observation) map[string]Starvation {
 	return out
 }
 
-func timedOut(msg string) bool {
+// TimedOut reports a message about an answer that did not come in time.
+func TimedOut(msg string) bool {
 	m := strings.ToLower(msg)
 	return strings.Contains(m, "timed out") || strings.Contains(m, "timeout") || strings.Contains(m, "deadline exceeded")
 }

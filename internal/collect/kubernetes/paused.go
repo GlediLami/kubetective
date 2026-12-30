@@ -52,6 +52,9 @@ func (c *run) pausedJob(ctx context.Context, job *batchv1.Job, facts map[string]
 	// one of a JobSet, do.
 	if o := metav1.GetControllerOf(job); o != nil && o.Kind != "CronJob" {
 		facts["held_by_kind"], facts["held_by"] = o.Kind, o.Name
+		if gv, err := schema.ParseGroupVersion(o.APIVersion); err == nil {
+			facts["held_by_group"] = gv.Group
+		}
 	}
 	queue := job.Labels[kueueQueueLabel]
 	if queue == "" {

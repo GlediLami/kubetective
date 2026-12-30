@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/who"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -85,11 +86,11 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		}
 	case model.CatCertificate:
 		if strings.Contains(h.Claim, " expires on ") || strings.Contains(h.Claim, " expired on ") {
-			return read("read why cert-manager does not renew Certificate "+at.Name, "describe certificate", at)
+			return read("read why cert-manager does not renew Certificate "+at.Name, "describe "+plural["certificate"], at)
 		}
-		return read("read why cert-manager does not issue Certificate "+at.Name, "describe certificate", at)
+		return read("read why cert-manager does not issue Certificate "+at.Name, "describe "+plural["certificate"], at)
 	case model.CatCustomResource:
-		return customResource(at, labels)
+		return customResource(res, at, labels)
 	case model.CatRollout:
 		return rollout(at, labels["held"])
 	case model.CatDrain:
@@ -139,7 +140,7 @@ func read(what, verb string, at model.ResourceRef) string {
 	return fmt.Sprintf("%s: kubectl %s %s -n %s", what, verb, at.Name, at.Namespace)
 }
 
-func probe(h *model.Hypothesis) string {
+func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
 	m := find(probeRE, h.Claim)
 	if m == nil {
 		return ""
@@ -150,6 +151,9 @@ func probe(h *model.Hypothesis) string {
 	}
 	if strings.Contains(h.Claim, "connection refused") {
 		return fmt.Sprintf("fix the port of the %s, or make the application listen on it. If it starts slowly, add a startup probe", name)
+	}
+	if node := nodeOf(res, at); analyze.TimedOut(h.Claim) && safeRE.MatchString(node) {
+		return fmt.Sprintf("find out why the %s gets no answer in time: the application is slow, or its node is. Look at the node: kubectl describe node %s", name, node)
 	}
 	return ""
 }
@@ -216,7 +220,7 @@ func gpu(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef
 	return ""
 }
 
-func customResource(at model.ResourceRef, labels map[string]string) string {
+func customResource(res *api.InvestigationResult, at model.ResourceRef, labels map[string]string) string {
 	cr := find(crRE, labels["state"])
 	if cr == nil {
 		return ""
@@ -227,11 +231,50 @@ func customResource(at model.ResourceRef, labels map[string]string) string {
 	} else if cr[3] == "has no status" {
 		return fmt.Sprintf("find the operator for %s, and check that it runs", name)
 	}
-	kind := strings.ToLower(cr[1])
-	if !safeRE.MatchString(kind) {
-		return ""
+	group := ""
+	for _, o := range res.Observations {
+		if o.Kind == "customresource.state" && o.Payload["cr_kind"] == cr[1] && o.Payload["cr_name"] == cr[2] {
+			group, _ = o.Payload["group"].(string)
+		}
 	}
-	return read("fix what "+name+" reports", "describe "+kind, model.ResourceRef{Kind: kind, Namespace: at.Namespace, Name: cr[2]})
+	return describe("fix what "+name+" reports", cr[1], group, model.ResourceRef{Namespace: at.Namespace, Name: cr[2]})
+}
+
+// describe reads an object of any kind. Several tools have a kind Cluster or
+// Certificate, and without the group kubectl takes one of them.
+func describe(what, kind, group string, at model.ResourceRef) string {
+	kind = strings.ToLower(kind)
+	full := !builtIn[kind] || foreign(kind, group)
+	if !safeRE.MatchString(kind) || full && !safeRE.MatchString(group) {
+		return what
+	}
+	if full {
+		kind += "." + group
+	}
+	return read(what, "describe "+kind, at)
+}
+
+// foreign reports a kind of another tool that has a well-known name, such as the
+// Service of Knative or the Gateway of Istio.
+func foreign(kind, group string) bool {
+	switch kind {
+	case "service":
+		return group != ""
+	case "certificate":
+		return group != "" && group != "cert-manager.io"
+	case "gateway", "httproute":
+		return group != "" && group != "gateway.networking.k8s.io"
+	case "ingress":
+		return group != "" && group != "networking.k8s.io"
+	}
+	return false
+}
+
+// builtIn are the kinds that kubectl finds without a group.
+var builtIn = map[string]bool{
+	"pod": true, "service": true, "configmap": true, "secret": true, "serviceaccount": true, "persistentvolumeclaim": true, "replicationcontroller": true,
+	"deployment": true, "statefulset": true, "daemonset": true, "replicaset": true, "job": true, "cronjob": true, "ingress": true, "networkpolicy": true,
+	"horizontalpodautoscaler": true, "poddisruptionbudget": true, "role": true, "rolebinding": true, "resourcequota": true, "limitrange": true,
 }
 
 func rollout(at model.ResourceRef, held string) string {
@@ -285,17 +328,23 @@ func held(res *api.InvestigationResult, h *model.Hypothesis) string {
 		return ""
 	case labels["queue"] != "":
 		if _, queue, ok := strings.Cut(labels["queue"], "queue-name is "); ok {
-			return fmt.Sprintf("wait for the queue %s, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io)%s", queue, leave)
+			return fmt.Sprintf("wait for the queue %s, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io%s)%s", queue, in(at.Namespace), leave)
 		}
 	case labels["managedby"] != "":
 		return "read the log of the controller " + strings.TrimPrefix(labels["managedby"], "spec.managedBy is ") + leave
 	case labels["controller"] != "":
 		kind, name, ok := strings.Cut(strings.TrimPrefix(labels["controller"], "its controller is "), " ")
 		if ok && safeRE.MatchString(strings.ToLower(kind)) {
-			return read("read what "+kind+" "+name+" waits for", "describe "+strings.ToLower(kind), model.ResourceRef{Namespace: at.Namespace, Name: name}) + leave
+			group := ""
+			for _, o := range res.Observations {
+				if o.Resource == at && o.Payload["held_by"] == name {
+					group, _ = o.Payload["held_by_group"].(string)
+				}
+			}
+			return describe("read what "+kind+" "+name+" waits for", kind, group, model.ResourceRef{Namespace: at.Namespace, Name: name}) + leave
 		}
 	case labels["idle"] != "" && workload != "":
-		return fmt.Sprintf("check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobjects). Do not scale %s up by hand", workload)
+		return fmt.Sprintf("check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobjects.keda.sh%s). Do not scale %s up by hand", in(at.Namespace), workload)
 	case labels["onpurpose"] != "" && workload != "":
 		tool, _, _ := strings.Cut(labels["onpurpose"], " ")
 		return fmt.Sprintf("find out why %s scaled %s to 0, and do not scale it up by hand", tool, workload)
@@ -303,6 +352,14 @@ func held(res *api.InvestigationResult, h *model.Hypothesis) string {
 		return compare(res, at, labels["hint"])
 	}
 	return ""
+}
+
+// in is the namespace flag for a command, or "".
+func in(ns string) string {
+	if !safeRE.MatchString(ns) {
+		return ""
+	}
+	return " -n " + ns
 }
 
 // compare names the GitOps object and how to read its last message.

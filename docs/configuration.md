@@ -25,6 +25,18 @@ A context that is not in the kubeconfig is an error:
 context "nope" is not in the kubeconfig (it has prod, staging)
 ```
 
+The report in the terminal prints commands for you to run. If you chose another context or
+kubeconfig than the current one, every command has it:
+
+```
+CHECK: kubectl --context staging rollout status deployment/checkout -n prod
+```
+
+The commands in Slack, PagerDuty, Markdown, JSON and MCP do not have it, because a context is
+a name on your machine. Slack, PagerDuty, Markdown and MCP name the cluster instead, if its
+name holds no address or account. A record does not keep the context either.
+`replay` names the cluster only when you set a `cluster_id`.
+
 KubeTective never uses another cluster instead. Inside a pod it uses the cluster of the
 pod only if nobody named a context and there is no kubeconfig.
 

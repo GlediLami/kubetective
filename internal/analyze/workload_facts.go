@@ -107,6 +107,9 @@ func ErrorLine(o model.Observation) (line string, ok bool) {
 	return CleanLine(line), ok
 }
 
+// SaysNoError reports a line that names an error to say there was none.
+func SaysNoError(line string) bool { return noErrorRE.MatchString(line) }
+
 // LastLine returns the last line of a log snippet that is not empty.
 func LastLine(o model.Observation) string {
 	lines := PayloadStrings(o.Payload, "lines")

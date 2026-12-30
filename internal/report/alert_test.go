@@ -197,8 +197,8 @@ func TestClusterNameInAReply(t *testing.T) {
 		"":                                 "",
 	} {
 		meta := model.ResultMeta{Cluster: name, ClusterByContext: true}
-		if got := clusterName(meta); got != want {
-			t.Errorf("clusterName(%q) = %q, want %q", name, got, want)
+		if got := ClusterName(meta); got != want {
+			t.Errorf("ClusterName(%q) = %q, want %q", name, got, want)
 		}
 		res := live()
 		res.Meta = meta
@@ -206,8 +206,8 @@ func TestClusterNameInAReply(t *testing.T) {
 			t.Errorf("%q: %s", name, Plain(res))
 		}
 		// The user chose this one.
-		if meta.ClusterByContext = false; clusterName(meta) != name {
-			t.Errorf("id %q is changed to %q", name, clusterName(meta))
+		if meta.ClusterByContext = false; ClusterName(meta) != name {
+			t.Errorf("id %q is changed to %q", name, ClusterName(meta))
 		}
 	}
 }

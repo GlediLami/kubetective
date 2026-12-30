@@ -486,8 +486,12 @@ var dnsMarkers = []string{
 	"resolv.conf",
 }
 
-// DNSFlavored reports whether a fact is about name resolution.
+// DNSFlavored reports whether a fact is about name resolution. A normal event is
+// none, even when it names CoreDNS: that is how CoreDNS itself starts.
 func DNSFlavored(o model.Observation) bool {
+	if str(o.Payload, "type") == "Normal" {
+		return false
+	}
 	hay := strings.ToLower(o.Kind + " " + str(o.Payload, "reason") + " " + str(o.Payload, "message"))
 	for _, m := range dnsMarkers {
 		if strings.Contains(hay, m) {

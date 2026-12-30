@@ -8,9 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/config"
+	"github.com/GlediLami/kubetective/internal/hypothesis"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/record"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -54,6 +57,63 @@ func TestAdviceNamesTheWorkload(t *testing.T) {
 	}
 	wantTop(t, res, model.CatCrashLoop, "")
 	if do := advice(t, res); !strings.Contains(do, "deployment/prod/web") || strings.Contains(do, "namespace/") {
+		t.Errorf("advice %q", do)
+	}
+}
+
+// Every cause has to lead to the resource, whatever its category is. The recorded
+// incidents are asked again as if the target were the namespace.
+func TestNamespaceVerdictNamesTheResource(t *testing.T) {
+	records, _ := filepath.Glob("../../scenarios/*/record.jsonl")
+	target := model.ResourceRef{Kind: "namespace", Namespace: "prod", Name: "prod"}
+	categories := map[model.HypothesisCategory]bool{}
+	for _, path := range records {
+		name := filepath.Base(filepath.Dir(path))
+		inc, err := record.NewStore(filepath.Dir(path)).Load("record")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := newEngine(record.NewReplayCollector(inc.Observations)).Investigate(context.Background(), &api.InvestigationRequest{Target: target})
+		if err != nil {
+			t.Fatal(err)
+		}
+		top := topHypothesis(res)
+		if top == nil {
+			continue
+		}
+		categories[top.Category] = true
+		if len(res.Recommendations) == 0 {
+			t.Errorf("%s: no advice", name)
+			continue
+		}
+		do := res.Recommendations[0].Action
+		if subject := analyze.Subject(top, target, res.Evidence, res.Observations); subject.Kind != "namespace" {
+			if !strings.Contains(do, subject.String()) {
+				t.Errorf("%s (%s): the advice does not name %s: %q", name, top.Category, subject, do)
+			}
+			continue
+		}
+		// A Service, a node or a claim is no workload. Then the cause names it.
+		if _, named := hypothesis.SplitID(top.ID); named == "" || !strings.Contains(top.Claim, named) {
+			t.Errorf("%s (%s): the cause does not name %q: %s", name, top.Category, named, top.Claim)
+		}
+	}
+	if len(categories) < 25 {
+		t.Errorf("only %d categories are covered: %v", len(categories), categories)
+	}
+}
+
+// The first DNS fact is about CoreDNS, and the hypothesis is about the pod.
+func TestDNSAdviceIsAboutTheWorkload(t *testing.T) {
+	inc, err := record.NewStore("../../scenarios/dns-failure").Load("record")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := newEngine(record.NewReplayCollector(inc.Observations)).Investigate(context.Background(), &api.InvestigationRequest{Target: model.ResourceRef{Kind: "namespace", Namespace: "prod", Name: "prod"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if do := advice(t, res); !strings.Contains(do, "checkout-abc") {
 		t.Errorf("advice %q", do)
 	}
 }

@@ -41,6 +41,10 @@ kubectl investigate deployment/checkout
    values, commands and other values are never kept, only their names.
 3. **Analyze.** Each analyzer activates on its observations and emits evidence with
    explicit weights (e.g. `+30` for a CrashLoopBackOff state).
+   An event is history. Before the analyzers run, `internal/analyze/current.go` takes out
+   the events of a pod whose trouble is over, such as `FailedScheduling` for a pod that
+   runs. The present state decides: phase, node, ready, restarts and the age of the pod.
+   An event counts when the record has no state for its pod. The timeline shows all events.
 4. **Score.** Margin = Σ weight·strength − gap penalties. Confidence = sigmoid
    (margin / T). T is fitted against the scenario suite by minimising negative
    log-likelihood and leave-one-out validated, but adopted only if the fit

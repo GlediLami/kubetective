@@ -2,6 +2,7 @@ package who
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
@@ -93,33 +94,13 @@ func memory(v *view) answer {
 	return unclear("The container was killed for memory, and no memory limit was recorded. The node can be short of memory too.")
 }
 
-// outsideRE matches a log line about something outside of the process: a
-// connection, a name, a login, a disk. Such a line does not say who is at fault.
-var outsideRE = regexp.MustCompile(`(?i)connection (?:refused|reset|timed out|closed)|i/o timeout|deadline exceeded|no such host|name resolution|bad address|unreachable|no route to host|` +
-	`(?:could not|cannot|can't|unable to|failed to) (?:connect|reach|resolve)|connect(?:ion)? to .{0,60}failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|dial tcp|server misbehaving|` +
-	`x509:|tls handshake|status(?: code)?:? 50\d|authentication failed|access denied for user|unauthorized|forbidden|no space left|input/output error|stale file handle|too many open files|cannot allocate memory`)
-
-// said reads why a process ended out of the logs.
-func said(logs []model.Observation) (line string, outside bool) {
-	for _, o := range logs {
-		for _, l := range analyze.PayloadStrings(o.Payload, "lines") {
-			outside = outside || outsideRE.MatchString(l)
-		}
-		if l, ok := analyze.ErrorLine(o); ok {
-			line = l
-		}
-	}
-	return line, outside
-}
-
 func crash(v *view) answer {
-	line, outside := said(v.about("log.snippet"))
-	return ended(v, exitCode(v), line, outside)
+	return ended(v, exitCode(v), v.about("log.snippet"))
 }
 
 func job(v *view) answer {
 	if strings.Contains(v.h.Claim, "activeDeadlineSeconds") {
-		return workload("The Job ran longer than its own activeDeadlineSeconds allows.")
+		return unclear("The Job did not finish in the time that its own activeDeadlineSeconds allows. What took so long was not recorded.")
 	}
 	var logs []model.Observation
 	for _, o := range v.res.Observations {
@@ -127,24 +108,28 @@ func job(v *view) answer {
 			logs = append(logs, o)
 		}
 	}
-	line, outside := said(logs)
-	return ended(v, after(v.labels["exit"], "exit code "), line, outside)
+	return ended(v, after(v.labels["exit"], "exit code "), logs)
 }
 
 // ended decides for a process that came to an end. Only its own words, its exit
-// code or its last change can blame it.
-func ended(v *view, code, line string, outside bool) answer {
+// code or a version of it that works can blame it.
+func ended(v *view, code string, logs []model.Observation) answer {
+	line, own, outside := lastWords(logs)
 	switch {
 	case outside:
 		return unclear("The log names something outside of the process, such as a connection. What is behind it was not recorded.")
-	case line != "":
+	case v.has("probekill"):
+		return unclear("The kubelet killed the process after failed probes. It did not end by itself.")
+	case own:
 		return workload("The process ends by itself, and its log says: %q.", analyze.Short(line, 100))
 	case code == "126" || code == "127":
 		return workload("Exit code %s means that the command cannot be run in this image.", code)
+	case line != "":
+		return unclear("The process ends, and its log does not say if the reason is in the process or outside of it: %q.", analyze.Short(line, 100))
 	case code == "0":
 		return workload("The process ends without an error, and its container has to keep running.")
-	case v.has("rollout"):
-		return workload("It began with the last rollout, which changed %s.", after(v.labels["rollout"], "changed "))
+	case v.has("rollout") && analyze.OtherVersionWorks(v.res.Observations, v.at):
+		return workload("It began with the last rollout, which changed %s. A pod of the other version works.", after(v.labels["rollout"], "changed "))
 	case code == "":
 		return unclear("The process ends, and neither an exit code nor a log line says why.")
 	}
@@ -162,7 +147,7 @@ func exitCode(v *view) string {
 
 // DeployRE reads the label of a deploy that the workload itself shows: a broken pod
 // runs a version that was made during it.
-var DeployRE = regexp.MustCompile(`^(.+) deployed (a change|a new revision|revision (\S+)) .+ before the failure$`)
+var DeployRE = regexp.MustCompile(`^(.+) deployed (a change|a new revision|revision \S+ or an earlier one with the same manifests|revision (\S+)) .+ before the failure$`)
 
 func regression(v *view) answer {
 	commit, _, _ := strings.Cut(v.labels["commit"], ":")
@@ -173,6 +158,9 @@ func regression(v *view) answer {
 		return workload("%s changed the setting that failed.", sentenceStart(commit))
 	case DeployRE.MatchString(v.labels["gitops"]):
 		m := DeployRE.FindStringSubmatch(v.labels["gitops"])
+		if symptomOf(v).side != model.SideWorkload && !analyze.OtherVersionWorks(v.res.Observations, v.at) {
+			return unclear("%s deployed %s, and the broken pods run a version from that deploy. What in it breaks them was not seen.", m[1], m[2])
+		}
 		return workload("%s deployed %s, and the broken pods run a version from that deploy.", m[1], m[2])
 	case v.has("hint"):
 		return unclear("%s. Nothing shows that this came right before the failure.", sentenceStart(v.labels["hint"]))
@@ -242,31 +230,57 @@ func start(v *view) answer {
 	if strings.Contains(v.h.Claim, "exec format error") {
 		return workload("The image was built for another CPU architecture.")
 	}
-	_, why, _ := strings.Cut(v.h.Claim, "cannot start: ")
-	if why == "" || strings.Contains(why, "the container runtime reports an error") {
+	return refusedStart(v.messages())
+}
+
+// refusedStart decides for a container that the runtime does not start, on the pod
+// itself and behind a service.
+func refusedStart(message string) answer {
+	why, own := analyze.StartProblem(message)
+	switch {
+	case !own && why == "":
 		return unclear("The container runtime reports an error that no rule knows.")
+	case !own || outsideRE.MatchString(message):
+		return unclear("%s. The node or the volume can be the reason too.", sentenceStart(why))
 	}
 	return workload("%s.", sentenceStart(why))
 }
 
 var probeNetRE = regexp.MustCompile(`(?i)i/o timeout|no route to host|unreachable|no such host`)
 
+var statusRE = regexp.MustCompile(`statuscode: (\d)`)
+
 func probe(v *view) answer {
-	text := v.messages()
-	switch {
+	text, status := v.messages(), ""
+	if m := statusRE.FindStringSubmatch(text); m != nil {
+		status = m[1]
+	}
+	_, _, outside := lastWords(v.about("log.snippet"))
+	switch node := v.badNode(); {
+	case node != "":
+		return unclear("The probe fails, and %s. Look at the node first.", node)
 	case probeNetRE.MatchString(text):
 		return unclear("The probe gets no answer from the network. The application, a policy or the network of the node can cause that.")
+	case outside:
+		return unclear("The probe fails, and the log names something outside of the process. What is behind it was not recorded.")
 	case v.has("budget"):
 		return workload("The application needs longer to start than its own probe allows.")
-	case strings.Contains(text, "statuscode"):
-		return workload("The application answers its own probe with an error.")
+	case analyze.TimedOut(text):
+		return unclear("The probe gets no answer in time. The application can be slow, or its node, or something that it waits for.")
+	case status == "5":
+		return unclear("The application answers its own probe with an error of its own. It can mean the application, or something that it needs.")
+	case status != "":
+		return workload("The application answers its own probe with an error, because it does not know or does not allow the request.")
 	case strings.Contains(text, "connection refused"):
 		return workload("Nothing listens at the port that the probe asks.")
 	}
-	return workload("The probe of the workload fails, and no fact points outside of it.")
+	return unclear("The probe fails, and its message does not say why.")
 }
 
 func cpu(v *view) answer {
+	if node := v.badNode(); node != "" {
+		return unclear("The probes time out, and %s. Look at the node first.", node)
+	}
 	return workload("The workload has a CPU limit of %s, and its probes time out.", after(v.labels["limit"], "limit is "))
 }
 
@@ -299,13 +313,17 @@ func service(v *view) answer {
 	return unclear("The Service has no ready endpoints although pods run. Why was not recorded.")
 }
 
+// watchdog is the part of Gardener that scales the control plane of a cluster down
+// while its nodes do not reach the API server.
+const watchdog = "dependency-watchdog"
+
 func scaledDown(v *view) answer {
 	why := v.labels["onpurpose"]
 	switch {
 	case v.has("idle"):
 		return unclear("KEDA scaled it to 0, because none of its triggers is active. That is normal when there is no work.")
-	case strings.HasPrefix(why, "dependency-watchdog"):
-		return platform("dependency-watchdog scaled it down, because nodes do not renew their leases at the API server.")
+	case strings.HasPrefix(why, watchdog):
+		return platform(watchdog + " scaled it down, because nodes do not renew their leases at the API server.")
 	case why != "":
 		tool, _, _ := strings.Cut(why, " ")
 		return unclear("%s scaled it down on purpose. Who set that up was not recorded.", tool)
@@ -352,9 +370,6 @@ func diskFull(v *view) answer {
 
 var serviceRE = regexp.MustCompile(`service (\S+?)[,.]? (?:has no ready endpoints|does not exist|, which)`)
 
-// laterRE are states of a pod that its owner may not be able to change.
-var laterRE = regexp.MustCompile(`(?i)evicted|pending|nodelost|shutdown|unknown`)
-
 // down finds the service behind an upstream cause and what is known about it.
 func down(v *view) (string, analyze.Dependency) {
 	m := serviceRE.FindStringSubmatch(v.h.Claim)
@@ -399,43 +414,56 @@ func upstream(v *view) answer {
 	case name == "":
 		return unclear("A service that this workload calls is down. Which one was not recorded.")
 	case strings.Contains(v.h.Claim, "does not exist") && !d.RootMissing:
+		if d.Namespace != "" && d.Namespace != v.at.Namespace {
+			return unclear("The service %s does not exist in the namespace %s. The name can be wrong here, or it is missing there.", name, d.Namespace)
+		}
 		return workload("The service %s does not exist. It was never deployed, or this workload has the wrong name.", name)
 	case d.Idle:
 		return unclear("The service %s is down because KEDA scaled it to 0. None of its triggers is active, and that is normal without work.", name)
+	case strings.HasPrefix(d.OnPurpose, watchdog):
+		return platform("The service %s is down because %s scaled it to 0. Nodes do not renew their leases at the API server.", name, watchdog)
 	case d.OnPurpose != "":
 		tool, _, _ := strings.Cut(d.OnPurpose, " ")
 		return unclear("The service %s is down because %s scaled it to 0 on purpose.", name, tool)
 	}
-	fact := "It has no ready endpoints."
-	pod, reason, failed := d.FailingPod, d.FailingReason, d.Pull
+	fact := ""
 	switch {
 	case d.ScaledToZero != "":
-		fact, pod = d.ScaledToZero+" behind it is scaled to 0.", ""
+		fact = d.ScaledToZero + " behind it is scaled to 0."
+	case d.RootMissing && d.RootNamespace != d.Namespace:
+		return unclear("The service %s is down. It waits for the service %s in the namespace %s, which does not exist.", name, d.RootService, d.RootNamespace)
 	case d.RootMissing:
-		fact, pod = "It waits for the service "+d.RootService+", which does not exist.", ""
-	case d.RootService != "":
-		name, fact = d.RootService, "The service "+d.Service+" waits for it."
-		pod, reason, failed = d.RootPod, d.RootReason, d.RootPull
-	case pod != "":
-		fact = "Its pod " + pod + " fails (" + reason + ")."
-	}
-	switch {
-	case pod == "":
-	case laterRE.MatchString(reason):
-		return unclear("The service %s is down, and its pod %s is %s. The reason for that was not looked at.", name, pod, reason)
-	case failed != nil:
-		// The registry can be the one that is down.
-		why := pull(failed)
-		if why.side != model.SideWorkload {
-			return unclear("The service %s is down, because its pod %s gets no image. %s", name, pod, why.reason)
+		fact = "It waits for the service " + d.RootService + ", which does not exist."
+	default:
+		pod, why := d.FailingPod, failing(d.FailingReason, d.FailingMessage, d.Pull)
+		if d.RootService != "" {
+			name, pod, why = d.RootService, d.RootPod, failing(d.RootReason, d.RootMessage, d.RootPull)
 		}
-		fact = "Its pod " + pod + " gets no image. " + why.reason
+		if pod == "" {
+			return unclear("The service %s is down, and no broken pod was seen behind it.", name)
+		}
+		if why.side != model.SideWorkload {
+			return unclear("The service %s is down, because its pod %s is not ready. %s", name, pod, why.reason)
+		}
+		fact = "Its pod " + pod + " is not ready. " + why.reason
 	}
 	a := workload("The service %s is down, and this workload needs it. %s", name, fact)
 	if at, ok := Upstream(v.res, v.h); ok {
 		a.resource = at.String()
 	}
 	return a
+}
+
+// failing decides for a pod behind a service with the rules that decide for the pod
+// itself. What those rules need and nobody read here stays open.
+func failing(reason, message string, image *analyze.Pull) answer {
+	switch {
+	case image != nil:
+		return pull(image)
+	case message != "":
+		return refusedStart(message)
+	}
+	return unclear("Its state is %s, and the reason for that was not looked at.", reason)
 }
 
 func netPolicy(v *view) answer {
@@ -538,8 +566,21 @@ func loadBalancer(v *view) answer {
 	return unclear("The Service has no external address, and no controller said why.")
 }
 
-// ofTheNode are taints that Kubernetes sets when a node has a problem.
-func ofTheNode(taint string) bool { return strings.HasPrefix(taint, "node.kubernetes.io/") }
+// OfTheNode reports a taint that stands for a problem of the node, or for a node
+// that is not set up yet. Nobody should tolerate it to get a pod placed.
+func OfTheNode(taint string) bool {
+	return strings.HasPrefix(taint, "node.kubernetes.io/") || strings.HasPrefix(taint, "node.cloudprovider.kubernetes.io/") || strings.Contains(taint, "agent-not-ready")
+}
+
+var autoscalerRE = regexp.MustCompile(`(?i)autoscaler|scale-up|nodepool|nodeclaim`)
+
+// ofTheAutoscaler reports an event of the cluster autoscaler or of Karpenter. With
+// one of them, the largest node of now is not the largest that there can be.
+func ofTheAutoscaler(o model.Observation) bool {
+	reason, _ := o.Payload["reason"].(string)
+	message, _ := o.Payload["message"].(string)
+	return strings.HasSuffix(reason, "ScaleUp") || autoscalerRE.MatchString(message)
+}
 
 func scheduling(v *view) answer {
 	placed := v.about("scheduling.nodes")
@@ -554,6 +595,7 @@ func scheduling(v *view) answer {
 	if num("matching") == 0 {
 		return unclear("No node has the labels that the pod asks for. The selector can be wrong, or the label is missing on the nodes.")
 	}
+	autoscaled := slices.ContainsFunc(v.about("event.recorded"), ofTheAutoscaler)
 	for _, r := range analyze.PayloadMaps(p, "resources") {
 		name, _ := r["name"].(string)
 		offered, _ := analyze.PayloadInt64(r, "offered_by")
@@ -561,9 +603,14 @@ func scheduling(v *view) answer {
 		case r["too_large"] != true:
 		case offered == 0:
 			return unclear("No node offers %s. The device can be missing, or its plugin does not run.", name)
+		case autoscaled:
+			return unclear("The pod asks for %v of %s, and the largest node has %v. An autoscaler looks after the nodes, and it gave the pod none.", r["request"], name, r["largest"])
 		default:
 			return workload("The pod asks for %v of %s, and the largest node has %v.", r["request"], name, r["largest"])
 		}
+	}
+	if num("candidates") == 0 && autoscaled {
+		return unclear("No node is large enough for all requests of the pod together. An autoscaler looks after the nodes, and it gave the pod none.")
 	}
 	if num("candidates") == 0 {
 		return workload("No node is large enough for all requests of the pod together.")
@@ -571,7 +618,7 @@ func scheduling(v *view) answer {
 	if num("open") == 0 {
 		taints := analyze.PayloadMaps(p, "untolerated")
 		for _, t := range taints {
-			if name, _ := t["taint"].(string); !ofTheNode(name) {
+			if name, _ := t["taint"].(string); !OfTheNode(name) {
 				return unclear("Every node that fits has the taint %s. The pod can lack a toleration, or the nodes are not meant for it.", name)
 			}
 		}
@@ -639,6 +686,10 @@ func gpu(v *view) answer {
 	return answer{side: model.SideUnclear}
 }
 
+// notShownRE is the answer of a server for what is not there, and for what it does
+// not want to show.
+var notShownRE = regexp.MustCompile(`(?i)404 not found|status(?: code)?:? 404`)
+
 // failedUpdate gives an owner only where the message names something that is
 // written in the update, or a rule that refused it.
 func failedUpdate(v *view) answer {
@@ -647,14 +698,28 @@ func failedUpdate(v *view) answer {
 		return unclear("")
 	}
 	f := analyze.FailedUpdate(o)
+	message, _ := o.Payload["message"].(string)
 	switch f.Class {
 	case analyze.UpdateValues:
 		return workload("The values of the release belong to the application.")
+	case analyze.UpdateToolDown:
+		if f.Detail != "" {
+			return platform("The repo-server of Argo CD does not answer, so no app gets its manifests.")
+		}
+		return unclear("The part of the tool that builds the manifests did not answer in time. It can be slow or down, or the manifests take too long.")
+	case analyze.UpdateToolFull:
+		return unclear("The update tool has a problem with its own disk or memory. It can be too small, or the source too large.")
 	case analyze.UpdateBuild:
-		return workload("The manifests come from the source, and they cannot be built.")
+		if !f.Named {
+			return unclear("The manifests cannot be built, and the message names no fault in them.")
+		}
+		return workload("The message names a fault in the manifests, and they come from the source of the update.")
 	case analyze.UpdateInvalid, analyze.UpdateImmutable:
 		return workload("The API server refuses a field that the update sets.")
 	case analyze.UpdateNotFound:
+		if notShownRE.MatchString(message) {
+			return unclear("The source answers 404. The address can be wrong, or the source hides what the login may not see.")
+		}
 		return workload("The update names a chart, a version, a branch or a path that the source does not have.")
 	case analyze.UpdateForbidden:
 		return setup("RBAC or a rule of the update tool does not allow the change.")

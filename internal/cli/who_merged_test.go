@@ -71,10 +71,21 @@ func TestWhoAfterADeploy(t *testing.T) {
 	}
 	t.Run("the workload shows it", func(t *testing.T) {
 		res := gitopsDiagnose(t, false, "deployment", "a", shop())
-		wantWho(t, res.Who, model.SideWorkload, "Argo CD application shop deployed revision 9f2c1a7d, and the broken pods run a version from that deploy")
+		wantWho(t, res.Who, model.SideUnclear, "Argo CD application shop deployed revision 9f2c1a7d, and the broken pods run a version from that deploy")
 		wantShort(t, res, "NEXT: revert revision 9f2c1a7d in Git, from where Argo CD application shop applies it", "CHECK: kubectl rollout status deployment/a -n prod")
 		if strings.Contains(shortText(t, res), "HINT") {
 			t.Error("a proven deploy is no hint")
+		}
+	})
+	t.Run("and its log decides", func(t *testing.T) {
+		facts := gitopsDiagnose(t, false, "deployment", "a", shop()).Observations
+		for line, side := range map[string]model.Side{"panic: SIGNING_KEY is not set": model.SideWorkload, "error: dial tcp 10.0.0.5:5432: connect: connection refused": model.SideUnclear} {
+			log := factOn(model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "a-abc12-x1"}, "log.snippet", payload{"container": "app", "lines": []any{line}, "line_count": 1})
+			res, err := newEngine(record.NewReplayCollector(append(facts[:len(facts):len(facts)], log))).Investigate(context.Background(), &api.InvestigationRequest{Target: model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "a"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantWho(t, res.Who, side, "")
 		}
 	})
 	t.Run("nothing shows it", func(t *testing.T) {

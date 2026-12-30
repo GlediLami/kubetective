@@ -399,11 +399,26 @@ func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]
 	return nil, nil
 }
 
-// notePull records why an image of a pod cannot be pulled. The names of the pull
+// startMessage is what the runtime says about a container that it does not start.
+func startMessage(pod *corev1.Pod) string {
+	for _, list := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+		for _, st := range list {
+			if w := st.State.Waiting; w != nil && (w.Reason == "RunContainerError" || w.Reason == "CreateContainerError") {
+				return w.Message
+			}
+		}
+	}
+	return ""
+}
+
+// notePull records why an image of a pod cannot be pulled, or a container not
+// started. The names of the pull
 // secrets tell whether the login belongs to the workload or to the node.
 func notePull(payload map[string]any, prefix string, pod *corev1.Pod) {
 	if w := waitsForImage(pod); w != nil {
 		payload[prefix+"message"], payload[prefix+"pull_secrets"] = w.Message, pullSecrets(pod)
+	} else if m := startMessage(pod); m != "" {
+		payload[prefix+"message"] = m
 	}
 }
 

@@ -51,6 +51,9 @@ func (c *run) ownedState(ctx context.Context, kind, ns, name string, w api.Windo
 			out.uid, created = o.UID, o.CreationTimestamp
 			c.noteOwner(lower, ns, name, o.ObjectMeta)
 			payload["desired_replicas"], payload["replicas"] = desired, o.Status.Replicas
+			if o.Spec.UpdateStrategy.Type == appsv1.OnDeleteStatefulSetStrategyType {
+				payload["on_delete"] = true
+			}
 			if desired == 0 {
 				c.onPurpose(ctx, lower, ns, name, o.Annotations).record(payload)
 			}
@@ -69,6 +72,9 @@ func (c *run) ownedState(ctx context.Context, kind, ns, name string, w api.Windo
 			out.uid, created = o.UID, o.CreationTimestamp
 			c.noteOwner(lower, ns, name, o.ObjectMeta)
 			payload["desired_replicas"], payload["replicas"] = o.Status.DesiredNumberScheduled, o.Status.CurrentNumberScheduled
+			if o.Spec.UpdateStrategy.Type == appsv1.OnDeleteDaemonSetStrategyType {
+				payload["on_delete"] = true
+			}
 			if o.Status.UpdatedNumberScheduled < o.Status.DesiredNumberScheduled && o.Status.ObservedGeneration >= o.Generation {
 				payload["rollout_pending"], payload["updated_replicas"] = true, o.Status.UpdatedNumberScheduled
 				payload["strategy"] = string(o.Spec.UpdateStrategy.Type)
@@ -221,6 +227,9 @@ func (c *run) deploymentState(ctx context.Context, dep *appsv1.Deployment, res m
 	if rs := c.newestSet(ctx, dep); rs != nil {
 		recordVersion(o.Payload, rs.CreationTimestamp, strings.TrimPrefix(rs.Name, dep.Name+"-"))
 	}
+	if list, ok := c.earlierRevisions(ctx, dep); ok {
+		o.Payload["revisions"] = list
+	}
 	if zero {
 		c.onPurpose(ctx, "deployment", dep.Namespace, dep.Name, dep.Annotations).record(o.Payload)
 	}
@@ -231,6 +240,42 @@ func (c *run) deploymentState(ctx context.Context, dep *appsv1.Deployment, res m
 		}
 	}
 	return collect.NewObservation(o.Kind, ref, o.Timestamp, res, o.Payload, 1.0)
+}
+
+// maxRevisions bounds how many earlier revisions a record lists.
+const maxRevisions = 10
+
+// earlierRevisions says what is known about the versions a rollback could go to:
+// ready pods, failing pods, and which settings differ from the current version.
+// No value of a setting is recorded. It is false when they could not be read.
+func (c *run) earlierRevisions(ctx context.Context, dep *appsv1.Deployment) ([]map[string]any, bool) {
+	sets, err := c.replicaSetsOf(ctx, dep)
+	cur := c.newestSet(ctx, dep)
+	if err != nil || cur == nil {
+		return nil, false
+	}
+	sets = slices.Clone(sets)
+	slices.SortFunc(sets, func(a, b *appsv1.ReplicaSet) int { return revision(b) - revision(a) })
+	out := []map[string]any{}
+	for _, rs := range sets {
+		if rs.UID == cur.UID || revision(rs) == 0 || len(out) == maxRevisions {
+			continue
+		}
+		diff := []map[string]any{}
+		for _, d := range manifest.TemplateDiff(&rs.Spec.Template, &cur.Spec.Template) {
+			diff = append(diff, map[string]any{"container": d["container"], "field": d["field"]})
+		}
+		r := map[string]any{"revision": revision(rs), "ready_pods": rs.Status.ReadyReplicas, "changes": diff}
+		if rs.Status.Replicas > 0 && rs.Status.ReadyReplicas == 0 {
+			found := map[string]any{}
+			c.recordFailing(ctx, found, rs.UID, rs.Labels["pod-template-hash"], dep.Namespace, cur.CreationTimestamp.Time)
+			if why := found["previous_failing"]; why != nil {
+				r["failing"] = why
+			}
+		}
+		out = append(out, r)
+	}
+	return out, true
 }
 
 // scaledToZero adds the workload behind a selector that has no pods because it

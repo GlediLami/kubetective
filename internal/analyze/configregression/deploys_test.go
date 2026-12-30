@@ -23,7 +23,8 @@ func TestDeployThatMadeAVersion(t *testing.T) {
 	}{
 		"another sync 50 s later":   {deploysAt("13:48:07", "13:48:07", "later", "13:47:16", "13:47:17", "right", "13:45:55", "13:45:56", "older"), "right"},
 		"any order":                 {deploysAt("13:45:55", "13:45:56", "older", "13:47:16", "13:47:17", "right", "13:48:07", "13:48:07", "later"), "right"},
-		"within the skew":           {deploysAt("13:46:00", "13:46:30", "right"), "right"},
+		"the controller needs 2 s":  {deploysAt("13:47:14", "13:47:15", "right"), "right"},
+		"ended before":              {deploysAt("13:47:01", "13:47:02", "good"), "?"}, // the bad one was not on record
 		"two in the same second":    {deploysAt("13:47:16", "13:47:17", "one", "13:47:16", "13:47:18", "two"), "?"},
 		"the clocks differ":         {deploysAt("13:47:40", "13:47:41", "later"), "?"},
 		"only long before":          {deploysAt("13:40:00", "13:41:00", "older"), ""},
