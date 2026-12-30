@@ -124,6 +124,8 @@ scan:
 
 - `conditions` adds to the default list. The value is the status that is a problem: `"True"`,
   `"False"` or `ignore`. An entry for one kind wins over one for every kind.
+- For an operator that writes only a phase, use the name of the field: `phase: ignore`, or
+  `Broker/phase: ignore` for one kind. `state`, `status`, `health` and `PostgresClusterStatus` work too.
 - `ignore_kinds` has names as `kubectl api-resources` shows them, plural and group. `*` stands for
   any part.
 - A profile under `clusters` can have its own `scan`. Its `conditions` are added to the ones at

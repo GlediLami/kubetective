@@ -215,7 +215,13 @@ func (c *run) certificates(ctx context.Context, via model.ResourceRef, secrets m
 	var out []model.Observation
 	for i := range list {
 		if u := &list[i]; secrets[nested(u.Object, "spec", "secretName")] {
-			out = append(out, c.certificateState(u, map[string]any{"via": via.Kind + "/" + via.Name}))
+			p := map[string]any{"via": via.Kind + "/" + via.Name}
+			o := c.certificateState(u, p)
+			if needsLook(p) {
+				c.issuance(ctx, u, p)
+				o = c.certificateState(u, p)
+			}
+			out = append(out, o)
 		}
 	}
 	return out

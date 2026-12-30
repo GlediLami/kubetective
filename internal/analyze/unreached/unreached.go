@@ -32,10 +32,15 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	crashed := crashing(obs)
 	dead, blocked, ports, noDNS := analyze.DeadDependencies(obs), analyze.BlockedDependencies(obs), analyze.WrongPorts(obs), analyze.DNSBlocked(obs)
 	dns, oom := analyze.DNSState(obs), analyze.OOMKilled(obs)
-	probes := map[string]bool{}
+	probes, ages := map[string]bool{}, map[string]int64{}
 	for _, o := range obs {
 		if reason, _ := o.Payload["reason"].(string); o.Kind == "event.recorded" && reason == "Unhealthy" {
 			probes[o.Resource.String()] = true
+		}
+	}
+	for _, o := range obs {
+		if n, ok := analyze.PayloadInt64(o.Payload, "age_seconds"); ok && o.Kind == "pod.state" {
+			ages[o.Resource.String()] = n
 		}
 	}
 	var findings []model.Finding
@@ -67,6 +72,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			c.For("probe", "the readiness probe fails", score.WeightCorroborating)
 		} else {
 			c.For("broken", "the pod is not ready", score.WeightContextual)
+		}
+		if n, known := ages[key]; known && n < analyze.StartupGrace {
+			c.Against("young", fmt.Sprintf("the pod is only %d seconds old, so it can still get through", n), score.WeightCorroborating)
 		}
 		h := c.Hypothesis(claim, model.CatUpstream)
 		h.ClaimNoLog = noLog

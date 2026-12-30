@@ -183,13 +183,17 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			summary.Status = model.StatusNoData
 		} else {
 			if summary.Note = analyze.AtZero(req.Target, observations); summary.Note == "" {
-				summary.Note = analyze.RestartNote(observations, true)
+				var warn bool
+				if summary.Note, warn = analyze.RestartNote(observations, true); warn {
+					summary.Severity = model.SevWarning
+				}
 			}
 		}
 	} else {
 		summary.Confidence = top.Score.Score
 		if analyze.OnlyPast(top, evidence, observations) {
-			summary.Severity, summary.Note = model.SevWarning, analyze.RestartNote(observations, false)
+			summary.Severity = model.SevWarning
+			summary.Note, _ = analyze.RestartNote(observations, false)
 		}
 	}
 	home := req.Target.Namespace

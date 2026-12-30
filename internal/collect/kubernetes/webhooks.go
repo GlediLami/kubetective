@@ -391,7 +391,7 @@ func Risks(ctx context.Context, client kubernetes.Interface, dyn dynamic.Interfa
 	obs = append(hooks, c.allCertificates(ctx, ns)...)
 	for _, b := range c.blind {
 		what := b.resource
-		if b.namespace != ns {
+		if b.namespace != ns && b.namespace != "" {
 			what += " in " + b.namespace // the Service of a webhook is somewhere else
 		}
 		if !slices.Contains(unchecked, what) {

@@ -101,7 +101,7 @@ func (c *run) replacedRuns(ctx context.Context, cj *batchv1.CronJob, p map[strin
 	if done := cj.Status.LastSuccessfulTime; stopped < 2 || done != nil && done.After(first) {
 		return
 	}
-	p["concurrency_policy"], p["replaced"] = "Replace", stopped
+	p["concurrency_policy"], p["replaced"], p["replaced_seconds"] = "Replace", stopped, secondsSince(first, c.now)
 	if len(cj.Status.Active) > 0 {
 		p["active_job"] = cj.Status.Active[0].Name
 	}

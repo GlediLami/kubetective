@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -700,18 +701,19 @@ func (c *run) hpaObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 	return obs
 }
 
+// HPAGrace is how long an autoscaler may be without a reading.
+const HPAGrace = 3 * time.Minute
+
 // HPAProblem returns the condition that keeps an autoscaler from working, or nil.
 // A new one has no metrics for the first minute, and one that is switched off by
 // zero replicas is not broken.
-const hpaGrace = 3 * time.Minute
-
 func HPAProblem(hpa *autoscalingv2.HorizontalPodAutoscaler, now time.Time) *autoscalingv2.HorizontalPodAutoscalerCondition {
 	if now.Sub(hpa.CreationTimestamp.Time) < time.Minute {
 		return nil
 	}
 	for i := range hpa.Status.Conditions {
 		cond := &hpa.Status.Conditions[i]
-		if now.Sub(cond.LastTransitionTime.Time) < hpaGrace {
+		if now.Sub(cond.LastTransitionTime.Time) < HPAGrace {
 			continue // one missed reading is normal
 		}
 		if cond.Status == corev1.ConditionFalse && cond.Reason != "ScalingDisabled" &&
@@ -1177,11 +1179,16 @@ func containerStateObservation(pod *corev1.Pod, ctr *corev1.Container, res model
 // previousTermination records how the container ended before its last restart.
 // A container is in the terminated state only for a moment. After that it waits
 // or runs again, and the kill that matters is in lastState alone. Only a
-// termination inside the window counts, or an old one would be reported forever.
+// termination inside the window counts, or an old one would be reported forever. A
+// container that crashes regularly gets more time, see analyze.StillCounts.
 func previousTermination(pod *corev1.Pod, container string, res model.ResourceRef, ref model.SourceRef, window api.Window) []model.Observation {
 	for _, st := range pod.Status.ContainerStatuses {
 		t := st.LastTerminationState.Terminated
-		if st.Name != container || t == nil || st.State.Terminated != nil || t.FinishedAt.IsZero() || !window.Contains(t.FinishedAt.Time) {
+		if st.Name != container || t == nil || st.State.Terminated != nil || t.FinishedAt.IsZero() {
+			continue
+		}
+		age := window.End.Sub(pod.CreationTimestamp.Time)
+		if !window.Contains(t.FinishedAt.Time) && !analyze.StillCounts(int64(st.RestartCount), window.End.Sub(t.FinishedAt.Time), age, 0) {
 			continue
 		}
 		if t.ExitCode == 0 && t.Reason != "OOMKilled" {
@@ -1194,6 +1201,8 @@ func previousTermination(pod *corev1.Pod, container string, res model.ResourceRe
 			"message":   t.Message,
 			"restarts":  st.RestartCount,
 			"previous":  true,
+
+			"pod_age_seconds": int64(max(age, 0).Seconds()),
 		}, 1.0)}
 	}
 	return nil

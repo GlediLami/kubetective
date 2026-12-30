@@ -82,7 +82,7 @@ func TestAdviceHasNoUnsafeCommand(t *testing.T) {
 func TestAdviceForAFailedJob(t *testing.T) {
 	res := result(model.CatJob, "Job backup failed: its container exits with code 3", nil)
 	res.Hypotheses[0].ID, res.Incident.Target = "job-failure.backup", model.ResourceRef{Kind: "job", Namespace: "prod", Name: "backup"}
-	if got, want := For(res)[0].Action, "read why it exits: kubectl logs job/backup -n prod. Then fix it, then create the Job again"; got != want {
+	if got, want := For(res)[0].Action, "read why job/backup exits: kubectl logs job/backup -n prod. Then fix it, then create the Job again"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
 }

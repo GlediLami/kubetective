@@ -17,7 +17,9 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/webhook"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/recommend"
 	"github.com/GlediLami/kubetective/internal/redact"
+	"github.com/GlediLami/kubetective/internal/who"
 )
 
 // Urgency orders the risks. A risk never counts as broken.
@@ -59,16 +61,23 @@ func (k Risk) stateKey() string { return k.key() + "/" + string(k.Urgency) }
 
 // findRisks reads the webhooks and certificates. It only names those that need a
 // look.
-func findRisks(ctx context.Context, client kubernetes.Interface, opt Options) ([]Risk, []string) {
+// young are the certificates that cert-manager may still be at work on.
+func findRisks(ctx context.Context, client kubernetes.Interface, opt Options) (risks []Risk, young []Item, missed []string) {
 	obs, unchecked := k8scollect.Risks(ctx, client, opt.Dynamic, opt.Namespace, opt.Now, opt.CertPercent)
 	out := []Risk{} // never null in JSON
 	for _, o := range obs {
 		if p, ok := webhook.Read(o); ok {
 			r := webhookRisk(p)
 			r.behind = analyze.PayloadStrings(o.Payload, "backed_by")
+			// The Service is only the name of the workload behind it.
+			if a := recommend.BehindWebhook(o); a != "" {
+				r.Next = a + ". Do not delete the webhook, because then nothing checks what it protects"
+			}
 			out = append(out, r)
 		} else if r, ok := certificateRisk(o); ok {
 			out = append(out, r)
+		} else if it, ok := earlyCertificate(o, opt.Now); ok {
+			young = append(young, it)
 		}
 	}
 	order := map[Urgency]int{Urgent: 0, Later: 1, Note: 2}
@@ -78,7 +87,7 @@ func findRisks(ctx context.Context, client kubernetes.Interface, opt Options) ([
 		}
 		return out[i].key() < out[j].key()
 	})
-	return out, unchecked
+	return out, young, unchecked
 }
 
 func webhookRisk(p webhook.Problem) Risk {
@@ -102,7 +111,7 @@ func webhookRisk(p webhook.Problem) Risk {
 		r.Detail += " It also matches the pods of its own Service, so they cannot come back by themselves."
 	}
 	r.Who = &model.Who{Side: model.SideSetup, Reason: "A webhook is a rule of the cluster. Whoever runs it has to repair it."}
-	r.Next = "renew the certificate of the webhook. Do not delete the webhook first, because then nothing checks what it protects"
+	r.Next = "renew the certificate of webhook " + p.Name + " in " + p.Config.String() + ". Do not delete the webhook first, because then nothing checks what it protects"
 	if p.Service.Name != "" && strings.HasPrefix(p.Why, "its Service ") {
 		r.Next = fmt.Sprintf("repair %s first. Do not delete the webhook, because then nothing checks what it protects", p.Service)
 		if safe(p.Service) {
@@ -121,13 +130,19 @@ func certificateRisk(o model.Observation) (Risk, bool) {
 		}
 		r.Text = e.Claim
 		for _, f := range e.Facts {
-			if f.Key == "failed" || f.Key == "message" {
+			if f.Key == "failed" || f.Key == "message" || f.Key == "issuer" {
 				r.Detail += sentence(redact.Scrub(f.Label)) + " "
 			}
 		}
-	} else if expired, _ := certificate.Broken(o); expired && len(by) == 0 {
+	} else if expired, notIssued := certificate.Broken(o); (expired || notIssued) && len(by) == 0 {
 		// One that a route uses is in the list of what is broken.
 		r.Urgency, r.Text = Urgent, certificate.ExpiredClaim(o)
+		if notIssued {
+			r.Text = "Certificate " + o.Resource.Name + " was never issued, so its Secret has no certificate"
+		}
+		if s := certificate.Issuer(o); s != "" {
+			r.Detail += sentence(redact.Scrub(s)) + " "
+		}
 	} else {
 		return Risk{}, false
 	}
@@ -138,11 +153,28 @@ func certificateRisk(o model.Observation) (Risk, bool) {
 	}
 	r.Who = &model.Who{Side: model.SideUnclear, Reason: "The certificate can name the wrong issuer, or the issuer can be broken."}
 	r.Next = "read why cert-manager does not renew Certificate " + o.Resource.Name
+	if _, issued := analyze.PayloadInt64(o.Payload, "seconds_left"); !issued {
+		r.Next = "read why cert-manager does not issue Certificate " + o.Resource.Name
+	}
 	if safe(o.Resource) {
 		r.Next += fmt.Sprintf(": kubectl describe certificates.cert-manager.io %s -n %s", o.Resource.Name, o.Resource.Namespace)
 		r.Check = fmt.Sprintf("kubectl get certificates.cert-manager.io %s -n %s", o.Resource.Name, o.Resource.Namespace)
 	}
+	r.ofIssuer(o)
 	return r, true
+}
+
+// ofIssuer takes the side and the next step from the issuer, when that is the fault.
+func (k *Risk) ofIssuer(o model.Observation) {
+	if next := recommend.Issuer(o); next != "" {
+		k.Next = next
+	}
+	if side, reason, ok := who.OfIssuer(o); ok {
+		k.Who = &model.Who{Side: side, Reason: reason}
+	}
+	if o.Payload["issuer_state"] == "unread" {
+		k.Detail += fmt.Sprintf(" This account may not read %v, so nobody checked whether it exists.", o.Payload["issuer"])
+	}
 }
 
 var nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
@@ -156,7 +188,7 @@ func sentence(s string) string {
 	if s = strings.TrimRight(s, ". "); s == "" {
 		return ""
 	}
-	return s + "."
+	return strings.ToUpper(s[:1]) + s[1:] + "."
 }
 
 // addRisks links the risks to what is broken, and leaves out the known ones.
@@ -208,7 +240,7 @@ func (s *State) freshRisks(risks []Risk, now time.Time) (out []Risk, known int) 
 // WorthPosting reports whether a chat should hear about this result. A note alone
 // is no reason to write to people.
 func (r *Result) WorthPosting() bool {
-	if len(r.Items) > 0 || r.CaughtUp > 0 {
+	if len(r.Items) > 0 || r.CaughtUp > 0 || slices.ContainsFunc(r.Restarted, Item.recurring) {
 		return true
 	}
 	for _, k := range r.Risks {

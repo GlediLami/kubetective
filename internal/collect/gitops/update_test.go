@@ -110,7 +110,7 @@ status:
   lastAppliedRevision: main@sha1:aaa
   conditions: [{type: Ready, status: "False", reason: BuildFailed, message: "kustomize build failed", lastTransitionTime: "2026-10-01T11:59:00Z"}]
   history: [{digest: "sha256:1", firstReconciled: "2026-08-01T08:01:00Z", lastReconciled: "2026-10-01T11:49:30Z", lastReconciledStatus: ReconciliationSucceeded}]
-`, StateFailed, "BuildFailed", "kustomize build", "2026-10-01T11:59:00Z", false},
+`, StateFailed, "BuildFailed", "kustomize build", "2026-10-01T11:59:00Z", true}, // no retry repairs a build error
 		"a newer revision canceled the health check": {kustomizationHead + `
 status:
   conditions: [{type: Ready, status: "False", reason: HealthCheckCanceled, message: "New reconciliation triggered by GitRepository/flux-system/flux-system", lastTransitionTime: "2026-10-01T10:00:00Z"}]
@@ -188,7 +188,7 @@ status:
 status:
   sync: {status: OutOfSync, revision: bbb}
   operationState: {phase: Running, message: "waiting for healthy state of apps/Deployment/api", startedAt: "2026-10-01T11:55:00Z"}
-`, StateOK, "", "", "", false},
+`, StateProgressing, "", "waiting for healthy state", "", false}, // no failure, and no proof of health
 		"app: automated sync does not start": {automated + `
 status:
   sync: {status: OutOfSync, revision: bbb}
@@ -502,5 +502,43 @@ func TestUpdateThatIsNotThere(t *testing.T) {
 	}
 	if got := strings.Join(kinds, " "); got != "target.unread read.failed" {
 		t.Errorf("got %s", got)
+	}
+}
+
+// A source can have users that this scan did not read.
+func TestUsersOfABrokenSource(t *testing.T) {
+	uses := strings.Replace(kustomizationHead, "spec: {", "spec: {targetNamespace: prod, ", 1) + okStatus
+	here := strings.Replace(brokenGit(), "namespace: flux-system", "namespace: prod", 1)
+	for name, c := range map[string]struct {
+		objs                    []string
+		ns                      string
+		refuse                  bool
+		failing, unused, unsure string
+	}{
+		"used elsewhere":          {objs: []string{brokenGit(), kustomizationHead + okStatus}, ns: "dev"},
+		"used by this namespace":  {objs: []string{brokenGit(), uses}, ns: "prod", failing: "gitrepository/flux-system/flux-system <kustomization/flux-system/apps"},
+		"it is in this namespace": {objs: []string{here}, ns: "prod", unsure: "gitrepository/prod/flux-system"},
+		"everything was read":     {objs: []string{brokenGit()}, unused: "gitrepository/flux-system/flux-system"},
+		"releases were refused":   {objs: []string{brokenGit()}, refuse: true, unsure: "gitrepository/flux-system/flux-system"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var objs []*unstructured.Unstructured
+			for _, o := range c.objs {
+				objs = append(objs, parse(t, o))
+			}
+			dyn := updateClient(objs...)
+			if c.refuse {
+				dyn.PrependReactor("list", "helmreleases", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "helmreleases"}, "", nil)
+				})
+			}
+			us, err := List(context.Background(), dyn, allServed, c.ns, testNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if failingRefs(us) != c.failing || join(us.Unused) != c.unused || join(us.Unsure) != c.unsure {
+				t.Errorf("failing %q, unused %q, unsure %q", failingRefs(us), join(us.Unused), join(us.Unsure))
+			}
+		})
 	}
 }

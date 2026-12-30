@@ -99,8 +99,8 @@ func TestRestartedOnceWithACauseThatIsStillThere(t *testing.T) {
 
 func TestRestartsThatAreStillAProblem(t *testing.T) {
 	for name, w := range map[string]workload{
-		"again and again": restartedTimes(4, "Error", 1, 4*time.Minute, true),
-		"twice":           restartedTimes(2, "Error", 1, 4*time.Minute, true),
+		"again and again": restartedTimes(4, "Error", 1, 4*time.Minute, false),
+		"twice, just now": restartedTimes(2, "Error", 1, 10*time.Second, true),
 		"just now":        restartedTimes(1, "Error", 1, 10*time.Second, true),
 		"not ready since": restartedTimes(1, "Error", 1, 4*time.Minute, false),
 	} {

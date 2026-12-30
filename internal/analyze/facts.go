@@ -19,6 +19,9 @@ import (
 // symptom. Every healthy rollout passes through these states.
 const StartupGrace = 60
 
+// RunStuckAfter is how long, in seconds, a run has to go on before it counts as stuck.
+const RunStuckAfter = 180
+
 // str reads a string payload field.
 func str(p map[string]any, key string) string {
 	s, _ := p[key].(string)

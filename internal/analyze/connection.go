@@ -64,6 +64,13 @@ func UnreachedCalls(obs []model.Observation) map[string]Unreached {
 }
 
 func lastUnreached(lines []string) (line string, lookup bool) {
+	after := 0 // lines about something else that came later
+	defer func() {
+		// One failure at the start, and then normal work: it got through without saying so.
+		if after >= workAfter && !repeated(lines) {
+			line, lookup = "", false
+		}
+	}()
 	for i := len(lines) - 1; i >= 0; i-- {
 		l := strings.TrimSpace(escapedQuoteRE.ReplaceAllString(lines[i], `"`))
 		switch {
@@ -79,9 +86,24 @@ func lastUnreached(lines []string) (line string, lookup bool) {
 			return "", false
 		case errorRE.MatchString(l) && !followsRE.MatchString(l):
 			return "", false // what it says last is something else
+		case !errorRE.MatchString(l):
+			after++
 		}
 	}
 	return "", false
+}
+
+// workAfter is how many other lines make a single failure a thing of the past.
+const workAfter = 3
+
+func repeated(lines []string) bool {
+	n := 0
+	for _, l := range lines {
+		if unresolvedRE.MatchString(l) || unreachedRE.MatchString(l) {
+			n++
+		}
+	}
+	return n > 1
 }
 
 // followsRE matches an error that only tells what the failed call led to, such as

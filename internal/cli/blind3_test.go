@@ -634,7 +634,7 @@ func TestRunThatDoesNotEnd(t *testing.T) {
 	})
 	t.Run("Replace", func(t *testing.T) {
 		res := said(t, cronRuns(batchv1.ReplaceConcurrent, time.Minute, same, cronEvent("SuccessfulDelete", "Deleted job settle-0", 1, time.Minute, time.Minute),
-			cronEvent("SuccessfulDelete", "Deleted job settle-00", 1, 2*time.Minute, 2*time.Minute)), log, "cronjob", "settle")
+			cronEvent("SuccessfulDelete", "Deleted job settle-00", 1, 6*time.Minute, 6*time.Minute)), log, "cronjob", "settle")
 		wantClaim(t, res, model.CatJob, "No run of cronjob/prod/settle ends")
 		wantWho(t, res.Who, model.SideUnclear, "")
 		wantNext(t, res, "cronjob/settle")

@@ -221,7 +221,8 @@ the target would be searched in the wrong place.
 [deploy/scheduled-scan.yaml](../deploy/scheduled-scan.yaml) scans the cluster every
 ten minutes and posts new problems to a Slack channel. Each problem is posted once.
 If it was gone for an hour and comes back, it is posted again. New [risks](guide.md#risks) are
-posted too, in a list of their own. The scan runs with `-A`, so
+posted too, in a list of their own. A failure that began [a moment ago](guide.md#too-early-to-say) is
+posted when it is old enough and still there. The scan runs with `-A`, so
 the Job fails when it may not read all namespaces. Without `-A` it would scan one namespace
 and stay silent about the others.
 

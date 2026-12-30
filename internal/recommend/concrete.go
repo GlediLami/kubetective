@@ -172,6 +172,9 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		}
 		for _, key := range []string{"logs", "log"} {
 			if m := find(logLineRE, labels[key]); m != nil && isError(m[1]) {
+				if inClaim(h.Claim, m[1]) {
+					return "fix what that line of the log names" + again
+				}
 				return fmt.Sprintf("fix what the log names: %s%s", m[1], again)
 			}
 		}
@@ -363,18 +366,24 @@ func update(res *api.InvestigationResult) string {
 	if f.Object.Name != "" {
 		object = f.Object.String()
 	}
+	if s := rolledBack(target, f); s != "" {
+		return s
+	}
 	switch f.Class {
-	case analyze.UpdateHealth:
+	case analyze.UpdateHealth, analyze.UpdateTimeout:
 		if f.Object.Name != "" && f.Object.Namespace != "" {
 			group, _ := failed.Payload["object_group"].(string)
 			return lookAt(f.Object.String(), group)
+		}
+		if f.Class == analyze.UpdateTimeout {
+			return fmt.Sprintf("find what of %s did not get ready in time: kubetective scan", target.Resource)
 		}
 	case analyze.UpdateLogin:
 		return fmt.Sprintf("check the credentials that %s uses, and whether they still have access", source)
 	case analyze.UpdateUnreachable:
 		return fmt.Sprintf("check the address in %s, and whether the controller reaches it", source)
 	case analyze.UpdateNotFound:
-		return "fix the chart, the version, the branch or the path that the message names, or publish it in the source"
+		return fmt.Sprintf("fix the chart, the version, the branch or the path of %s that the message names, or publish it in the source", target.Resource)
 	case analyze.UpdateNoSource:
 		return fmt.Sprintf("check that %s exists and has content", source)
 	case analyze.UpdateValues:
@@ -388,29 +397,57 @@ func update(res *api.InvestigationResult) string {
 		return "look at the controllers of Flux: kubectl get pods -A -l app.kubernetes.io/part-of=flux"
 	case analyze.UpdateBuild:
 		if !f.Named {
-			return "build the manifests on your machine, to see whether the same error comes there"
+			return fmt.Sprintf("build the manifests of %s on your machine, to see whether the same error comes there", target.Resource)
 		}
-		return "fix the manifests that the message names. Build them on your machine first to see the same error"
+		return fmt.Sprintf("fix the manifests of %s that the message names. Build them on your machine first to see the same error", target.Resource)
 	case analyze.UpdateInvalid:
 		return fmt.Sprintf("fix the field of %s that the message names", object)
 	case analyze.UpdateImmutable:
 		return fmt.Sprintf("take the change of that field back, or plan to create %s again", object)
 	case analyze.UpdateForbidden:
-		return "give the controller, or the ServiceAccount it uses, the right that the message names"
+		return fmt.Sprintf("give the controller of %s, or the ServiceAccount it uses, the right that the message names", target.Resource)
 	case analyze.UpdateProject:
-		return "allow it in the AppProject, or change the source, the destination or the kind in the update"
+		return fmt.Sprintf("allow it in the AppProject, or change the source, the destination or the kind in %s", target.Resource)
 	case analyze.UpdatePolicy:
 		return fmt.Sprintf("change %s so that the rule accepts it, or ask the owner of the rule", object)
 	case analyze.UpdateWebhookDown:
-		return "find the pods behind the webhook that the message names, and check why they do not answer"
+		return fmt.Sprintf("find the pods behind the webhook that the message of %s names, and check why they do not answer", target.Resource)
 	case analyze.UpdateNoKind:
-		return "install the CRD first, or use the version that the cluster has"
-	case analyze.UpdateTimeout:
-		return "find what did not get ready in time: kubetective scan"
+		return fmt.Sprintf("install the CRD that %s needs first, or use the version that the cluster has", target.Resource)
 	case analyze.UpdateTest:
-		return "read the log of the test pod of the chart"
+		return fmt.Sprintf("read the log of the test pod of %s", target.Resource)
 	case analyze.UpdateNotSeen:
-		return "check that the controller for this kind runs"
+		return fmt.Sprintf("check that the controller for %s runs", target.Resource)
+	}
+	return ""
+}
+
+// rolledBack is for a release that Flux took back because it did not get ready. The
+// workload is the old one again, so looking at it shows nothing.
+func rolledBack(target model.Observation, f analyze.UpdateFault) string {
+	if f.Class != analyze.UpdateHealth && f.Class != analyze.UpdateTimeout {
+		return ""
+	}
+	object, where := "", "the values or the chart"
+	if f.Object.Name != "" {
+		object = f.Object.String()
+	}
+	if s, _ := target.Payload["release_change"].(string); s != "" {
+		where = s
+	}
+	switch target.Payload["remediation"] {
+	case "rollback":
+		s := fmt.Sprintf("look at what the update changed in %s of %s", where, target.Resource)
+		if object != "" {
+			s += ", because " + object + " did not get ready with it"
+		}
+		return s + ". Flux went back, so the old version runs now"
+	case "uninstall":
+		s := fmt.Sprintf("look at %s of %s", where, target.Resource)
+		if object != "" {
+			s += ", because " + object + " did not get ready with it"
+		}
+		return s + ". Flux removed the release after that, so nothing of it runs now"
 	}
 	return ""
 }
@@ -519,6 +556,14 @@ func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 }
 
 // isError reports a log line that names an error, and not just the last one.
+// inClaim reports whether the cause quotes a log line already. One of the two can be
+// cut shorter than the other.
+func inClaim(claim, quote string) bool {
+	const enough = 40
+	r := []rune(strings.TrimRight(quote, `"…`))
+	return len(r) > 1 && strings.Contains(claim, string(r[:min(len(r), enough)]))
+}
+
 func isError(line string) bool {
 	_, ok := analyze.ErrorLine(model.Observation{Payload: map[string]any{"lines": []string{line}}})
 	return ok || strings.HasPrefix(line, `"panic:`)

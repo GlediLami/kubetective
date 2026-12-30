@@ -34,7 +34,7 @@ func TestConcreteStep(t *testing.T) {
 		"a log that names the error": {result(model.CatCrashLoop, "CrashLoopBackOff", map[string]string{"logs": `log: "panic: DB_URL is not set"`}),
 			`fix what the log of pod/api-1 names: "panic: DB_URL is not set"`},
 		"a log line that is no error": {result(model.CatCrashLoop, "CrashLoopBackOff", map[string]string{"logs": `log: "listening on 8080"`}),
-			"read why it exits: kubectl logs api-1 -n prod --previous. Then fix it"},
+			"read why pod/api-1 exits: kubectl logs api-1 -n prod --previous. Then fix it"},
 		"nothing to name": {result(model.CatStorage, "The pod was evicted", nil), "raise the volume or ephemeral-storage limit"},
 	} {
 		recs := For(tc.res)

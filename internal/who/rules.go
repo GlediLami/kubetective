@@ -67,7 +67,7 @@ var rules = map[model.HypothesisCategory]rule{
 	model.CatPVC:            {side: model.SideUnclear, why: "The claim can ask for the wrong storage, or the cluster can lack it.", control: true, decide: claim},
 	model.CatVolumeAttach:   {side: model.SideUnclear, why: "The volume is not at the node. The storage system, the old node or the update strategy of the workload can cause that.", control: true},
 	model.CatInit:           {side: model.SideUnclear, why: "The init container still runs. What it waits for was not recorded.", symptom: true},
-	model.CatCertificate:    {side: model.SideUnclear, why: "The certificate can name the wrong issuer, or the issuer can be missing or broken."},
+	model.CatCertificate:    {side: model.SideUnclear, why: "The certificate can name the wrong issuer, or the issuer can be missing or broken.", decide: ofCertificate},
 	model.CatCustomResource: {side: model.SideUnclear, why: "The custom resource is not ready. Its own settings or its operator can be the reason.", control: true},
 	model.CatReadinessGate:  {side: model.SideUnclear, why: "The controller that sets the readiness gate did not set it. Who runs that controller was not recorded.", control: true},
 	model.CatTerminating:    {side: model.SideUnclear, why: "The deletion waits for something. Who runs the controller for it was not recorded.", control: true, decide: terminating},

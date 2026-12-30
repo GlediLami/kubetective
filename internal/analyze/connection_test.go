@@ -31,6 +31,9 @@ func TestUnreachedCalls(t *testing.T) {
 		{"-", false, []any{"dial tcp 10.0.0.5:5432: connect: connection refused", "connected to the database"}},
 		{"-", false, []any{"dial tcp 10.0.0.5:5432: connect: connection refused", "fatal: SIGNING_KEY is not set"}},
 		{"-", false, []any{"listening on :8080"}},
+		// Once at the start, and then it works.
+		{"-", false, []any{"dial tcp 10.0.0.5:5432: connect: connection refused", "GET /a 200", "GET /b 200", "GET /c 200"}},
+		{"10.0.0.5:5432", false, []any{"dial tcp 10.0.0.5:5432: connect: connection refused", "GET /a 200", "dial tcp 10.0.0.5:5432: connect: connection refused", "GET /b 200", "GET /c 200", "GET /d 200"}},
 	} {
 		obs := []model.Observation{
 			{Kind: "container.waiting", Resource: pod, Payload: map[string]any{"container": "app", "reason": "CrashLoopBackOff"}},

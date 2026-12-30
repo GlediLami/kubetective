@@ -172,6 +172,7 @@ var traceRules = map[string]traceRule{
 	"job.denied":            {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
 	"unreached.call":        {onSelf, kind("log.snippet")},
 	"unreached.probe":       {onSelf, event("Unhealthy")},
+	"unreached.young":       {onSelf, kind("pod.state")},
 	"unreached.broken":      {onSelf, kind("container.running", "pod.state")},
 	"probe.unreached":       {onSelf, kind("log.snippet")},
 

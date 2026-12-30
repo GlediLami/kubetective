@@ -86,6 +86,11 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			return fmt.Sprintf("install a load balancer controller, or give Service %s another type. MetalLB is common on bare metal", at.Name)
 		}
 	case model.CatCertificate:
+		for _, o := range res.Observations {
+			if s := Issuer(o); s != "" && o.Resource.Kind == "certificate" && o.Resource.Name == at.Name {
+				return s
+			}
+		}
 		if strings.Contains(h.Claim, " expires on ") || strings.Contains(h.Claim, " expired on ") {
 			return read("read why cert-manager does not renew Certificate "+at.Name, "describe "+plural["certificate"], at)
 		}
@@ -171,10 +176,10 @@ func provisioner(res *api.InvestigationResult, h *model.Hypothesis) string {
 
 // read adds a command that only reads, when the names are safe to paste.
 func read(what, verb string, at model.ResourceRef) string {
-	if !safeRE.MatchString(strings.TrimPrefix(strings.TrimPrefix(at.Name, "job/"), "deployment/")) || !safeRE.MatchString(at.Namespace) {
+	if !safeRE.MatchString(strings.TrimPrefix(strings.TrimPrefix(at.Name, "job/"), "deployment/")) || at.Namespace != "" && !safeRE.MatchString(at.Namespace) {
 		return what
 	}
-	return fmt.Sprintf("%s: kubectl %s %s -n %s", what, verb, at.Name, at.Namespace)
+	return fmt.Sprintf("%s: kubectl %s %s%s", what, verb, at.Name, in(at.Namespace))
 }
 
 func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
@@ -298,16 +303,45 @@ func behindHook(res *api.InvestigationResult, hook string) string {
 		if o.Kind != "webhook.state" || o.Payload["webhook"] != hook {
 			continue
 		}
-		if ref, _ := o.Payload["scaled_down"].(string); ref != "" {
-			if p := strings.Split(ref, "/"); len(p) == 3 {
-				return fmt.Sprintf("scale %s/%s in %s up again", p[0], p[2], p[1])
-			}
+		if a := BehindWebhook(o); a != "" {
+			return a
 		}
-		for _, ref := range analyze.PayloadStrings(o.Payload, "backed_by") {
-			if kind, _, _ := strings.Cut(ref, "/"); kind != "pod" && investigates(kind) {
-				return lookAt(ref, "")
-			}
+	}
+	return ""
+}
+
+// BehindWebhook is the same for the state of one webhook.
+func BehindWebhook(o model.Observation) string {
+	if ref, _ := o.Payload["scaled_down"].(string); ref != "" {
+		if p := strings.Split(ref, "/"); len(p) == 3 {
+			return fmt.Sprintf("scale %s/%s in %s up again", p[0], p[2], p[1])
 		}
+	}
+	for _, ref := range analyze.PayloadStrings(o.Payload, "backed_by") {
+		if kind, _, _ := strings.Cut(ref, "/"); kind != "pod" && investigates(kind) {
+			return lookAt(ref, "")
+		}
+	}
+	return ""
+}
+
+// Issuer is the step for a certificate whose issuer is the fault, or "".
+func Issuer(o model.Observation) string {
+	issuer, _ := o.Payload["issuer"].(string)
+	_, issued := analyze.PayloadInt64(o.Payload, "seconds_left")
+	ref := strings.Split(issuer, "/")
+	switch o.Payload["issuer_state"] {
+	case "missing":
+		if ref[0] == "clusterissuer" && !issued {
+			return fmt.Sprintf("name an issuer that exists in Certificate %s, or create %s", o.Resource.Name, issuer)
+		}
+		return fmt.Sprintf("create %s again, or name an issuer that exists in Certificate %s", issuer, o.Resource.Name)
+	case "not-ready":
+		at := model.ResourceRef{Name: ref[len(ref)-1]}
+		if len(ref) == 3 {
+			at.Namespace = ref[1]
+		}
+		return read(fmt.Sprintf("repair %s. Then cert-manager tries Certificate %s again by itself. Read why it is not ready", issuer, o.Resource.Name), "describe "+ref[0]+"s.cert-manager.io", at)
 	}
 	return ""
 }

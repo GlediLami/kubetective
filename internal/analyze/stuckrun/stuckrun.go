@@ -62,7 +62,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		switch o.Payload["concurrency_policy"] {
 		case "Forbid":
 			// A run that is not yet longer than an earlier one can still be in time.
-			if num("skipped") < minSkipped || num("active_seconds") <= num("usual_seconds") {
+			if num("skipped") < minSkipped || num("active_seconds") < analyze.RunStuckAfter || num("active_seconds") <= num("usual_seconds") {
 				continue
 			}
 			held[job] = true
@@ -89,6 +89,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			}
 			add(c, o, claim, noLog)
 		case "Replace":
+			if num("replaced_seconds") < analyze.RunStuckAfter {
+				continue // too early to say
+			}
 			c := analyze.NewCase("stuckrun", o.Resource.Name)
 			c.For("replaced", fmt.Sprintf("%d runs were stopped for the next one, and none finished", num("replaced")), score.WeightDecisive)
 			c.For("policy", "concurrencyPolicy is Replace", score.WeightSupporting)
@@ -161,7 +164,7 @@ func sidecars(obs []model.Observation) []sidecar {
 				others++
 			}
 		}
-		if s.done != "" && s.left != "" && others == 0 && s.ago >= analyze.StartupGrace*time.Second {
+		if s.done != "" && s.left != "" && others == 0 && s.ago >= analyze.RunStuckAfter*time.Second {
 			out = append(out, s)
 		}
 	}

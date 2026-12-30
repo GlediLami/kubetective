@@ -705,10 +705,11 @@ function drawScan() {
   const run = async () => {
     btn.disabled = true; btn.textContent = "Scanning";
     try {
-      const r = await ask("/v1/scan", { namespace: ns.value.trim() }), items = r.items || [];
+      const r = await ask("/v1/scan", { namespace: ns.value.trim() }), items = r.items || [], early = r.too_early || [];
+      const again = (r.restarted || []).filter((x) => x.severity === "WARNING").length;
       const more = (list) => list.length > 5 ? `${list.slice(0, 5).join(", ")} and ${list.length - 5} more` : list.join(", ");
       const own = items.every((x) => !x.type || x.type === "workload");
-      const context = (x) => [x.since && `Since ${day.format(new Date(x.since))}.`, x.objects?.count > 1 && `Such as ${x.objects.examples.join(", ")}.`,
+      const context = (x) => [x.hook_of && `It is the ${x.hook_of}, so that update failed.`, x.since && `Since ${day.format(new Date(x.since))}.`, x.objects?.count > 1 && `Such as ${x.objects.examples.join(", ")}.`,
         x.affects?.length && `Holds back ${more(x.affects)}.`, x.also_failing?.length && `Also failing because of it: ${more(x.also_failing)}.`].filter(Boolean).join(" ");
       const custom = r.custom_resources || {};
       const gaps = [...(r.notes || []).map((s) => `${s[0].toUpperCase()}${s.slice(1)}.`),
@@ -717,11 +718,14 @@ function drawScan() {
         r.unchecked?.length && `Not checked, because this server could not read them: ${r.unchecked.join(", ")}.`,
         r.not_covered?.length && `A scan never checks: ${r.not_covered.join(", ")}.`].filter(Boolean).map((s) => h("p", {}, s));
       out.replaceChildren(items.length ? part(count(items.length, own ? "broken workload" : "problem"), `${r.pods_scanned} pods checked${r.skipped ? `, ${r.skipped} more not analyzed` : ""}`, h("div", { class: "scroll" }, h("table", {},
-        h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, own ? "Workload" : "What"), h("th", {}, "Cause"), h("th", {}, "Who acts"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
-        h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom, context(x) ? h("div", { class: "row-age" }, context(x)) : null), h("td", { title: x.who?.reason }, x.who ? whoText(x.who) : ""),
+        h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, own ? "Workload" : "What"), h("th", {}, "Cause"), h("th", {}, "Who acts"), h("th", {}, "Next"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
+        h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom, context(x) ? h("div", { class: "row-age" }, context(x)) : null), h("td", { title: x.who?.reason }, x.who ? whoText(x.who) : ""), h("td", { class: "say" }, x.next || ""),
           h("td", { class: "num" }, x.pods_total ? `${x.pods_failing} of ${x.pods_total}` : "None"), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, x.type === "custom-resource" ? null : h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
-        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)),
-        ...(r.restarted?.length ? [part("Restarted once", "Not broken now", h("div", {}, ...r.restarted.map((x) => h("p", {}, h("strong", {}, refText(x.target)), `: ${x.cause}`))))] : []), ...riskPart(r.risks || []), ...gaps);
+        : early.length ? note("Too early to say whether something is broken", h("p", {}, `${count(early.length, "thing")} changed a moment ago. ${r.pods_scanned} pods checked.`))
+          : again ? note("Nothing fails right now", h("p", {}, `${count(again, "workload")} crashed more than once and can fail again. ${r.pods_scanned} pods checked.`))
+          : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)),
+        ...(early.length ? [part("Too early to say", "Scan again in some minutes", h("div", {}, ...early.map((x) => h("p", {}, h("strong", {}, refText(x.target)), `: ${x.cause}`))))] : []),
+        ...(r.restarted?.length ? [part("Restarted", "Not broken now", h("div", {}, ...r.restarted.map((x) => h("p", {}, x.severity === "WARNING" ? sevIcon(x.severity) : null, h("strong", {}, refText(x.target)), `: ${x.cause}${x.next ? `. Next: ${x.next}` : ""}`))))] : []), ...riskPart(r.risks || []), ...gaps);
     } catch (e) { out.replaceChildren(note("The scan did not finish", h("p", {}, e.message))); }
     btn.disabled = false; btn.textContent = "Scan the cluster";
   };
