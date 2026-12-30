@@ -108,6 +108,20 @@ func TestDrainWithTwoBudgets(t *testing.T) {
 	quiet(t, diagnose(t, cluster(cordon1, fullBudget("api", "api", withRoom), fullBudget("old", "other", withRoom)), "deployment", "api"))
 }
 
+// Two workloads on one node, each with budgets of its own.
+func TestTwoDrainsHaveTwoNames(t *testing.T) {
+	c := nodeCluster([]runtime.Object{goodNode("node-a", cordon1), fullBudget("one", "api"), fullBudget("twice-a", "web", withRoom), fullBudget("twice-b", "web", withRoom)}, healthy("api"), healthy("web"))
+	res := diagnoseNodeOn(t, "node-a", c)
+	if len(res.Hypotheses) != 2 {
+		t.Fatalf("%d causes", len(res.Hypotheses))
+	}
+	wantWho(t, res.Who, model.SideUnclear, "PodDisruptionBudget one allows no eviction")
+	wantWho(t, res.Who, model.SideUnclear, "the PodDisruptionBudgets twice-a and twice-b select")
+	if strings.Contains(res.Who.Reason, "The drain of node") {
+		t.Errorf("reason = %q", res.Who.Reason)
+	}
+}
+
 func TestDrainWithABudgetThatJustChanged(t *testing.T) {
 	uncounted := func(age time.Duration) runtime.Object {
 		return fullBudget("api", "api", func(b *policyv1.PodDisruptionBudget) { b.Generation, b.CreationTimestamp = 1, ago(age) })

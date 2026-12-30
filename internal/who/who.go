@@ -201,7 +201,11 @@ func settle(v *view) answer {
 		}
 		b := decide(look(v.res, h))
 		if b.side != a.side || b.resource != a.resource {
-			return unclear("Two causes are close and can belong to different owners: %s, and %s.", short(v.h.Claim), short(h.Claim))
+			one, other := apart(v.h.Claim, h.Claim)
+			if one == other {
+				return unclear("Two causes are close and can belong to different owners.")
+			}
+			return unclear("Two causes are close and can belong to different owners: %s, and %s.", one, other)
 		}
 	}
 	return a
@@ -326,11 +330,27 @@ func hidden(res *api.InvestigationResult) []string {
 
 var sentenceRE = regexp.MustCompile(`^(.*?)(?:[.:;(] ?|$)`)
 
+// apart shortens two claims, and keeps what tells them apart: two drains of one node
+// differ in the budget, which stands behind the first part.
+func apart(a, b string) (one, other string) {
+	if one, other = short(a), short(b); one != other {
+		return one, other
+	}
+	_, x, _ := strings.Cut(a, ": ")
+	_, y, _ := strings.Cut(b, ": ")
+	if x, y = part(x, 160), part(y, 160); x != "" && y != "" && x != y {
+		return x, y
+	}
+	return analyze.Short(a, 200), analyze.Short(b, 200)
+}
+
 // short is the first part of a claim, for a sentence that names two of them.
-func short(claim string) string {
+func short(claim string) string { return part(claim, 60) }
+
+func part(claim string, most int) string {
 	s := strings.TrimSpace(sentenceRE.FindStringSubmatch(claim)[1])
 	if s == "" {
 		s = claim
 	}
-	return analyze.Short(s, 60)
+	return analyze.Short(s, most)
 }
