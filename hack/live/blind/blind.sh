@@ -88,7 +88,7 @@ record)
     IFS='|' read -r _ _ name target _ <<<"$1"
     name="$(echo "$name" | xargs)"; mkdir -p "$OUT/$name"
     # shellcheck disable=SC2086
-    KUBETECTIVE_HOME="$OUT/$name" "$KT" investigate $target --since=60m >"$OUT/$name/report.txt" 2>&1 || true
+    KUBETECTIVE_HOME="$OUT/$name" "$KT" investigate $target --since=60m --details >"$OUT/$name/report.txt" 2>&1 || true
   }
   while read -r l; do
     one "$l" &

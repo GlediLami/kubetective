@@ -304,7 +304,7 @@ if grep -q 'could not be listed' /tmp/kt-scan.out; then
 fi
 
 echo "== job: a failed Job shows the line it died with"
-run_job kt-investigate-job investigate job/migrate --namespace broken
+run_job kt-investigate-job investigate job/migrate --namespace broken --details
 kubectl wait --for=condition=complete job/kt-investigate-job --namespace "$NS" --timeout=180s
 kubectl logs job/kt-investigate-job --namespace "$NS" > /tmp/kt-investigate-job.out
 grep -qF 'fatal: no database' /tmp/kt-investigate-job.out \

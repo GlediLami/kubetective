@@ -555,6 +555,7 @@ function drawSteps() {
     ...recs.map((x) => h("div", { class: "step" }, h("p", {}, h("strong", {}, x.action.charAt(0).toUpperCase() + x.action.slice(1))), h("p", { class: "why" }, `${levelText(x.risk)} risk. ${x.reason.charAt(0).toUpperCase() + x.reason.slice(1)}. `, cites(x.evidence)))),
     ...acts.map((a) => h("div", { class: "step" }, h("p", { class: "why" }, a.type === "rollback" ? "Preview the rollback. This command changes nothing:" : "Preview the restart. This command changes nothing:"), command(a.dry_run))),
   ];
+  if (model.r.check) body.push(h("div", { class: "step" }, h("p", { class: "why" }, "See whether it worked. This command only reads:"), command(model.r.check)));
   return part("What to do", null, body.length ? body : h("p", { class: "because" }, model.top ? "There is no standard step for this cause." : model.r.incident.status === "INVESTIGATED" ? "Nothing. If you still see a problem, investigate again with a longer time window: --since 6h" : "Without a cause there is no safe step to suggest. Start with the facts marked as broken."));
 }
 

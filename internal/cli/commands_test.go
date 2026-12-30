@@ -89,6 +89,13 @@ func TestDemo(t *testing.T) {
 			t.Errorf("demo %s (exit %d) lacks %q:\n%s", d.name, code, want[d.name], out)
 		}
 	}
+	short, notes, _ := run(t, "demo", "config")
+	if strings.Contains(short, "TIMELINE") || !strings.Contains(short, "WHO ACTS: workload owner") || !strings.Contains(notes, "demo config --details") {
+		t.Errorf("demo is not short, or does not mention --details:\n%s%s", short, notes)
+	}
+	if long, _, _ := run(t, "demo", "config", "--details"); !strings.Contains(long, "TIMELINE") {
+		t.Errorf("demo --details:\n%s", long)
+	}
 	out, _, _ := run(t, "demo", "--format=json")
 	if !json.Valid([]byte(out)) {
 		t.Error("demo --format=json is not valid JSON")

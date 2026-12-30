@@ -94,7 +94,11 @@ func renderShort(w io.Writer, res *api.InvestigationResult, explanation *llm.Exp
 	}
 	renderExplanation(w, explanation)
 	if id := report.RecordName(res); id != "" {
-		fmt.Fprintf(w, "RECORD: %s\nAll the evidence: kubetective replay %s --details\n", id, id)
+		arg := id
+		if !strings.HasPrefix(id, "incident-") { // a file from somewhere else, not one of the store
+			arg = res.Meta.RecordID
+		}
+		fmt.Fprintf(w, "RECORD: %s\nAll the evidence: kubetective replay %s --details\n", id, arg)
 	}
 	return nil
 }
