@@ -6,6 +6,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-30
+
 ### Fixed
 
 - **v1.7.0 hid workloads whose pods are evicted again and again.** When each pod crosses its own storage
