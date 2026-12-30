@@ -355,8 +355,10 @@ grep -q 'restart-pod' /tmp/kt-actions-preview.out \
   || { echo "SMOKE FAIL: preview did not plan restart-pod" >&2; exit 1; }
 grep -q 'approval required' /tmp/kt-actions-gate.out \
   || { echo "SMOKE FAIL: apply without --yes was not rejected" >&2; exit 1; }
-grep -q "✓" /tmp/kt-actions-apply.out \
-  || { echo "SMOKE FAIL: approved apply did not report success" >&2; exit 1; }
+grep -q "^${ACT_ID}: deleted pod/" /tmp/kt-actions-apply.out \
+  || { echo "SMOKE FAIL: approved apply did not say what it did" >&2; cat /tmp/kt-actions-apply.out >&2; exit 1; }
+grep -q "This does not say that it worked. Check it: kubectl " /tmp/kt-actions-apply.out \
+  || { echo "SMOKE FAIL: apply gave no command to check the result" >&2; cat /tmp/kt-actions-apply.out >&2; exit 1; }
 grep -q "audit appended" /tmp/kt-actions-apply.out \
   || { echo "SMOKE FAIL: approved apply wrote no audit record" >&2; exit 1; }
 grep -q "deleted pod/" /tmp/kt-actions-apply.out \
