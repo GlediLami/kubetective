@@ -28,7 +28,7 @@ how many answers were right, unclear and wrong. An answer that is `unclear` wher
 side is allowed. A wrong side fails the gate, also in an advisory scenario:
 
 ```
-who acts:      84 right, 24 unclear, 0 wrong (only wrong ones fail the gate)
+who acts:      85 right, 24 unclear, 0 wrong (only wrong ones fail the gate)
 ```
 
 The mutation gate is the one worth explaining. A suite where every scenario
@@ -78,9 +78,9 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (108)
+## Current suite (109)
 
-**From a live cluster (67).** Recorded on real kind clusters with real kubelet
+**From a live cluster (68).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
 
 | Scenario | What it is | Engine 1.0 | Engine 1.1 |

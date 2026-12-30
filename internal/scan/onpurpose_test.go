@@ -63,7 +63,7 @@ status: {%sconditions: [{type: %s, status: "False", reason: %s, lastTransitionTi
 }
 
 // Argo CD starts an automated sync at once. When it does not, a sync window of the
-// project holds it back, and that is how somebody wants it.
+// project can hold it back, and that is how somebody wants it.
 func TestSyncOutsideOfTheWindowIsANote(t *testing.T) {
 	r := newWorld(t, nil, `
 apiVersion: argoproj.io/v1alpha1
@@ -76,7 +76,7 @@ status:
   operationState: {phase: Succeeded, startedAt: "2026-09-30T23:00:00Z", finishedAt: "2026-09-30T23:01:00Z", syncResult: {revision: aaa}}
   resources: [{group: apps, kind: Deployment, namespace: prod, name: shop, status: OutOfSync}]
 `).scan(t, &verdicts{}, Options{})
-	if len(r.Items) > 0 || !strings.Contains(textOf(r), "sync window of the project does that: application/argocd/shop") {
+	if len(r.Items) > 0 || !strings.Contains(textOf(r), "sync window of the project is one possible reason: application/argocd/shop (differs from Git since some time after its last sync, 2026-09-30 23:01 UTC, 12 hours ago)") {
 		t.Errorf("%s\n%s", lines(r), textOf(r))
 	}
 }

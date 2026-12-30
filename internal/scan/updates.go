@@ -125,7 +125,11 @@ func updateItems(ctx context.Context, us *gitops.Updates, items []Item, meta map
 	note("Argo CD calls these Degraded, and no broken workload of this scan belongs to them: %s", alone)
 	note("suspended, so no update goes in: %s", names(us.Suspended))
 	note("OutOfSync, and not set to sync that by itself: %s", names(us.Drifted))
-	note("automated sync is on, and Argo CD holds a newer revision back. A sync window of the project does that: %s", names(us.Held))
+	var held []string
+	for _, u := range us.Held {
+		held = append(held, fmt.Sprintf("%s (differs from Git since some time after its last sync, %s, %s ago)", u.Ref, u.LastSync.UTC().Format("2006-01-02 15:04 UTC"), analyze.Age(opt.Now.Sub(u.LastSync))))
+	}
+	note("automated sync is on, and a newer revision of Git did not go in. A sync window of the project is one possible reason: %s", held)
 	note("Flux cannot fetch these, and nothing uses them: %s", names(us.Unused))
 	return out
 }

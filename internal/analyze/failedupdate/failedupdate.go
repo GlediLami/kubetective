@@ -69,14 +69,17 @@ func (a *Analyzer) Hints(obs []model.Observation) []model.EvidenceGap {
 		if o.Kind != "gitops.update" {
 			continue
 		}
-		text := ""
+		lastSync, text := text(o, "last_sync"), ""
 		switch analyze.UpdateState(o) {
 		case "suspended":
 			text = fmt.Sprintf("%s is suspended, so no update goes in until somebody resumes it", o.Resource)
 		case "degraded":
 			text = fmt.Sprintf("%s is synced, and Argo CD calls it Degraded: something in it is not healthy. kubetective scan names the broken workloads", o.Resource)
 		case "out-of-sync":
-			text = fmt.Sprintf("%s has automated sync, and Argo CD holds a newer revision back. A sync window of the project does that. Check the windows if the revision should be in", o.Resource)
+			text = fmt.Sprintf("%s has automated sync, and a newer revision of Git did not go in. A sync window of the project is one possible reason", o.Resource)
+			if at, err := time.Parse(time.RFC3339, lastSync); err == nil {
+				text += fmt.Sprintf(". It differs from Git since some time after its last sync, %s", at.Format("2006-01-02 15:04 UTC"))
+			}
 		case "drifted":
 			text = fmt.Sprintf("%s is OutOfSync, and it is not set to sync that by itself. That is no fault", o.Resource)
 		}

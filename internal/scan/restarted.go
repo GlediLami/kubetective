@@ -23,6 +23,8 @@ const maxRestarted = 5
 // ready since then.
 const restartedOnce = "restarted once: "
 
+const statusRestarted = "RESTARTED"
+
 // settled reports a container that crashed once, and is ready for longer than a
 // start may take. With a second restart it is a crash loop.
 func settled(s corev1.ContainerStatus, now time.Time) bool {
@@ -58,7 +60,7 @@ func (it *Item) inPast(res *api.InvestigationResult) {
 		it.Cause, it.noLog = it.Cause+s, it.noLog+s
 		return
 	}
-	it.Severity, it.Status, it.Who = model.SevInfo, "RESTARTED", nil
+	it.Severity, it.Status, it.Who = model.SevInfo, statusRestarted, nil
 	text := func(log bool, cause string) string {
 		s := "It restarted once (" + strings.TrimPrefix(it.Symptom, restartedOnce) + ") and is ready since then"
 		if res != nil {

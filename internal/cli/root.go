@@ -98,7 +98,7 @@ func Execute() {
 	currentSettings, serr = config.LoadSettings()
 	if serr != nil {
 		settingsLoadErr = serr
-		fmt.Fprintln(os.Stderr, "note: kubetective.yaml:", serr)
+		fmt.Fprintln(visible{os.Stderr}, "note: kubetective.yaml:", serr)
 	} else if _, statErr := os.Stat(config.SettingsPath()); os.IsNotExist(statErr) {
 		settingsMissing = true
 	}
@@ -539,7 +539,7 @@ func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, sin
 		}
 		secret := config.FirstNonEmpty(os.Getenv("KUBETECTIVE_WEBHOOK_SECRET"), st.WebhookSecret)
 		if werr := notify.Send(ctx, url, secret, n); werr != nil {
-			fmt.Fprintf(os.Stderr, "note: webhook notification failed: %v\n", werr)
+			fmt.Fprintf(visible{os.Stderr}, "note: webhook notification failed: %v\n", werr)
 		}
 	}
 	return res, nil

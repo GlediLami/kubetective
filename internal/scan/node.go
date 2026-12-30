@@ -23,17 +23,18 @@ func nodeOf(res *api.InvestigationResult, pod model.ResourceRef) string {
 
 // shareNode takes the owner out of the answer for workloads that have the same
 // symptom on the same node, and returns a note for each such node.
-func shareNode(items []Item) []string {
+// A workload that restarted once counts too: a node that was slow for a minute shows
+// only in such restarts.
+func shareNode(items []*Item) []string {
 	type place struct {
 		node string
 		cat  model.HypothesisCategory
 	}
 	at := map[place][]*Item{}
 	var order []place
-	for i := range items {
-		it := &items[i]
+	for _, it := range items {
 		p := place{it.node, it.Category}
-		if it.node == "" || it.Who == nil || !slices.Contains(nodeSymptoms, it.Category) {
+		if it.node == "" || it.Who == nil && it.Status != statusRestarted || !slices.Contains(nodeSymptoms, it.Category) {
 			continue
 		}
 		if at[p] == nil {
@@ -49,6 +50,9 @@ func shareNode(items []Item) []string {
 		var names []string
 		for _, it := range at[p] {
 			names = append(names, it.Target.String())
+			if it.Who == nil {
+				continue // it is fine again, so nobody has to act
+			}
 			if it.Who.Side == model.SideWorkload || it.Who.Side == model.SideUnclear {
 				who := *it.Who
 				who.Side, who.Resource = model.SideUnclear, ""

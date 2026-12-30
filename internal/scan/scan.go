@@ -224,7 +224,7 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 		res.uncheck(res.Restarted[i].unread...)
 	}
 	res.moveBroken()
-	res.Notes = append(res.Notes, shareNode(res.Items)...)
+	res.Notes = append(res.Notes, shareNode(slices.Concat(pointers(res.Items), pointers(res.Restarted)))...)
 	res.Items = foldMissing(res.Items)
 	groups := customItems(foldNamed(res.Items, custom))
 	n := min(len(groups), opt.Max)

@@ -157,6 +157,9 @@ func updatePayload(u Update) map[string]any {
 	put("message", truncate(u.Message, 1500))
 	put("revision", u.Revision)
 	put("applied_revision", u.Applied)
+	if !u.LastSync.IsZero() {
+		p["last_sync"] = u.LastSync.UTC().Format(time.RFC3339)
+	}
 	if u.Source.Name != "" {
 		p["source_object"] = u.Source.String()
 	}

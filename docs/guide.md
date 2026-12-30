@@ -226,7 +226,7 @@ An update can fail for days while the old pods still run. Nothing looks broken t
 | Its source or its chart cannot be fetched | A problem of the source. The updates that wait for it are listed with it. A chart of a HelmRelease counts as the HelmRelease |
 | It waits for another update (`dependsOn`) | A problem at the end of the list, behind the one it waits for |
 | The sync of an Application failed, or Argo CD cannot compare it | A problem |
-| `OutOfSync` with automated sync, and Git has a revision that Argo CD did not try | A note. A sync window of the project holds it back |
+| `OutOfSync` with automated sync, and Git has a revision that Argo CD did not try | A note with the time of the last sync. The app differs from Git since some time after that. A sync window of the project is one possible reason |
 | `OutOfSync` without automated sync, or only objects to prune | Nothing |
 | `OutOfSync` with the newest revision applied | A note. Something in the cluster changes the object back |
 | Degraded | Listed with the broken workload that the Application manages. Without one it is a note |
@@ -770,7 +770,8 @@ If another service is down, its owner is the answer only when an investigation o
 would say so too. A pod in `CrashLoopBackOff` alone does not say why. NEXT still names the service.
 
 If several workloads on one node have the same symptom, a [scan](#what-a-scan-finds) gives none of
-them to its owner. The reason and a note under the list name the node.
+them to its owner. The reason and a note under the list name the node. Workloads that restarted
+once and are ready again count for that note too.
 
 **Not visible** lists what the answer could not take into account. No collector reads the control
 plane. The report says so only when the answer is platform or unclear and the control plane could
@@ -886,7 +887,8 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 - A scan knows a custom resource by its conditions. An operator that reports its state in
   another way, such as only in `status.phase`, is not seen.
 - The sync windows of an Argo CD project are not read. An Application that automated sync should
-  have changed and did not is a note, not a problem.
+  have changed and did not is a note, not a problem. So automated sync that stopped for another
+  reason is only a note too. Argo CD does not say since when an Application differs from Git.
 - A Job in a queue is recognised by the label of Kueue or by `spec.managedBy`. Other queue
   systems that suspend a Job without a mark look like a person did it.
 - Causes that only the log names need the log. With `--no-logs`, `scan` and `investigate` say
@@ -903,13 +905,13 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 The scenario suite runs on every commit:
 
 ```
-108/108 scenarios passed
+109/109 scenarios passed
 mutation gate: 85/85 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    108/108 verdicts held under 500 irrelevant observations
+noise gate:    109/109 verdicts held under 500 irrelevant observations
 calibration:   104 ground-truth points (0 incorrect), accuracy 100%
 ```
 
-67 scenarios were recorded on a real cluster, with faults put there on purpose. The
+68 scenarios were recorded on a real cluster, with faults put there on purpose. The
 analyzers were written with the scenarios in view, so the 100% says that known bugs are
 fixed. It is not a measure of new incidents. For that there are three tests, where the
 engine saw the incidents for the first time:

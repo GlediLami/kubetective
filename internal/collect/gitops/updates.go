@@ -55,7 +55,8 @@ type Updates struct {
 	Degraded []Update
 	// Suspended, Drifted, Held and Unused are no faults, only worth knowing. Held
 	// apps have automated sync, and it does not start.
-	Suspended, Drifted, Held, Unused []model.ResourceRef
+	Suspended, Drifted, Unused []model.ResourceRef
+	Held                       []Update
 	// Missed are the kinds that could not be read.
 	Missed []string
 
@@ -222,7 +223,7 @@ func (us *Updates) sort(order []model.ResourceRef, found map[model.ResourceRef]*
 		case u.State == StateDrifted:
 			us.Drifted = append(us.Drifted, ref)
 		case u.State == StateOutOfSync:
-			us.Held = append(us.Held, ref)
+			us.Held = append(us.Held, *u)
 		case u.State == StateDegraded:
 			us.Degraded = append(us.Degraded, *u)
 		case u.Overdue(now):
