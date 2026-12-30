@@ -51,6 +51,12 @@ The `scan` tool of the MCP server returns the same.
 | `notice` | Set when all namespaces were asked for and only one could be read. A sentence for people |
 | `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error |
 | `not_covered` | Areas that no scan looks at. Always there |
+| `risks` | [Risks](guide.md#risks), apart from `items`. Always there, and empty when there are none |
+
+A risk has a `kind` (`webhook` or `certificate`), an `urgency` (`high`, `low` or `note`), the
+`target`, a `text`, a `detail`, [who acts](#who-acts) in `who`, the `next` step and a `check` command. `webhook` is the name
+inside of the webhook configuration. `blocks` counts the items of the same scan that the webhook
+already stops.
 
 If not even one namespace can be read, the scan is an error that says what to do.
 

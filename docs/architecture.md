@@ -24,7 +24,9 @@ kubectl investigate deployment/checkout
    A read that fails is a fact too (`read.failed`), so the report and a replay both show
    it as an evidence gap. Everything the collectors read is on one list, `Reads` in
    `internal/collect/kubernetes/access.go`. `doctor` checks that list, and a test compares
-   it with `deploy/rbac.yaml`.
+   it with `deploy/rbac.yaml` and `deploy/rbac-namespace.yaml`.
+   A scan also reads webhook configurations and Certificates. What it finds there is a risk
+   (`internal/scan/risks.go`), not a broken workload.
    The GitOps collector runs after the Kubernetes collector and uses its owner chain. It
    keeps a Flux or Argo CD object only with evidence that the object manages the target.
    The record says which evidence (`match`) and which workloads. The rules are in
@@ -93,7 +95,7 @@ kubetective evaluate           # full markdown report, CI-friendly
   dedicated suites.
 - **Container smoke:** `hack/smoke-container.sh` builds the distroless image and
   runs `doctor`, a live investigation, and the remediation E2E in a throwaway
-  kind cluster under `deploy/rbac.yaml`. Needs docker, kind and kubectl on
+  kind cluster under `deploy/rbac.yaml` and `deploy/rbac-actions.yaml`. Needs docker, kind and kubectl on
   `PATH`. CI runs it on every push.
 - Adding an analyzer: implement `analyze.Analyzer` (see `internal/analyze/` for
   worked examples), register it in `internal/cli/root.go`, and ship a scenario

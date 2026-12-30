@@ -295,7 +295,11 @@ func buildLiveCollectors(kubeconfig, context, prometheusURL, gitRepo, lokiURL st
 	}
 
 	dyn, derr := dynamic.NewForConfig(cfg)
-	k8s := k8scollect.New(client).WithOwnerKeys(effective.OwnerKeysWithEnv())
+	certPercent, err := effective.CertPercentWithEnv()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	k8s := k8scollect.New(client).WithOwnerKeys(effective.OwnerKeysWithEnv()).WithCertPercent(certPercent)
 	if derr == nil {
 		k8s = k8s.WithDynamic(dyn)
 	}
@@ -316,6 +320,16 @@ func buildLiveCollectors(kubeconfig, context, prometheusURL, gitRepo, lokiURL st
 		collectors = append(collectors, gitopscollect.New(dyn).WithDiscovery(client.Discovery()))
 	}
 	return collectors, client, clusterID, nil
+}
+
+// certPercentOf returns the setting for certificates that the collectors use.
+func certPercentOf(cs []collect.Collector) int {
+	for _, c := range cs {
+		if k, ok := c.(*k8scollect.Collector); ok {
+			return k.CertPercent()
+		}
+	}
+	return 0
 }
 
 // dynamicOf returns the client for extension APIs that the collectors use.

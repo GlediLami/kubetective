@@ -9,7 +9,7 @@ import (
 
 // NotCovered are the areas that no scan looks at. Take one off the list when the
 // scan learns it. The text output, the JSON and the web console all read it here.
-var NotCovered = []string{"Flux", "Argo CD", "Helm releases", "volume usage", "storage systems"}
+var NotCovered = []string{"Flux", "Argo CD", "Helm releases", "volume usage", "storage systems", "TLS Secrets without cert-manager"}
 
 // narrowedTo is the notice of a scan that wanted every namespace and got one.
 func narrowedTo(ns string) string {

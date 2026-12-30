@@ -105,6 +105,10 @@ var scrubbers = []struct {
 
 var quotedImageRE = regexp.MustCompile(`"[^"\s]+[/:][^"\s]+"`)
 
+func builtinGroup(g string) bool {
+	return !strings.Contains(g, ".") || strings.HasSuffix(g, ".k8s.io")
+}
+
 // WithoutOwners drops the notes about owners, except those that the user asked
 // for by name. Use it for facts that leave the machine.
 func WithoutOwners(obs []model.Observation) []model.Observation {
@@ -415,6 +419,8 @@ var identityKeys = map[string]string{
 	"root_failing_pod":          "workload",
 	"dependent":                 "workload",
 	"blocked_by":                "workload",
+	"webhook":                   "workload",
+	"certificate":               "workload",
 	"configmap":                 "workload",
 	"missing_gateways":          "workload",
 	"cordoned_nodes":            "node",
@@ -530,9 +536,16 @@ func (r *Redactor) payloadString(key, val string) string {
 		return val
 	}
 	switch key {
-	case "in_namespace", "root_namespace", "app_namespace":
+	case "in_namespace", "root_namespace", "app_namespace", "service_namespace":
 		return r.namespaces.get(val)
-	case "similar":
+	case "matches": // the API group of a custom resource names whose it is
+		if g := strings.SplitN(val, ".", 2); len(g) == 2 && g[1] != "*" && !builtinGroup(g[1]) {
+			return g[0] + ".<redacted>"
+		}
+		return val
+	case "namespace_selector", "object_selector", "match_conditions":
+		return "<redacted>"
+	case "similar", "used_by":
 		return r.resourceString(val)
 	case "queue_message": // names ClusterQueues, flavors and checks, which nothing else holds
 		if val == "" || r.opts.KeepMessages {

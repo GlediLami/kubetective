@@ -78,7 +78,7 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (93)
+## Current suite (95)
 
 **From a live cluster (58).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
@@ -177,7 +177,7 @@ of the first run.
 | `live-job-suspended` | spec.suspend is true. | wrong (1.6) |
 | `live-unrelated-custom-resource` | The variable DATABASE_URL is not set. | right (1.6) |
 
-**From the fake cluster (14).** `upstream-dependency`, `upstream-two-hops`,
+**From the fake cluster (18).** `upstream-dependency`, `upstream-two-hops`,
 `init-waits-for-dead-service`, `missing-configmap-key`,
 `service-selects-nothing` and `unexplained-not-ready` are recorded from
 `internal/cli/diagnose_test.go`. The collector and the engine are the real ones.
@@ -195,6 +195,10 @@ Two come from `TestPausedScenarios` in `internal/cli/diagnose_paused_test.go`.
 `scaled-to-zero-on-purpose` is a Deployment that the dependency-watchdog of Gardener
 scaled to 0. `live-job-suspended` and `live-service-scaled-down` are the same cases
 without a queue and without a mark. There the advice to start them is right.
+
+Two come from `internal/cli/diagnose_risks_test.go`. `webhook-without-endpoints` is a
+Deployment whose pods are refused, because the policy engine behind a webhook crashes.
+`certificate-renewal-late` is a certificate that still works and is not renewed.
 
 `unexplained-not-ready` checks that the engine says `UNKNOWN` when nothing in the
 record names a cause.

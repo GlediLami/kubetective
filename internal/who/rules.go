@@ -423,6 +423,9 @@ func createBlocked(v *view) answer {
 		return workload("%s.", sentenceStart(why))
 	case strings.HasPrefix(why, "the priority class"):
 		return unclear("%s. The pod can have the wrong name, or the cluster lacks the class.", sentenceStart(why))
+	case strings.HasPrefix(why, "the admission webhook") && strings.Contains(why, "does not answer"):
+		why, _, _ = strings.Cut(why, ": ")
+		return setup("%s. Whoever runs the webhook has to repair it.", sentenceStart(why))
 	case strings.HasPrefix(why, "the quota"), strings.HasPrefix(why, "the admission "), strings.HasPrefix(why, "the pod "):
 		why, _, _ = strings.Cut(why, " (")
 		return setup("%s. The rule has to change, or the pod has to fit it.", sentenceStart(why))

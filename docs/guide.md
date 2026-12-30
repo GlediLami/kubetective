@@ -20,7 +20,7 @@ kubetective doctor                     # check kubeconfig, permissions, store an
 ```
 
 Supported targets are `pod`, `deployment`, `statefulset`, `daemonset`, `job`,
-`cronjob`, `service`, `ingress`, `httproute`, `gateway` and `namespace`.
+`cronjob`, `service`, `ingress`, `httproute`, `gateway`, `certificate` and `namespace`.
 
 ### The report
 
@@ -96,7 +96,7 @@ refused, it scans the namespace of the current context and says so:
 $ kubetective scan
 only namespace team-a was scanned, because this account may not list pods in all namespaces. Problems elsewhere are not visible
 nothing is broken (2 pods checked)
-a scan never checks: Flux, Argo CD, Helm releases, volume usage, storage systems
+a scan never checks: Flux, Argo CD, Helm releases, volume usage, storage systems, TLS Secrets without cert-manager
 ```
 
 `kubetective scan -n team-a` picks a namespace. `kubetective scan -A` wants all of them and
@@ -111,17 +111,19 @@ error, such as a timeout. The areas that no scan looks at are always there.
 
 ```
   WARN  access
-       team-a: 18 of 23 reads allowed
+       team-a: 18 of 25 reads allowed
        nodes unreadable: node causes will be missing
        ingressclasses unreadable: ingress classes that do not exist will be missing
        networkpolicies unreadable: network policies that block traffic will be missing
        apiservices unreadable: why an API that blocks a deletion is down will be missing
        customresourcedefinitions unreadable: custom resources that a pod waits for will be missing
+       validatingwebhookconfigurations and mutatingwebhookconfigurations unreadable: webhooks that can block every new pod will be missing
        no access to all namespaces: a scan covers team-a only
 ```
 
 It fails only when pods cannot be read at all. `kubetective doctor -n <namespace>` checks
-another namespace. [deploy/rbac.yaml](../deploy/rbac.yaml) grants every read on the list.
+another namespace. [deploy/rbac.yaml](../deploy/rbac.yaml) grants every read on the list. For one namespace use
+[deploy/rbac-namespace.yaml](../deploy/rbac-namespace.yaml), see [roles](#ready-made-roles).
 
 `investigate` works with the same rights. Each kind that was refused is one line under
 EVIDENCE GAPS:
@@ -142,6 +144,105 @@ A name that does not exist is the whole answer:
 $ kubetective investigate deployment/wbe
 deployment/wbe does not exist in namespace team-a. Did you mean deployment/web?
 ```
+
+### Ready-made roles
+
+| File | What it gives |
+|---|---|
+| [deploy/rbac.yaml](../deploy/rbac.yaml) | Reads in the whole cluster. No write verb |
+| [deploy/rbac-namespace.yaml](../deploy/rbac-namespace.yaml) | Reads in one namespace, with a Role instead of a ClusterRole |
+| [deploy/rbac-actions.yaml](../deploy/rbac-actions.yaml) | The two write verbs for `kubetective action --apply`, in one namespace |
+
+Each file has the namespace `prod` or `kubetective` in it. The comments at the top say what to
+replace. A Role cannot give the right to read nodes, webhook configurations and other things
+without a namespace. The comments list them, and a report names what it could not read.
+
+**When you update from v1.6 or older.** `deploy/rbac.yaml` had the write role
+`kubetective-actions` in the namespace `prod`. Now it is in its own file.
+
+- `kubectl apply` does not delete the old role. It stays, and the actions keep working. If you
+  do not want it, remove it: `kubectl -n prod delete rolebinding,role kubetective-actions`.
+- Argo CD and Flux with pruning, and `kubectl apply --prune`, do delete it. If you use the
+  actions, add `deploy/rbac-actions.yaml` first.
+
+### Risks
+
+A scan also lists what is not broken and can still hurt. This list is below what is broken:
+
+```
+$ kubetective scan
+nothing is broken (1 pods checked)
+
+2 risks, apart from what is broken:
+
+  [high] validatingwebhookconfiguration/policy-guard
+    Webhook check.policy.example.com cannot answer: its Service policy/hook has no ready endpoints (it has no pods). New pods that it matches are refused, because its failurePolicy is Fail.
+    It matches CREATE, UPDATE of pods, in 2 of 2 namespaces. It also matches the pods of its own Service, so they cannot come back by themselves.
+    who acts: cluster setup
+    next: repair service/policy/hook first. Do not delete the webhook, because then nothing checks what it protects
+    check: kubectl get endpointslices -l kubernetes.io/service-name=hook -n policy
+
+  [low] certificate/prod/web
+    Certificate web expires on 2026-10-21 12:00 UTC, in 20 days, and its renewal is 10 days late.
+    3 attempt(s) to renew it failed. No Ingress or Gateway in its namespace uses it, as far as this account can see. Something else can.
+    who acts: unclear
+    next: read why cert-manager does not renew Certificate web: kubectl describe certificate web -n prod
+    check: kubectl get certificate web -n prod
+
+a scan never checks: Flux, Argo CD, Helm releases, volume usage, storage systems, TLS Secrets without cert-manager
+```
+
+A risk is never counted as broken, and it does not change the exit code. `high` needs a look
+today, `low` can wait, and `note` is only good to know. The text shows ten risks, and
+`--format=json` has all of them. With `--state` a known risk is not repeated. It comes back when
+it gets more urgent. `--slack` posts for a new risk that is `high` or `low`, not for a note.
+
+**Webhooks that cannot answer.** The API server asks admission webhooks before it creates or
+changes an object. With `failurePolicy: Fail`, which is the default, it refuses the object when
+the webhook does not answer. If a policy engine crashes, a whole cluster can stop making pods, and
+the policy engine can block its own pods too. A scan reports a webhook when
+
+- its Service does not exist or has no ready endpoints. Pods younger than a minute may still start.
+- the CA certificate in its configuration expired, or the cert-manager Certificate that the
+  annotation `cert-manager.io/inject-ca-from` names.
+
+It is `high` when the webhook matches new pods, the workloads that make them, or the leases of
+the nodes. It is `low` when it matches something else, or no namespace. With
+`failurePolicy: Ignore` it is a `note`, because nothing is refused, but each request can wait for
+the timeout. The report shows the rules and selectors. It does not evaluate
+`matchConditions`, it only says that there are some.
+
+When pods are refused already, `scan` and `investigate` name the webhook, its configuration and
+its Service as the cause.
+
+Repair the Service first. If that takes too long, a person who may change the cluster can set
+`failurePolicy: Ignore` for that one webhook. Until you set it back, nothing checks or changes the
+objects that it matches. Pods can then start that break your policies, or that miss an injected
+sidecar. Deleting the webhook has the same effect, and it is harder to undo.
+
+Not seen: a webhook with a `url` instead of a Service, a webhook whose pods are ready but answer with
+an error, and an expired certificate that the webhook itself serves, when cert-manager does not
+manage it. If the API server names one of these problems in an event, the investigation
+shows it.
+
+**Certificates that are not renewed.** For each Certificate of cert-manager a scan compares the
+time with `status.renewalTime`. It reports a certificate when
+
+- the renewal is late by more than 5% of the life of the certificate. That is at least ten minutes
+  and at most a day.
+- the renewal is due and attempts to renew it failed.
+- it has no time for a renewal, and little of its life is left.
+- it expired, and no Ingress or Gateway uses it. If one does, it is in the list of what is
+  broken.
+
+It is `high` when less than 10% of its life is left. Of a certificate for 90 days that is 9 days.
+Of a certificate for 24 hours it is 2.4 hours. Change it with
+[`certificate_percent`](configuration.md#settings-file). A certificate that waits for its renewal
+is never reported, however little is left. `kubetective investigate certificate/web` explains one
+certificate, with the message of cert-manager and with the Ingresses and Gateways that use it.
+
+A TLS Secret that cert-manager does not manage is not checked. Its expiry is only in the Secret, and
+KubeTective never reads Secrets.
 
 ### In CI and in alerts
 
@@ -272,7 +373,7 @@ There are 33 analyzers:
   metric, readiness gates and DNS.
 - **Traffic from outside:** an Ingress, HTTPRoute or Gateway that points at a missing
   service, port or class, or that no controller accepts, and cert-manager certificates
-  that expired or were never issued.
+  that expired, were never issued or are [not renewed](#risks).
 - **Network policies:** a policy that blocks a call between two services, or DNS.
 - **Changes:** a configuration regression linked to a Git or GitOps commit.
 - **Deletions:** pods and namespaces stuck in Terminating, also because an extension API
@@ -472,7 +573,8 @@ optional LLM can rewrite the explanation in plainer words. It cannot change the
 score, the cause or the action.
 
 Remediation is read-only by default. `kubetective action <incident-id>` shows
-the change. It runs only with `--apply <action-id> --yes`.
+the change. It runs only with `--apply <action-id> --yes`. Inside of a cluster the account also
+needs [deploy/rbac-actions.yaml](../deploy/rbac-actions.yaml).
 
 ## Known limits
 
@@ -495,6 +597,8 @@ the change. It runs only with `--apply <action-id> --yes`.
 - A NetworkPolicy is read, not tested. Some network plugins do not enforce policies.
 - The expiry of a TLS certificate is known only when cert-manager manages it. Secrets are
   never read.
+- A webhook is checked by its Service and its CA, not by a call. One that runs and answers with
+  an error is found only after it refused something.
 - Without Prometheus, CPU throttling is inferred from a very small CPU limit and
   probe timeouts. The score stays below 80% then.
 - Dependencies are found by the name of a Service in the same namespace. A
@@ -517,10 +621,10 @@ the change. It runs only with `--apply <action-id> --yes`.
 The scenario suite runs on every commit:
 
 ```
-93/93 scenarios passed
-mutation gate: 72/72 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    93/93 verdicts held under 500 irrelevant observations
-calibration:   91 ground-truth points (0 incorrect), accuracy 100%
+95/95 scenarios passed
+mutation gate: 74/74 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    95/95 verdicts held under 500 irrelevant observations
+calibration:   93 ground-truth points (0 incorrect), accuracy 100%
 ```
 
 58 scenarios were recorded on a real cluster, with faults put there on purpose. The

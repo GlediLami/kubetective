@@ -9,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -20,7 +21,7 @@ const maxSimilar = 3
 // targetKinds are the resources behind the kinds that can be investigated.
 var targetKinds = map[string]string{
 	"pod": "pods", "deployment": "deployments", "statefulset": "statefulsets", "daemonset": "daemonsets", "service": "services",
-	"job": "jobs", "cronjob": "cronjobs", "ingress": "ingresses", "httproute": "httproutes", "gateway": "gateways", "namespace": "namespaces",
+	"job": "jobs", "cronjob": "cronjobs", "ingress": "ingresses", "httproute": "httproutes", "gateway": "gateways", "certificate": "certificates", "namespace": "namespaces",
 }
 
 // apiMissing reports a kind that the cluster does not have, which also is a 404.
@@ -153,11 +154,8 @@ func (c *run) namesOf(ctx context.Context, kind, ns string) []string {
 				add(&l.Items[i])
 			}
 		}
-	case "httproute", "gateway":
-		gvr := httpRouteGVR
-		if kind == "gateway" {
-			gvr = gatewayGVR
-		}
+	case "httproute", "gateway", "certificate":
+		gvr := map[string]schema.GroupVersionResource{"httproute": httpRouteGVR, "gateway": gatewayGVR, "certificate": certificateGVR}[kind]
 		l, _ := c.custom(ctx, gvr, ns)
 		for i := range l {
 			add(&l[i])

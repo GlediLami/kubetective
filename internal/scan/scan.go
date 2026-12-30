@@ -1,5 +1,5 @@
 // Package scan finds what is broken in a cluster right now, investigates one
-// pod per broken workload, and ranks the results.
+// pod per broken workload, and ranks the results. It also lists risks.
 package scan
 
 import (
@@ -45,6 +45,9 @@ type Options struct {
 	// State remembers what was reported before. With it, a scan investigates and
 	// returns only what is new.
 	State *State
+	// CertPercent is how much of its life a certificate has left when it counts as
+	// urgent. 0 is the default.
+	CertPercent int
 }
 
 // Item is one broken workload with its verdict.
@@ -68,12 +71,16 @@ type Item struct {
 
 // Result is a ranked scan.
 type Result struct {
-	Items       []Item `json:"items"`
+	Items []Item `json:"items"`
+	// Risks are not broken yet, or are not a workload. They never count as items.
+	Risks       []Risk `json:"risks"`
 	PodsScanned int    `json:"pods_scanned"`
 	// Skipped counts broken workloads beyond Options.Max.
 	Skipped int `json:"skipped,omitempty"`
 	// Known counts broken workloads that an earlier scan reported (Options.State).
 	Known int `json:"known,omitempty"`
+	// KnownRisks counts risks that an earlier scan reported (Options.State).
+	KnownRisks int `json:"known_risks,omitempty"`
 	// Namespace is the one that was scanned. Empty means all of them.
 	Namespace string `json:"namespace,omitempty"`
 	// Notice says that the scan covers less than was asked for.
@@ -125,7 +132,9 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 		return nil, err
 	}
 	items = append(items, more...)
+	risks, missed := findRisks(ctx, client, opt)
 	res := &Result{PodsScanned: total, Unchecked: unchecked, Namespace: opt.Namespace, Notice: notice, NotCovered: NotCovered}
+	res.uncheck(missed...)
 	if opt.State != nil {
 		items, res.Known = opt.State.fresh(items, opt.Now)
 	}
@@ -153,6 +162,7 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 		res.uncheck(res.Items[i].unread...)
 	}
 	rank(res.Items)
+	res.addRisks(risks, opt)
 	if opt.State != nil {
 		opt.State.report(res.Items, opt.Now)
 	}
@@ -401,6 +411,7 @@ func (r *Result) Text(w io.Writer) {
 		} else {
 			fmt.Fprintf(w, "nothing is broken (%d pods checked)\n", r.PodsScanned)
 		}
+		r.risks(w)
 		r.notes(w)
 		return
 	}
@@ -425,7 +436,10 @@ func (r *Result) Text(w io.Writer) {
 	if r.Known > 0 {
 		fmt.Fprintf(w, "\n%d known problem(s) not shown\n", r.Known)
 	}
-	fmt.Fprintln(w)
+	if len(r.Risks)+r.KnownRisks == 0 {
+		fmt.Fprintln(w)
+	}
+	r.risks(w)
 	r.notes(w)
 }
 
@@ -466,7 +480,7 @@ func (it Item) who() string {
 func (it Item) command() string {
 	t := it.Target
 	switch t.Kind {
-	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway":
+	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway", "certificate":
 	case "namespace":
 		return "kubetective investigate namespace/" + t.Name
 	default: // replica sets and custom controllers are investigated through a pod
@@ -486,6 +500,7 @@ func (r *Result) Markdown(w io.Writer, esc func(string) string) {
 			fmt.Fprintf(w, "Nothing is broken (%d pods checked).\n", r.PodsScanned)
 		}
 		fmt.Fprintln(w)
+		r.mdRisks(w, esc)
 		r.mdNotes(w)
 		return
 	}
@@ -497,5 +512,6 @@ func (r *Result) Markdown(w io.Writer, esc func(string) string) {
 		fmt.Fprintf(w, "\n%d more not investigated.\n", r.Skipped)
 	}
 	fmt.Fprintln(w)
+	r.mdRisks(w, esc)
 	r.mdNotes(w)
 }

@@ -32,6 +32,11 @@ KubeTective is designed to be safe to run in production clusters. The invariants
   workload under investigation, and of failing pods next to it, are read to find service names in them. The report keeps the name of the
   ConfigMap, the key and the service, never the value. The rule can be removed from
   [rbac.yaml](deploy/rbac.yaml). Nothing else needs it.
+- **Webhook configurations.** Only the rules, the Service and the expiry of the CA
+  certificate are used. The certificate is public. It is never printed or recorded.
+- **Write access is a separate file.** [rbac.yaml](deploy/rbac.yaml) and
+  [rbac-namespace.yaml](deploy/rbac-namespace.yaml) only read. The verbs for `--apply` are in
+  [rbac-actions.yaml](deploy/rbac-actions.yaml). Up to v1.6 they were in `rbac.yaml`.
 - **Your own rules** are data. They cannot run commands or make requests.
 - **The LLM boundary.** The optional LLM receives only a short digest:
   causes, score lines and changes. It gets no log lines and no kubeconfig. Causes

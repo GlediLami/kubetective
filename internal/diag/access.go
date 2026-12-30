@@ -29,7 +29,7 @@ func Access(ctx context.Context, client kubernetes.Interface, ns string) (Level,
 		return WARN, "the permissions could not be checked: " + err.Error()
 	}
 	if !one.Can("pods") {
-		return FAIL, fmt.Sprintf("pods cannot be read, in all namespaces or in %s, so nothing can be investigated. Try a namespace that you may read: kubetective doctor -n <namespace>. The rights that are needed: deploy/rbac.yaml", ns)
+		return FAIL, fmt.Sprintf("pods cannot be read, in all namespaces or in %s, so nothing can be investigated. Try a namespace that you may read: kubetective doctor -n <namespace>. The rights that are needed: deploy/rbac-namespace.yaml", ns)
 	}
 	return WARN, summary(one) + "\nno access to all namespaces: a scan covers " + ns + " only"
 }
@@ -40,8 +40,14 @@ func summary(a *k8scollect.Access) string {
 		where = "all namespaces"
 	}
 	lines := []string{fmt.Sprintf("%s: %d of %d reads allowed", where, a.Total-len(a.Denied), a.Total)}
-	for _, r := range a.Denied {
-		lines = append(lines, fmt.Sprintf("%s unreadable: %s will be missing", r.Name(), r.Lost))
+	for i := 0; i < len(a.Denied); i++ {
+		r := a.Denied[i]
+		names := r.Name()
+		for i+1 < len(a.Denied) && a.Denied[i+1].Lost == r.Lost { // two kinds, one thing to say
+			i++
+			names += " and " + a.Denied[i].Name()
+		}
+		lines = append(lines, fmt.Sprintf("%s unreadable: %s will be missing", names, r.Lost))
 	}
 	return strings.Join(lines, "\n")
 }

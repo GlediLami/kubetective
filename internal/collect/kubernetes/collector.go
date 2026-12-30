@@ -41,6 +41,7 @@ type Collector struct {
 	ownerKeys []string
 	// ownerChosen says that the user set them.
 	ownerChosen bool
+	certPercent int
 }
 
 var _ collect.Collector = (*Collector)(nil)
@@ -89,6 +90,7 @@ type run struct {
 
 	ownerKeys   []string
 	ownerChosen bool
+	certPercent int
 	owners      map[model.ResourceRef]bool // objects whose labels were looked at
 	ownerNotes  []model.Observation
 }
@@ -134,7 +136,7 @@ func (c *Collector) newRun(now time.Time) *run {
 		owned:   map[string]ownedWorkload{},
 		unready: map[string][]customObject{}, unreadCRDs: map[string][]string{}, nodePods: map[string][]corev1.Pod{},
 		sizes: map[string][]workloadSize{}, revisions: map[string][]appsv1.ControllerRevision{}, crds: &c.crds,
-		ownerKeys: c.ownerKeys, ownerChosen: c.ownerChosen, owners: map[model.ResourceRef]bool{},
+		ownerKeys: c.ownerKeys, ownerChosen: c.ownerChosen, certPercent: c.certPercent, owners: map[model.ResourceRef]bool{},
 	}
 	if r.now.IsZero() {
 		r.now = time.Now()
@@ -167,6 +169,8 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 			o, r, err = c.collectCronJob(ctx, scope, t.Namespace, t.Name)
 		case "ingress", "ing", "httproute", "gateway", "gtw":
 			o, r, err = c.collectRoute(ctx, scope, model.CanonicalKind(t.Kind), t.Namespace, t.Name)
+		case "certificate", "cert", "certs", "certificates":
+			o, r, err = c.collectCertificate(ctx, scope, t.Namespace, t.Name)
 		case "namespace", "ns":
 			// "namespace/prod" parses to Name=prod with no Namespace; the
 			// name is the namespace. Using t.Namespace alone listed pods in
@@ -179,7 +183,7 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		case "":
 			o, r, err = c.collectNamespace(ctx, scope, t.Namespace)
 		default:
-			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway or namespace)", t.Kind)
+			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate or namespace)", t.Kind)
 		}
 		obs = append(obs, o...)
 		refs = append(refs, r...)
@@ -200,6 +204,7 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		}
 		c.namespaceOwner(ctx, ns)
 	}
+	obs = append(obs, c.blamedWebhooks(ctx, obs)...)
 	obs = append(obs, c.ownerNotes...)
 	// coreDNS availability (DNS-failure evidence): cheap and always fetched
 	// when RBAC allows; skipped silently otherwise (like the GitOps CRDs).

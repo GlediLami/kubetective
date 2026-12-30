@@ -114,7 +114,7 @@ debugging - only enable when you need a profile).`,
 				rest = &server.REST{Inv: choice.investigator(live), Store: record.NewDefaultStore(), ClusterID: clusterID, Replay: replay}
 				rest.ClusterUID = func(ctx contextPkg.Context) string { return k8scollect.ClusterUID(ctx, client) }
 				rest.Scan = func(ctx contextPkg.Context, namespace string) (any, error) {
-					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: choice.homeNamespace(), Since: 30 * time.Minute})
+					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), CertPercent: certPercentOf(collectors), Namespace: namespace, Fallback: choice.homeNamespace(), Since: 30 * time.Minute})
 				}
 				if rest.Alerts, err = alertEndpoint(ctx, kubeconfig, kubeCtx); err != nil {
 					return err

@@ -241,7 +241,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items, pods_scanned, not_covered]
+                required: [items, risks, pods_scanned, not_covered]
                 properties:
                   items:
                     type: array
@@ -251,6 +251,10 @@ paths:
                       properties:
                         who: { $ref: '#/components/schemas/Who' }
                       description: One broken workload. `pods_total` is 0 when it has no pods.
+                  risks:
+                    type: array
+                    description: What can break soon or can stop other things. It is not counted as broken.
+                    items: { $ref: '#/components/schemas/Risk' }
                   pods_scanned: { type: integer }
                   skipped: { type: integer, description: Broken workloads over the limit. They were not investigated. }
                   unchecked:
@@ -571,6 +575,20 @@ components:
         your own.
       enum: [workload, cluster-setup, platform, unclear]
 
+    Risk:
+      type: object
+      required: [kind, urgency, target, text, next]
+      properties:
+        kind: { type: string, enum: [webhook, certificate] }
+        urgency: { type: string, enum: [high, low, note] }
+        target: { type: object, additionalProperties: true, description: The webhook configuration or the Certificate. }
+        webhook: { type: string, description: Name of the webhook inside of its configuration. }
+        text: { type: string }
+        detail: { type: string }
+        blocks: { type: integer, description: Broken workloads of this scan that the webhook already stops. }
+        who: { $ref: '#/components/schemas/Who' }
+        next: { type: string }
+        check: { type: string, description: A command that only reads. }
     Who:
       type: object
       description: |

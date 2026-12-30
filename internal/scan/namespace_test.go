@@ -150,7 +150,8 @@ func TestRefusedKindThatDoesNotExist(t *testing.T) {
 			c.Resources = []*metav1.APIResourceList{{GroupVersion: gw.String(), APIResources: []metav1.APIResource{{Name: "gateways"}, {Name: "httproutes"}}}}
 		}
 		d := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-			gw.WithResource("gateways"): "GatewayList", gw.WithResource("httproutes"): "HTTPRouteList"})
+			gw.WithResource("gateways"): "GatewayList", gw.WithResource("httproutes"): "HTTPRouteList",
+			{Group: "cert-manager.io", Version: "v1", Resource: "certificates"}: "CertificateList"})
 		refuse(d, func(string, string) bool { return true })
 		res, err := Run(context.Background(), c, &verdicts{}, Options{Now: now, Dynamic: d})
 		if err != nil {

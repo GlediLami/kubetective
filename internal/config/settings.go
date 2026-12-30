@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -113,9 +114,12 @@ type Settings struct {
 	// Rules is a file, or a directory of files, with your own rules.
 	Rules string `yaml:"rules,omitempty"`
 	// OwnerKeys are the labels and annotations that name an owner.
-	OwnerKeys []string            `yaml:"owner_keys,omitempty"`
-	Alerts    AlertSettings       `yaml:"alerts,omitempty"`
-	Clusters  map[string]Settings `yaml:"clusters,omitempty"` // per-context overrides (v0.9)
+	OwnerKeys []string `yaml:"owner_keys,omitempty"`
+	// CertPercent is how much of its life a certificate has left when it counts as
+	// urgent, from 1 to 90.
+	CertPercent int                 `yaml:"certificate_percent,omitempty"`
+	Alerts      AlertSettings       `yaml:"alerts,omitempty"`
+	Clusters    map[string]Settings `yaml:"clusters,omitempty"` // per-context overrides (v0.9)
 }
 
 // ForContext returns the effective settings for a kubeconfig context: the
@@ -146,11 +150,33 @@ func (s Settings) merge(p Settings) Settings {
 	if len(p.OwnerKeys) > 0 {
 		s.OwnerKeys = p.OwnerKeys
 	}
+	if p.CertPercent != 0 {
+		s.CertPercent = p.CertPercent
+	}
 	s.Alerts = s.Alerts.merge(p.Alerts)
 	s.LLM.Model = FirstNonEmpty(p.LLM.Model, s.LLM.Model)
 	s.LLM.BaseURL = FirstNonEmpty(p.LLM.BaseURL, s.LLM.BaseURL)
 	s.LLM.APIKey = FirstNonEmpty(p.LLM.APIKey, s.LLM.APIKey)
 	return s
+}
+
+// CertPercentWithEnv returns KUBETECTIVE_CERTIFICATE_PERCENT, or else the value of
+// the file. 0 means the default.
+func (s Settings) CertPercentWithEnv() (int, error) {
+	n, name := s.CertPercent, "certificate_percent"
+	if v := strings.TrimSpace(os.Getenv("KUBETECTIVE_CERTIFICATE_PERCENT")); v != "" {
+		var err error
+		name = "KUBETECTIVE_CERTIFICATE_PERCENT"
+		if n, err = strconv.Atoi(strings.TrimSuffix(v, "%")); err != nil {
+			return 0, fmt.Errorf("%s must be a number from 1 to 90", name)
+		}
+	} else if n == 0 {
+		return 0, nil
+	}
+	if n < 1 || n > 90 {
+		return 0, fmt.Errorf("%s must be a number from 1 to 90", name)
+	}
+	return n, nil
 }
 
 // OwnerKeysWithEnv returns the keys of KUBETECTIVE_OWNER_KEYS, separated by

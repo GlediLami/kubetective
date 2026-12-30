@@ -388,6 +388,7 @@ var kindAliases = map[string]string{
 	"cj":   "cronjob", "cronjobs": "cronjob",
 	"ing": "ingress", "ingresses": "ingress",
 	"httproutes": "httproute", "gtw": "gateway", "gateways": "gateway",
+	"cert": "certificate", "certs": "certificate", "certificates": "certificate",
 }
 
 // CanonicalKind turns a kind as typed into the form records use, so

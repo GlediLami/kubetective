@@ -31,6 +31,10 @@ create pods, load balancers without an address, failed Jobs and deletions that d
 not finish. A workload that fails because of another one is ranked below it.
 Read-only, and no incident records are written.
 
+Below that it lists risks: admission webhooks that cannot answer and so can stop
+new pods, and cert-manager certificates that are not renewed in time. A risk is
+not counted as broken, and it does not change the exit code.
+
 Without -n it scans all namespaces. If this account may not do that, it scans the
 namespace of the current context and says so. With -A it fails instead, which is
 what a scheduled scan of a whole cluster should do.
@@ -69,7 +73,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			if err != nil {
 				return err
 			}
-			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: fallback, Since: since, Max: max, State: state})
+			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Dynamic: dynamicOf(collectors), CertPercent: certPercentOf(collectors), Namespace: namespace, Fallback: fallback, Since: since, Max: max, State: state})
 			if err != nil {
 				return err
 			}
@@ -84,7 +88,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			default:
 				res.Text(w)
 			}
-			if slack && len(res.Items) > 0 {
+			if slack && res.WorthPosting() {
 				var text bytes.Buffer
 				res.Shared().Text(&text)
 				if err := poster.Post(cmd.Context(), text.String()); err != nil {
@@ -103,7 +107,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 	cmd.Flags().DurationVar(&since, "since", 30*time.Minute, "how far back a restart or an event still counts")
 	cmd.Flags().IntVar(&max, "max", 20, "most workloads to investigate")
 	cmd.Flags().StringVar(&statePath, "state", "", "report only problems that are not in this file yet, and update it")
-	cmd.Flags().BoolVar(&slack, "slack", false, "also post the result to Slack when something is broken (needs a token and a channel, see docs/alerts.md)")
+	cmd.Flags().BoolVar(&slack, "slack", false, "also post the result to Slack when something is broken or at risk (needs a token and a channel, see docs/alerts.md)")
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "path to kubeconfig (default: KUBECONFIG or ~/.kube/config)")
 	cmd.Flags().StringVar(&kubeCtx, "context", "", "kubeconfig context to use")

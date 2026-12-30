@@ -1,0 +1,20 @@
+name: certificate-renewal-late
+description: >-
+  A cert-manager Certificate is valid for 20 more days. Its renewal was due ten
+  days ago and does not succeed.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_risks_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    cert-manager does not renew the certificate.
+  top_hypothesis_category: certificate
+  min_score: 0.7
+  expected_finding_analyzers: [certificate]
+  expected_status: CERTIFICATE
+  who: unclear
+mutations:
+  - name: without-the-certificate
+    reason: >-
+      Nothing else says that a renewal is late.
+    remove_kinds: [certificate.state]
+    expect_category: "-"

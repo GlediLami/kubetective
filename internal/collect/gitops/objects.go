@@ -47,6 +47,7 @@ var kinds = map[string]schema.GroupVersionResource{
 	"ingress":     {Group: "networking.k8s.io", Version: "v1", Resource: "ingresses"},
 	"httproute":   {Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"},
 	"gateway":     {Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gateways"},
+	"certificate": {Group: "cert-manager.io", Version: "v1", Resource: "certificates"},
 }
 
 // objectSet keeps one object per kind, namespace and name, in order.

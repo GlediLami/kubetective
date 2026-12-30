@@ -131,6 +131,7 @@ function say(o) {
       return `Leads to ${to || "nothing"}${p.class ? `, class ${p.class}${p.class_exists === false ? " (does not exist)" : ""}` : ""}`;
     }
     case "gateway.state": return `Gateway of class ${p.class}${(p.conditions || []).length ? `: ${p.conditions.map((c) => `${c.type} is ${c.status}`).join(", ")}` : " works"}`;
+    case "webhook.state": return `Webhook ${p.webhook} ${p.problem ? "cannot answer" : "looks fine"}`;
     case "certificate.state": return `Certificate is ${p.ready ? "ready" : "not ready"}${p.not_after ? `, valid until ${p.not_after}` : ""}`;
     case "dependency.dependent": return `Called by ${p.dependent}`;
     case "pvc.state": return `Claim is ${p.phase}, asks for ${p.requested}`;
@@ -160,6 +161,7 @@ function roleOf(o) {
     case "route.state": return (p.backends || []).some((b) => b.exists === false || b.port_exists === false) || (p.class_exists === false && !p.has_address) ? "broke" : "";
     case "gateway.state": return (p.conditions || []).length ? "broke" : "";
     case "certificate.state": return p.ready ? "" : "broke";
+    case "webhook.state": return p.problem ? "broke" : "";
     case "service.state": case "dependency.state": return (p.blocked_by || []).length || p.ready_endpoints === 0 || p.exists === false ? "broke" : "";
     case "hpa.state": return p.at_max ? "broke" : "";
     case "pvc.state": return p.phase === "Pending" ? "broke" : "";
@@ -683,6 +685,12 @@ async function investigate(target, btn) {
   } catch (e) { toast(e.message); } finally { if (btn) btn.disabled = false; }
 }
 
+// Risks have a table of their own, so that nobody counts them as broken.
+const riskPart = (risks) => risks.length ? [part(count(risks.length, "risk"), "Not broken, but they can stop something", h("div", { class: "scroll" }, h("table", {},
+  h("thead", {}, h("tr", {}, h("th", {}, "Urgency"), h("th", {}, "Object"), h("th", {}, "Risk"), h("th", {}, "Who acts"), h("th", {}, "Next"))),
+  h("tbody", {}, risks.map((k) => h("tr", {}, h("td", {}, k.urgency), h("td", { class: "what" }, h("strong", {}, k.target.name), h("br"), h("span", { class: "row-age" }, k.target.namespace ? `${k.target.kind} in ${k.target.namespace}` : k.target.kind)),
+    h("td", { class: "say" }, `${k.text}. ${k.detail || ""}${k.blocks ? ` It already stops ${k.blocks} of the workloads above.` : ""}`), h("td", { title: k.who?.reason }, k.who ? whoText(k.who) : ""), h("td", { class: "say" }, k.next)))))))] : [];
+
 function drawScan() {
   const out = h("div", {});
   if (!app.server.live) {
@@ -702,7 +710,7 @@ function drawScan() {
         h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, "Workload"), h("th", {}, "Cause"), h("th", {}, "Who acts"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
         h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom), h("td", { title: x.who?.reason }, x.who ? whoText(x.who) : ""),
           h("td", { class: "num" }, x.pods_total ? `${x.pods_failing} of ${x.pods_total}` : "None"), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
-        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...gaps);
+        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...riskPart(r.risks || []), ...gaps);
     } catch (e) { out.replaceChildren(note("The scan did not finish", h("p", {}, e.message))); }
     btn.disabled = false; btn.textContent = "Scan the cluster";
   };

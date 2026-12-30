@@ -1,0 +1,22 @@
+name: webhook-without-endpoints
+description: >-
+  A policy engine crashes. Its webhook has failurePolicy Fail and matches new
+  pods, so the API server refuses the pods of a Deployment that is fine itself.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_risks_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The Service policy/hook behind the admission webhook has no ready
+    endpoints, so the API server refuses the pods.
+  top_hypothesis_category: pod-creation-blocked
+  min_score: 0.8
+  expected_finding_analyzers: [createblocked]
+  expected_status: CREATEBLOCKED
+  who: cluster-setup
+mutations:
+  - name: without-the-refusal
+    reason: >-
+      A webhook that cannot answer is only a risk. Without a refusal it is
+      not the cause of anything.
+    remove_kinds: [deployment.state]
+    expect_category: "-"

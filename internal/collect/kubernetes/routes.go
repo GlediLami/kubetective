@@ -202,34 +202,15 @@ func ingressSecrets(ing *netv1.Ingress) map[string]bool {
 
 // certificates reports the cert-manager Certificates that fill the given Secrets.
 func (c *run) certificates(ctx context.Context, via model.ResourceRef, secrets map[string]bool) []model.Observation {
-	ns := via.Namespace
 	if len(secrets) == 0 {
 		return nil
 	}
-	list, _ := c.custom(ctx, certificateGVR, ns)
+	list, _ := c.custom(ctx, certificateGVR, via.Namespace)
 	var out []model.Observation
 	for i := range list {
-		u := &list[i]
-		if !secrets[nested(u.Object, "spec", "secretName")] {
-			continue
+		if u := &list[i]; secrets[nested(u.Object, "spec", "secretName")] {
+			out = append(out, c.certificateState(u, map[string]any{"via": via.Kind + "/" + via.Name}))
 		}
-		p := map[string]any{"via": via.Kind + "/" + via.Name, "age_seconds": secondsSince(u.GetCreationTimestamp().Time, c.now), "ready": false}
-		for _, cond := range conditions(u.Object, "status", "conditions") {
-			if cond["type"] == "Ready" {
-				p["ready"], p["reason"], p["message"] = cond["status"] == "True", cond["reason"], cond["message"]
-			}
-		}
-		ts := u.GetCreationTimestamp().Time
-		if s := nested(u.Object, "status", "notAfter"); s != "" {
-			if t, err := time.Parse(time.RFC3339, s); err == nil {
-				p["not_after"], p["seconds_left"] = s, int64(t.Sub(c.now).Seconds())
-				if t.Before(c.now) {
-					ts = t
-				}
-			}
-		}
-		out = append(out, collect.NewObservation("certificate.state", model.SourceRef{System: "k8s", Query: "GET /apis/cert-manager.io/v1/namespaces/" + ns + "/certificates/" + u.GetName()},
-			ts, model.ResourceRef{Kind: "certificate", Namespace: ns, Name: u.GetName()}, p, 1.0))
 	}
 	return out
 }
@@ -306,6 +287,15 @@ func (c *run) gatewayState(ctx context.Context, u *unstructured.Unstructured) []
 			bad = append(bad, cond)
 		}
 	}
+	o := collect.NewObservation("gateway.state", model.SourceRef{System: "k8s", Query: fmt.Sprintf("GET /apis/gateway.networking.k8s.io/v1/namespaces/%s/gateways/%s", u.GetNamespace(), u.GetName())},
+		u.GetCreationTimestamp().Time, model.ResourceRef{Kind: "gateway", Namespace: u.GetNamespace(), Name: u.GetName()}, map[string]any{
+			"class": nested(u.Object, "spec", "gatewayClassName"), "conditions": bad,
+			"age_seconds": secondsSince(u.GetCreationTimestamp().Time, c.now),
+		}, 1.0)
+	return append([]model.Observation{o}, c.certificates(ctx, o.Resource, gatewaySecrets(u))...)
+}
+
+func gatewaySecrets(u *unstructured.Unstructured) map[string]bool {
 	secrets := map[string]bool{}
 	for _, l := range objects(u.Object, "spec", "listeners") {
 		for _, r := range objects(l, "tls", "certificateRefs") {
@@ -314,12 +304,7 @@ func (c *run) gatewayState(ctx context.Context, u *unstructured.Unstructured) []
 			}
 		}
 	}
-	o := collect.NewObservation("gateway.state", model.SourceRef{System: "k8s", Query: fmt.Sprintf("GET /apis/gateway.networking.k8s.io/v1/namespaces/%s/gateways/%s", u.GetNamespace(), u.GetName())},
-		u.GetCreationTimestamp().Time, model.ResourceRef{Kind: "gateway", Namespace: u.GetNamespace(), Name: u.GetName()}, map[string]any{
-			"class": nested(u.Object, "spec", "gatewayClassName"), "conditions": bad,
-			"age_seconds": secondsSince(u.GetCreationTimestamp().Time, c.now),
-		}, 1.0)
-	return append([]model.Observation{o}, c.certificates(ctx, o.Resource, secrets)...)
+	return secrets
 }
 
 // unhappy keeps the conditions that say something is wrong. All conditions of

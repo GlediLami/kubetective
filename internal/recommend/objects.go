@@ -18,7 +18,8 @@ var (
 	probeRE     = regexp.MustCompile(`(Liveness|Readiness|Startup) probe failed`)
 	statusRE    = regexp.MustCompile(`statuscode: (\d+)`)
 	hookDenyRE  = regexp.MustCompile(`the admission (webhook|policy) (\S+) denied the pod`)
-	hookDownRE  = regexp.MustCompile(`the admission webhook (\S+) does not answer`)
+	hookDownRE  = regexp.MustCompile(`the admission webhook ([^\s:]+) does not answer(: (?:the CA certificate|the certificate|its Certificate|the API server does not trust))?`)
+	hookSvcRE   = regexp.MustCompile(`[iI]ts Service (\S+/\S+) `)
 	levelRE     = regexp.MustCompile(`breaks the Pod Security level "([^"]+)"`)
 	priorityRE  = regexp.MustCompile(`the priority class (\S+) does not exist`)
 	noGatewayRE = regexp.MustCompile(`^it attaches to Gateway (.+), which does not exist`)
@@ -81,6 +82,9 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			return fmt.Sprintf("install a load balancer controller, or give Service %s another type. MetalLB is common on bare metal", at.Name)
 		}
 	case model.CatCertificate:
+		if strings.Contains(h.Claim, " expires on ") || strings.Contains(h.Claim, " expired on ") {
+			return read("read why cert-manager does not renew Certificate "+at.Name, "describe certificate", at)
+		}
 		return read("read why cert-manager does not issue Certificate "+at.Name, "describe certificate", at)
 	case model.CatCustomResource:
 		return customResource(at, labels)
@@ -147,6 +151,11 @@ func refused(h *model.Hypothesis) string {
 	if m := find(hookDenyRE, h.Claim); m != nil {
 		return fmt.Sprintf("change what the admission %s %s refuses, or ask its owner", m[1], m[2])
 	} else if m := find(hookDownRE, h.Claim); m != nil {
+		if m[2] != "" {
+			return fmt.Sprintf("repair the certificate of the admission webhook %s", m[1])
+		} else if s := find(hookSvcRE, h.Claim); s != nil {
+			return fmt.Sprintf("repair service/%s first. The admission webhook %s needs it", s[1], m[1])
+		}
 		return fmt.Sprintf("repair the service behind the admission webhook %s", m[1])
 	} else if m := find(levelRE, h.Claim); m != nil {
 		return fmt.Sprintf("make the pod fit the Pod Security level %s, or ask for another level on the namespace", m[1])

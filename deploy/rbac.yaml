@@ -20,6 +20,7 @@
 #   pods + logs, nodes, events, pvcs, services, endpoints, hpas,
 #   ingresses, ingress classes and network policies, ConfigMaps,
 #   disruption budgets, API services, custom resource definitions,
+#   validating and mutating webhook configurations,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
 #   plus CRDs: Flux Kustomization/HelmRelease, ArgoCD Application, Gateway API
 #   Gateway/HTTPRoute, cert-manager Certificate, Kueue Workload, KEDA
@@ -38,6 +39,9 @@
 #
 # The same list is in internal/collect/kubernetes/access.go, and a test compares
 # the two. `kubetective doctor` checks an account against it.
+#
+# Of a webhook configuration only the rules, the Service and the expiry of the CA
+# certificate are used. That certificate is public, and it is not recorded.
 #
 # If something returns 403, fix the collector to skip it and produce an
 # evidence gap - never widen the role "just in case".
@@ -78,6 +82,9 @@ rules:
     verbs: ["get"]
   - apiGroups: ["apiextensions.k8s.io"]
     resources: ["customresourcedefinitions"]
+    verbs: ["list"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingwebhookconfigurations", "mutatingwebhookconfigurations"] # webhooks that can block every new pod
     verbs: ["list"]
   # Custom resources, such as a database or an external secret, that a broken
   # pod waits for. Add the API groups of your operators here. Without them the

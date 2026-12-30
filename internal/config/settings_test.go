@@ -216,3 +216,19 @@ func TestOwnerKeys(t *testing.T) {
 		t.Errorf("environment: %q", got)
 	}
 }
+
+func TestCertPercent(t *testing.T) {
+	s := Settings{CertPercent: 20, Clusters: map[string]Settings{"prod": {CertPercent: 5}}}
+	if n, err := s.ForContext("prod").CertPercentWithEnv(); n != 5 || err != nil {
+		t.Errorf("profile: %d, %v", n, err)
+	}
+	if n, err := (Settings{}).CertPercentWithEnv(); n != 0 || err != nil {
+		t.Errorf("default: %d, %v", n, err)
+	}
+	for value, want := range map[string]int{"30": 30, "15%": 15, "0": 0, "91": 0, "soon": 0} {
+		t.Setenv("KUBETECTIVE_CERTIFICATE_PERCENT", value)
+		if n, err := s.CertPercentWithEnv(); n != want || (err == nil) != (want > 0) {
+			t.Errorf("%s: %d, %v", value, n, err)
+		}
+	}
+}
