@@ -6,6 +6,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-30
+
 ### Action needed
 
 - **Apply `deploy/rbac.yaml` again.** The read role has new rights. Without them a report names what it could
@@ -89,7 +91,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 - Control characters from the cluster do not reach the terminal in any command.
 - `sanitize` keeps the kind of an object that a fact names, and replaces its name.
 - A failed pod is no problem when its Job finished or its workload has all replicas ready.
-- A scan reads fault conditions in any case, such as `error` of Percona, and those of RabbitMQ.
+- A scan reads fault conditions in any case, such as `error` of Percona, and those of RabbitMQ. An operator that
+  reports an error is listed after 3 minutes, and not after 10.
 - A pod without a node is no longer said to find no room when no scheduler said that. No sentence ends in an
   empty reason.
 - The advice to add a startup probe does not appear when there is one.

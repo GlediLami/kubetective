@@ -31,3 +31,20 @@ For 04 "unclear" is the right side, so it counts as right.
 | 14 | partly | unclear | partly | waits for fulfil-db, but not that no Service has that name |
 
 The set is used up now. What it found is fixed after this run, so the same incidents say nothing new.
+
+## The same incidents with v1.6.1
+
+The released v1.6.1 got the same 14 incidents, built again after the first run. Only the cause is
+graded, because v1.6.1 does not say who acts.
+
+| | right | partly | wrong |
+|---|---|---|---|
+| v1.6.1 | 3 | 4 | 7 |
+| v1.7, first run | 6 | 3 | 5 |
+
+- right: 01, 03, 07
+- partly: 04, 10 (no word about the LimitRange), 12 (only the probe with 404), 14
+- wrong: 02, 05, 06, 08, 09, 11, 13
+
+No incident got a worse grade with v1.7. v1.6.1 raises the two false alarms (09 and 13) too.
+The machine restarted during this run, so 06 was built again before it was graded.

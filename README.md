@@ -96,6 +96,7 @@ Three tests used incidents that it had never seen. The answers were written down
 | 1.6 | 21 | 15 | 4 | 2 |
 | 1.7 | 24, mostly in what is new in 1.7 | 13 | 4 | 7 |
 | 1.7, second test | 14 others | 6 | 3 | 5 |
+| 1.6.1, for comparison | the same 14 | 3 | 4 | 7 |
 
 So 1.7 named the cause in 13 of 24, and then in 6 of 14. About half is the number to go by for hard
 incidents. It named the wrong side under WHO ACTS once in the first test and never in the second.
