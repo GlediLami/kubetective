@@ -454,7 +454,6 @@ func TestDrain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			b := logged(t)
 			end := make(chan struct{})
-			defer close(end)
 			a := start(t, func(ctx context.Context, _ *alert.Payload) error {
 				if stuck {
 					<-end
@@ -465,6 +464,7 @@ func TestDrain(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 			defer cancel()
 			a.Drain(ctx)
+			defer func() { close(end); <-a.done }() // its log must not reach the next test
 			for _, pod := range []string{"a", "b", "c"} {
 				if got := strings.Count(b.String(), "alerts=X targets=pod/prod/"+pod+" "); got != 1 {
 					t.Errorf("%s is in the log %d times:\n%s", pod, got, b)

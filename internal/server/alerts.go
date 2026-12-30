@@ -52,6 +52,7 @@ type Alerts struct {
 
 	queue chan *alert.Payload
 
+	ctx  context.Context // of the worker
 	stop context.CancelFunc
 	done chan struct{} // closed when the worker has ended
 
@@ -87,7 +88,7 @@ func (a *Alerts) Start(ctx context.Context) {
 	queue, done := make(chan *alert.Payload, alertQueue), make(chan struct{})
 	a.mu.Lock()
 	a.queue, a.seen, a.open = queue, map[seenKey]seenAlert{}, true
-	a.stop, a.done = stop, done
+	a.ctx, a.stop, a.done = ctx, stop, done
 	a.mu.Unlock()
 	context.AfterFunc(ctx, a.close)
 	go func() {
@@ -197,17 +198,21 @@ func (a *Alerts) handle(ctx context.Context, p *alert.Payload) (err error) {
 	return a.Handle(ctx, p)
 }
 
+// takes reports whether the worker still answers. The end of its context closes the
+// queue a moment later. The caller holds a.mu.
+func (a *Alerts) takes() bool { return a.open && a.ctx.Err() == nil }
+
 func (a *Alerts) running() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.open
+	return a.takes()
 }
 
 // enqueue gives an alert to the worker. If that is not possible, it says why.
 func (a *Alerts) enqueue(p *alert.Payload) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.open {
+	if !a.takes() {
 		return notAccepting
 	}
 	select {

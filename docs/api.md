@@ -107,7 +107,7 @@ The MCP tool `changes` returns the same.
 | Field | Meaning |
 |---|---|
 | `from`, `to`, `order` | The window, and `newest-first` or `oldest-first`. The second one is for `around` |
-| `changes` | One page. Each has `at`, `kind`, `object`, `text`, `source`, and maybe `by` and `hint` |
+| `changes` | One page. Each has `at`, `kind`, `object`, `text`, `source`, and maybe `by` and `hint`. `by` has the names of known tools only, because a field manager can have the name of a person |
 | `kind` | `rollout`, `sync`, `scale`, `node`, `workload`, `policy` or `crd` |
 | `source` | Where the time comes from: `creation-time`, `event`, `status` or `managed-fields` |
 | `hint` | True when the time or the kind of change is not certain |

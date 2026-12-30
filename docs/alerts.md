@@ -256,15 +256,32 @@ Also affected:
 - A workload that was not named yet is named. In a long list, the first eight alerts have a line and
   up to 50 more targets have their name. The text says when there are more.
 - An alert on a known workload is posted when its `severity` label or the severity of the fault went
-  up, when the cause reads different, when the alert was resolved and fires again, or when nobody
-  knows what the alert means. Such a line begins with `New:`.
+  up, when the cause reads different, when the alert was resolved and fires again, when one more alert
+  with the same name fires, or when nobody knows what the alert means. Such a line begins with `New:`.
 - That an alert fires again is read from `startsAt`, which Alertmanager and Grafana send. You do not
   need `send_resolved`. An alert that flaps gets a line each time.
+- Two alerts with one name can be about two disks of a node, or about two containers of a pod. Their
+  labels tell them apart. Each of them gets an answer, and the answer names the disk or the container.
 - An alert that is known to be about something else always gets an answer.
+- Alertmanager can cut alerts off (`max_alerts`). Then every answer says how many are missing.
 - Another alert about the same fault gets no answer when its workload was named less than ten minutes
   ago.
 - A PagerDuty incident always gets its own note. A Slack command always gets the full answer.
 - `serve` keeps this in memory. After a restart the full answer comes once more.
+
+### When the server stops
+
+`serve` takes an alert with status 202 and investigates it later. When it gets a SIGTERM, it takes no
+more alerts and answers the ones that wait. It has 25 seconds for that, because Kubernetes gives a pod
+30 seconds. What is not answered by then is in the log, with the names of the alerts and their targets:
+
+```
+time=2026-12-30T17:34:45.281+01:00 level=WARN msg="alert not answered" provider=alertmanager alerts=KubePodNotReady targets=deployment/prod/web error="context canceled"
+```
+
+An investigation can take longer than 25 seconds. A larger `terminationGracePeriodSeconds` does not
+change the limit. After a crash or a SIGKILL there is no line in the log. Alertmanager sends an alert
+that still fires again after its `repeat_interval`.
 
 ### Link to the console
 
@@ -287,7 +304,12 @@ answers from `serve`. For `alert --reply` on another machine, leave the setting 
 
 Secrets, tokens, URLs and IP addresses are removed from the answer. Names of
 workloads, images and services are not. The cause can quote a line of the application log,
-after the same filter. Post only to channels that may see them.
+after the same filter. Of the labels of an alert, the answer can have the values of `alertname`,
+`container`, `persistentvolumeclaim`, `mountpoint` and `device`, and the names of its targets. Post
+only to channels that may see them.
+
+`kubetective changes --slack` names only known tools as the author of a change. The name of any other
+[field manager](guide.md#what-changed) can be the name of a person, so it stays out.
 
 The [name of an owner](guide.md#the-name-of-the-owner) can be a person or an address. It is
 in the answer only when you set `owner_keys` in the [settings](configuration.md#settings-file) or

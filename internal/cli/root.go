@@ -165,6 +165,11 @@ func newRoot() *cobra.Command {
 			// Structured logs (v1.0 ops): opt-in, env or flag; text default.
 			logFormat = firstNonEmptyFlag(cmd, "log-format", os.Getenv("KUBETECTIVE_LOG_FORMAT"))
 			logLevel = firstNonEmptyFlag(cmd, "log-level", os.Getenv("KUBETECTIVE_LOG_LEVEL"))
+			if logFormat == "" && cmd.Name() == "serve" {
+				// Nobody waits for an answer of the server, so what went wrong must be
+				// somewhere. The answers to alerts say "see the server log".
+				logFormat, logLevel = "text", "warn"
+			}
 			logging.Configure(logFormat, logLevel)
 			path := config.FirstNonEmpty(rulesPath, os.Getenv("KUBETECTIVE_RULES"), settingsFor(cmd).Rules)
 			parent := ""
@@ -213,7 +218,7 @@ Install as a kubectl plugin (binary named kubectl-investigate) and run:
 	root.AddCommand(newReportCmd())
 	root.AddCommand(newScenarioCmd())
 	root.AddCommand(newRulesCmd())
-	root.PersistentFlags().StringVar(&logFormat, "log-format", "", "structured logging: json | text (off unless set; KUBETECTIVE_LOG_FORMAT)")
+	root.PersistentFlags().StringVar(&logFormat, "log-format", "", "structured logging: json | text (off unless set, serve always logs warnings; KUBETECTIVE_LOG_FORMAT)")
 	root.PersistentFlags().StringVar(&rulesPath, "rules", "", "file or directory with your own rules (KUBETECTIVE_RULES)")
 	root.PersistentFlags().StringVar(&logLevel, "log-level", "info", "log level: debug | info | warn (KUBETECTIVE_LOG_LEVEL)")
 	return root

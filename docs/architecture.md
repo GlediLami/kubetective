@@ -97,7 +97,9 @@ mechanism, direction, and exclusivity) keep the output honest by construction.
 the same `manifest.TemplateDiff` as an investigation, and reads events, creation times and `managedFields`. It
 keeps no history of its own and reaches no verdict. A rollback uses an old version object again, so its
 creation time says nothing. Without an event or a write that dates it, it goes to `undated` and not to the
-timeline. Events are read before the objects, so an object that was made in between is not called deleted. The
+timeline. The
+ReplicaSet in a scale event is not the Deployment, so `scaling.go` first decides whether a rollout was going on.
+Events are read before the objects, so an object that was made in between is not called deleted. The
 cursor of a page holds the window, so the pages belong together.
 
 An alert notification can name many targets. `internal/alertgroup` investigates up to ten of them,

@@ -449,7 +449,7 @@ paths:
                         kind: { type: string, enum: [rollout, sync, scale, node, workload, policy, crd] }
                         object: { type: string, description: As kind/namespace/name. }
                         text: { type: string }
-                        by: { type: string, description: 'The field manager. It is a tool, and seldom a person.' }
+                        by: { type: string, description: 'The field manager, if it is certain and a known tool. Another one can have the name of a person, so it is not named.' }
                         source: { type: string, enum: [creation-time, event, status, managed-fields], description: Where the time comes from. }
                         hint: { type: boolean, description: True when the time or the kind of change is not certain. }
                   undated:
