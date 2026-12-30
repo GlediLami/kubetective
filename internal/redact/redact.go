@@ -399,6 +399,8 @@ var identityKeys = map[string]string{
 	"holders":          "workload",
 	"port_holders":     "workload",
 	"scaled_to_zero":   "workload",
+	"queue":            "workload",
+	"managed_by":       "workload",
 	"operator":         "workload",
 	"link":             "workload",
 	"cr_name":          "workload",
@@ -411,6 +413,8 @@ var structuralKeys = map[string]bool{
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
 	"health": true, "sync": true, "controller": true,
 	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "field": true, "blocked_direction": true,
+	"queue_state": true, "queue_reason": true, "scaled_down_by": true, "scaled_down_until": true,
+	"refused_api": true, "refused_for": true,
 }
 
 func (r *Redactor) payload(p map[string]any) map[string]any {

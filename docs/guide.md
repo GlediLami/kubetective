@@ -84,7 +84,7 @@ There are 33 analyzers:
   permission (RBAC), a program for another CPU, and a GPU that is missing or full.
 - **Pods that do not start:** image pulls, missing Secrets and ConfigMaps, blocked
   init containers, scheduling, PVC binding, volumes that cannot be attached,
-  network setup (CNI), suspended Jobs, and pods refused by a quota, a policy or a webhook.
+  network setup (CNI), suspended Jobs, Jobs that wait in a Kueue queue, and pods refused by a quota, a policy or a webhook.
   For a pending pod it names the reason: a GPU that no node offers or that others
   use, a request larger than every node, a label, a taint, a cordoned node, a host port, a
   scheduling gate.
@@ -96,7 +96,7 @@ There are 33 analyzers:
 - **Nodes:** pressure, evictions, and nodes that stopped answering.
 - **Services:** selectors and ports that match nothing, load balancers without an
   address, broken upstream services, calls to a port the service does not have, services
-  whose workload is scaled to 0, HPA limits, autoscalers that cannot read their
+  whose workload is scaled to 0 (and [who did that on purpose](#paused-on-purpose)), HPA limits, autoscalers that cannot read their
   metric, readiness gates and DNS.
 - **Traffic from outside:** an Ingress, HTTPRoute or Gateway that points at a missing
   service, port or class, or that no controller accepts, and cert-manager certificates
@@ -121,6 +121,48 @@ Evidence comes from Kubernetes, Prometheus, Loki, Git, Flux and Argo CD.
 KubeTective runs as a CLI, a `kubectl` plugin, a web console with a REST API (`serve`) or an MCP
 server (`mcp`). Every investigation is saved as a JSONL record under
 `~/.kubetective/incidents`, so it can be replayed or turned into a test case.
+
+### Paused on purpose
+
+Some workloads do not run because a controller holds them back. Then the report names the
+controller, and it does not advise to start the workload by hand.
+
+**Jobs in a queue.** A suspended Job with the label `kueue.x-k8s.io/queue-name` waits for
+[Kueue](https://kueue.sigs.k8s.io). The report names the queue. The reason comes from the
+Workload that Kueue made for the Job:
+
+```
+ROOT CAUSE
+  job/prod/train waits in the Kueue queue team-a: couldn't assign flavors to pod set main: insufficient unused quota for cpu in flavor default-flavor, 4 more needed
+
+RECOMMENDATION
+  wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job [LOW] - Kueue starts the Job when the queue admits it - resuming it by hand goes around the queue
+```
+
+It also tells apart a Job that Kueue stopped, one that waits for an admission check, and one
+that Kueue deactivated. A suspended Job with another controller in `spec.managedBy` is
+reported with the name of that controller. A suspended Job without any of these gets the
+advice to resume it, if it is meant to run.
+
+**Workloads at 0 replicas.** These marks say that a tool did it on purpose:
+
+| Tool | Mark |
+|---|---|
+| [dependency-watchdog](https://github.com/gardener/dependency-watchdog/blob/master/docs/concepts/prober.md) of Gardener | annotation `dependency-watchdog.gardener.cloud/meltdown-protection-active` on the workload |
+| [kube-downscaler](https://github.com/caas-team/py-kube-downscaler) | annotation `downscaler/original-replicas` on the workload |
+| [KEDA](https://keda.sh/docs/latest/concepts/scaling-deployments/#pausing-autoscaling) | annotation `autoscaling.keda.sh/paused-replicas: "0"` on the ScaledObject |
+
+```
+ROOT CAUSE
+  Service prices has no pods, because deployment/prices is scaled to 0. dependency-watchdog did that on purpose. It scales it up again when the nodes renew their leases at the API server
+```
+
+Without a mark, the report says that the workload is scaled to 0, and nothing about the
+reason.
+
+The [cluster role](../deploy/rbac.yaml) lets KubeTective list the Workloads of Kueue and the
+ScaledObjects of KEDA. Without that right the verdict still names the queue, and the report
+lists what it could not read under "Evidence gaps".
 
 ## How the score works
 
@@ -151,6 +193,10 @@ the change. It runs only with `--apply <action-id> --yes`.
   or by the name of a host the pod calls. The kubelet and the operator use other names
   sometimes, and then there is no link. The [cluster role](../deploy/rbac.yaml) does not
   include your custom resources. Add the groups you use.
+- A Job in a queue is recognised by the label of Kueue or by `spec.managedBy`. Other queue
+  systems that suspend a Job without a mark look like a person did it.
+- KEDA also scales to 0 when there is no work. That is not marked, so the report only says
+  that the workload is scaled to 0.
 - Causes that only the log names need the log. `kubetective scan` does not read logs, so it says
   "crash loop" where `investigate` says more.
 - A GPU is known by what the node offers. Broken drivers show only as a GPU that is missing,

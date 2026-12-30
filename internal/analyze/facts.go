@@ -293,7 +293,19 @@ type Dependency struct {
 	RootService string
 	// ScaledToZero is the workload behind the service, when it has no replicas.
 	ScaledToZero string
-	Observation  model.Observation
+	// OnPurpose says which controller did that, or "".
+	OnPurpose   string
+	Observation model.Observation
+}
+
+// OnPurpose says which controller scaled a workload to 0 and when that ends, or
+// "" when no controller left its mark.
+func OnPurpose(o model.Observation) string {
+	by := str(o.Payload, "scaled_down_by")
+	if by == "" {
+		return ""
+	}
+	return strings.TrimSuffix(by+" did that on purpose. "+str(o.Payload, "scaled_down_until"), ". ")
 }
 
 // BlockedDependencies returns, per pod, the services it calls that a
@@ -373,6 +385,7 @@ func DeadDependencies(obs []model.Observation) map[string][]Dependency {
 			FailingReason: str(o.Payload, "failing_reason"),
 			RootService:   str(o.Payload, "root_service"),
 			ScaledToZero:  str(o.Payload, "scaled_to_zero"),
+			OnPurpose:     OnPurpose(o),
 			Observation:   o,
 		})
 	}

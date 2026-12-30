@@ -98,6 +98,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if d.ScaledToZero != "" {
 			c.For("scaled", fmt.Sprintf("%s behind service %s is scaled to 0", d.ScaledToZero, d.Service), score.WeightCorroborating)
 		}
+		if d.OnPurpose != "" {
+			c.For("onpurpose", d.OnPurpose, score.WeightContextual)
+		}
 		if d.RootService != "" {
 			c.For("root", fmt.Sprintf("%s in turn waits for service %s, which is also down", d.Service, d.RootService), score.WeightContextual)
 		}
@@ -147,7 +150,11 @@ func Claim(d analyze.Dependency) string {
 	}
 	s := fmt.Sprintf("Upstream dependency: service %s has no ready endpoints", d.Service)
 	if d.ScaledToZero != "" {
-		return s + fmt.Sprintf(", because %s is scaled to 0", d.ScaledToZero)
+		s += fmt.Sprintf(", because %s is scaled to 0", d.ScaledToZero)
+		if d.OnPurpose != "" {
+			s += ". " + d.OnPurpose
+		}
+		return s
 	}
 	if d.RootService != "" {
 		return s + fmt.Sprintf(", because it waits for service %s, which is also down", d.RootService)

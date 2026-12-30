@@ -1,6 +1,7 @@
 package recommend
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/GlediLami/kubetective/internal/model"
@@ -82,4 +83,30 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+// The advice for what is paused on purpose depends on the evidence, and only on
+// the last part of its id.
+func TestPausedOnPurpose(t *testing.T) {
+	advice := func(cat model.HypothesisCategory, evidence ...string) string {
+		h := &model.Hypothesis{ID: "x.api", Category: cat, Score: &model.ScoreBreakdown{Score: 0.9}, Evidence: evidence}
+		return ForTop(h, model.ResourceRef{Kind: "job", Name: "api"})[0].Action
+	}
+	for _, c := range []struct {
+		cat      model.HypothesisCategory
+		evidence []string
+		want     string
+	}{
+		{model.CatSuspended, []string{"suspended.api.flag"}, "set spec.suspend to false"},
+		{model.CatSuspended, []string{"suspended.api.queue.flag"}, "set spec.suspend to false"}, // the Job is called api.queue
+		{model.CatSuspended, []string{"suspended.api.flag", "suspended.api.queue"}, "wait for the queue"},
+		{model.CatSuspended, []string{"suspended.api.flag", "suspended.api.queue", "suspended.api.deactivated"}, "spec.active"},
+		{model.CatScaledDown, []string{"service.api.scaled"}, "scale the workload up"},
+		{model.CatScaledDown, []string{"service.api.scaled", "service.api.onpurpose"}, "do not scale it up by hand"},
+		{model.CatUpstream, []string{"upstream.api.onpurpose"}, "do not scale it up by hand"},
+	} {
+		if got := advice(c.cat, c.evidence...); !strings.Contains(got, c.want) {
+			t.Errorf("%v: %q, want %q", c.evidence, got, c.want)
+		}
+	}
 }

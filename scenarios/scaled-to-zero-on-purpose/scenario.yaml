@@ -1,0 +1,20 @@
+name: scaled-to-zero-on-purpose
+description: >-
+  A service has no pods, because the dependency-watchdog of Gardener scaled its
+  Deployment to 0 and marked it.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_paused_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The dependency-watchdog scaled the Deployment to 0 on purpose, to protect the
+    nodes.
+  top_hypothesis_category: scaled-to-zero
+  min_score: 0.85
+  expected_finding_analyzers: [service]
+  expected_status: NOENDPOINTS
+mutations:
+  - name: without-the-service
+    reason: >-
+      There is no pod to look at.
+    remove_kinds: [service.state]
+    expect_category: "-"

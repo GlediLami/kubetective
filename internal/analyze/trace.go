@@ -268,6 +268,12 @@ var traceRules = map[string]traceRule{
 	"readinessgate.gate":       {onSelf, kind("pod.state")},
 	"readinessgate.containers": {onSelf, kind("pod.state")},
 	"suspended.flag":           {onSelf, kind("job.state", "cronjob.state")},
+	"suspended.queue":          {onSelf, kind("job.state")},
+	"suspended.reason":         {onSelf, kind("job.state")},
+	"suspended.deactivated":    {onSelf, kind("job.state")},
+	"suspended.managedby":      {onSelf, kind("job.state")},
+	"suspended.replicas":       {onSelf, kind("deployment.state", "workload.state")},
+	"suspended.onpurpose":      {onSelf, kind("deployment.state", "workload.state")},
 	"logcause.broken":          {onSelf, anyOf(kind("container.running", "pod.state"), waiting)},
 
 	"rollout.pods":   {anywhere, anyOf(failing, kind("container.running", "container.waiting", "pod.state"))},
@@ -307,8 +313,10 @@ var traceRules = map[string]traceRule{
 	"hpa.replicas": {onSelf, kind("hpa.state")},
 	"hpa.pods":     {anywhere, anyOf(failing, kind("container.running"))},
 
-	"service.scaled": {onSelf, kind("service.state")},
-	"service.port":   {onSelf, kind("service.state")},
+	"service.scaled":     {onSelf, kind("service.state")},
+	"service.onpurpose":  {onSelf, kind("service.state")},
+	"upstream.onpurpose": {onSelf, kind("dependency.state")},
+	"service.port":       {onSelf, kind("service.state")},
 
 	"dns.events":  {anywhere, dnsEvent},
 	"dns.coredns": {anywhere, coreDNS},

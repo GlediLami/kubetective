@@ -48,6 +48,9 @@ func (c *run) ownedState(ctx context.Context, kind, ns, name string, w api.Windo
 			}
 			out.uid, created = o.UID, o.CreationTimestamp
 			payload["desired_replicas"], payload["replicas"] = desired, o.Status.Replicas
+			if desired == 0 {
+				c.onPurpose(ctx, lower, ns, name, o.Annotations).record(payload)
+			}
 			if o.Status.UpdateRevision != "" && o.Status.UpdateRevision != o.Status.CurrentRevision {
 				payload["rollout_pending"], payload["updated_replicas"] = true, o.Status.UpdatedReplicas
 				payload["strategy"] = string(o.Spec.UpdateStrategy.Type)
@@ -156,60 +159,71 @@ func (c *run) pausedChanges(ctx context.Context, dep *appsv1.Deployment) []map[s
 	return manifest.TemplateDiff(&cur.Spec.Template, &dep.Spec.Template)
 }
 
-// deploymentState is deploymentStateObservation plus what a pause holds back.
+// deploymentState is deploymentStateObservation plus what a pause holds back, and
+// who scaled it to 0.
 func (c *run) deploymentState(ctx context.Context, dep *appsv1.Deployment, res model.ResourceRef, ref model.SourceRef) model.Observation {
 	o := deploymentStateObservation(dep, res, ref, c.now)
-	if !dep.Spec.Paused {
+	zero := dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0
+	if !dep.Spec.Paused && !zero {
 		return o
 	}
-	o.Payload["paused"] = true
-	if diff := c.pausedChanges(ctx, dep); len(diff) > 0 {
-		o.Payload["changes"] = diff
+	if zero {
+		c.onPurpose(ctx, "deployment", dep.Namespace, dep.Name, dep.Annotations).record(o.Payload)
+	}
+	if dep.Spec.Paused {
+		o.Payload["paused"] = true
+		if diff := c.pausedChanges(ctx, dep); len(diff) > 0 {
+			o.Payload["changes"] = diff
+		}
 	}
 	return collect.NewObservation(o.Kind, ref, o.Timestamp, res, o.Payload, 1.0)
 }
 
-// scaledToZero names the workload behind a selector that has no pods because it
-// is scaled to 0, or "".
-func (c *run) scaledToZero(ctx context.Context, ns string, selector map[string]string) string {
+// scaledToZero adds the workload behind a selector that has no pods because it
+// is scaled to 0, and who did that when it is known.
+func (c *run) scaledToZero(ctx context.Context, ns string, selector map[string]string, payload map[string]any) {
 	if len(selector) == 0 {
-		return ""
+		return
 	}
 	list, ok := c.sizes[ns]
 	if !ok {
 		if deps, err := c.client.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{Limit: podListCap}); err == nil {
 			for i := range deps.Items {
 				d := &deps.Items[i]
-				list = append(list, workloadSize{"deployment/" + d.Name, d.Spec.Template.Labels, d.Spec.Replicas != nil && *d.Spec.Replicas == 0})
+				list = append(list, workloadSize{"deployment", d.Name, d.Spec.Template.Labels, d.Annotations, d.Spec.Replicas != nil && *d.Spec.Replicas == 0})
 			}
 		}
 		if sets, err := c.client.AppsV1().StatefulSets(ns).List(ctx, metav1.ListOptions{Limit: podListCap}); err == nil {
 			for i := range sets.Items {
 				s := &sets.Items[i]
-				list = append(list, workloadSize{"statefulset/" + s.Name, s.Spec.Template.Labels, s.Spec.Replicas != nil && *s.Spec.Replicas == 0})
+				list = append(list, workloadSize{"statefulset", s.Name, s.Spec.Template.Labels, s.Annotations, s.Spec.Replicas != nil && *s.Spec.Replicas == 0})
 			}
 		}
 		c.sizes[ns] = list
 	}
-	found := ""
-	for _, w := range list {
+	var found *workloadSize
+	for i := range list {
+		w := &list[i]
 		if !labelsMatch(selector, w.labels) {
 			continue
 		}
 		if !w.zero {
-			return "" // another one should have pods (blue and green)
+			return // another one should have pods (blue and green)
 		}
-		if found == "" {
-			found = w.name
+		if found == nil {
+			found = w
 		}
 	}
-	return found
+	if found != nil {
+		payload["scaled_to_zero"] = found.kind + "/" + found.name
+		c.onPurpose(ctx, found.kind, ns, found.name, found.annotations).record(payload)
+	}
 }
 
 type workloadSize struct {
-	name   string
-	labels map[string]string
-	zero   bool
+	kind, name          string
+	labels, annotations map[string]string
+	zero                bool
 }
 
 // apiGroupRE finds "legacy.example.com/v1" in the condition of a namespace.

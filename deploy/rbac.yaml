@@ -11,7 +11,8 @@
 #   disruption budgets, API services, custom resource definitions,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
 #   plus CRDs: Flux Kustomization/HelmRelease, ArgoCD Application, Gateway API
-#   Gateway/HTTPRoute, cert-manager Certificate.
+#   Gateway/HTTPRoute, cert-manager Certificate, Kueue Workload, KEDA
+#   ScaledObject.
 #
 # Secrets are not on the list. A missing Secret is found in the kubelet's own
 # event, and kubetective never reads one. The expiry of a TLS certificate comes
@@ -92,6 +93,12 @@ rules:
   - apiGroups: ["argoproj.io"]
     resources: ["applications"]
     verbs: ["get", "list"]
+  - apiGroups: ["kueue.x-k8s.io"]
+    resources: ["workloads"] # why a queue has not started a Job
+    verbs: ["list"]
+  - apiGroups: ["keda.sh"]
+    resources: ["scaledobjects"] # whether KEDA was told to keep a workload at 0
+    verbs: ["list"]
 ---
 # Remediation verbs are namespaced: bind the Role in each namespace where
 # kubetective is allowed to roll back or restart workloads (example below

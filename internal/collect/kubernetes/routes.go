@@ -41,8 +41,8 @@ const (
 	maxRouteBackends = 5
 )
 
-// WithDynamic adds a client for resources that are not built in: the Gateway API
-// and cert-manager. Without one, or without their CRDs, they are skipped.
+// WithDynamic adds a client for resources that are not built in: the Gateway API,
+// cert-manager, Kueue and KEDA. Without one, or without their CRDs, they are skipped.
 func (c *Collector) WithDynamic(dyn dynamic.Interface) *Collector {
 	c.dyn = dyn
 	return c

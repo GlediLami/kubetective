@@ -327,9 +327,7 @@ func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res m
 			}
 			if ready == 0 {
 				if len(c.podsSelectedBy(ctx, svc)) == 0 {
-					if w := c.scaledToZero(ctx, svc.Namespace, svc.Spec.Selector); w != "" {
-						payload["scaled_to_zero"] = w
-					}
+					c.scaledToZero(ctx, svc.Namespace, svc.Spec.Selector, payload)
 				}
 				bad, reason := c.failingPodBehind(ctx, svc)
 				if bad != nil {

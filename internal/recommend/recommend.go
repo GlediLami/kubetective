@@ -200,6 +200,9 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 		},
 	}
 	r, ok := table[h.Category]
+	if p, paused := onPurpose(h); paused {
+		r, ok = p, true
+	}
 	if h.Action != "" { // a custom rule brings its own
 		r, ok = rule{Action: h.Action, Risk: model.RiskMedium, Reason: "from your rule for this cause"}, true
 	}
@@ -213,6 +216,44 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 		Reason:   r.Reason,
 		Evidence: h.Evidence,
 	}}
+}
+
+// onPurpose replaces the advice when the evidence says that a queue or a
+// controller holds the workload back. Starting it by hand is wrong then.
+func onPurpose(h *model.Hypothesis) (rule, bool) {
+	rules := []struct {
+		key string
+		rule
+	}{
+		{"deactivated", rule{
+			Action: "fix what the cause names, then set spec.active of its Kueue Workload to true. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "Kueue does not queue a deactivated Workload again on its own",
+		}},
+		{"queue", rule{
+			Action: "wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "Kueue starts the Job when the queue admits it - resuming it by hand goes around the queue",
+		}},
+		{"managedby", rule{
+			Action: "ask the controller named in spec.managedBy, and read its log. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "that controller decides when the Job runs, and the one built into Kubernetes leaves the Job alone",
+		}},
+		{"onpurpose", rule{
+			Action: "find out why the controller named in the cause scaled it to 0, and do not scale it up by hand",
+			Risk:   model.RiskLow,
+			Reason: "it is at 0 on purpose - scaling it up works against the controller that did it",
+		}},
+	}
+	for _, r := range rules {
+		for _, id := range h.Evidence {
+			if strings.HasSuffix(id, "."+r.key) {
+				return r.rule, true
+			}
+		}
+	}
+	return rule{}, false
 }
 
 type rule struct {

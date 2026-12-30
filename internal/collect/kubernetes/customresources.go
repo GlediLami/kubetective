@@ -402,6 +402,9 @@ func (c *run) brokenOperator(ctx context.Context, o customObject) (name, problem
 			continue
 		}
 		if d.Spec.Replicas != nil && *d.Spec.Replicas == 0 {
+			if m := c.onPurpose(ctx, "deployment", d.Namespace, d.Name, d.Annotations); m != nil {
+				return d.Namespace + "/" + d.Name, "scaled to 0 on purpose by " + m.tool
+			}
 			return d.Namespace + "/" + d.Name, "scaled to 0"
 		}
 		problem = "no pod is available"

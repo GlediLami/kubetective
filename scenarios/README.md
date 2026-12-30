@@ -181,6 +181,12 @@ Eight more come from `TestWorkloadScenarios` in
 The messages in them are written after real ones. `hack/smoke-container.sh` makes the
 quota, load balancer, command, Job and namespace cases happen in a real kind cluster.
 
+Two come from `TestPausedScenarios` in `internal/cli/diagnose_paused_test.go`.
+`suspended-kueue` is a Job that waits for quota in a Kueue queue, and
+`scaled-to-zero-on-purpose` is a Deployment that the dependency-watchdog of Gardener
+scaled to 0. `live-job-suspended` and `live-service-scaled-down` are the same cases
+without a queue and without a mark. There the advice to start them is right.
+
 `unexplained-not-ready` checks that the engine says `UNKNOWN` when nothing in the
 record names a cause.
 

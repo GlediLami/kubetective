@@ -639,7 +639,7 @@ components:
       required: [description, category]
       properties:
         description: { type: string }
-        category: { type: string, examples: [permission, collector-down, no-metrics, analyzer-error] }
+        category: { type: string, examples: [permission, collector-down, no-metrics, analyzer-error, read-refused] }
         expected: { type: string }
 
     Recommendation:
