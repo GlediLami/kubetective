@@ -33,6 +33,7 @@ type deadPod struct {
 	repeats      bool          // it can be one of a loop
 	ran          time.Duration // from its creation to its end
 	revision     string        // of its workload
+	overLimit    string        // the text of the kubelet when it was a limit of the pod
 }
 
 func deadPodOf(p *corev1.Pod, w model.ResourceRef, reason string, old bool) deadPod {
@@ -41,10 +42,30 @@ func deadPodOf(p *corev1.Pod, w model.ResourceRef, reason string, old bool) dead
 	if k8scollect.EndedByNode(p) {
 		d.node = p.Spec.NodeName
 	}
+	if p.Status.Reason == k8scollect.ReasonEvicted && analyze.EvictedByOwnLimit(p.Status.Message) {
+		d.overLimit = p.Status.Message
+	}
 	if len(p.OwnerReferences) > 0 {
 		d.owner = p.OwnerReferences[0]
 	}
 	return d
+}
+
+// ownLoop is the sentence about a workload that failed by its own limit again and again
+// before something else, such as a dead node, stopped it.
+func ownLoop(w model.ResourceRef, pods []deadPod, now time.Time) string {
+	var fails []analyze.Fail
+	message := ""
+	for _, d := range pods {
+		if d.overLimit == "" {
+			continue
+		}
+		if message == "" {
+			message = d.overLimit
+		}
+		fails = append(fails, analyze.Fail{Born: now.Sub(d.born), Stopped: now.Sub(d.stopped), Ago: now.Sub(d.at)})
+	}
+	return analyze.OwnLoop(w.String(), fails, message)
 }
 
 type fate int

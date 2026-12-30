@@ -59,7 +59,7 @@ func (c *run) skippedRuns(ctx context.Context, cj *batchv1.CronJob, runs []*batc
 	}
 	skipped := int64(0)
 	for _, ev := range c.cronEvents(ctx, cj, "JobAlreadyActive") {
-		first, last := ev.FirstTimestamp.Time, eventTime(&ev)
+		first, last := ev.FirstTimestamp.Time, EventTime(&ev)
 		switch {
 		case last.Before(active.CreationTimestamp.Time):
 		case first.Before(active.CreationTimestamp.Time):
@@ -94,7 +94,7 @@ func (c *run) replacedRuns(ctx context.Context, cj *batchv1.CronJob, p map[strin
 	var first time.Time
 	for _, ev := range c.cronEvents(ctx, cj, "SuccessfulDelete") {
 		stopped += int64(max(ev.Count, 1))
-		if t := eventTime(&ev); first.IsZero() || t.Before(first) {
+		if t := EventTime(&ev); first.IsZero() || t.Before(first) {
 			first = t
 		}
 	}

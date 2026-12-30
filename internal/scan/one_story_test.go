@@ -59,6 +59,33 @@ func TestALoopIsNotInTheLineOfItsNode(t *testing.T) {
 	}
 }
 
+// The pods of a StatefulSet are gone when a scan looks, and the events still name the node.
+func TestEvictionsOfPodsThatAreGone(t *testing.T) {
+	for message, want := range map[string]bool{fmt.Sprintf(lowMemory, "20Mi"): true, `Usage of EmptyDir volume "tmp" exceeds the limit "10Mi". `: false} {
+		objs := append(losing("a", fmt.Sprintf(lowMemory, "20Mi"), time.Minute, 1), losing("b", fmt.Sprintf(lowMemory, "20Mi"), time.Minute, 1)...)
+		for _, o := range kubeletOnly(setWith(2*time.Minute, 2*time.Minute, 1, message)) {
+			if e, ok := o.(*corev1.Event); ok {
+				e.Source.Host = "node-a"
+			}
+			objs = append(objs, o)
+		}
+		if s := textOf(scanObjects(t, Options{}, objs...)); strings.Contains(s, "node node-a evicted pods of 3 workloads (memory), the last one 2 minutes ago: deployment/prod/a, deployment/prod/b, statefulset/prod/db") != want {
+			t.Errorf("%s", s)
+		}
+	}
+}
+
+// A workflow is done when its pod ends with 0. Only a workload without an end is not.
+func TestAWorkflowPodThatEndsWithZero(t *testing.T) {
+	for kind, want := range map[string]int{"Workflow": 0, "ReplicationController": 1} {
+		p := pod("flow-1", owner(kind, "flow"), evicted(2*time.Minute))
+		p.Status.Phase = corev1.PodSucceeded
+		if r := scanObjects(t, Options{}, p); len(r.Items) != want {
+			t.Errorf("%s: %s", kind, textOf(r))
+		}
+	}
+}
+
 func TestOneStoryWithAGroup(t *testing.T) {
 	objs := fleet()
 	for i, o := range objs {

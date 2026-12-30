@@ -34,7 +34,6 @@ func WithoutPast(target model.ResourceRef, obs []model.Observation) (kept []mode
 	}
 	past := map[string][]string{} // node to the pods that it ended
 	var nodes []string
-	evicted := evictions(obs)
 	for _, o := range obs {
 		n := str(o.Payload, "node")
 		if o.Kind != "pod.state" || n == "" || stays[n] {
@@ -43,9 +42,7 @@ func WithoutPast(target model.ResourceRef, obs []model.Observation) (kept []mode
 		if _, ok := past[n]; !ok {
 			nodes, past[n] = append(nodes, n), nil
 		}
-		msg, byEvent := evicted[o.Resource]
-		byNode := o.Payload["ended_by_node"] == true || isOver(o) && byEvent && !EvictedByOwnLimit(msg)
-		if byNode && !pods[o.Resource.String()] {
+		if o.Payload["ended_by_node"] == true && !pods[o.Resource.String()] {
 			past[n] = append(past[n], o.Resource.Name)
 		}
 	}
@@ -140,14 +137,26 @@ func AlsoFails(top *model.Hypothesis, obs []model.Observation) string {
 		fails[w] = append(fails[w], Fail{Born: time.Duration(born) * time.Second, Stopped: time.Duration(stopped) * time.Second, Ago: ago})
 	}
 	for _, w := range order {
-		last := slices.MinFunc(fails[w], func(a, b Fail) int { return int(a.Ago - b.Ago) }).Ago
-		since := slices.Clone(fails[w])
-		for i := range since {
-			since[i] = Fail{since[i].Born - last, since[i].Stopped - last, since[i].Ago - last}
+		if s := OwnLoop(w, fails[w], said[w]); s != "" {
+			return s
 		}
-		if l, yes := KeepsFailing(since); yes {
-			return ownLoop(l.N, w, last, said[w])
-		}
+	}
+	return ""
+}
+
+// OwnLoop is what to say when the pods of a workload failed one after the other by a limit
+// of their own, up to the last one. message is the text of the kubelet.
+func OwnLoop(workload string, fails []Fail, message string) string {
+	if len(fails) == 0 {
+		return ""
+	}
+	last := slices.MinFunc(fails, func(a, b Fail) int { return int(a.Ago - b.Ago) }).Ago
+	since := slices.Clone(fails)
+	for i, f := range since {
+		since[i] = Fail{f.Born - last, f.Stopped - last, f.Ago - last}
+	}
+	if l, yes := KeepsFailing(since); yes {
+		return ownLoop(l.N, workload, last, message)
 	}
 	return ""
 }

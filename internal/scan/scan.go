@@ -98,6 +98,7 @@ type Item struct {
 	unread    []string            // what its investigation could not read
 	noLog     string              // the cause without log text
 	repeats   string              // it loses one pod after the other, and is ready in between
+	ownLoop   string              // the same by its own limit, until something else stopped it
 	slow      bool                // that happens only now and then
 	back      *back               // it crashed, and is ready again
 	nextNoLog string              // the next step without log text
@@ -335,6 +336,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 	stuck := map[string]*Item{} // deletions that do not finish, by workload
 	pressed := pressure{}
 	dead := map[string][]deadPod{} // pods in phase Failed, by workload
+	var stopped []*corev1.Pod      // ended with 0, and only an event can say why
 	for next := ""; ; {
 		list, err := client.CoreV1().Pods(opt.Namespace).List(ctx, metav1.ListOptions{Limit: pageSize, Continue: next})
 		if err != nil {
@@ -364,6 +366,10 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				groups[w.String()] = g
 			}
 			tries.see(p, opt.Now)
+			if k8scollect.NeverDone(p) {
+				stopped = append(stopped, p)
+				continue
+			}
 			if p.Status.Phase == corev1.PodSucceeded {
 				g.healthy++
 				continue
@@ -413,6 +419,20 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 			break
 		}
 	}
+	if len(stopped) > 0 {
+		events, _ := eventsAbout(ctx, client, opt, k8scollect.ReasonEvicted) // lostByController says when that is refused
+		for _, p := range stopped {
+			w := k8scollect.WorkloadOf(p)
+			q := k8scollect.AsEvicted(p, events)
+			if q == p {
+				groups[w.String()].healthy++
+				continue
+			}
+			reason, old := problem(q, opt)
+			dead[w.String()] = append(dead[w.String()], deadPodOf(q, w, reason, old))
+			pressed.see(w, q, opt)
+		}
+	}
 	after := controllers{ctx, client, opt.Namespace, tries}
 	ended := map[string][]string{} // workloads that are fine again, by the node that ended their pod
 	for k, pods := range dead {
@@ -420,6 +440,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 		var done, again []deadPod
 		// The latest one has the most to say, such as its events.
 		slices.SortStableFunc(pods, func(a, b deadPod) int { return b.at.Compare(a.at) })
+		g.ownLoop = ownLoop(g.Target, pods, opt.Now)
 		for _, d := range pods {
 			switch f := after.fate(g.Target, d); {
 			case f == replaced:
@@ -457,7 +478,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 			}
 		}
 	}
-	if !lostByController(ctx, client, groups, opt) {
+	if !lostByController(ctx, client, groups, pressed, opt) {
 		res.unchecked = append(res.unchecked, "events")
 	}
 	var refused bool
@@ -604,6 +625,12 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 	}
 	if it.slow {
 		it.Severity = model.SevWarning
+	}
+	if it.ownLoop != "" && (it.Category == model.CatNodeDown || it.Category == model.CatNode && !analyze.BlamesConsumer(it.Cause)) && !analyze.Repeats(it.Cause) {
+		it.Cause += ". " + it.ownLoop
+		if it.noLog != "" {
+			it.noLog += ". " + it.ownLoop
+		}
 	}
 	if it.repeats != "" && !analyze.Repeats(it.Cause) {
 		it.Cause += ". " + it.repeats

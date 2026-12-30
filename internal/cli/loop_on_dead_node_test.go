@@ -40,6 +40,10 @@ func TestADeadNodeDoesNotHideALoop(t *testing.T) {
 			if strings.Contains(res.Incident.Note, also) != c.want || c.want && !strings.Contains(res.Incident.Note, "5 of its pods") {
 				t.Errorf("note %q", res.Incident.Note)
 			}
+			r, text := scanOf(t, cluster(append(objs, own...)), nil)
+			if len(r.Items) != 1 || r.Items[0].Category != model.CatNodeDown || strings.Count(text, also) != map[bool]int{true: 1}[c.want] {
+				t.Errorf("%s", text)
+			}
 			var b strings.Builder
 			if err := writeShort(&b, res, nil); err != nil || strings.Contains(b.String(), "NOTE: "+also) != c.want {
 				t.Errorf("%v\n%s", err, b.String())

@@ -23,7 +23,11 @@ const maxFailedPods = 3
 // oldest are read in full. The others count, with what the list says about them.
 func (c *run) collectPods(ctx context.Context, scope *collect.ScopePlan, pods []*corev1.Pod) (obs []model.Observation, refs []model.SourceRef) {
 	failed := map[model.ResourceRef][]*corev1.Pod{}
-	for _, p := range pods {
+	listed := map[*corev1.Pod]*corev1.Pod{}
+	pods = slices.Clone(pods)
+	for i, p := range pods {
+		p = c.asEvicted(ctx, p)
+		listed[p], pods[i] = pods[i], p
 		if p.Status.Phase == corev1.PodFailed {
 			w := WorkloadOf(p)
 			failed[w] = append(failed[w], p)
@@ -46,7 +50,7 @@ func (c *run) collectPods(ctx context.Context, scope *collect.ScopePlan, pods []
 	var short []model.Observation
 	for _, p := range pods {
 		if brief[p] {
-			short = append(short, c.briefly(ctx, p)...)
+			short = append(short, c.briefly(ctx, p, listed[p])...)
 			continue
 		}
 		if o, r, err := c.collectPod(ctx, scope, p.Namespace, p.Name); err == nil { // it may be deleted by now
@@ -67,10 +71,10 @@ func ownedPods(pods []corev1.Pod, kind string, uid types.UID) (out []*corev1.Pod
 
 // briefly asks for nothing that belongs to this pod alone. What its containers were given
 // is in the list too.
-func (c *run) briefly(ctx context.Context, pod *corev1.Pod) []model.Observation {
+func (c *run) briefly(ctx context.Context, pod, listed *corev1.Pod) []model.Observation {
 	res := model.ResourceRef{Kind: "pod", Namespace: pod.Namespace, Name: pod.Name}
 	ref := model.SourceRef{System: "k8s", Query: "list pods"}
-	obs := append([]model.Observation{podStateObservation(pod, res, ref, c.now)}, c.ownerChainObservations(ctx, pod, res, ref)...)
+	obs := append([]model.Observation{endedAs(podStateObservation(pod, res, ref, c.now), listed)}, c.ownerChainObservations(ctx, pod, res, ref)...)
 	for i, list := range [][]corev1.Container{pod.Spec.Containers, pod.Spec.InitContainers} {
 		for j := range list {
 			if o := containerStateObservation(pod, &list[j], res, ref, i == 1, c.now); o.Kind == "container.terminated" {

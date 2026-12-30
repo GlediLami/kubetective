@@ -288,7 +288,9 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 	}}
 	c.noteOwner("pod", ns, name, pod.ObjectMeta)
 	res := model.ResourceRef{Kind: "pod", Namespace: ns, Name: name}
-	state := podStateObservation(pod, res, refs[0], c.now)
+	listed := pod
+	pod = c.asEvicted(ctx, listed)
+	state := endedAs(podStateObservation(pod, res, refs[0], c.now), listed)
 	if l := c.injectedRefs(ctx, pod); len(l) > 0 {
 		state.Payload["injected_refs"] = l
 		state = collect.NewObservation(state.Kind, state.Source, state.Timestamp, res, state.Payload, 1.0)
@@ -907,7 +909,7 @@ func (c *run) eventsFor(ctx context.Context, ns, kind, name string, w api.Window
 		if ev.InvolvedObject.Kind != kind || ev.InvolvedObject.Name != name {
 			continue
 		}
-		ts := eventTime(ev)
+		ts := EventTime(ev)
 		if !w.Contains(ts) {
 			continue
 		}
@@ -1388,7 +1390,7 @@ func ownedBy(refs []metav1.OwnerReference, kind string, uid types.UID) bool {
 	return false
 }
 
-func eventTime(ev *corev1.Event) time.Time {
+func EventTime(ev *corev1.Event) time.Time {
 	if !ev.LastTimestamp.Time.IsZero() {
 		return ev.LastTimestamp.Time
 	}

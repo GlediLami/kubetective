@@ -377,10 +377,10 @@ func (c *run) losesPods(ctx context.Context, all []corev1.Pod, p *corev1.Pod, at
 	var fails []analyze.Fail
 	var tries analyze.Tries
 	for i := range all {
-		o := &all[i]
-		if WorkloadOf(o) != at || RevisionHash(o) != RevisionHash(p) {
+		if WorkloadOf(&all[i]) != at || RevisionHash(&all[i]) != RevisionHash(p) {
 			continue
 		}
+		o := c.asEvicted(ctx, &all[i])
 		age, end := c.now.Sub(o.CreationTimestamp.Time), c.now.Sub(FailedAt(o))
 		switch {
 		case o.Status.Phase == corev1.PodSucceeded:

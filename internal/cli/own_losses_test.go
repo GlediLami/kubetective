@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -15,10 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/GlediLami/kubetective/internal/alert"
-	"github.com/GlediLami/kubetective/internal/alertgroup"
 	"github.com/GlediLami/kubetective/internal/model"
-	"github.com/GlediLami/kubetective/internal/report"
 )
 
 func underPressure(n *corev1.Node) {
@@ -156,15 +152,7 @@ func TestLossesInAnswersToManyAlerts(t *testing.T) {
 		"a failed pod":  {k, pod, "used much more than it asked for"},
 		"a StatefulSet": {db, set, "Storage limit exceeded"},
 	} {
-		p, err := alert.Parse(alert.Alertmanager, []byte(`{"alerts":[`+podAlert("api")+","+podAlert("web")+","+c.last+`]}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		ans, err := alertgroup.Run(context.Background(), p, alertgroup.Options{Investigate: answers(c.k)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		g, text := ans.Group, report.Group(ans.Group, ans.Results[0].Meta, nil)
+		g, text := alertsWith(t, c.k, podAlert("api"), podAlert("web"), c.last)
 		if len(g.Causes) != 1 || len(g.Causes[0].Explains) != 2 || len(g.NotExplained) != 1 || !strings.Contains(text, c.want) {
 			t.Errorf("%s: %s", name, text)
 		}

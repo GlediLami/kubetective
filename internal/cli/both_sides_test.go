@@ -36,6 +36,11 @@ func alertsAbout(t *testing.T, c *fake.Clientset, names ...string) (*model.Alert
 	for _, n := range names {
 		list = append(list, podAlert(n))
 	}
+	return alertsWith(t, c, list...)
+}
+
+func alertsWith(t *testing.T, c *fake.Clientset, list ...string) (*model.AlertGroup, string) {
+	t.Helper()
 	p, err := alert.Parse(alert.Alertmanager, []byte(`{"alerts":[`+strings.Join(list, ",")+`]}`))
 	if err != nil {
 		t.Fatal(err)

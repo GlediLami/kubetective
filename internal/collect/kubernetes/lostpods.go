@@ -60,7 +60,7 @@ func LostPods(events []corev1.Event, kind, ns, name string, after, now time.Time
 				slot = e.Source.Host
 			}
 			evicted[slot] = append(evicted[slot], spread(e, after, now)...)
-			if last == nil || eventTime(last).Before(eventTime(e)) {
+			if last == nil || EventTime(last).Before(EventTime(e)) {
 				last = e
 			}
 			continue
@@ -95,7 +95,7 @@ func LostPods(events []corev1.Event, kind, ns, name string, after, now time.Time
 		fails = append(fails, inARow(ago)...)
 	}
 	if l, yes := analyze.KeepsFailing(fails); yes {
-		return &Lost{l, ReasonEvicted, last.Message, hostOf(last)}
+		return &Lost{l, ReasonEvicted, last.Message, HostOf(last)}
 	}
 	// Without the reason, only the same pod or node counts. Three nodes that are shut
 	// down are three failed pods too.
@@ -111,7 +111,8 @@ func LostPods(events []corev1.Event, kind, ns, name string, after, now time.Time
 	return worst
 }
 
-func hostOf(e *corev1.Event) string {
+// HostOf is the node whose kubelet wrote the event.
+func HostOf(e *corev1.Event) string {
 	if e.Source.Host != "" {
 		return e.Source.Host
 	}
@@ -156,7 +157,7 @@ const maxSpread = 1000
 
 // spread turns an event with a count into that many times between the first and the last.
 func spread(e *corev1.Event, after, now time.Time) (ago []time.Duration) {
-	n, last := int(e.Count), eventTime(e)
+	n, last := int(e.Count), EventTime(e)
 	first := e.FirstTimestamp.Time
 	if e.Series != nil {
 		n, last = int(e.Series.Count), e.Series.LastObservedTime.Time

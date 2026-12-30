@@ -67,6 +67,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 - An alert about a machine led to the pod of the exporter that reported it.
 - A workload that is ready elsewhere got the status `NODEPRESSURE` or `EVICTED` when its old pod had ended with exit
   code 0 at the eviction.
+- A workload whose pods are evicted again and again was healthy in `scan` when its program ends with exit code 0
+  at each eviction.
 - The status could be `NODEPRESSURE` while the cause was a limit of the pod. Now both are about the same problem.
 - **Blocked drains that nobody saw:** a scan was silent when it could not read the pods behind a disruption
   budget. Now it names them as not checked. It also finds a blocked drain in a namespace with more than 1000 pods,
