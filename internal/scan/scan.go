@@ -97,6 +97,7 @@ type Item struct {
 	serves    []string            // services through which others call it
 	unread    []string            // what its investigation could not read
 	noLog     string              // the cause without log text
+	repeats   string              // it loses one pod after the other, and is ready in between
 	back      *back               // it crashed, and is ready again
 	nextNoLog string              // the next step without log text
 	key       string              // in the state file, when it is not the target
@@ -306,7 +307,9 @@ type group struct {
 	old     int // pods that failed before it
 	healthy int
 	back    []*back // pods that are ready again after a crash
-	young   *Item   // a pod that had no time to start, or a Job that tries again
+	// revisions are those of its pods that did not fail.
+	revisions []string
+	young     *Item // a pod that had no time to start, or a Job that tries again
 }
 
 // see picks the pod to investigate: one that is down rather than one that is up
@@ -373,6 +376,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 			if !old {
 				opt.seen.pod(factOf(p, w), reason, again != nil)
 			}
+			g.revisions = append(g.revisions, k8scollect.RevisionHash(p))
 			rank := 3
 			switch {
 			case strings.HasPrefix(reason, startingAt):
@@ -405,12 +409,14 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 	ended := map[string][]string{} // workloads that are fine again, by the node that ended their pod
 	for k, pods := range dead {
 		g := groups[k]
+		var done []deadPod
 		for _, d := range pods {
 			switch f := after.fate(g.Target, d); {
 			case f == replaced:
 				if d.node != "" {
 					ended[d.node] = append(ended[d.node], g.Target.String())
 				}
+				done = append(done, d)
 			case f == triesAgain:
 				opt.seen.pod(d.fact, startingAt+d.reason, false)
 				if g.young == nil {
@@ -425,6 +431,15 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				g.now++
 				g.PodsTotal++
 				g.see(3, d.reason, d.name)
+			}
+		}
+		if pods, text := keepsFailing(g, done, opt.Now); text != "" {
+			g.repeats = text
+			g.now += len(pods)
+			g.PodsTotal += len(pods)
+			g.see(3, pods[0].reason, pods[0].name)
+			for _, d := range pods {
+				opt.seen.pod(d.fact, d.reason, false)
 			}
 		}
 	}
@@ -498,7 +513,7 @@ func problem(p *corev1.Pod, opt Options) (reason string, old bool) {
 	start := opt.Now.Add(-opt.Since)
 	reason = k8scollect.PodProblem(p)
 	if p.Status.Phase == corev1.PodFailed {
-		return reason, failedAt(p).Before(start)
+		return reason, k8scollect.FailedAt(p).Before(start)
 	}
 	if (reason == "Pending" || reason == "NotReady") && opt.Now.Sub(since(p)) < analyze.StartupGrace*time.Second || reason == "NotReady" && k8scollect.StillStarting(p, opt.Now) {
 		reason = startingAt + reason
@@ -568,6 +583,12 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 		it.Confidence, it.Category = top.Score.Score, top.Category
 		it.Cause, it.noLog = redact.Scrub(top.Claim), redact.Scrub(top.WithoutLog())
 		it.setNext(res, top)
+	}
+	if it.repeats != "" {
+		it.Cause += ". " + it.repeats
+		if it.noLog != "" {
+			it.noLog += ". " + it.repeats
+		}
 	}
 }
 
@@ -758,6 +779,9 @@ func (it Item) pods(format string) string {
 	if it.PodsTotal == 0 {
 		return ""
 	}
+	if it.repeats != "" {
+		return strings.Replace(fmt.Sprintf(format, it.Pods, it.PodsTotal), "pods failing", "pods failed, ready for now", 1)
+	}
 	return fmt.Sprintf(format, it.Pods, it.PodsTotal)
 }
 
@@ -853,5 +877,3 @@ func sentences(parts []string) string {
 	}
 	return strings.Join(parts, ". ")
 }
-
-var failedAt = k8scollect.FailedAt

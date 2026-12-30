@@ -3,14 +3,13 @@ package kubernetes
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/model"
 )
@@ -69,23 +68,6 @@ func (c *run) briefly(ctx context.Context, pod *corev1.Pod) []model.Observation 
 	return append([]model.Observation{podStateObservation(pod, res, ref, c.now)}, c.ownerChainObservations(ctx, pod, res, ref)...)
 }
 
-// FailedAt is when a failed pod stopped. An evicted pod may have no container
-// statuses left, but its conditions changed when it was evicted.
-func FailedAt(p *corev1.Pod) time.Time {
-	at := p.CreationTimestamp.Time
-	for _, c := range p.Status.Conditions {
-		if c.LastTransitionTime.After(at) {
-			at = c.LastTransitionTime.Time
-		}
-	}
-	for _, s := range p.Status.ContainerStatuses {
-		if t := s.State.Terminated; t != nil && t.FinishedAt.After(at) {
-			at = t.FinishedAt.Time
-		}
-	}
-	return at
-}
-
 // EndedByNode reports a failed pod that its node ended, because it was short of something,
 // shut down or was lost. A limit of the pod itself, a preemption and a drain are no fault
 // of the node.
@@ -95,7 +77,7 @@ func EndedByNode(p *corev1.Pod) bool {
 	}
 	switch p.Status.Reason {
 	case "Evicted":
-		return !ownLimitRE.MatchString(p.Status.Message)
+		return !analyze.EvictedByOwnLimit(p.Status.Reason, p.Status.Message)
 	case "NodeLost", "NodeShutdown", "Shutdown", "Terminated":
 		return true
 	}
@@ -104,7 +86,3 @@ func EndedByNode(p *corev1.Pod) bool {
 			(c.Reason == corev1.PodReasonTerminationByKubelet || c.Reason == "DeletionByPodGC" || c.Reason == "DeletionByTaintManager")
 	})
 }
-
-// ownLimitRE matches what the kubelet says about a volume, a container or a pod that went
-// over its own limit.
-var ownLimitRE = regexp.MustCompile(`(?i)^(usage of emptydir volume|pod ephemeral local storage usage|container .+ exceeded its local ephemeral storage limit)`)

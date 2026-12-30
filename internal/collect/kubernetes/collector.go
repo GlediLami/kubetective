@@ -1047,7 +1047,10 @@ func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.Sourc
 			payload["gate_message"] = why
 		}
 	}
-	if h := revisionHash(pod); h != "" {
+	if pod.Status.Phase == corev1.PodFailed {
+		payload["failed_seconds"], payload["own_failure"] = secondsSince(FailedAt(pod), now), OwnFailure(pod)
+	}
+	if h := RevisionHash(pod); h != "" {
 		payload["revision_hash"] = h
 	}
 	if at := UnreadySince(pod); !at.IsZero() {

@@ -46,7 +46,7 @@ func (c *run) templateOf(ctx context.Context, pod *corev1.Pod) *corev1.PodTempla
 		return nil
 	}
 	o, ns := pod.OwnerReferences[0], pod.Namespace
-	key := o.Kind + "/" + ns + "/" + o.Name + "/" + revisionHash(pod)
+	key := o.Kind + "/" + ns + "/" + o.Name + "/" + RevisionHash(pod)
 	if t, ok := c.templates[key]; ok {
 		return t
 	}
@@ -66,7 +66,7 @@ func (c *run) templateOf(ctx context.Context, pod *corev1.Pod) *corev1.PodTempla
 		c.newestRevisions(ctx, o.UID, o.Kind, model.ResourceRef{Kind: strings.ToLower(o.Kind), Namespace: ns, Name: o.Name}) // fills the cache
 		for i := range c.revisions[ns] {
 			r := &c.revisions[ns][i]
-			if ownedBy(r.OwnerReferences, o.Kind, o.UID) && strings.TrimPrefix(r.Name, o.Name+"-") == revisionHash(pod) {
+			if ownedBy(r.OwnerReferences, o.Kind, o.UID) && strings.TrimPrefix(r.Name, o.Name+"-") == RevisionHash(pod) {
 				t, _ = revisionTemplate(r)
 			}
 		}

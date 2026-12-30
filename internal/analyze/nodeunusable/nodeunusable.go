@@ -231,7 +231,7 @@ func pods(f *found, o model.Observation, list []model.Observation) {
 		agent := ""
 		for _, p := range analyze.PayloadMaps(x.Payload, "failing") {
 			ok, bad := number(p, "ok_elsewhere"), number(p, "failing_elsewhere")
-			if ok == 0 || bad > 0 {
+			if ok == 0 || bad > 0 || p["fails_by_itself"] == true {
 				continue
 			}
 			name := fmt.Sprintf("%s/%s (%s)", text(p, "in_namespace"), text(p, "pod"), text(p, "reason"))

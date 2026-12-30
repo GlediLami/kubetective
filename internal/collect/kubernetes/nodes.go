@@ -347,7 +347,7 @@ func (c *run) failingHere(ctx context.Context, n *corev1.Node, pods []*corev1.Po
 		all, err := c.podsInNamespace(ctx, p.Namespace)
 		if err == nil {
 			ok, bad := c.elsewhere(all, p, at, n.Name)
-			one["ok_elsewhere"], one["failing_elsewhere"] = ok, bad
+			one["ok_elsewhere"], one["failing_elsewhere"], one["fails_by_itself"] = ok, bad, c.losesPods(all, p, at)
 		}
 		failing = append(failing, one)
 	}
@@ -358,11 +358,23 @@ func (c *run) failingHere(ctx context.Context, n *corev1.Node, pods []*corev1.Po
 		map[string]any{"failing": failing}, 1.0), true
 }
 
+// losesPods reports a workload that ends its own pods, on whatever node they are.
+func (c *run) losesPods(all []corev1.Pod, p *corev1.Pod, at model.ResourceRef) bool {
+	var ago []time.Duration
+	for i := range all {
+		if o := &all[i]; OwnFailure(o) && WorkloadOf(o) == at && RevisionHash(o) == RevisionHash(p) {
+			ago = append(ago, c.now.Sub(FailedAt(o)))
+		}
+	}
+	_, _, yes := analyze.KeepsFailing(ago)
+	return yes
+}
+
 func (c *run) elsewhere(all []corev1.Pod, p *corev1.Pod, at model.ResourceRef, node string) (ok, bad int64) {
-	hash := revisionHash(p)
+	hash := RevisionHash(p)
 	for i := range all {
 		o := &all[i]
-		if o.Spec.NodeName == "" || o.Spec.NodeName == node || ended(o) || o.DeletionTimestamp != nil || WorkloadOf(o) != at || revisionHash(o) != hash {
+		if o.Spec.NodeName == "" || o.Spec.NodeName == node || ended(o) || o.DeletionTimestamp != nil || WorkloadOf(o) != at || RevisionHash(o) != hash {
 			continue
 		}
 		if PodProblem(o) != "" {

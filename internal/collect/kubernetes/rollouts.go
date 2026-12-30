@@ -128,7 +128,7 @@ func (c *run) recordFailing(ctx context.Context, payload map[string]any, owner t
 	pods, _ := c.podsInNamespace(ctx, ns) // a refusal is noted there
 	for i := range pods {
 		p := &pods[i]
-		if revisionHash(p) != hash || !slices.ContainsFunc(p.OwnerReferences, func(o metav1.OwnerReference) bool { return o.UID == owner }) {
+		if RevisionHash(p) != hash || !slices.ContainsFunc(p.OwnerReferences, func(o metav1.OwnerReference) bool { return o.UID == owner }) {
 			continue
 		}
 		why := PodProblem(p)
@@ -182,8 +182,8 @@ func recordVersion(payload map[string]any, created metav1.Time, hash string) {
 	payload["version_created"], payload["revision_hash"] = created.UTC().Format(time.RFC3339), hash
 }
 
-// revisionHash tells which version of its workload a pod is.
-func revisionHash(pod *corev1.Pod) string {
+// RevisionHash tells which version of its workload a pod is.
+func RevisionHash(pod *corev1.Pod) string {
 	if h := pod.Labels["pod-template-hash"]; h != "" {
 		return h
 	}
