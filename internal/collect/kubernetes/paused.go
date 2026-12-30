@@ -43,6 +43,11 @@ func (c *run) pausedJob(ctx context.Context, job *batchv1.Job, facts map[string]
 	if by := deref(job.Spec.ManagedBy); by != "" && by != batchv1.JobControllerName {
 		facts["managed_by"] = by
 	}
+	// A CronJob makes Jobs and never resumes one. Other controllers, such as the
+	// one of a JobSet, do.
+	if o := metav1.GetControllerOf(job); o != nil && o.Kind != "CronJob" {
+		facts["held_by_kind"], facts["held_by"] = o.Kind, o.Name
+	}
 	queue := job.Labels[kueueQueueLabel]
 	if queue == "" {
 		return
@@ -120,6 +125,7 @@ type zeroMarker struct {
 	tool, annotation string
 	value            string // "" accepts any value
 	ends             string // when the tool scales it up again
+	idle             bool   // there is no work, and nobody paused it
 }
 
 // zeroMarkers are on the workload itself. Add one only if the tool documents the
@@ -143,6 +149,22 @@ var zeroMarkers = []zeroMarker{
 var scaledObjectMarker = zeroMarker{tool: "KEDA", annotation: "autoscaling.keda.sh/paused-replicas", value: "0",
 	ends: "The pause ends when the annotation autoscaling.keda.sh/paused-replicas is removed from its ScaledObject"}
 
+// scaledObjectIdle is a ScaledObject that went to 0 because there is no work.
+var scaledObjectIdle = zeroMarker{tool: "KEDA", idle: true, ends: "It scales it up again when one is active"}
+
+// hasNoWork reports whether KEDA scaled the target of a ScaledObject to 0
+// itself. Without idleReplicaCount the lowest count is minReplicaCount, which is
+// 0 by default.
+// https://keda.sh/docs/latest/reference/scaledobject-spec/
+func hasNoWork(so *unstructured.Unstructured) bool {
+	least, set, _ := unstructured.NestedInt64(so.Object, "spec", "idleReplicaCount")
+	if !set {
+		least, _, _ = unstructured.NestedInt64(so.Object, "spec", "minReplicaCount")
+	}
+	active, _, _ := workloadCondition(so, "Active")
+	return least == 0 && active == "False" && so.GetAnnotations()["autoscaling.keda.sh/paused"] != "true"
+}
+
 func (m *zeroMarker) on(annotations map[string]string) bool {
 	v, ok := annotations[m.annotation]
 	return ok && (m.value == "" || v == m.value)
@@ -151,6 +173,9 @@ func (m *zeroMarker) on(annotations map[string]string) bool {
 func (m *zeroMarker) record(payload map[string]any) {
 	if m != nil {
 		payload["scaled_down_by"], payload["scaled_down_until"] = m.tool, m.ends
+		if m.idle {
+			payload["scaled_down_idle"] = true
+		}
 	}
 }
 
@@ -169,8 +194,14 @@ func (c *run) onPurpose(ctx context.Context, kind, ns, name string, annotations 
 		if targetKind == "" {
 			targetKind = "Deployment" // the default of KEDA
 		}
-		if target == name && strings.EqualFold(targetKind, kind) && scaledObjectMarker.on(objects[i].GetAnnotations()) {
+		if target != name || !strings.EqualFold(targetKind, kind) {
+			continue
+		}
+		if scaledObjectMarker.on(objects[i].GetAnnotations()) {
 			return &scaledObjectMarker
+		}
+		if hasNoWork(&objects[i]) {
+			return &scaledObjectIdle
 		}
 	}
 	return nil

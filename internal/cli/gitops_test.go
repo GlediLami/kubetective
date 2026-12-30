@@ -7,17 +7,23 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
 	gitopscollect "github.com/GlediLami/kubetective/internal/collect/gitops"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/recommend"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -47,6 +53,11 @@ func gitopsDiagnose(t *testing.T, refused bool, kind, name string, objs ...runti
 
 func gitopsDiagnoseWorkload(t *testing.T, w workload, refused bool, kind, name string, objs ...runtime.Object) *api.InvestigationResult {
 	t.Helper()
+	return gitopsDiagnoseIn(t, cluster(nil, w), refused, kind, name, objs...)
+}
+
+func gitopsDiagnoseIn(t *testing.T, c *fake.Clientset, refused bool, kind, name string, objs ...runtime.Object) *api.InvestigationResult {
+	t.Helper()
 	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}:             "ApplicationList",
 		{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Resource: "kustomizations"}: "KustomizationList",
@@ -57,7 +68,7 @@ func gitopsDiagnoseWorkload(t *testing.T, w workload, refused bool, kind, name s
 			return true, nil, apierrors.NewForbidden(a.GetResource().GroupResource(), "", nil)
 		})
 	}
-	res, err := newEngine(k8scollect.New(cluster(nil, w)), gitopscollect.New(dyn)).Investigate(context.Background(), &api.InvestigationRequest{
+	res, err := newEngine(k8scollect.New(c), gitopscollect.New(dyn)).Investigate(context.Background(), &api.InvestigationRequest{
 		Target: model.ResourceRef{Kind: kind, Namespace: "prod", Name: name}, Window: api.Since(30 * time.Minute)})
 	if err != nil {
 		t.Fatal(err)
@@ -203,5 +214,186 @@ func TestRefusedGitOpsIsAGap(t *testing.T) {
 	const want = "no permission to read applications.argoproj.io. Not checked: changes by Argo CD"
 	if n := strings.Count(out.String(), want); n != 1 || strings.Contains(out.String(), "collector gitops failed") {
 		t.Errorf("gap shown %d times:\n%s", n, out.String())
+	}
+}
+
+// syncedNow is a sync that ended 11 minutes ago, with one message for a.
+func syncedNow(app *unstructured.Unstructured, message string) *unstructured.Unstructured {
+	_ = unstructured.SetNestedField(app.Object, map[string]any{"startedAt": stamp(12 * time.Minute), "finishedAt": stamp(11 * time.Minute), "syncResult": map[string]any{"revision": "9f2c1a7d", "resources": []any{
+		map[string]any{"group": "apps", "kind": "Deployment", "namespace": "prod", "name": "a", "status": "Synced", "message": message}}}}, "status", "operationState")
+	return app
+}
+
+// onlyHinted wants the deploy named, and neither blamed nor rolled back.
+func onlyHinted(t *testing.T, res *api.InvestigationResult, hint string) {
+	t.Helper()
+	if got := blamedGitOps(res); len(got) != 0 {
+		t.Errorf("blamed %v", got)
+	}
+	for _, r := range res.Recommendations {
+		if strings.HasPrefix(r.Action, "roll back") {
+			t.Errorf("advice: %s", r.Action)
+		}
+	}
+	got := ""
+	for _, g := range res.EvidenceGaps {
+		if g.Category == "unverified-deploy" {
+			got += g.Description
+		}
+	}
+	if (got == "") != (hint == "") || !strings.Contains(got, hint) {
+		t.Errorf("hint %q, want %q", got, hint)
+	}
+}
+
+// The pod is new, as after a drain, an eviction or a scale-up. Only a ReplicaSet
+// that was made during the sync shows that the sync changed the Deployment.
+func TestNewPodIsNoProofOfAChange(t *testing.T) {
+	const old = 400 * time.Hour
+	const hint = "Argo CD application shop deployed revision 9f2c1a7d 2 minutes before the failure. Nothing shows that it changed a"
+	sets := func(change func(rs *appsv1.ReplicaSet, c *fake.Clientset)) *fake.Clientset {
+		c, ctx := cluster(nil, crashing("a")), context.Background()
+		rs, err := c.AppsV1().ReplicaSets("prod").Get(ctx, "a-abc12", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(rs, c)
+		if _, err := c.AppsV1().ReplicaSets("prod").Update(ctx, rs, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	aged := func() *fake.Clientset {
+		return sets(func(rs *appsv1.ReplicaSet, _ *fake.Clientset) { rs.CreationTimestamp = ago(old) })
+	}
+	shop := func() *unstructured.Unstructured { return argoApp("shop", "Degraded", "prod", "a") }
+
+	t.Run("server-side apply", func(t *testing.T) {
+		onlyHinted(t, gitopsDiagnoseIn(t, aged(), false, "deployment", "a", syncedNow(shop(), "deployment.apps/a serverside-applied")), hint)
+	})
+	t.Run("server-side apply with a new ReplicaSet", func(t *testing.T) {
+		res := gitopsDiagnose(t, false, "deployment", "a", syncedNow(shop(), "deployment.apps/a serverside-applied"))
+		wantTop(t, res, model.CatConfig, "Argo CD application shop deployed revision 9f2c1a7d")
+		if !strings.HasPrefix(res.Recommendations[0].Action, "roll back") {
+			t.Errorf("advice %q", res.Recommendations[0].Action)
+		}
+	})
+	t.Run("the sync before the last one", func(t *testing.T) {
+		app := syncedNow(shop(), "deployment.apps/a unchanged")
+		_ = unstructured.SetNestedSlice(app.Object, []any{
+			map[string]any{"revision": "1111111", "deployStartedAt": stamp(14 * time.Minute), "deployedAt": stamp(13 * time.Minute)},
+			map[string]any{"revision": "9f2c1a7d", "deployStartedAt": stamp(12 * time.Minute), "deployedAt": stamp(11 * time.Minute)}}, "status", "history")
+		onlyHinted(t, gitopsDiagnoseIn(t, aged(), false, "deployment", "a", app), "deployed revision 1111111 4 minutes before the failure")
+	})
+	// The old ReplicaSet gets the highest revision, and keeps its age.
+	t.Run("rollback", func(t *testing.T) {
+		c := sets(func(rs *appsv1.ReplicaSet, c *fake.Clientset) {
+			bad := rs.DeepCopy()
+			bad.Name, bad.UID, bad.CreationTimestamp = "a-bad99", "r-bad", ago(3*time.Hour)
+			bad.Annotations = map[string]string{"deployment.kubernetes.io/revision": "2"}
+			if _, err := c.AppsV1().ReplicaSets("prod").Create(context.Background(), bad, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			rs.CreationTimestamp, rs.Annotations = ago(old), map[string]string{"deployment.kubernetes.io/revision": "3"}
+		})
+		onlyHinted(t, gitopsDiagnoseIn(t, c, false, "deployment", "a", syncedNow(shop(), "deployment.apps/a configured")), hint)
+	})
+	t.Run("the broken pod runs the old version", func(t *testing.T) {
+		c := sets(func(rs *appsv1.ReplicaSet, c *fake.Clientset) {
+			next := rs.DeepCopy()
+			next.Name, next.UID, next.CreationTimestamp = "a-new77", "r-new", ago(11*time.Minute)
+			next.Annotations = map[string]string{"deployment.kubernetes.io/revision": "2"}
+			if _, err := c.AppsV1().ReplicaSets("prod").Create(context.Background(), next, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			rs.CreationTimestamp, rs.Annotations = ago(old), map[string]string{"deployment.kubernetes.io/revision": "1"}
+		})
+		onlyHinted(t, gitopsDiagnoseIn(t, c, false, "deployment", "a", syncedNow(shop(), "deployment.apps/a configured")), hint)
+	})
+	t.Run("ReplicaSets may not be read", func(t *testing.T) {
+		c := cluster(nil, crashing("a"))
+		c.PrependReactor("list", "replicasets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(a.GetResource().GroupResource(), "", nil)
+		})
+		onlyHinted(t, gitopsDiagnoseIn(t, c, false, "pod", "a-abc12-x1", syncedNow(shop(), "deployment.apps/a configured")), hint)
+	})
+}
+
+func fluxRevision() (k *unstructured.Unstructured, labelled func(apiVersion, kind, name string) *unstructured.Unstructured) {
+	k = customObj("kustomize.toolkit.fluxcd.io/v1", "Kustomization", "flux-system", "apps", map[string]any{"status": map[string]any{"history": []any{
+		map[string]any{"digest": "sha256:2", "firstReconciled": stamp(12 * time.Minute), "lastReconciledDuration": "5s", "metadata": map[string]any{"revision": "main@sha1:9f2c1a7d"}}}}})
+	return k, func(apiVersion, kind, name string) *unstructured.Unstructured {
+		u := customObj(apiVersion, kind, "prod", name, nil)
+		u.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": "apps", "kustomize.toolkit.fluxcd.io/namespace": "flux-system"})
+		return u
+	}
+}
+
+func TestStatefulSetChangedByFlux(t *testing.T) {
+	k, labelled := fluxRevision()
+	own := []metav1.OwnerReference{{Kind: "StatefulSet", Name: "db", UID: "s"}}
+	run := func(created time.Duration) *api.InvestigationResult {
+		w := crashing("db")
+		at, one := ago(10*time.Minute), int32(1)
+		w.status.StartTime = &at
+		return gitopsDiagnoseIn(t, answerLogs(fake.NewSimpleClientset(
+			&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "prod", UID: "s", CreationTimestamp: ago(400 * time.Hour)}, Spec: appsv1.StatefulSetSpec{Replicas: &one}},
+			&appsv1.ControllerRevision{ObjectMeta: metav1.ObjectMeta{Name: "db-7c9", Namespace: "prod", CreationTimestamp: ago(created), OwnerReferences: own}, Revision: 2},
+			&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "db-0", Namespace: "prod", CreationTimestamp: at, OwnerReferences: own, Labels: map[string]string{"controller-revision-hash": "db-7c9"}}, Spec: w.spec, Status: w.status})),
+			false, "statefulset", "db", k, labelled("apps/v1", "StatefulSet", "db"))
+	}
+	wantTop(t, run(12*time.Minute), model.CatConfig, "Flux Kustomization apps deployed revision main@sha1:9f2c1a7d 2 minutes before the failure")
+	onlyHinted(t, run(400*time.Hour), "Flux Kustomization apps deployed revision main@sha1:9f2c1a7d")
+}
+
+// Every run of a CronJob makes a new pod. Runs that differ show a change.
+func TestCronJobRunAfterAFluxRevision(t *testing.T) {
+	k, labelled := fluxRevision()
+	yes := true
+	job := func(n, image string, age time.Duration) *batchv1.Job {
+		return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "nightly-" + n, Namespace: "prod", UID: types.UID("j" + n), CreationTimestamp: ago(age), OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "CronJob", Name: "nightly", UID: "c1", Controller: &yes}}},
+			Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: image}}}}}}
+	}
+	run := func(jobs ...runtime.Object) *api.InvestigationResult {
+		at := ago(10 * time.Minute)
+		c := fake.NewSimpleClientset(append(jobs,
+			&batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: "prod", UID: "c1", CreationTimestamp: ago(1000 * time.Hour)}, Spec: batchv1.CronJobSpec{Schedule: "*/10 * * * *"}},
+			&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "nightly-2-x", Namespace: "prod", CreationTimestamp: at, OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: "nightly-2", UID: "j2", Controller: &yes}}},
+				Spec:   corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Image: "x"}}},
+				Status: corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", FinishedAt: ago(9 * time.Minute)}}}}}})...)
+		return gitopsDiagnoseIn(t, answerLogs(c), false, "cronjob", "nightly", k, labelled("batch/v1", "CronJob", "nightly"))
+	}
+	onlyHinted(t, run(job("2", "x:1", 10*time.Minute)), "Nothing shows that it changed nightly")
+	onlyHinted(t, run(job("1", "x:1", 20*time.Minute), job("2", "x:1", 10*time.Minute)), "Nothing shows that it changed nightly")
+	if got := blamedGitOps(run(job("1", "x:1", 20*time.Minute), job("2", "x:2", 10*time.Minute))); len(got) != 1 {
+		t.Errorf("the image changed between the runs, blamed %v", got)
+	}
+}
+
+func TestApplicationOfTheSameName(t *testing.T) {
+	d := customObj("apps/v1", "Deployment", "prod", "a", nil)
+	d.SetAnnotations(map[string]string{"argocd.argoproj.io/tracking-id": "a:apps/Deployment:prod/a"})
+	idle := func(app *unstructured.Unstructured) *unstructured.Unstructured {
+		_ = unstructured.SetNestedSlice(app.Object, []any{map[string]any{"revision": "good", "deployStartedAt": stamp(100 * time.Hour), "deployedAt": stamp(100 * time.Hour)}}, "status", "history")
+		return app
+	}
+	theirs := argoApp("a", "Degraded", "prod", "a")
+	theirs.SetNamespace("team-b")
+	remote := theirs.DeepCopy()
+	_ = unstructured.SetNestedField(remote.Object, "https://remote.example:6443", "spec", "destination", "server")
+	onlyHinted(t, gitopsDiagnose(t, false, "deployment", "a", d, idle(argoApp("a", "Healthy", "prod", "a")), remote), "")
+
+	// Without a mark both manage it. The one that changed it counts, in any order.
+	theirs.SetNamespace("aaa")
+	wantTop(t, gitopsDiagnose(t, false, "deployment", "a", idle(argoApp("a", "Healthy", "prod", "a")), theirs), model.CatConfig, "Argo CD application aaa/a deployed")
+	theirs.SetNamespace("zzz")
+	wantTop(t, gitopsDiagnose(t, false, "deployment", "a", idle(argoApp("a", "Healthy", "prod", "a")), theirs), model.CatConfig, "Argo CD application zzz/a deployed")
+}
+
+// The workload differs from Git and nothing says since when.
+func TestNoRollbackWithoutAChange(t *testing.T) {
+	h := &model.Hypothesis{Category: model.CatConfig, Score: &model.ScoreBreakdown{}, Evidence: []string{"configregression.shop.hint"}}
+	if got := recommend.ForTop(h, model.ResourceRef{Kind: "deployment", Name: "a"}); len(got) != 1 || strings.Contains(got[0].Action, "roll back") {
+		t.Errorf("advice %+v", got)
 	}
 }

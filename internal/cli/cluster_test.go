@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -15,11 +16,13 @@ import (
 	"time"
 
 	"github.com/GlediLami/kubetective/internal/config"
+	"github.com/GlediLami/kubetective/internal/record"
 )
 
 // countingAPI is a small cluster that remembers what it was asked.
 type countingAPI struct {
 	url string
+	uid string // of the namespace kube-system, empty when it may not be read
 	mu  sync.Mutex
 	log []string
 }
@@ -31,12 +34,28 @@ func newCountingAPI(t *testing.T, w workload) *countingAPI {
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		a.log = append(a.log, r.Method+" "+r.URL.Path)
+		uid := a.uid
 		a.mu.Unlock()
+		if r.URL.Path == "/api/v1/namespaces/kube-system" {
+			if uid == "" {
+				http.Error(rw, "forbidden", http.StatusForbidden)
+				return
+			}
+			rw.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(rw, `{"kind":"Namespace","apiVersion":"v1","metadata":{"name":"kube-system","uid":%q}}`, uid)
+			return
+		}
 		h.ServeHTTP(rw, r)
 	}))
 	t.Cleanup(srv.Close)
-	a.url = srv.URL
+	a.url, a.uid = srv.URL, "uid-of-"+srv.URL
 	return a
+}
+
+func (a *countingAPI) setUID(uid string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.uid = uid
 }
 
 // take returns the requests since the last call.
@@ -332,7 +351,7 @@ func TestActionNotesWhatItCannotCompare(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		old := regexp.MustCompile(`"cluster_id":"[^"]*",?`).ReplaceAllString(string(b), "")
+		old := regexp.MustCompile(`"cluster_u?id":"[^"]*",?`).ReplaceAllString(string(b), "")
 		if old == string(b) {
 			t.Fatal("the record had no id")
 		}
@@ -343,12 +362,20 @@ func TestActionNotesWhatItCannotCompare(t *testing.T) {
 		}
 	})
 	t.Run("own id", func(t *testing.T) {
-		twoClusters(t)
+		prod, _, _ := twoClusters(t)
+		uid := prod.uid
+		prod.setUID("")
 		t.Setenv("KUBETECTIVE_CLUSTER_ID", "shop")
 		id, act := recordIncident(t)
 		out, stderr, code := run(t, "action", id, "--apply", act, "--yes")
 		if code != 0 || !strings.Contains(stderr, "one that you set") || !strings.Contains(out, "cluster: shop (context prod)") {
 			t.Errorf("exit %d: %s%s", code, out, stderr)
+		}
+		// With the UID there is nothing left to say.
+		prod.setUID(uid)
+		id, act = recordIncident(t)
+		if _, stderr, code := run(t, "action", id, "--apply", act, "--yes"); code != 0 || strings.Contains(stderr, "note:") {
+			t.Errorf("exit %d: %s", code, stderr)
 		}
 		// A record with the derived id stays usable after an id was set.
 		t.Setenv("KUBETECTIVE_CLUSTER_ID", "")
@@ -358,6 +385,96 @@ func TestActionNotesWhatItCannotCompare(t *testing.T) {
 			t.Errorf("exit %d: %s", code, stderr)
 		}
 	})
+}
+
+// Two clusters can have the same address, or the same id that the user set. The
+// UID tells them apart.
+func TestActionComparesTheUID(t *testing.T) {
+	for _, own := range []string{"", "shop"} {
+		for name, c := range map[string]struct {
+			before, after string
+			refused, note bool
+		}{
+			"same cluster":            {"a", "a", false, false},
+			"another cluster":         {"a", "b", true, false},
+			"record without a UID":    {"", "b", false, true},
+			"account may not read it": {"a", "", false, true},
+		} {
+			t.Run(name+" "+own, func(t *testing.T) {
+				prod, _, _ := twoClusters(t)
+				t.Setenv("KUBETECTIVE_CLUSTER_ID", own)
+				prod.setUID(c.before)
+				id, act := recordIncident(t)
+				prod.setUID(c.after)
+				prod.take()
+
+				out, _, _ := run(t, "action", id)
+				if got := prod.take(); len(got) != 0 {
+					t.Errorf("the preview asked the cluster: %v", got)
+				}
+				if known := c.before != ""; strings.Contains(out, "will ask this cluster for its UID") != known || strings.Contains(out, "note:") == known {
+					t.Errorf("preview: %s", out)
+				}
+
+				_, stderr, code := run(t, "action", id, "--apply", act, "--yes")
+				if refused := code != 0; refused != c.refused || refused != (len(writes(prod.take())) == 0) {
+					t.Errorf("exit %d: %s", code, stderr)
+				}
+				if c.refused && (!strings.Contains(stderr, "kube-system namespaces differ") || !strings.Contains(stderr, "nothing was changed")) {
+					t.Errorf("error %s", stderr)
+				}
+				if strings.Contains(stderr, "note:") != c.note {
+					t.Errorf("note: %s", stderr)
+				}
+			})
+		}
+	}
+}
+
+// Only the record on this machine holds the UID.
+func TestTheUIDStaysInTheRecord(t *testing.T) {
+	prod, _, _ := twoClusters(t)
+	prod.setUID("0a1b-uid")
+	out, _, _ := run(t, "investigate", brokenPod, "--format", "json")
+	if out == "" || strings.Contains(out, "0a1b-uid") {
+		t.Errorf("output: %s", out)
+	}
+	id, _ := recordIncident(t)
+	path := filepath.Join(config.DefaultDir(), "incidents", id+".jsonl")
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), `"cluster_uid":"0a1b-uid"`) {
+		t.Error("the record has no UID")
+	}
+	inc, err := record.NewDefaultStore().Load(id)
+	if err != nil || inc.Meta.ClusterUID != "0a1b-uid" {
+		t.Fatalf("%+v, %v", inc, err)
+	}
+	if b, _ := json.Marshal(inc); strings.Contains(string(b), "0a1b-uid") {
+		t.Error("the REST API and MCP return the UID")
+	}
+	for _, cmd := range []string{"sanitize", "report"} {
+		dest := filepath.Join(t.TempDir(), "out.jsonl")
+		out, stderr, code := run(t, cmd, id, "--out", dest)
+		b, err := os.ReadFile(dest)
+		if code != 0 || err != nil || strings.Contains(out+stderr+string(b), "0a1b-uid") {
+			t.Errorf("%s: exit %d, %v\n%s%s\n%s", cmd, code, err, out, stderr, b)
+		}
+	}
+}
+
+// The console and the alert endpoint write records too.
+func TestServedRecordsHoldTheUID(t *testing.T) {
+	prod, _, _ := twoClusters(t)
+	prod.setUID("0a1b-uid")
+	if err := serveOnce(t, "/v1/investigate", `{"target":"`+brokenPod+`"}`, http.Header{}); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := filepath.Glob(filepath.Join(config.DefaultDir(), "incidents", "*.jsonl"))
+	if len(files) != 1 {
+		t.Fatalf("records: %v", files)
+	}
+	if b, _ := os.ReadFile(files[0]); !strings.Contains(string(b), "0a1b-uid") {
+		t.Error("the record has no UID")
+	}
 }
 
 func TestChooseCluster(t *testing.T) {
@@ -372,7 +489,9 @@ func TestChooseCluster(t *testing.T) {
 	}
 
 	// The kubeconfig follows the same order, and ~ works in the settings.
-	home := os.Getenv("HOME")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the same on Windows
 	other := filepath.Join(home, "other")
 	writeFile(t, other, `{"contexts":[{"name":"o","context":{"cluster":"o"}}],"clusters":[{"name":"o","cluster":{"server":"http://127.0.0.1:1"}}],"current-context":"o"}`)
 	useSettings(t, "kubeconfig: ~/other\n")

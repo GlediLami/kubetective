@@ -178,6 +178,40 @@ func TestCauseIsOnlyClaimedWhenItFits(t *testing.T) {
 	}
 }
 
+// A context name can hold more than the name of the cluster.
+func TestClusterNameInAReply(t *testing.T) {
+	const arn = "arn:aws:eks:eu-central-1:123456789012:cluster/shop"
+	for name, want := range map[string]string{
+		"prod-eu": "prod-eu", "kind_2.local": "kind_2.local",
+		arn: "shop", "arn:aws-cn:eks:cn-north-1:123456789012:cluster/shop": "shop",
+		"gke_acme-secret-project_europe-west3_prod": "prod",
+		"gke_example.com:acme_europe-west3_prod":    "prod",
+		// everything else is left out
+		"default/api-prod-example-com:6443/jane.doe": "", // oc login
+		"jane@" + arn:                      "",
+		"jane@shop.eu-central-1.eksctl.io": "",
+		"gke_acme-secret-project":          "",
+		"gke_acme_zone_jane@prod":          "",
+		"team/cluster/shop":                "",
+		"prod jane":                        "",
+		"":                                 "",
+	} {
+		meta := model.ResultMeta{Cluster: name, ClusterByContext: true}
+		if got := clusterName(meta); got != want {
+			t.Errorf("clusterName(%q) = %q, want %q", name, got, want)
+		}
+		res := live()
+		res.Meta = meta
+		if got := strings.Contains(Plain(res), "Cluster:"); got != (want != "") {
+			t.Errorf("%q: %s", name, Plain(res))
+		}
+		// The user chose this one.
+		if meta.ClusterByContext = false; clusterName(meta) != name {
+			t.Errorf("id %q is changed to %q", name, clusterName(meta))
+		}
+	}
+}
+
 func TestClusterAndLink(t *testing.T) {
 	res := live()
 	res.Meta.Cluster, res.Meta.RecordID = "prod-eu", "/home/x/.kubetective/incidents/incident-1-checkout.jsonl"

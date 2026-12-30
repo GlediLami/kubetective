@@ -22,7 +22,19 @@ import (
 // header card → ALERT → ROOT CAUSE → EVIDENCE → TIMELINE → WHAT CHANGED →
 // RELATIONSHIPS → GAPS → RECOMMENDATION → AI SYNTHESIS (optional).
 // "Collect more than you show".
+//
+// Names, log lines and records can hold anything, so nothing reaches the
+// terminal that it would act on.
 func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Explanation) error {
+	var b strings.Builder
+	if err := writeText(&b, res, explanation); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, report.Visible(b.String()))
+	return err
+}
+
+func writeText(w io.Writer, res *api.InvestigationResult, explanation *llm.Explanation) error {
 	inc := res.Incident
 	if text := report.NotFound(res); text != "" {
 		if res.Alert != nil {
@@ -232,7 +244,7 @@ func (c *card) row(label, value string) {
 	if room < 1 {
 		room = 1
 	}
-	fmt.Fprintf(c.w, "│%s%-*s│\n", prefix, room, truncate(value, room))
+	fmt.Fprintf(c.w, "│%s%-*s│\n", prefix, room, truncate(report.Visible(strings.Join(strings.Fields(value), " ")), room))
 }
 
 // renderJSON emits the complete InvestigationResult for scripting.

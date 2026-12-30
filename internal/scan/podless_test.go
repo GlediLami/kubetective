@@ -116,7 +116,7 @@ func TestUncheckedKindsAreNamed(t *testing.T) {
 	}
 	var out bytes.Buffer
 	res.Text(&out)
-	if !strings.Contains(out.String(), "could not be listed: jobs") {
+	if !strings.Contains(out.String(), "could not be read: jobs") {
 		t.Errorf("text = %s", &out)
 	}
 }

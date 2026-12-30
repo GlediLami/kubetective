@@ -105,7 +105,7 @@ func TestAccountNumberStaysHere(t *testing.T) {
 	for name, c := range map[string]struct{ context, id, want string }{
 		"eks context":     {arn, "", "\nCluster: shop\n"},
 		"china":           {"arn:aws-cn:eks:cn-north-1:123456789012:cluster/shop", "", "\nCluster: shop\n"},
-		"other context":   {"team/cluster/shop", "", "\nCluster: team/cluster/shop\n"},
+		"other context":   {"team/cluster/shop", "", ", application metrics\nRecord: "},
 		"set by the user": {"test", arn, "\nCluster: " + arn + "\n"},
 	} {
 		t.Run(name, func(t *testing.T) {

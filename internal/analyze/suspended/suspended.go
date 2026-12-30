@@ -41,7 +41,7 @@ func isHeldAtZero(o model.Observation) bool {
 		return false
 	}
 	left, _ := analyze.PayloadInt64(o.Payload, "replicas")
-	return analyze.OnPurpose(o) != "" && left == 0
+	return analyze.OnPurpose(o) != "" && !analyze.Idle(o) && left == 0
 }
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
@@ -73,7 +73,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 }
 
 // suspendedBy says who holds a Job back. The evidence keys matter: with one of
-// queue, deactivated and managedby, internal/recommend does not advise to resume it.
+// queue, deactivated, managedby and controller, internal/recommend does not advise to resume it.
 func suspendedBy(o model.Observation, c *analyze.Case) (title, claim string) {
 	text := func(key string) string { s, _ := o.Payload[key].(string); return s }
 	if queue := text("queue"); queue != "" {
@@ -104,6 +104,11 @@ func suspendedBy(o model.Observation, c *analyze.Case) (title, claim string) {
 	if by := text("managed_by"); by != "" {
 		c.For("managedby", "spec.managedBy is "+by, score.WeightCorroborating)
 		return "Held by its controller", fmt.Sprintf("%s is suspended, and the controller %s decides when it runs", o.Resource, by)
+	}
+	if by := text("held_by"); by != "" {
+		by = text("held_by_kind") + " " + by
+		c.For("controller", "its controller is "+by, score.WeightCorroborating)
+		return "Held by its controller", fmt.Sprintf("%s is suspended, and its controller %s decides when it runs", o.Resource, by)
 	}
 	return "Suspended", fmt.Sprintf("%s is suspended, so it starts no pods until somebody resumes it", o.Resource)
 }

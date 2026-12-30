@@ -36,13 +36,15 @@ func TestStateOfTheWorkload(t *testing.T) {
 		got  fields
 		want string
 	}{
-		"state per resource":       {argo(fields{"resources": []any{api(fields{"status": "Synced", "health": fields{"status": "Healthy"}})}}), "map[workload_health:Healthy workload_sync:Synced]"},
-		"health is not persisted":  {argo(fields{"resources": []any{api(fields{"status": "OutOfSync"})}}), "map[workload_sync:OutOfSync]"},
-		"changed by the last sync": {argo(fields{"history": history, "operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api configured"}))}), "map[deploys:[" + newest + " " + oldest + "]]"},
-		"not changed by it":        {argo(fields{"history": history, "operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api unchanged"}))}), "map[deploys:[" + oldest + "]]"},
-		"changed by the first try": {argo(fields{"operationState": op(1, api(fields{"status": "Synced", "message": "deployment.apps/api unchanged"}))}), "map[deploys:[" + newest + "]]"},
-		"its ConfigMap changed":    {argo(fields{"operationState": op(0, fields{"group": "", "kind": "ConfigMap", "namespace": "prod", "name": "settings", "status": "Synced", "message": "configmap/settings configured"})}), "map[deploys:[" + newest + "]]"},
-		"sync failed":              {argo(fields{"resources": []any{api(fields{"status": "OutOfSync"})}, "operationState": op(0, api(fields{"status": "SyncFailed", "message": "denied"}))}), "map[workload_sync:SyncFailed]"},
+		"state per resource":        {argo(fields{"resources": []any{api(fields{"status": "Synced", "health": fields{"status": "Healthy"}})}}), "map[workload_health:Healthy workload_sync:Synced]"},
+		"health is not persisted":   {argo(fields{"resources": []any{api(fields{"status": "OutOfSync"})}}), "map[workload_sync:OutOfSync]"},
+		"changed by the last sync":  {argo(fields{"history": history, "operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api configured"}))}), "map[deploys:[" + newest + " " + oldest + "]]"},
+		"not changed by it":         {argo(fields{"history": history, "operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api unchanged"}))}), "map[deploys:[" + oldest + "]]"},
+		"unchanged, with a warning": {argo(fields{"operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api unchanged. Warning: something is deprecated"}))}), "map[]"},
+		"server-side apply":         {argo(fields{"operationState": op(0, api(fields{"status": "Synced", "message": "deployment.apps/api serverside-applied"}))}), "map[deploys:[" + newest + "]]"},
+		"changed by the first try":  {argo(fields{"operationState": op(1, api(fields{"status": "Synced", "message": "deployment.apps/api unchanged"}))}), "map[deploys:[" + newest + "]]"},
+		"its ConfigMap changed":     {argo(fields{"operationState": op(0, fields{"group": "", "kind": "ConfigMap", "namespace": "prod", "name": "settings", "status": "Synced", "message": "configmap/settings configured"})}), "map[deploys:[" + newest + "]]"},
+		"sync failed":               {argo(fields{"resources": []any{api(fields{"status": "OutOfSync"})}, "operationState": op(0, api(fields{"status": "SyncFailed", "message": "denied"}))}), "map[workload_sync:SyncFailed]"},
 
 		// The second entry of a digest is a new result, not a new deploy.
 		"flux history": {fluxed("Kustomization", fields{"history": []any{

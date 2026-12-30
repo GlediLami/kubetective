@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -75,6 +76,9 @@ func (c *run) ownedState(ctx context.Context, kind, ns, name string, w api.Windo
 	}
 	if out.err == nil {
 		payload["age_seconds"] = secondsSince(created.Time, c.now)
+		if cur, _ := c.newestRevisions(ctx, out.uid, kind, res); cur != nil {
+			recordVersion(payload, cur.CreationTimestamp, strings.TrimPrefix(cur.Name, name+"-"))
+		}
 		out.obs = append(out.obs, collect.NewObservation("workload.state", ref, created.Time, res, payload, 1.0))
 		out.obs = append(out.obs, c.revisionObservations(ctx, out.uid, kind, res, w)...)
 	}
@@ -85,26 +89,7 @@ func (c *run) ownedState(ctx context.Context, kind, ns, name string, w api.Windo
 // revisionObservations says what the last rollout of a StatefulSet or DaemonSet
 // changed. Their old pod templates are kept in ControllerRevisions.
 func (c *run) revisionObservations(ctx context.Context, uid types.UID, kind string, res model.ResourceRef, w api.Window) []model.Observation {
-	revisions, ok := c.revisions[res.Namespace]
-	if !ok {
-		if list, err := c.client.AppsV1().ControllerRevisions(res.Namespace).List(ctx, metav1.ListOptions{}); err == nil {
-			revisions = list.Items
-		} else {
-			c.unreadFor(err, "controllerrevisions", res.Namespace, lost("controllerrevisions"), needTrouble)
-		}
-		c.revisions[res.Namespace] = revisions
-	}
-	var cur, prev *appsv1.ControllerRevision
-	for i := range revisions {
-		r := &revisions[i]
-		switch {
-		case !ownedBy(r.OwnerReferences, kind, uid):
-		case cur == nil || r.Revision > cur.Revision:
-			cur, prev = r, cur
-		case prev == nil || r.Revision > prev.Revision:
-			prev = r
-		}
-	}
+	cur, prev := c.newestRevisions(ctx, uid, kind, res)
 	// A rollback reuses the old revision object, as with ReplicaSets.
 	if cur == nil || prev == nil || cur.CreationTimestamp.Before(&prev.CreationTimestamp) || !w.Contains(cur.CreationTimestamp.Time) {
 		return nil
@@ -120,6 +105,37 @@ func (c *run) revisionObservations(ctx context.Context, uid types.UID, kind stri
 	}
 	return []model.Observation{collect.NewObservation("rollout.changed", model.SourceRef{System: "k8s", Query: "list controllerrevisions"}, cur.CreationTimestamp.Time, res,
 		map[string]any{"revision": cur.Revision, "previous_revision": prev.Revision, "revision_hash": strings.TrimPrefix(cur.Name, res.Name+"-"), "changes": diff}, 1.0)}
+}
+
+// newestRevisions returns the current ControllerRevision and the one before it.
+func (c *run) newestRevisions(ctx context.Context, uid types.UID, kind string, res model.ResourceRef) (cur, prev *appsv1.ControllerRevision) {
+	revisions, ok := c.revisions[res.Namespace]
+	if !ok {
+		if list, err := c.client.AppsV1().ControllerRevisions(res.Namespace).List(ctx, metav1.ListOptions{}); err == nil {
+			revisions = list.Items
+		} else {
+			c.unreadFor(err, "controllerrevisions", res.Namespace, lost("controllerrevisions"), needTrouble)
+		}
+		c.revisions[res.Namespace] = revisions
+	}
+	for i := range revisions {
+		r := &revisions[i]
+		switch {
+		case !ownedBy(r.OwnerReferences, kind, uid):
+		case cur == nil || r.Revision > cur.Revision:
+			cur, prev = r, cur
+		case prev == nil || r.Revision > prev.Revision:
+			prev = r
+		}
+	}
+	return cur, prev
+}
+
+// recordVersion notes when the current version of a workload was made. A new pod
+// is no proof of a change: a drain and a scale-up make one too. A rollback uses
+// an old version again, and then the time is old.
+func recordVersion(payload map[string]any, created metav1.Time, hash string) {
+	payload["version_created"], payload["revision_hash"] = created.UTC().Format(time.RFC3339), hash
 }
 
 // revisionHash tells which version of its workload a pod is.
@@ -144,32 +160,35 @@ func revisionTemplate(r *appsv1.ControllerRevision) (*corev1.PodTemplateSpec, bo
 	return &d.Spec.Template, err == nil
 }
 
-// pausedChanges returns what a paused Deployment holds back: the difference
-// between its pod template and the newest ReplicaSet.
-func (c *run) pausedChanges(ctx context.Context, dep *appsv1.Deployment) []map[string]any {
-	sets, err := c.replicaSetsOf(ctx, dep)
-	if err != nil {
-		return nil
-	}
+// newestSet returns the ReplicaSet of the current version.
+func (c *run) newestSet(ctx context.Context, dep *appsv1.Deployment) *appsv1.ReplicaSet {
+	sets, _ := c.replicaSetsOf(ctx, dep) // a refusal is noted there
 	var cur *appsv1.ReplicaSet
 	for _, rs := range sets {
 		if cur == nil || revision(rs) > revision(cur) {
 			cur = rs
 		}
 	}
+	return cur
+}
+
+// pausedChanges returns what a paused Deployment holds back: the difference
+// between its pod template and the newest ReplicaSet.
+func (c *run) pausedChanges(ctx context.Context, dep *appsv1.Deployment) []map[string]any {
+	cur := c.newestSet(ctx, dep)
 	if cur == nil {
 		return nil
 	}
 	return manifest.TemplateDiff(&cur.Spec.Template, &dep.Spec.Template)
 }
 
-// deploymentState is deploymentStateObservation plus what a pause holds back, and
-// who scaled it to 0.
+// deploymentState is deploymentStateObservation plus the age of the version, what
+// a pause holds back, and who scaled it to 0.
 func (c *run) deploymentState(ctx context.Context, dep *appsv1.Deployment, res model.ResourceRef, ref model.SourceRef) model.Observation {
 	o := deploymentStateObservation(dep, res, ref, c.now)
 	zero := dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0
-	if !dep.Spec.Paused && !zero {
-		return o
+	if rs := c.newestSet(ctx, dep); rs != nil {
+		recordVersion(o.Payload, rs.CreationTimestamp, strings.TrimPrefix(rs.Name, dep.Name+"-"))
 	}
 	if zero {
 		c.onPurpose(ctx, "deployment", dep.Namespace, dep.Name, dep.Annotations).record(o.Payload)

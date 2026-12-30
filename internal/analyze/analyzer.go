@@ -60,6 +60,12 @@ type Analyzer interface {
 	Precedence() int
 }
 
+// Hinter is an Analyzer that also names what may be a cause and has no proof. A
+// hint is listed with the evidence gaps, so it never competes with a cause.
+type Hinter interface {
+	Hints(observations []model.Observation) []model.EvidenceGap
+}
+
 // PayloadInt64 reads an int64 field tolerating both live (int64) and
 // JSON-round-tripped (float64) payloads — analyzers must not depend on the
 // in-memory representation, because replay serves JSON-decoded observations.

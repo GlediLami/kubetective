@@ -124,8 +124,9 @@ func metric(name string) func(model.Observation, string) bool {
 var traceRules = map[string]traceRule{
 	"configregression.commit":       {onWorkload, commitNamed},
 	"configregression.recency":      {onWorkload, kind("git.commit")},
-	"configregression.change":       {onWorkload, anyOf(kind("deployment.state"), event("ScalingReplicaSet"))},
+	"configregression.change":       {onWorkload, anyOf(kind("deployment.state", "workload.state", "job.state"), event("ScalingReplicaSet"))},
 	"configregression.gitops":       {onSelf, kind("gitops.state")},
+	"configregression.hint":         {onSelf, kind("gitops.state")},
 	"configregression.symptom":      {anywhere, failing}, // the analyzer asks for any failure in the record
 	"configregression.diff":         {onWorkload, kind("git.commit")},
 	"configregression.unrelated":    {onWorkload, kind("git.commit")},
@@ -272,6 +273,7 @@ var traceRules = map[string]traceRule{
 	"suspended.reason":         {onSelf, kind("job.state")},
 	"suspended.deactivated":    {onSelf, kind("job.state")},
 	"suspended.managedby":      {onSelf, kind("job.state")},
+	"suspended.controller":     {onSelf, kind("job.state")},
 	"suspended.replicas":       {onSelf, kind("deployment.state", "workload.state")},
 	"suspended.onpurpose":      {onSelf, kind("deployment.state", "workload.state")},
 	"logcause.broken":          {onSelf, anyOf(kind("container.running", "pod.state"), waiting)},
@@ -315,6 +317,8 @@ var traceRules = map[string]traceRule{
 
 	"service.scaled":     {onSelf, kind("service.state")},
 	"service.onpurpose":  {onSelf, kind("service.state")},
+	"service.idle":       {onSelf, kind("service.state")},
+	"upstream.idle":      {onSelf, kind("dependency.state")},
 	"upstream.onpurpose": {onSelf, kind("dependency.state")},
 	"service.port":       {onSelf, kind("service.state")},
 

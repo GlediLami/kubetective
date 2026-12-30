@@ -5,15 +5,20 @@
 package kubernetes
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
+	"net"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -108,6 +113,36 @@ func ContextNamespace(kubeconfig, context string) string {
 		return ns
 	}
 	return "default"
+}
+
+// ClusterUID is the UID of the namespace kube-system. Every cluster has its own,
+// whatever its address is. It is empty when this account may not read it.
+func ClusterUID(ctx context.Context, client kubernetes.Interface) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ns, err := client.CoreV1().Namespaces().Get(ctx, metav1.NamespaceSystem, metav1.GetOptions{})
+	if err != nil {
+		return ""
+	}
+	return string(ns.UID)
+}
+
+// SharedAddress reports whether other clusters can be behind the same address: a
+// tunnel, a local cluster or one that is told apart by its TLS
+// name or its proxy.
+func SharedAddress(cfg *rest.Config) bool {
+	if cfg.ServerName != "" || cfg.Proxy != nil {
+		return true
+	}
+	host := cfg.Host
+	if u, err := url.Parse(host); err == nil && u.Host != "" {
+		host = u.Hostname()
+	} else if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
 }
 
 // ClusterID anonymizes a cluster endpoint (server host from kubeconfig) into

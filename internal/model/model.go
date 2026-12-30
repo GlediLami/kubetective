@@ -319,7 +319,10 @@ type Incident struct {
 }
 
 type IncidentMeta struct {
-	ClusterID     string `json:"cluster_id"` // anonymized
+	ClusterID string `json:"cluster_id"` // anonymized
+	// ClusterUID tells clusters behind one address apart. Only the record holds
+	// it, not what the REST API and MCP return.
+	ClusterUID    string `json:"-"`
 	K8sVersion    string `json:"k8s_version,omitempty"`
 	EngineVersion string `json:"engine_version"`
 	RecordVersion int    `json:"record_version"`

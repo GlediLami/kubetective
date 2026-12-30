@@ -71,7 +71,8 @@ type incidentMetaLine struct {
 	RecordVersion int    `json:"record_version"`
 	EngineVersion string `json:"engine_version"`
 	Target        string `json:"target,omitempty"`
-	ClusterID     string `json:"cluster_id,omitempty"` // memory scoping (v0.9)
+	ClusterID     string `json:"cluster_id,omitempty"`  // memory scoping (v0.9)
+	ClusterUID    string `json:"cluster_uid,omitempty"` // of the namespace kube-system
 	Created       string `json:"created"`
 }
 
@@ -144,6 +145,7 @@ func (s *Store) Save(inc *model.Incident) (string, error) {
 		EngineVersion: inc.Meta.EngineVersion,
 		Target:        inc.Meta.Target,
 		ClusterID:     inc.Meta.ClusterID,
+		ClusterUID:    inc.Meta.ClusterUID,
 		Created:       time.Now().UTC().Format(time.RFC3339),
 	}
 	if err := enc.Encode(line{Type: "meta", Meta: &meta}); err != nil {
@@ -288,6 +290,7 @@ func Read(rd io.Reader, path string) (*model.Incident, error) {
 				inc.Meta.EngineVersion = l.Meta.EngineVersion
 				inc.Meta.Target = l.Meta.Target
 				inc.Meta.ClusterID = l.Meta.ClusterID
+				inc.Meta.ClusterUID = l.Meta.ClusterUID
 			}
 		case "observation":
 			if l.Observation != nil {

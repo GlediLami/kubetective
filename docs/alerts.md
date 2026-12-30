@@ -164,9 +164,12 @@ Record: incident-1798636968-checkout
 - **Not checked** is a short list of sources that failed or gave nothing, and of what
   [your account may not read](guide.md#with-access-to-one-namespace), such as
   `Argo CD (access denied)`. The full list is under `EVIDENCE GAPS` in the report.
-- **Cluster** is your `cluster_id`, or else the [context](configuration.md#which-cluster-is-used). Inside a pod without a `cluster_id` the line is missing.
-  The context of an EKS cluster is often its ARN, which holds your account number. The
-  answer shows only the name after `cluster/`. A `cluster_id` is shown as you wrote it.
+- **Cluster** is your `cluster_id`, or else the [context](configuration.md#which-cluster-is-used). The
+  name of a context can hold a user, an account number, a project or an address. So it is
+  shown only when it is one plain word, such as `prod-eu`. From the context of an EKS or GKE
+  cluster only the name of the cluster is shown. In all other cases, and inside a pod, the
+  line is missing. Set [`cluster_id`](configuration.md#settings-file) or
+  `KUBETECTIVE_CLUSTER_ID` to choose the name. It is shown as you wrote it.
 - A Slack command has no alert, so its answer starts with the target.
 
 The name of an alert is text from outside. It is cut to 80 characters, and signs that
@@ -203,7 +206,10 @@ shown too. `owner_keys: [none]` in the [settings](configuration.md#settings-file
 | PagerDuty | The incident title, for example `deployment/checkout in namespace prod`, then the service name |
 | Slack | The command text: `deployment/checkout ns=prod since=2h` |
 
-A payload that names no Kubernetes target is refused with a message.
+A payload that names no Kubernetes target is refused with a message. A label counts only if
+its value can be the name of a Kubernetes object: small letters, digits, dots and dashes.
+Otherwise the next label is used. An alert with such a namespace is not investigated, because
+the target would be searched in the wrong place.
 
 ## Without alerts: a scheduled scan
 

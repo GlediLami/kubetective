@@ -51,19 +51,22 @@ func New(client kubernetes.Interface) *Collector {
 // Collector: the server keeps one Collector for its whole life and serves
 // requests in parallel, so a shared cache would go stale and race.
 type run struct {
-	client    kubernetes.Interface
-	dyn       dynamic.Interface
-	now       time.Time
-	services  map[string][]corev1.Service
-	sets      map[string][]appsv1.ReplicaSet
-	jobs      map[string][]model.Observation
-	pods      map[string]podList
-	events    map[string]eventList
-	policies  map[string][]netv1.NetworkPolicy
-	nsLabels  map[string]map[string]string
-	extra     map[string]customList
-	fronted   map[string]bool // services whose routes were reported
-	ingresses map[string][]netv1.Ingress
+	client   kubernetes.Interface
+	dyn      dynamic.Interface
+	now      time.Time
+	services map[string][]corev1.Service
+	sets     map[string][]appsv1.ReplicaSet
+	jobs     map[string][]model.Observation
+	// changedAfter has the runs of a CronJob whose template differs from the run
+	// before, with the time of that one.
+	changedAfter map[string]string
+	pods         map[string]podList
+	events       map[string]eventList
+	policies     map[string][]netv1.NetworkPolicy
+	nsLabels     map[string]map[string]string
+	extra        map[string]customList
+	fronted      map[string]bool // services whose routes were reported
+	ingresses    map[string][]netv1.Ingress
 	// configMaps holds values only while a collection runs. They never get into
 	// an observation.
 	configMaps map[string]map[string]string
@@ -111,10 +114,12 @@ func (c *Collector) newRun(now time.Time) *run {
 		services: map[string][]corev1.Service{},
 		sets:     map[string][]appsv1.ReplicaSet{},
 		jobs:     map[string][]model.Observation{},
-		pods:     map[string]podList{},
-		events:   map[string]eventList{},
-		policies: map[string][]netv1.NetworkPolicy{},
-		nsLabels: map[string]map[string]string{},
+
+		changedAfter: map[string]string{},
+		pods:         map[string]podList{},
+		events:       map[string]eventList{},
+		policies:     map[string][]netv1.NetworkPolicy{},
+		nsLabels:     map[string]map[string]string{},
 
 		extra:     map[string]customList{},
 		ingresses: map[string][]netv1.Ingress{},

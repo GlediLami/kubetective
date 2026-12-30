@@ -298,7 +298,9 @@ type Dependency struct {
 	// ScaledToZero is the workload behind the service, when it has no replicas.
 	ScaledToZero string
 	// OnPurpose says which controller did that, or "".
-	OnPurpose   string
+	OnPurpose string
+	// Idle is set when it did so because there is no work.
+	Idle        bool
 	Observation model.Observation
 }
 
@@ -309,7 +311,21 @@ func OnPurpose(o model.Observation) string {
 	if by == "" {
 		return ""
 	}
+	if Idle(o) {
+		return by + " did that, because none of its triggers is active. " + str(o.Payload, "scaled_down_until")
+	}
 	return strings.TrimSuffix(by+" did that on purpose. "+str(o.Payload, "scaled_down_until"), ". ")
+}
+
+// Idle reports a workload at 0 because there is no work for it. That is normal.
+func Idle(o model.Observation) bool { return o.Payload["scaled_down_idle"] == true }
+
+// ZeroKey is the evidence key for OnPurpose. internal/recommend reads it.
+func ZeroKey(idle bool) string {
+	if idle {
+		return "idle"
+	}
+	return "onpurpose"
 }
 
 // BlockedDependencies returns, per pod, the services it calls that a
@@ -400,6 +416,7 @@ func DeadDependencies(obs []model.Observation) map[string][]Dependency {
 			RootService:   str(o.Payload, "root_service"),
 			ScaledToZero:  str(o.Payload, "scaled_to_zero"),
 			OnPurpose:     OnPurpose(o),
+			Idle:          Idle(o),
 			Observation:   o,
 		})
 	}

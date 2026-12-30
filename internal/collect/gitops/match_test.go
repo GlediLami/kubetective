@@ -146,6 +146,43 @@ func TestWhatManagesTheTarget(t *testing.T) {
 	}
 }
 
+// Two applications can have one name, in different namespaces. A plain name in a
+// mark means the one next to Argo CD.
+func TestApplicationsWithOneName(t *testing.T) {
+	here, away := fields{"server": "https://kubernetes.default.svc"}, fields{"server": "https://remote.example:6443"}
+	const deploymentA = "apps/Deployment/prod/a"
+	home := func(u *unstructured.Unstructured) *unstructured.Unstructured {
+		_ = unstructured.SetNestedField(u.Object, "argocd", "status", "controllerNamespace")
+		return u
+	}
+	mark := func(name string) *unstructured.Unstructured {
+		return deployment("a", nil, map[string]string{trackingID: name + ":apps/Deployment:prod/a"})
+	}
+	for name, c := range map[string]struct {
+		mark string
+		apps []*unstructured.Unstructured
+		want string // namespaces of the applications
+	}{
+		"the one of Argo CD":         {"x", []*unstructured.Unstructured{home(app("argocd", "x", here, deploymentA)), home(app("team-b", "x", here, deploymentA))}, "argocd"},
+		"the one of the team":        {"team-b_x", []*unstructured.Unstructured{home(app("argocd", "x", here, deploymentA)), home(app("team-b", "x", here, deploymentA))}, "team-b"},
+		"another cluster":            {"x", []*unstructured.Unstructured{home(app("argocd", "x", here, deploymentA)), home(app("team-b", "x", away, deploymentA))}, "argocd"},
+		"only the wrong one is left": {"x", []*unstructured.Unstructured{home(app("team-b", "x", away, deploymentA))}, ""},
+		"old Argo CD, one is here":   {"x", []*unstructured.Unstructured{app("argocd", "x", here, deploymentA), app("team-b", "x", away, deploymentA)}, "argocd"},
+		"old Argo CD, both are here": {"x", []*unstructured.Unstructured{app("argocd", "x", here, deploymentA), app("team-b", "x", here, deploymentA)}, ""},
+		"old Argo CD, both are away": {"x", []*unstructured.Unstructured{app("argocd", "x", away, deploymentA), app("team-b", "x", away, deploymentA)}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			for _, o := range collected(t, New(client(append(c.apps, mark(c.mark))...)), "deployment", "a") {
+				got = append(got, str(o.Payload, "app_namespace"))
+			}
+			if strings.Join(got, " ") != c.want {
+				t.Errorf("got %v, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 func TestPodIsMatchedThroughItsOwners(t *testing.T) {
 	chain := []model.Observation{podState("api-1-x", "Running"), owned("pod", "api-1-x", "ReplicaSet", "api-1"), owned("ReplicaSet", "api-1", "Deployment", "api")}
 	obs := collected(t, New(client(app("argocd", "shop", nil, "apps/Deployment/prod/api"))), "pod", "api-1-x", chain...)

@@ -102,13 +102,19 @@ func (c clusterChoice) investigator(inv api.Investigator) api.Investigator {
 	})
 }
 
-// connect returns a client and the id that the API server address gives.
-func (c clusterChoice) connect() (kubernetes.Interface, string, error) {
+// connection is a client, and what the address of its API server says.
+type connection struct {
+	client kubernetes.Interface
+	id     string // a hash of the address
+	shared bool   // other clusters can be behind the same address
+}
+
+func (c clusterChoice) connect() (connection, error) {
 	client, cfg, err := k8scollect.Client(c.kubeconfig, c.context)
 	if err != nil {
-		return nil, "", fmt.Errorf("connect to cluster: %w", err)
+		return connection{}, fmt.Errorf("connect to cluster: %w", err)
 	}
-	return client, k8scollect.ClusterID(cfg), nil
+	return connection{client, k8scollect.ClusterID(cfg), k8scollect.SharedAddress(cfg)}, nil
 }
 
 // namedID is the cluster id that the user set, or empty.
@@ -150,17 +156,36 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// sameCluster checks that an incident was recorded on the cluster that is
-// about to change. The recorded id is the derived one, or the one the user had
-// set. What cannot be checked gives a note instead of an error.
-func (c clusterChoice) sameCluster(recorded, derived string) (note string, err error) {
+// sameCluster compares the address of the cluster that is about to change with
+// the one that the incident was recorded on, without asking either. The recorded
+// id is the derived one, or the one the user had set. What cannot be checked
+// gives a note instead of an error.
+func (c clusterChoice) sameCluster(recorded string, conn connection) (note string, err error) {
 	switch recorded {
 	case "", "unknown":
 		return "this incident does not say on which cluster it was recorded", nil
-	case derived:
+	case conn.id:
+		if conn.shared {
+			return "only the address of the cluster was compared, and another cluster can have the same one (it is local, or the kubeconfig sets a tls-server-name or a proxy-url)", nil
+		}
 		return "", nil
 	case c.namedID():
 		return "the cluster id " + recorded + " is one that you set, so the address of the cluster was not compared", nil
 	}
-	return "", fmt.Errorf("this incident was recorded on cluster %s, and the chosen cluster is %s. Choose the right one with --context", recorded, c.describe(derived))
+	return "", fmt.Errorf("this incident was recorded on cluster %s, and the chosen cluster is %s. Choose the right one with --context", recorded, c.describe(conn.id))
+}
+
+// checkCluster is sameCluster, and it asks the cluster for its UID. With the same
+// UID there is nothing left to note.
+func (c clusterChoice) checkCluster(ctx context.Context, recorded model.IncidentMeta, conn connection) (note string, err error) {
+	if note, err = c.sameCluster(recorded.ClusterID, conn); err != nil || recorded.ClusterUID == "" {
+		return note, err
+	}
+	switch k8scollect.ClusterUID(ctx, conn.client) {
+	case "":
+		return note, nil
+	case recorded.ClusterUID:
+		return "", nil
+	}
+	return "", fmt.Errorf("this incident was recorded on another cluster than %s. The UIDs of their kube-system namespaces differ. Choose the right one with --context", c.describe(conn.id))
 }

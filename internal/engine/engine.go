@@ -150,6 +150,11 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			})
 		}
 	}
+	for _, a := range e.analyzers.All() {
+		if h, ok := a.(analyze.Hinter); ok {
+			res.EvidenceGaps = append(res.EvidenceGaps, h.Hints(observations)...)
+		}
+	}
 	for _, o := range observations {
 		if n, _ := analyze.PayloadInt64(o.Payload, "count"); o.Kind == "customresource.unread" && n > 0 {
 			res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{

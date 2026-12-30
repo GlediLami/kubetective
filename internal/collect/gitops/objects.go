@@ -27,6 +27,7 @@ type object struct {
 	groupUnknown                 bool // an owner of a kind that is not in kinds
 	beside                       bool // a Service or ConfigMap, which is only context
 	labels, annotations          map[string]string
+	app                          string // the Argo CD application in its tracking mark
 }
 
 func (o *object) is(group, kind, namespace, name string) bool {
