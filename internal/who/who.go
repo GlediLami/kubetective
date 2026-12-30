@@ -241,13 +241,18 @@ func decide(v *view) answer {
 	return a
 }
 
-// nodeHealthy reports that the nodes were read and that none has a problem.
+// nodeHealthy reports that the nodes were read, also the one of the pod, and that none has
+// a problem.
 func nodeHealthy(v *view) bool {
-	ready := false
+	ready, node, read := false, "", false
+	for _, o := range v.about("pod.state") {
+		node, _ = o.Payload["node"].(string)
+	}
 	for _, o := range v.res.Observations {
 		if o.Kind != "node.condition" {
 			continue
 		}
+		read = read || o.Resource.Name == node
 		typ, _ := o.Payload["type"].(string)
 		status, _ := o.Payload["status"].(string)
 		switch {
@@ -257,7 +262,7 @@ func nodeHealthy(v *view) bool {
 			return false
 		}
 	}
-	return ready && v.at.Kind == "pod"
+	return ready && (read || node == "") && v.at.Kind == "pod"
 }
 
 // badNode says what is wrong with the node of the pod, or "".

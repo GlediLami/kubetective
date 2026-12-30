@@ -5,6 +5,7 @@ package job
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -55,20 +56,20 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			}
 		}
 		var fault *analyze.SpecFault
-		for p := range pods {
-			if f, ok := faults[p]; ok {
-				fault = &f
-			}
-		}
 		code, exited, line := int64(0), false, ""
+		var last time.Time
 		for _, p := range in.Observations {
 			if !pods[p.Resource.String()] {
 				continue
 			}
+			if f, ok := faults[p.Resource.String()]; ok && fault == nil {
+				fault = &f
+			}
 			switch p.Kind {
 			case "container.terminated":
-				if n, ok := analyze.PayloadInt64(p.Payload, "exit_code"); ok && n != 0 {
-					code, exited = n, true
+				// The latest one counts, wherever it is in the list.
+				if n, ok := analyze.PayloadInt64(p.Payload, "exit_code"); ok && n != 0 && !p.Timestamp.Before(last) {
+					code, exited, last = n, true, p.Timestamp
 				}
 			case "log.snippet":
 				if l, ok := analyze.ErrorLine(p); ok {

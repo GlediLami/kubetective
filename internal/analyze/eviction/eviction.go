@@ -54,8 +54,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		pods  map[string]bool
 		lost  int // pods that are gone
 		msg   string
-		claim string         // of msg
-		said  map[string]int // how often each claim fits
+		claim string                       // of msg
+		said  map[string]int               // how often each claim fits
+		pod   map[string]model.ResourceRef // the first one of each claim
 		last  model.Observation
 	}
 	groups := map[string]*group{}
@@ -74,7 +75,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		g := groups[key]
 		if g == nil {
-			g = &group{first: o.Resource, pods: map[string]bool{}, said: map[string]int{}}
+			g = &group{first: o.Resource, pods: map[string]bool{}, said: map[string]int{}, pod: map[string]model.ResourceRef{}}
 			groups[key] = g
 			order = append(order, key)
 		}
@@ -90,6 +91,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			if g.said[claim]++; g.said[claim] >= g.said[g.claim] {
 				g.msg, g.claim = m, claim
 			}
+			if _, ok := g.pod[claim]; !ok {
+				g.pod[claim] = o.Resource
+			}
 		}
 		if o.Timestamp.After(g.last.Timestamp) {
 			g.last = o
@@ -101,6 +105,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	var evidence []model.Evidence
 	for _, key := range order {
 		g := groups[key]
+		if p, ok := g.pod[g.claim]; ok {
+			g.first = p
+		}
 		claim, cat, named := explain(g.msg)
 		if strings.HasSuffix(claim, ownLimit) {
 			claim += analyze.InjectedNote(in.Observations, g.first, containerOf(g.msg), "ephemeral-storage limit")

@@ -41,16 +41,19 @@ func (c *run) collectPods(ctx context.Context, scope *collect.ScopePlan, pods []
 		c.blind = append(c.blind, blindSpot{resource: fmt.Sprintf("%d of %d failed pods in full", len(l)-maxFailedPods-1, len(l)), namespace: l[0].Namespace, lost: "their logs, events and nodes", need: needTrouble,
 			reason: fmt.Sprintf("only the newest %d and the oldest of %d failed pods are read in full", maxFailedPods, len(l))})
 	}
+	// A rule that looks at one pod of many takes the first one, so those with all of the
+	// facts come first.
+	var short []model.Observation
 	for _, p := range pods {
 		if brief[p] {
-			obs = append(obs, c.briefly(ctx, p)...)
+			short = append(short, c.briefly(ctx, p)...)
 			continue
 		}
 		if o, r, err := c.collectPod(ctx, scope, p.Namespace, p.Name); err == nil { // it may be deleted by now
 			obs, refs = append(obs, o...), append(refs, r...)
 		}
 	}
-	return obs, refs
+	return append(obs, short...), refs
 }
 
 func ownedPods(pods []corev1.Pod, kind string, uid types.UID) (out []*corev1.Pod) {
@@ -62,7 +65,8 @@ func ownedPods(pods []corev1.Pod, kind string, uid types.UID) (out []*corev1.Pod
 	return out
 }
 
-// briefly asks for nothing that belongs to this pod alone.
+// briefly asks for nothing that belongs to this pod alone. What its containers were given
+// is in the list too.
 func (c *run) briefly(ctx context.Context, pod *corev1.Pod) []model.Observation {
 	res := model.ResourceRef{Kind: "pod", Namespace: pod.Namespace, Name: pod.Name}
 	ref := model.SourceRef{System: "k8s", Query: "list pods"}
@@ -72,6 +76,7 @@ func (c *run) briefly(ctx context.Context, pod *corev1.Pod) []model.Observation 
 			if o := containerStateObservation(pod, &list[j], res, ref, i == 1, c.now); o.Kind == "container.terminated" {
 				obs = append(obs, o)
 			}
+			obs = append(obs, c.containerSpec(ctx, pod, &list[j], res, ref, i == 1))
 		}
 	}
 	return obs
