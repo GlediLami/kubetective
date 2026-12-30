@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -99,14 +100,28 @@ func calledPort(text, name, ns string, loose bool) string {
 		gap = `(?::|\s+)`
 	}
 	host := regexp.QuoteMeta(name) + `(?:\.` + regexp.QuoteMeta(ns) + `(?:\.svc(?:\.cluster\.local)?)?)?`
-	if m := regexp.MustCompile(`(?:^|[^\w.-])` + host + gap + `(\d{1,5})(?:[^\w.]|$)`).FindStringSubmatch(text); m != nil {
-		return m[1]
+	for _, m := range regexp.MustCompile(`(^|[^\w.-])`+host+gap+`(\d{1,5})(?:[^\w.@]|$)`).FindAllStringSubmatchIndex(text, -1) {
+		before, port := text[:m[3]], text[m[4]:m[5]]
+		// postgres:16 is more likely an image than a call.
+		if n, _ := strconv.Atoi(port); n < 80 && !strings.HasSuffix(before, "://") && !strings.HasSuffix(before, "@") || imageFlagRE.MatchString(before) {
+			continue
+		}
+		return port
 	}
 	if m := regexp.MustCompile(`(https?)://(?:[^\s/@]*@)?` + host + `(?:[/?"'\s]|$)`).FindStringSubmatch(text); m != nil {
 		return map[string]string{"http": "80", "https": "443"}[m[1]]
 	}
 	return ""
 }
+
+var (
+	imageFlagRE = regexp.MustCompile(`(?i)image\S*[=:\s]\s*["']?$`)
+	userInfoRE  = regexp.MustCompile(`[^\s"'@]*:[^\s"']*@`)
+)
+
+// withoutLogin cuts user and password out of the addresses in a text. The user
+// can have the name of a service, and the password can look like a port.
+func withoutLogin(text string) string { return userInfoRE.ReplaceAllString(text, "@") }
 
 func isNameChar(b byte) bool {
 	return b == '-' || b == '_' || b == '.' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
@@ -133,6 +148,7 @@ func (c *run) references(ctx context.Context, pod *corev1.Pod, configMaps bool) 
 		if text == "" {
 			return
 		}
+		text = withoutLogin(text)
 		for i := range services {
 			s := &services[i]
 			own := len(s.Spec.Selector) > 0 && labelsMatch(s.Spec.Selector, pod.Labels)

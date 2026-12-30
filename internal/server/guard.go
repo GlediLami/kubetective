@@ -6,6 +6,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"path"
 	"strconv"
 	"strings"
@@ -59,7 +60,13 @@ func (g *Guard) Wrap(next http.Handler) http.Handler {
 		}
 		known := g.Token == "" || g.knows(r)
 		if !known || r.Method == http.MethodPost {
-			if wait := g.take(client(r)); wait > 0 {
+			// Guesses and real work count apart: behind a proxy everybody has the same
+			// address, and one bad client must not lock out the others.
+			who := client(r)
+			if !known {
+				who = "guess " + who
+			}
+			if wait := g.take(who); wait > 0 {
 				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 				refuse(w, r, http.StatusTooManyRequests, "too many requests, try again later")
 				return
@@ -94,6 +101,12 @@ func client(r *http.Request) string {
 	if err != nil {
 		return r.RemoteAddr
 	}
+	// One IPv6 client usually has a whole /64.
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Is6() && !ip.Is4In6() {
+		if p, err := ip.WithZone("").Prefix(64); err == nil {
+			return p.String()
+		}
+	}
 	return host
 }
 
@@ -119,8 +132,11 @@ func (g *Guard) take(who string) time.Duration {
 				}
 			}
 		}
-		if len(g.clients) >= maxClients {
-			return time.Minute
+		for k := range g.clients {
+			if len(g.clients) < maxClients {
+				break
+			}
+			delete(g.clients, k) // forget somebody, do not lock out everybody
 		}
 		if g.clients == nil {
 			g.clients = map[string]*bucket{}

@@ -40,7 +40,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		c := analyze.NewCase("customresource", o.Resource.Name)
 		if r.Missing {
-			c.For("link", fmt.Sprintf("%s %s is missing, and %s names it", r.LinkKind, r.Link, r.Name()), score.WeightPrimary)
+			weight := score.WeightCorroborating
+			if r.Creates {
+				weight = score.WeightPrimary
+			}
+			c.For("link", fmt.Sprintf("%s %s is missing, and %s names it", r.LinkKind, r.Link, r.Name()), weight)
 		} else {
 			c.For("link", fmt.Sprintf("this pod calls the host %s, and there is a %s with that name", r.Link, r.Kind), score.WeightCorroborating)
 		}
@@ -60,7 +64,10 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		claim := fmt.Sprintf("This pod waits for %s, which is not ready: %s", r.Name(), why)
 		if r.Missing {
-			claim = fmt.Sprintf("%s %s is missing, because %s, which should provide it, is not ready: %s", r.LinkKind, r.Link, r.Name(), why)
+			claim = fmt.Sprintf("%s %s is missing, and %s, which names it, is not ready: %s", r.LinkKind, r.Link, r.Name(), why)
+			if r.Creates {
+				claim = fmt.Sprintf("%s %s is missing, because %s, which should provide it, is not ready: %s", r.LinkKind, r.Link, r.Name(), why)
+			}
 		}
 		hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatCustomResource))
 		evidence = append(evidence, c.Evidence()...)

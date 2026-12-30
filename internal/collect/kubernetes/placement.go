@@ -145,15 +145,22 @@ func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res mod
 		}
 		sort.Strings(names)
 		payload["host_ports"] = names
+		taken := map[string]bool{}
 		if h := c.holders(ctx, open, func(p *corev1.Pod) bool {
 			for port := range hostPorts(p) {
 				if ports[port] {
-					return true
+					taken[port] = true
 				}
 			}
-			return false
+			return sharesPort(ports, hostPorts(p))
 		}, true); len(h) > 0 {
 			payload["port_holders"] = h
+			names = nil
+			for p := range taken {
+				names = append(names, p)
+			}
+			sort.Strings(names)
+			payload["taken_ports"] = names
 		}
 	}
 	return emit(payload)
@@ -176,6 +183,15 @@ func hasDevice(l corev1.ResourceList) bool {
 func sharesDevice(a, b corev1.ResourceList) bool {
 	for name := range a {
 		if q, ok := b[name]; ok && extended(name) && !q.IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
+func sharesPort(a, b map[string]bool) bool {
+	for p := range a {
+		if b[p] {
 			return true
 		}
 	}
@@ -207,12 +223,16 @@ func (c *run) holders(ctx context.Context, nodes []*corev1.Node, has func(*corev
 	}
 	var out []string
 	for _, n := range nodes {
-		pods, err := c.client.CoreV1().Pods("").List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + n.Name, Limit: podListCap})
-		if err != nil {
-			return nil
+		pods, ok := c.nodePods[n.Name]
+		if !ok {
+			l, err := c.client.CoreV1().Pods("").List(ctx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + n.Name, Limit: podListCap})
+			if err == nil {
+				pods = l.Items
+			}
+			c.nodePods[n.Name] = pods
 		}
-		for i := range pods.Items {
-			p := &pods.Items[i]
+		for i := range pods {
+			p := &pods[i]
 			if p.Spec.NodeName == n.Name && p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed && has(p) {
 				out = append(out, p.Namespace+"/"+p.Name)
 			}
@@ -365,7 +385,7 @@ func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.O
 	var out []model.Observation
 	for i := range budgets {
 		b := &budgets[i]
-		if !BudgetFull(b) || !budgetSelects(b, pod) || !c.cordoned(ctx, pod.Spec.NodeName) {
+		if !BudgetFull(b) || !guards(b, pod) || !c.cordoned(ctx, pod.Spec.NodeName) {
 			continue
 		}
 		rule := ""
@@ -386,6 +406,27 @@ func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.O
 // BudgetFull reports a budget that allows no eviction right now.
 func BudgetFull(b *policyv1.PodDisruptionBudget) bool {
 	return b.Status.DisruptionsAllowed == 0 && b.Status.ExpectedPods > 0 && b.Status.ObservedGeneration >= b.Generation
+}
+
+// guards reports whether a budget without room keeps a drain from evicting a pod.
+func guards(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
+	if pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != "" {
+		return false // the eviction API ignores the budget for these
+	}
+	for _, o := range pod.OwnerReferences {
+		if o.Kind == "DaemonSet" || o.Kind == "Node" {
+			return false // a drain leaves them where they are
+		}
+	}
+	for _, cond := range pod.Status.Conditions {
+		if cond.Type == corev1.PodReady && cond.Status != corev1.ConditionTrue {
+			policy := b.Spec.UnhealthyPodEvictionPolicy
+			if policy != nil && *policy == policyv1.AlwaysAllow || b.Status.CurrentHealthy >= b.Status.DesiredHealthy {
+				return false
+			}
+		}
+	}
+	return budgetSelects(b, pod)
 }
 
 func budgetSelects(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
@@ -422,7 +463,7 @@ func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []*p
 	for _, b := range budgets {
 		pods, _ := c.podsInNamespace(ctx, b.Namespace)
 		for i := range pods {
-			if p := &pods[i]; p.Spec.NodeName != "" && p.DeletionTimestamp == nil && budgetSelects(b, p) && c.cordoned(ctx, p.Spec.NodeName) {
+			if p := &pods[i]; guards(b, p) && c.cordoned(ctx, p.Spec.NodeName) {
 				out = append(out, p)
 				break
 			}

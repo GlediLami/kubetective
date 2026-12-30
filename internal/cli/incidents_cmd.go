@@ -174,7 +174,7 @@ func parseAge(s string) (time.Duration, error) {
 	unit := map[byte]time.Duration{'d': 24 * time.Hour, 'w': 7 * 24 * time.Hour}
 	if n := len(s); n > 1 && unit[s[n-1]] > 0 {
 		var v int
-		if v, err = strconv.Atoi(s[:n-1]); err == nil && v > 36500 {
+		if v, err = strconv.Atoi(s[:n-1]); err == nil && v > int(36500*24*time.Hour/unit[s[n-1]]) {
 			err = fmt.Errorf("%q is too long", s)
 		}
 		d = time.Duration(v) * unit[s[n-1]]

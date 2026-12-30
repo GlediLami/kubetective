@@ -1,7 +1,7 @@
 # KubeTective Evaluation Report
 
 - engine: `v1.5.2`
-- date: 2026-12-30 01:23:08 UTC
+- date: 2026-12-30 01:31:15 UTC
 - suite: 91 scenarios
 
 ## Scenario results
@@ -10,7 +10,7 @@
 |---|---|---|---|---:|---:|---|
 | ambiguous-oom-or-node | PASS | memory | memory | 91% | 0s | - |
 | ambiguous-probe-or-crash | PASS | crashloop | crashloop | 89% | 0s | - |
-| ambiguous-stale-commit | PASS | crashloop | crashloop | 89% | 1ms | - |
+| ambiguous-stale-commit | PASS | crashloop | crashloop | 89% | 0s | - |
 | bad-readiness-probe | PASS | probe | probe | 91% | 0s | - |
 | command-not-found | PASS | container-start | container-start | 95% | 0s | - |
 | config-regression | PASS | config-regression | config-regression | 97% | 0s | - |
@@ -24,18 +24,18 @@
 | imagepull | PASS | image | image | 89% | 0s | - |
 | init-waits-for-dead-service | PASS | upstream-dependency | upstream-dependency | 95% | 0s | - |
 | live-apiservice-down | PASS | stuck-terminating | stuck-terminating | 94% | 0s | - |
-| live-backend-down | PASS | upstream-dependency | upstream-dependency | 92% | 1ms | - |
+| live-backend-down | PASS | upstream-dependency | upstream-dependency | 92% | 0s | - |
 | live-certificate-no-issuer | PASS | certificate | certificate | 85% | 1ms | - |
-| live-certificate-secret-missing | PASS | custom-resource | custom-resource | 94% | 1ms | - |
-| live-commit-lowers-memory | PASS | config-regression | config-regression | 99% | 1ms | - |
+| live-certificate-secret-missing | PASS | custom-resource | custom-resource | 91% | 0s | - |
+| live-commit-lowers-memory | PASS | config-regression | config-regression | 99% | 0s | - |
 | live-commit-unrelated | PASS | upstream-dependency | upstream-dependency | 85% | 0s | - |
 | live-configmap-key-missing | PASS | missing-config | missing-config | 91% | 0s | - |
-| live-cpu-throttle-probe | PASS | cpu-throttling | cpu-throttling | 79% | 0s | - |
-| live-crash-missing-env | PASS | crashloop | crashloop | 92% | 1ms | - |
+| live-cpu-throttle-probe | PASS | cpu-throttling | cpu-throttling | 79% | 1ms | - |
+| live-crash-missing-env | PASS | crashloop | crashloop | 92% | 0s | - |
 | live-cronjob-bad-flag | PASS | job-failure | job-failure | 95% | 1ms | - |
 | live-custom-resource-not-ready | PASS | custom-resource | custom-resource | 91% | 0s | - |
 | live-db-in-configmap | PASS | upstream-dependency | upstream-dependency | 92% | 0s | - |
-| live-deployment-paused | PASS | rollout-held | rollout-held | 92% | 1ms | - |
+| live-deployment-paused | PASS | rollout-held | rollout-held | 92% | 0s | - |
 | live-drain-blocked | PASS | drain-blocked | drain-blocked | 92% | 0s | - |
 | live-ds-on-delete | PASS | rollout-held | rollout-held | 92% | 0s | - |
 | live-egress-policy-no-dns | PASS | network-policy | network-policy | 89% | 0s | - |
@@ -55,13 +55,13 @@
 | live-migration-job-no-db | PASS | job-failure | job-failure | 95% | 0s | - |
 | live-missing-secret-mount | PASS | missing-secret | missing-secret | 91% | 0s | - |
 | live-model-loads-slowly | PASS | probe | probe | 97% | 0s | - |
-| live-netpol-blocks-db | PASS | network-policy | network-policy | 92% | 0s | - |
+| live-netpol-blocks-db | PASS | network-policy | network-policy | 92% | 1ms | - |
 | live-no-storage-class | PASS | pvc | pvc | 91% | 0s | - |
 | live-node-cordoned | PASS | scheduling | scheduling | 95% | 0s | - |
 | live-node-selector-nowhere | PASS | scheduling | scheduling | 87% | 0s | - |
 | live-node-stopped | PASS | node-not-ready | node-not-ready | 94% | 0s | - |
 | live-oom-config-regression | PASS | config-regression | config-regression | 97% | 0s | - |
-| live-operator-down | PASS | custom-resource | custom-resource | 97% | 0s | - |
+| live-operator-down | PASS | custom-resource | custom-resource | 96% | 0s | - |
 | live-over-quota | PASS | pod-creation-blocked | pod-creation-blocked | 94% | 0s | - |
 | live-pod-finalizer | PASS | stuck-terminating | stuck-terminating | 94% | 0s | - |
 | live-rbac-denied | PASS | permission-denied | permission-denied | 94% | 0s | - |
@@ -75,11 +75,11 @@
 | live-service-scaled-down | PASS | scaled-to-zero | scaled-to-zero | 91% | 0s | - |
 | live-slow-start-liveness | PASS | probe | probe | 96% | 0s | - |
 | live-sts-partition | PASS | rollout-held | rollout-held | 92% | 0s | - |
-| live-sts-rollout-stops | PASS | crashloop | crashloop | 95% | 1ms | - |
+| live-sts-rollout-stops | PASS | crashloop | crashloop | 95% | 0s | - |
 | live-unrelated-custom-resource | PASS | crashloop | crashloop | 92% | 0s | - |
 | live-upstream-dependency | PASS | upstream-dependency | upstream-dependency | 76% | 0s | - |
 | live-upstream-scaled-down | PASS | upstream-dependency | upstream-dependency | 95% | 0s | - |
-| live-wrong-architecture | PASS | container-start | container-start | 94% | 0s | - |
+| live-wrong-architecture | PASS | container-start | container-start | 94% | 1ms | - |
 | live-wrong-port | PASS | upstream-dependency | upstream-dependency | 92% | 0s | - |
 | liveness-probe-failure | PASS | probe | probe | 91% | 0s | - |
 | loadbalancer-pending | PASS | load-balancer | load-balancer | 94% | 0s | - |
@@ -152,8 +152,8 @@
 | top-1 accuracy | 100% |
 | ECE @ default T=26 | 8.8% |
 | ECE @ fitted T=20.0 | 5.0% |
-| out-of-sample NLL (fitted vs default) | 0.0527 vs 0.0943 |
-| out-of-sample Brier (fitted vs default) | 0.0050 vs 0.0108 |
+| out-of-sample NLL (fitted vs default) | 0.0530 vs 0.0948 |
+| out-of-sample Brier (fitted vs default) | 0.0050 vs 0.0109 |
 | LOO ECE (reported, does not gate) | 5.0% |
 | scan grid | [20.0, 600.0] |
 | recalibrated T adopted | no |

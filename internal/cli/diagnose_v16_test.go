@@ -271,7 +271,7 @@ func TestDiagnoseCustomResource(t *testing.T) {
 	c := cluster([]runtime.Object{operator}, w)
 	spec := map[string]any{"credentialsSecret": "orders-db"}
 	wantTop(t, run(c, customObj("example.com/v1", "Database", "prod", "main", map[string]any{"spec": spec})), model.CatCustomResource,
-		"Secret orders-db is missing, because Database main, which should provide it, is not ready: no operator has looked at it, probably because its operator operators/database-operator is down")
+		"Secret orders-db is missing, and Database main, which names it, is not ready: no operator has looked at it, probably because its operator operators/database-operator is down")
 	wantTop(t, run(c, customObj("example.com/v1", "Database", "prod", "main", map[string]any{"spec": spec, "status": ready("False")})), model.CatCustomResource, "QuotaExceeded: no space")
 	// A resource that is ready, or has nothing to do with the Secret, explains nothing.
 	wantTop(t, run(c, customObj("example.com/v1", "Database", "prod", "main", map[string]any{"spec": spec, "status": ready("True")})), model.CatMissingSecret, "orders-db")

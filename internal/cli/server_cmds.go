@@ -77,7 +77,7 @@ Gracefully drains on SIGINT/SIGTERM. With --pprof, runtime profiling
 endpoints are exposed under /debug/pprof/ (cpu/mem dumps for on-call
 debugging - only enable when you need a profile).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			guard, err := serverGuard(token, noAuth || demoData && token == "", perMinute)
+			guard, err := serverGuard(token, cmd.Flags().Changed("auth-token"), noAuth || demoData && token == "", perMinute)
 			if err != nil {
 				return err
 			}
@@ -159,14 +159,19 @@ debugging - only enable when you need a profile).`,
 }
 
 // serverGuard reads who may use the server.
-func serverGuard(token string, noAuth bool, perMinute int) (*server.Guard, error) {
+func serverGuard(token string, given, noAuth bool, perMinute int) (*server.Guard, error) {
 	if perMinute < 0 {
 		return nil, fmt.Errorf("--rate-limit cannot be negative")
 	}
-	if token == "" && !noAuth {
-		token = os.Getenv("KUBETECTIVE_SERVER_TOKEN")
+	if !given && !noAuth {
+		token, given = os.LookupEnv("KUBETECTIVE_SERVER_TOKEN")
 	}
-	return &server.Guard{Token: strings.TrimSpace(token), PerMinute: perMinute}, nil
+	token = strings.TrimSpace(token)
+	if given && token == "" {
+		// A variable that was not filled in must not open the server.
+		return nil, fmt.Errorf("the server token is empty. Set one, unset KUBETECTIVE_SERVER_TOKEN, or say --no-auth")
+	}
+	return &server.Guard{Token: token, PerMinute: perMinute}, nil
 }
 
 // loopback reports whether only this machine can reach the address.

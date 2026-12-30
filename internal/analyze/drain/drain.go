@@ -31,6 +31,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	var hypotheses []model.Hypothesis
 	var evidence []model.Evidence
 	done := map[string]bool{}
+	broken := analyze.BrokenPods(in.Observations)
 	for _, o := range in.Observations {
 		if !a.Supports(o) || done[o.Resource.String()] {
 			continue
@@ -50,6 +51,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			// With all pods healthy there would be room.
 			c.Against("unhealthy", fmt.Sprintf("%d of %d pods are not healthy, and that is what uses up the budget", expected-healthy, expected), score.WeightCorroborating)
 			claim = fmt.Sprintf("The drain of node %s cannot finish: PodDisruptionBudget %s has no room, because %d of %d pods are not healthy", node, o.Resource.Name, expected-healthy, expected)
+		}
+		if broken {
+			c.Against("pods", "pods are broken, and a drain does not break them", score.WeightCorroborating)
 		}
 		hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatDrain))
 		evidence = append(evidence, c.Evidence()...)

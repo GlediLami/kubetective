@@ -94,17 +94,32 @@ func TestGuardRate(t *testing.T) {
 	}
 }
 
+func TestGuardCountsGuessesApart(t *testing.T) {
+	h := guarded(t, &Guard{Token: "x", PerMinute: 2})
+	for i := 0; i < 5; i++ {
+		request(h, "POST", "/v1/investigate", "Bearer wrong")
+	}
+	if w := request(h, "POST", "/v1/investigate", "Bearer x"); w.Code != 200 {
+		t.Errorf("the right token after wrong ones from the same address = %d", w.Code)
+	}
+	a, b := httptest.NewRequest("GET", "/", nil), httptest.NewRequest("GET", "/", nil)
+	a.RemoteAddr, b.RemoteAddr = "[2001:db8:1:2::1]:5", "[2001:db8:1:2:ffff::9]:6"
+	if client(a) != client(b) {
+		t.Errorf("%s and %s", client(a), client(b))
+	}
+}
+
 func TestGuardForgetsOldClients(t *testing.T) {
 	at := time.Unix(1000, 0)
 	g := &Guard{PerMinute: 1, now: func() time.Time { return at }}
 	for i := 0; i < maxClients; i++ {
 		g.take(string(rune(i + 1)))
 	}
-	if g.take("new") == 0 {
-		t.Error("a full table lets new clients in")
+	if g.take("new") != 0 || len(g.clients) != maxClients {
+		t.Errorf("a full table: %d clients", len(g.clients))
 	}
 	at = at.Add(2 * time.Minute)
-	if g.take("new") != 0 || len(g.clients) != 1 {
+	if g.take("newer") != 0 || len(g.clients) != 1 {
 		t.Errorf("%d clients left", len(g.clients))
 	}
 }

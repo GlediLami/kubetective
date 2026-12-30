@@ -315,7 +315,7 @@ func (c *run) rolloutObservations(ctx context.Context, dep *appsv1.Deployment, r
 		return nil
 	}
 	return []model.Observation{collect.NewObservation("rollout.changed", ref, cur.CreationTimestamp.Time, res, map[string]any{
-		"revision": revision(cur), "previous_revision": revision(prev), "changes": diff,
+		"revision": revision(cur), "previous_revision": revision(prev), "revision_hash": cur.Labels["pod-template-hash"], "changes": diff,
 	}, 1.0)}
 }
 

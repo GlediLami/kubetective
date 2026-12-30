@@ -33,6 +33,7 @@ const maxServicePods = 20
 
 // Collector normalizes Kubernetes API state into Observations.
 type Collector struct {
+	crds   crdCache
 	client kubernetes.Interface
 	dyn    dynamic.Interface // optional, for the Gateway API and cert-manager
 }
@@ -69,6 +70,10 @@ type run struct {
 	unreadCRDs      map[string][]string // kinds that this account may not list
 	operatorsRead   bool
 	downDeployments []*appsv1.Deployment
+	nodePods        map[string][]corev1.Pod // pods by node
+	sizes           map[string][]workloadSize
+	revisions       map[string][]appsv1.ControllerRevision
+	crds            *crdCache // the only cache that outlives a run
 }
 
 type podList struct {
@@ -108,7 +113,8 @@ func (c *Collector) newRun(now time.Time) *run {
 
 		budgets: map[string][]policyv1.PodDisruptionBudget{},
 		owned:   map[string]ownedWorkload{},
-		unready: map[string][]customObject{}, unreadCRDs: map[string][]string{},
+		unready: map[string][]customObject{}, unreadCRDs: map[string][]string{}, nodePods: map[string][]corev1.Pod{},
+		sizes: map[string][]workloadSize{}, revisions: map[string][]appsv1.ControllerRevision{}, crds: &c.crds,
 	}
 	if r.now.IsZero() {
 		r.now = time.Now()
@@ -590,12 +596,17 @@ func (c *run) hpaObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 // HPAProblem returns the condition that keeps an autoscaler from working, or nil.
 // A new one has no metrics for the first minute, and one that is switched off by
 // zero replicas is not broken.
+const hpaGrace = 3 * time.Minute
+
 func HPAProblem(hpa *autoscalingv2.HorizontalPodAutoscaler, now time.Time) *autoscalingv2.HorizontalPodAutoscalerCondition {
 	if now.Sub(hpa.CreationTimestamp.Time) < time.Minute {
 		return nil
 	}
 	for i := range hpa.Status.Conditions {
 		cond := &hpa.Status.Conditions[i]
+		if now.Sub(cond.LastTransitionTime.Time) < hpaGrace {
+			continue // one missed reading is normal
+		}
 		if cond.Status == corev1.ConditionFalse && cond.Reason != "ScalingDisabled" &&
 			(cond.Type == autoscalingv2.ScalingActive || cond.Type == autoscalingv2.AbleToScale) {
 			return cond
@@ -832,34 +843,47 @@ func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.Sourc
 		// that is still starting cannot be told from one that is stuck.
 		"age_seconds": secondsSince(ts, now),
 	}
-	if gates := closedGates(pod); len(gates) > 0 {
+	if gates, why := closedGates(pod); len(gates) > 0 {
 		payload["closed_gates"] = gates
+		if why != "" {
+			payload["gate_message"] = why
+		}
+	}
+	if h := revisionHash(pod); h != "" {
+		payload["revision_hash"] = h
 	}
 	return collect.NewObservation("pod.state", ref, ts, res, payload, 1.0)
 }
 
 // closedGates lists the readiness gates that are not open, when they are the
-// only thing that keeps the pod from being ready.
-func closedGates(pod *corev1.Pod) []string {
+// only thing that keeps the pod from being ready, and what the controller of the
+// first one says.
+func closedGates(pod *corev1.Pod) (out []string, why string) {
 	if pod.Status.Phase != corev1.PodRunning || pod.DeletionTimestamp != nil {
-		return nil
+		return nil, ""
 	}
 	for i := range pod.Status.ContainerStatuses {
 		if !pod.Status.ContainerStatuses[i].Ready {
-			return nil
+			return nil, ""
 		}
 	}
-	open := map[corev1.PodConditionType]bool{}
+	set := map[corev1.PodConditionType]corev1.PodCondition{}
 	for _, cond := range pod.Status.Conditions {
-		open[cond.Type] = cond.Status == corev1.ConditionTrue
+		set[cond.Type] = cond
 	}
-	var out []string
 	for _, g := range pod.Spec.ReadinessGates {
-		if !open[g.ConditionType] {
-			out = append(out, string(g.ConditionType))
+		cond, known := set[g.ConditionType]
+		if cond.Status == corev1.ConditionTrue {
+			continue
 		}
+		if known && len(out) == 0 {
+			if why = strings.Trim(cond.Reason+": "+cond.Message, ": "); why == "" {
+				why = "status " + string(cond.Status)
+			}
+		}
+		out = append(out, string(g.ConditionType))
 	}
-	return out
+	return out, why
 }
 
 func containerSpecObservation(pod *corev1.Pod, ctr *corev1.Container, res model.ResourceRef, ref model.SourceRef, init bool) model.Observation {

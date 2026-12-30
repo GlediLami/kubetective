@@ -77,7 +77,7 @@ func TestIncidentsPrune(t *testing.T) {
 	if out, err = incidents(t, "prune", "--keep", "1", "--yes"); err != nil || !strings.Contains(out, "nothing to remove") {
 		t.Errorf("%v %s", err, out)
 	}
-	for _, args := range [][]string{{}, {"--keep", "1", "--older-than", "1d"}, {"--keep", "-1"}, {"--older-than", "0d"}, {"--older-than", "-3h"}, {"--older-than", "99999999999d"}, {"--older-than", ""}, {"--older-than", "soon"}, {"--keep", "0", "--dry-run", "--yes"}} {
+	for _, args := range [][]string{{}, {"--keep", "1", "--older-than", "1d"}, {"--keep", "-1"}, {"--older-than", "0d"}, {"--older-than", "-3h"}, {"--older-than", "99999999999d"}, {"--older-than", "30501w"}, {"--older-than", ""}, {"--older-than", "soon"}, {"--keep", "0", "--dry-run", "--yes"}} {
 		if out, err := incidents(t, append([]string{"prune"}, args...)...); err == nil {
 			t.Errorf("%v was accepted: %s", args, out)
 		}
@@ -171,12 +171,19 @@ func TestServerGuard(t *testing.T) {
 		noAuth bool
 		want   string
 	}{{"", false, "env"}, {"flag", false, "flag"}, {"", true, ""}} {
-		if g, err := serverGuard(c.flag, c.noAuth, 1); err != nil || g.Token != c.want {
+		if g, err := serverGuard(c.flag, c.flag != "", c.noAuth, 1); err != nil || g.Token != c.want {
 			t.Errorf("%+v: %v %v", c, g.Token, err)
 		}
 	}
-	if _, err := serverGuard("", false, -1); err == nil {
+	if _, err := serverGuard("", false, false, -1); err == nil {
 		t.Error("a negative limit was accepted")
+	}
+	if _, err := serverGuard("", true, false, 1); err == nil {
+		t.Error("an empty --auth-token opened the server")
+	}
+	t.Setenv("KUBETECTIVE_SERVER_TOKEN", "  ")
+	if _, err := serverGuard("", false, false, 1); err == nil {
+		t.Error("a blank variable opened the server")
 	}
 	for addr, want := range map[string]bool{":8080": false, "0.0.0.0:80": false, "127.0.0.1:8080": true, "[::1]:80": true, "localhost:1": true, "10.0.0.1:80": false} {
 		if loopback(addr) != want {

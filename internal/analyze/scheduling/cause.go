@@ -21,6 +21,18 @@ var otherRules = []struct {
 	{regexp.MustCompile(`(\d+) node\(s\) didn't match pod topology spread constraints`), "its topology spread constraints do not allow another pod on any free node"},
 }
 
+var portsRE = regexp.MustCompile(`(\d+) node\(s\) didn't have free ports`)
+
+// count reads on how many nodes the scheduler saw a problem.
+func count(re *regexp.Regexp, msg string) int64 {
+	m := re.FindStringSubmatch(msg)
+	if m == nil {
+		return -1
+	}
+	n, _ := strconv.ParseInt(m[1], 10, 64)
+	return n
+}
+
 // readable turns 10182740Ki into 9.7Gi.
 func readable(name, q string) string {
 	v, err := resource.ParseQuantity(q)
@@ -103,7 +115,10 @@ func cause(p map[string]any, msg string) (why, label string) {
 		}
 		return "every node that fits " + strings.Join(reasons, ", or "), fit + ", and every one of them " + strings.Join(reasons, ", or ")
 	}
-	if ports := analyze.PayloadStrings(p, "host_ports"); len(ports) > 0 && strings.Contains(msg, "free ports") {
+	if ports := analyze.PayloadStrings(p, "host_ports"); len(ports) > 0 && count(portsRE, msg) >= max(open, 1) {
+		if t := analyze.PayloadStrings(p, "taken_ports"); len(t) > 0 {
+			ports = t
+		}
 		by := "another pod"
 		if h := analyze.PayloadStrings(p, "port_holders"); len(h) > 0 {
 			by = strings.Join(h, ", ")
@@ -121,12 +136,18 @@ func cause(p map[string]any, msg string) (why, label string) {
 	}
 	// The nodes that are left are full. Only the scheduler knows how full.
 	for _, m := range shortRE.FindAllStringSubmatch(msg, -1) {
+		if n := count(regexp.MustCompile(`(\d+) Insufficient `+regexp.QuoteMeta(m[1])), msg); n < open {
+			continue // true for some of the nodes only
+		}
 		for _, r := range analyze.PayloadMaps(p, "resources") {
 			if r["name"] != m[1] {
 				continue
 			}
 			want, _ := r["request"].(string)
 			if holders := analyze.PayloadStrings(p, "holders"); len(holders) > 0 {
+				if want != "1" {
+					return fmt.Sprintf("it asks for %s of %s, and no node has that many free. In use by %s", want, m[1], strings.Join(holders, ", ")), fmt.Sprintf("%s, and too little %s is free there", fit, m[1])
+				}
 				return fmt.Sprintf("every %s is in use, by %s", m[1], strings.Join(holders, ", ")), fmt.Sprintf("%s, and %s is used up there", fit, m[1])
 			}
 			return fmt.Sprintf("the nodes that fit have less than %s of %s left", want, m[1]), fmt.Sprintf("%s, and %s is used up there", fit, m[1])

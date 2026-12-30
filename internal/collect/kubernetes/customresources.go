@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -42,7 +43,7 @@ const (
 )
 
 // skipGroups hold objects that another collector reads, or one per pod or node.
-var skipGroups = []string{"toolkit.fluxcd.io", "argoproj.io", "gateway.networking.k8s.io", "cilium.io", "projectcalico.org", "metrics.k8s.io", "wgpolicyk8s.io", "aquasecurity.github.io"}
+var skipGroups = []string{"toolkit.fluxcd.io", "argoproj.io", "gateway.networking.k8s.io", "cilium.io", "projectcalico.org", "metrics.k8s.io", "wgpolicyk8s.io", "aquasecurity.github.io", "istio.io", "monitoring.coreos.com"}
 
 // customObject is a custom resource that is not ready.
 type customObject struct {
@@ -51,9 +52,10 @@ type customObject struct {
 	crdLabels             map[string]string
 	state                 string // False | Unknown | none
 	reason, message       string
-	mentioned             map[string]bool // every word-like value of its spec
+	names                 map[string]bool // Secrets and ConfigMaps in its spec: true if it creates them
 	created               time.Time
 	conditionType, apiRef string
+	fillsStatus           bool // another object of this kind has a status
 }
 
 // unreadyCustom lists the custom resources of a namespace that are not ready.
@@ -64,9 +66,9 @@ func (c *run) unreadyCustom(ctx context.Context, ns string) []customObject {
 	c.unready[ns] = nil
 	ctx, cancel := context.WithTimeout(ctx, customTimeout)
 	defer cancel()
-	crds, err := c.dyn.Resource(crdGVR).List(ctx, metav1.ListOptions{Limit: 1000})
+	crds, err := c.definitions(ctx)
 	if err != nil {
-		if apierrors.IsForbidden(err) {
+		if !apierrors.IsNotFound(err) {
 			c.unreadCRDs[ns] = []string{crdGVR.Resource + "." + crdGVR.Group}
 		}
 		return nil
@@ -76,14 +78,17 @@ func (c *run) unreadyCustom(ctx context.Context, ns string) []customObject {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, customParallel)
 	asked := 0
-	for i := range crds.Items {
-		crd := &crds.Items[i]
+	for i := range crds {
+		crd := &crds[i]
 		gvr, ok := namespacedVersion(crd)
 		if !ok {
 			continue
 		}
 		if asked++; asked > maxCRDs {
-			break
+			mu.Lock()
+			c.unreadCRDs[ns] = append(c.unreadCRDs[ns], gvr.Resource+"."+gvr.Group)
+			mu.Unlock()
+			continue
 		}
 		wg.Add(1)
 		go func() {
@@ -92,15 +97,22 @@ func (c *run) unreadyCustom(ctx context.Context, ns string) []customObject {
 			defer func() { <-slots }()
 			list, err := c.dyn.Resource(gvr).Namespace(ns).List(ctx, metav1.ListOptions{Limit: maxCustomPerCRD})
 			if err != nil {
-				if apierrors.IsForbidden(err) {
+				if !apierrors.IsNotFound(err) { // no permission, or no time
 					mu.Lock()
 					c.unreadCRDs[ns] = append(c.unreadCRDs[ns], gvr.Resource+"."+gvr.Group)
 					mu.Unlock()
 				}
 				return
 			}
+			// Some kinds never get a status. Then an empty one says nothing.
+			fillsStatus := false
+			for j := range list.Items {
+				st, _, _ := unstructured.NestedMap(list.Items[j].Object, "status")
+				fillsStatus = fillsStatus || len(st) > 0
+			}
 			for j := range list.Items {
 				if o, ok := c.unreadyObject(crd, &list.Items[j]); ok {
+					o.fillsStatus = fillsStatus
 					mu.Lock()
 					out = append(out, o)
 					mu.Unlock()
@@ -115,6 +127,28 @@ func (c *run) unreadyCustom(ctx context.Context, ns string) []customObject {
 	sort.Strings(c.unreadCRDs[ns])
 	c.unready[ns] = out
 	return out
+}
+
+// definitions lists the CRDs. The answer can be megabytes, so all
+// investigations of a scan share it for a minute.
+func (c *run) definitions(ctx context.Context) ([]unstructured.Unstructured, error) {
+	c.crds.mu.Lock()
+	defer c.crds.mu.Unlock()
+	if c.crds.list == nil || time.Since(c.crds.at) > time.Minute {
+		l, err := c.dyn.Resource(crdGVR).List(ctx, metav1.ListOptions{Limit: 1000})
+		if err != nil {
+			return nil, err
+		}
+		c.crds.list, c.crds.at = l.Items, time.Now()
+	}
+	return c.crds.list, nil
+}
+
+// crdCache is shared by the runs of one collector.
+type crdCache struct {
+	mu   sync.Mutex
+	list []unstructured.Unstructured
+	at   time.Time
 }
 
 // namespacedVersion returns the stored version of a CRD whose objects have a
@@ -179,23 +213,41 @@ func (c *run) unreadyObject(crd, u *unstructured.Unstructured) (customObject, bo
 		}
 		o.state = "none"
 	}
-	o.mentioned = map[string]bool{}
-	words(u.Object["spec"], o.mentioned)
+	o.names = map[string]bool{}
+	objectNames(u.Object["spec"], "", o.names)
+	// The Secret of an ExternalSecret has its name, unless the spec says otherwise.
+	if strings.Contains(o.kind, "Secret") || strings.Contains(o.kind, "ConfigMap") {
+		o.names[o.name] = true
+	}
 	return o, true
 }
 
-// words collects the string values of a spec.
-func words(v any, out map[string]bool) {
+var (
+	// createsRE are fields that name what the resource itself creates.
+	createsRE = regexp.MustCompile(`(?i)(^|\.)(target\.name|writeConnectionSecretToRef\.name|secretName)$`)
+	// namesRE are fields that name a Secret or ConfigMap, to read or to create.
+	namesRE = regexp.MustCompile(`(?i)(secret|credential|configmap)[^.]*(\.name)?$`)
+	// lacksRE is a resource that waits for an object itself.
+	lacksRE = regexp.MustCompile(`(?i)not ?found|does ?n.t exist|does not exist|missing|no such`)
+)
+
+// objectNames collects the Secrets and ConfigMaps that a spec names. A value in
+// any other field, such as scaleTargetRef, has nothing to do with them.
+func objectNames(v any, path string, out map[string]bool) {
 	switch x := v.(type) {
 	case string:
-		out[x] = true
+		if createsRE.MatchString(path) {
+			out[x] = true
+		} else if namesRE.MatchString(path) {
+			out[x] = out[x] || false
+		}
 	case []any:
 		for _, e := range x {
-			words(e, out)
+			objectNames(e, path, out)
 		}
 	case map[string]any:
-		for _, e := range x {
-			words(e, out)
+		for k, e := range x {
+			objectNames(e, strings.TrimPrefix(path+"."+k, "."), out)
 		}
 	}
 }
@@ -211,18 +263,20 @@ func (c *run) customObservations(ctx context.Context, pod *corev1.Pod, res model
 	for _, s := range pod.Status.ContainerStatuses {
 		started = started || s.State.Running != nil || s.RestartCount > 0
 	}
-	if started && !deep {
+	if started && !deep || !started && len(podObjectRefs(pod)) == 0 {
 		return nil
 	}
 	var out []model.Observation
 	for _, o := range c.unreadyCustom(ctx, pod.Namespace) {
-		link, via := "", ""
+		link, via, creates := "", "", false
 		if !started {
 			for _, r := range podObjectRefs(pod) {
-				if o.mentioned[r.name] || o.name == r.name {
-					link, via = r.name, r.kind
-					break
+				made, named := o.names[r.name]
+				if !named || !made && lacksRE.MatchString(o.reason+" "+o.message) {
+					continue // it waits for the same object
 				}
+				link, via, creates = r.name, r.kind, made
+				break
 			}
 		} else if len(o.name) > 2 && podCalls(pod, o.name) {
 			// A service of that name that answers is all the pod needs.
@@ -237,6 +291,9 @@ func (c *run) customObservations(ctx context.Context, pod *corev1.Pod, res model
 			continue
 		}
 		p := map[string]any{"cr_kind": o.kind, "cr_name": o.name, "group": o.group, "link": link, "link_kind": via, "ready": o.state}
+		if creates {
+			p["creates"] = true
+		}
 		if o.state != "none" {
 			p["condition"], p["reason"], p["message"] = o.conditionType, o.reason, o.message
 		}
@@ -244,6 +301,8 @@ func (c *run) customObservations(ctx context.Context, pod *corev1.Pod, res model
 		if o.state == "none" {
 			if name, problem := c.brokenOperator(ctx, o); name != "" {
 				p["operator"], p["operator_problem"] = name, problem
+			} else if !creates && !o.fillsStatus {
+				continue // this kind may never get a status
 			}
 		}
 		out = append(out, collect.NewObservation("customresource.state", model.SourceRef{System: "k8s", Query: "list " + o.plural + "." + o.group}, o.created, res, p, 1.0))
@@ -306,7 +365,7 @@ func podObjectRefs(pod *corev1.Pod) []objectRef {
 // podCalls reports whether a pod uses name as a host.
 func podCalls(pod *corev1.Pod, name string) bool {
 	hit := false
-	scan := func(text string, loose bool) { hit = hit || mentions(text, name, pod.Namespace, loose) }
+	scan := func(text string, loose bool) { hit = hit || mentions(withoutLogin(text), name, pod.Namespace, loose) }
 	for n, list := range [][]corev1.Container{pod.Spec.InitContainers, pod.Spec.Containers} {
 		for i := range list {
 			ctr := &list[i]

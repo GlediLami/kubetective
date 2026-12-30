@@ -37,6 +37,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		gates := strings.Join(analyze.ClosedGates(o), ", ")
 		claim := fmt.Sprintf("The pod is not ready, although its containers are: nobody has set its readiness gate %s", gates)
+		if why, _ := o.Payload["gate_message"].(string); why != "" {
+			claim = fmt.Sprintf("The pod is not ready, although its containers are: its readiness gate %s is closed (%s)", gates, analyze.CleanLine(why))
+		}
 		c := analyze.NewCase("readinessgate", o.Resource.Name)
 		c.For("gate", "the condition "+gates+" is not True", score.WeightDecisive)
 		c.For("containers", "all containers are ready", score.WeightCorroborating)

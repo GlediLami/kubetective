@@ -42,8 +42,8 @@ type Rollout struct {
 }
 
 // NewVersion returns, per pod, the last rollout of its workload, for pods that
-// are of the new version. A pod is as old as its start time, so one that ran
-// before the rollout is not one of them.
+// are of the new version: their revision is the new one, and they started after
+// the rollout.
 func NewVersion(obs []model.Observation) map[string]Rollout {
 	owner := ownerWorkload(obs)
 	last := map[string]model.Observation{}
@@ -53,7 +53,7 @@ func NewVersion(obs []model.Observation) map[string]Rollout {
 		if o.Kind == "rollout.changed" && !o.Timestamp.Before(last[key].Timestamp) {
 			last[key] = o
 		}
-		if o.Kind == "workload.state" && o.Payload["ordered"] == true && o.Payload["rollout_pending"] == true {
+		if o.Kind == "workload.state" && o.Payload["ordered"] == true && o.Payload["rollout_pending"] == true && str(o.Payload, "strategy") != "OnDelete" {
 			ordered[key] = true
 		}
 	}
@@ -64,6 +64,11 @@ func NewVersion(obs []model.Observation) map[string]Rollout {
 		}
 		w := owner["pod/"+o.Resource.Namespace+"/"+o.Resource.Name]
 		if r, ok := last[w]; ok && !o.Timestamp.Before(r.Timestamp.Add(-time.Second)) {
+			// A pod of the old version can be younger than the rollout too, for
+			// example after an eviction.
+			if a, b := str(o.Payload, "revision_hash"), str(r.Payload, "revision_hash"); a != "" && b != "" && a != b {
+				continue
+			}
 			out[o.Resource.String()] = Rollout{Text: ChangeText(r), Waits: ordered[w], Observation: r}
 		}
 	}
@@ -84,6 +89,7 @@ type Custom struct {
 	Pod                       model.ResourceRef
 	Kind, CR, Link, LinkKind  string
 	Missing                   bool // Link is a Secret or ConfigMap that does not exist
+	Creates                   bool // the resource is known to create Link
 	Ready, Reason, Message    string
 	Operator, OperatorProblem string
 	Observation               model.Observation
@@ -112,7 +118,7 @@ func WaitsForCustom(obs []model.Observation) map[string]Custom {
 		c := Custom{Pod: o.Resource, Kind: str(o.Payload, "cr_kind"), CR: str(o.Payload, "cr_name"), Link: str(o.Payload, "link"), LinkKind: str(o.Payload, "link_kind"),
 			Ready: str(o.Payload, "ready"), Reason: str(o.Payload, "reason"), Message: str(o.Payload, "message"),
 			Operator: str(o.Payload, "operator"), OperatorProblem: str(o.Payload, "operator_problem"), Observation: o}
-		c.Missing = c.LinkKind != "host"
+		c.Missing, c.Creates = c.LinkKind != "host", o.Payload["creates"] == true
 		if c.Missing && !regexp.MustCompile(`(^|[^\w.-])`+regexp.QuoteMeta(c.Link)+`($|[^\w.-])`).MatchString(messages[key]) {
 			continue
 		}

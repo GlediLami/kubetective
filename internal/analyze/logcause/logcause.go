@@ -79,6 +79,7 @@ func noGPU(_ []string, asks bool) string {
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
 	broken := analyze.Failing(in.Observations)
+	oom, kills := analyze.OOMKilled(in.Observations), analyze.ProbeKills(in.Observations)
 	exits := map[string]int64{}
 	gpu := map[string]bool{}
 	for _, o := range in.Observations {
@@ -107,7 +108,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if !a.Supports(o) || done[key] || !broken[key] {
 			continue
 		}
-		s, m, line := match(analyze.PayloadStrings(o.Payload, "lines"))
+		s, m, line, later := match(analyze.PayloadStrings(o.Payload, "lines"))
 		if s == nil {
 			continue
 		}
@@ -115,10 +116,16 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		claim := s.claim(m, gpu[key])
 		c := analyze.NewCase("logcause", o.Resource.Name)
 		c.For("line", fmt.Sprintf("log: %q", analyze.CleanLine(line)), score.WeightDecisive)
-		if n := exits[key]; n != 0 {
+		if n := exits[key]; n != 0 && kills[key] == 0 && !oom[key] {
 			c.For("exit", fmt.Sprintf("the container ends with exit code %d", n), score.WeightPrimary)
 		} else {
 			c.For("broken", "the pod is not ready", score.WeightCorroborating)
+		}
+		if later != "" {
+			c.Against("later", fmt.Sprintf("the log goes on, with another error: %q", analyze.CleanLine(later)), score.WeightStrong)
+		}
+		if oom[key] {
+			c.Against("oom", "OOMKilled present (more specific explanation)", score.WeightDecisive)
 		}
 		hypotheses = append(hypotheses, c.Hypothesis(claim, s.cat))
 		evidence = append(evidence, c.Evidence()...)
@@ -127,15 +134,25 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	return findings, hypotheses, evidence, nil
 }
 
-// match returns the last line that names a cause.
-func match(lines []string) (*sign, []string, string) {
+var (
+	errorRE = regexp.MustCompile(`(?i)\b(error|fatal|panic|exception|failed|critical)\b|Error:|Exception:`)
+	// farewellRE are the lines that programs write after any error.
+	farewellRE = regexp.MustCompile(`(?i)startup failed|exiting|exited|shut(ting)? ?down|exit (code|status)|terminated|traceback`)
+)
+
+// match returns the last line that names a cause, and an error of another kind
+// that came after it. A program that went on did not end because of that line.
+func match(lines []string) (s *sign, m []string, line, later string) {
 	for i := len(lines) - 1; i >= 0; i-- {
 		l := escapedRE.ReplaceAllString(lines[i], `"`)
 		for j := range signs {
 			if m := signs[j].re.FindStringSubmatch(l); m != nil {
-				return &signs[j], m, strings.TrimSpace(l)
+				return &signs[j], m, strings.TrimSpace(l), later
 			}
 		}
+		if later == "" && errorRE.MatchString(l) && !farewellRE.MatchString(l) {
+			later = strings.TrimSpace(l)
+		}
 	}
-	return nil, nil, ""
+	return nil, nil, "", ""
 }

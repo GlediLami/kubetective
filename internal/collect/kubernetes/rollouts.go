@@ -80,13 +80,16 @@ func (c *run) ownedState(ctx context.Context, kind, ns, name string, w api.Windo
 // revisionObservations says what the last rollout of a StatefulSet or DaemonSet
 // changed. Their old pod templates are kept in ControllerRevisions.
 func (c *run) revisionObservations(ctx context.Context, uid types.UID, kind string, res model.ResourceRef, w api.Window) []model.Observation {
-	list, err := c.client.AppsV1().ControllerRevisions(res.Namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil
+	revisions, ok := c.revisions[res.Namespace]
+	if !ok {
+		if list, err := c.client.AppsV1().ControllerRevisions(res.Namespace).List(ctx, metav1.ListOptions{}); err == nil {
+			revisions = list.Items
+		}
+		c.revisions[res.Namespace] = revisions
 	}
 	var cur, prev *appsv1.ControllerRevision
-	for i := range list.Items {
-		r := &list.Items[i]
+	for i := range revisions {
+		r := &revisions[i]
 		switch {
 		case !ownedBy(r.OwnerReferences, kind, uid):
 		case cur == nil || r.Revision > cur.Revision:
@@ -109,7 +112,19 @@ func (c *run) revisionObservations(ctx context.Context, uid types.UID, kind stri
 		return nil
 	}
 	return []model.Observation{collect.NewObservation("rollout.changed", model.SourceRef{System: "k8s", Query: "list controllerrevisions"}, cur.CreationTimestamp.Time, res,
-		map[string]any{"revision": cur.Revision, "previous_revision": prev.Revision, "changes": diff}, 1.0)}
+		map[string]any{"revision": cur.Revision, "previous_revision": prev.Revision, "revision_hash": strings.TrimPrefix(cur.Name, res.Name+"-"), "changes": diff}, 1.0)}
+}
+
+// revisionHash tells which version of its workload a pod is.
+func revisionHash(pod *corev1.Pod) string {
+	if h := pod.Labels["pod-template-hash"]; h != "" {
+		return h
+	}
+	h := pod.Labels["controller-revision-hash"]
+	for _, o := range pod.OwnerReferences {
+		h = strings.TrimPrefix(h, o.Name+"-") // a StatefulSet puts its name in front
+	}
+	return h
 }
 
 func revisionTemplate(r *appsv1.ControllerRevision) (*corev1.PodTemplateSpec, bool) {
@@ -160,21 +175,41 @@ func (c *run) scaledToZero(ctx context.Context, ns string, selector map[string]s
 	if len(selector) == 0 {
 		return ""
 	}
-	if deps, err := c.client.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{Limit: podListCap}); err == nil {
-		for i := range deps.Items {
-			if d := &deps.Items[i]; d.Spec.Replicas != nil && *d.Spec.Replicas == 0 && labelsMatch(selector, d.Spec.Template.Labels) {
-				return "deployment/" + d.Name
+	list, ok := c.sizes[ns]
+	if !ok {
+		if deps, err := c.client.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{Limit: podListCap}); err == nil {
+			for i := range deps.Items {
+				d := &deps.Items[i]
+				list = append(list, workloadSize{"deployment/" + d.Name, d.Spec.Template.Labels, d.Spec.Replicas != nil && *d.Spec.Replicas == 0})
 			}
 		}
-	}
-	if sets, err := c.client.AppsV1().StatefulSets(ns).List(ctx, metav1.ListOptions{Limit: podListCap}); err == nil {
-		for i := range sets.Items {
-			if s := &sets.Items[i]; s.Spec.Replicas != nil && *s.Spec.Replicas == 0 && labelsMatch(selector, s.Spec.Template.Labels) {
-				return "statefulset/" + s.Name
+		if sets, err := c.client.AppsV1().StatefulSets(ns).List(ctx, metav1.ListOptions{Limit: podListCap}); err == nil {
+			for i := range sets.Items {
+				s := &sets.Items[i]
+				list = append(list, workloadSize{"statefulset/" + s.Name, s.Spec.Template.Labels, s.Spec.Replicas != nil && *s.Spec.Replicas == 0})
 			}
 		}
+		c.sizes[ns] = list
 	}
-	return ""
+	found := ""
+	for _, w := range list {
+		if !labelsMatch(selector, w.labels) {
+			continue
+		}
+		if !w.zero {
+			return "" // another one should have pods (blue and green)
+		}
+		if found == "" {
+			found = w.name
+		}
+	}
+	return found
+}
+
+type workloadSize struct {
+	name   string
+	labels map[string]string
+	zero   bool
 }
 
 // apiGroupRE finds "legacy.example.com/v1" in the condition of a namespace.

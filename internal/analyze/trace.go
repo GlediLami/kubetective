@@ -270,6 +270,11 @@ var traceRules = map[string]traceRule{
 	"suspended.flag":           {onSelf, kind("job.state", "cronjob.state")},
 	"logcause.broken":          {onSelf, anyOf(kind("container.running", "pod.state"), waiting)},
 
+	"rollout.pods":   {anywhere, anyOf(failing, kind("container.running", "container.waiting", "pod.state"))},
+	"drain.pods":     {anywhere, anyOf(failing, kind("container.running", "container.waiting", "pod.state"))},
+	"logcause.later": {onSelf, kind("log.snippet")},
+	"logcause.oom":   {onSelf, kind("container.terminated")},
+
 	"rollout.held":   {onSelf, kind("deployment.state", "workload.state")},
 	"rollout.behind": {onSelf, kind("deployment.state", "workload.state")},
 

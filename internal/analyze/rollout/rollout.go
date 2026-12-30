@@ -37,6 +37,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	var hypotheses []model.Hypothesis
 	var evidence []model.Evidence
 	done := map[string]bool{}
+	broken := analyze.BrokenPods(in.Observations)
 	for _, o := range in.Observations {
 		if !a.Supports(o) || done[o.Resource.String()] {
 			continue
@@ -74,6 +75,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			c.For("held", fmt.Sprintf("partition %d", partition), score.WeightSupporting)
 		default:
 			continue // on its way, or stopped by a pod that fails
+		}
+		if broken {
+			c.Against("pods", "pods are broken, and holding back a version does not break them", score.WeightPrimary)
 		}
 		done[o.Resource.String()] = true
 		hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatRollout))

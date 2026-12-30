@@ -63,7 +63,9 @@ reach. `--no-auth` says that you mean it.
 
 One address can start 60 investigations and scans per minute. More get a 429 with
 `Retry-After`. `--rate-limit` changes the number, and 0 turns it off. Wrong tokens
-count too. Behind a proxy all users have the address of the proxy and share the limit.
+have a limit of their own. Behind a proxy all users have the address of the proxy and share
+the limits. An empty token stops the server at the start, so a variable that was not filled in
+does not open it.
 
 ### Web console
 

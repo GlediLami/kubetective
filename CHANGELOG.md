@@ -6,6 +6,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-30
+
 ### Added
 
 - **Rollouts that do not move:** a paused Deployment, a partition, the strategy `OnDelete`, and a

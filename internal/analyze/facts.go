@@ -40,6 +40,16 @@ func ClosedGates(o model.Observation) []string {
 	return PayloadStrings(o.Payload, "closed_gates")
 }
 
+// BrokenPods reports whether a pod is visibly broken.
+func BrokenPods(obs []model.Observation) bool {
+	for _, s := range Symptoms(obs) {
+		if s.Resource.Kind == "pod" {
+			return true
+		}
+	}
+	return false
+}
+
 // Symptoms lists what is visibly broken. The engine uses it to tell "healthy"
 // from "broken, and no analyzer knows why". Order follows the observations.
 func Symptoms(obs []model.Observation) []Symptom {
