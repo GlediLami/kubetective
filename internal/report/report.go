@@ -269,16 +269,26 @@ func confidence(inc *model.IncidentSummary) string {
 	return fmt.Sprintf("%.0f%%", inc.Confidence*100)
 }
 
-var eksContext = regexp.MustCompile(`^arn:[^:]+:eks:[^:]*:[^:]*:cluster/(.+)$`)
+var (
+	plainName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	// The AWS CLI and gcloud put the account or the project in front of the name.
+	cloudName = regexp.MustCompile(`^(?:arn:[^:]+:eks:[^:]*:[^:]*:cluster/|gke_[^_]+_[^_]+_)([A-Za-z0-9][A-Za-z0-9.-]*)$`)
+)
 
-// clusterName is the name for a text that leaves the machine. The AWS CLI names
-// a context after the ARN of the cluster, which holds the account number. An id
-// that the user set is what they want to show.
+// clusterName is the name for a text that leaves the machine, or empty. An id
+// that the user set is what they want to show. A context name can hold a user, an
+// account, a project or an address, so only a plain word is taken from it.
 func clusterName(meta model.ResultMeta) string {
-	if m := eksContext.FindStringSubmatch(meta.Cluster); m != nil && meta.ClusterByContext {
+	if !meta.ClusterByContext {
+		return meta.Cluster
+	}
+	if m := cloudName.FindStringSubmatch(meta.Cluster); m != nil {
 		return m[1]
 	}
-	return meta.Cluster
+	if plainName.MatchString(meta.Cluster) && !strings.HasPrefix(meta.Cluster, "gke_") {
+		return meta.Cluster
+	}
+	return ""
 }
 
 // clean scrubs secrets and folds the text to one line.
