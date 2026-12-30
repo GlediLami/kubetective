@@ -10,10 +10,12 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 - The MCP tools say what they return, when to use another tool instead and what they touch.
   They are marked read-only, and the server sends short instructions to the client.
+- Building from source needs Go 1.27.
 
 ### Fixed
 
 - The MCP tool definitions said that `incident_id` can be a path. Only ids work.
+- An incident file can only be written inside its own directory, whatever its id says.
 - `list_incidents` returns an empty list instead of `null` when nothing is recorded.
 
 ## [1.5.1] - 2026-12-30

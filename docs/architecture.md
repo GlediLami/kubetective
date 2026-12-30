@@ -73,7 +73,7 @@ make scenarios                 # alias for: kubetective benchmark
 kubetective evaluate           # full markdown report, CI-friendly
 ```
 
-- Go 1.26 or newer, no other build-time dependencies.
+- Go 1.27 or newer, no other build-time dependencies.
 - Unit tests cover every package. Collectors use fake clientsets; scoring,
   calibration, redaction, timeline, graph, actions, REST and MCP protocols have
   dedicated suites.

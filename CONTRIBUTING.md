@@ -5,7 +5,7 @@ contribution rule for analyzers, and how to cut a release.
 
 ## Development
 
-Requirements: Go ≥ 1.26.
+Requirements: Go ≥ 1.27.
 
 ```sh
 make build    # bin/kubetective + bin/kubectl-investigate

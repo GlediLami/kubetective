@@ -117,7 +117,13 @@ func slug(r model.ResourceRef) string {
 // store directory are created 0600/0700: incident records may carry
 // container log snippets and pod identity facts, so they stay owner-only
 // (security review v1.0 finding).
+//
+// The id becomes the file name, so Save refuses one that could leave the
+// store directory. The callers build safe ids; this keeps it true for new ones.
 func (s *Store) Save(inc *model.Incident) (string, error) {
+	if inc.ID == "" || inc.ID == "." || strings.ContainsAny(inc.ID, "/\\") || strings.Contains(inc.ID, "..") {
+		return "", fmt.Errorf("%w: %q", ErrInvalidID, inc.ID)
+	}
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return "", err
 	}
@@ -162,7 +168,7 @@ func (s *Store) Save(inc *model.Incident) (string, error) {
 	return path, nil
 }
 
-// ErrInvalidID is returned by LoadID for anything that is not a plain record
+// ErrInvalidID is returned by LoadID and Save for anything that is not a plain record
 // id inside the store.
 var ErrInvalidID = errors.New("invalid incident id")
 

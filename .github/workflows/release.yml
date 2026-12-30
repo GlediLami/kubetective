@@ -38,7 +38,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.26"
+          go-version: "1.27"
 
       # The gates run again here. A tag is not a promise that main was green
       # when it was cut.
