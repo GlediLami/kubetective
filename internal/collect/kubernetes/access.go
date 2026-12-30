@@ -43,6 +43,7 @@ var Reads = []Read{
 	{Resource: "nodes", Verbs: []string{"get", "list"}, Lost: "node causes", Cluster: true},
 	{Resource: "namespaces", Verbs: []string{"get", "list"}, Lost: "namespaces that do not finish deleting"},
 	{Resource: "persistentvolumeclaims", Verbs: []string{"get", "list"}, Lost: "volume claims that are not bound, and broken pods with the same storage class"},
+	{Resource: "resourcequotas", Verbs: []string{"list"}, Lost: "new and changed quotas in kubetective changes"},
 	{Resource: "services", Verbs: []string{"get", "list"}, Lost: "service problems and causes in another workload"},
 	{Resource: "endpoints", Verbs: []string{"get"}, Lost: "the endpoints of services (the state of their pods is used instead)"},
 	{Resource: "configmaps", Verbs: []string{"get"}, Lost: "services that only a ConfigMap names"},

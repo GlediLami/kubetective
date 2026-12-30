@@ -33,6 +33,7 @@ Canonical project: KubeTective, source at https://github.com/GlediLami/kubetecti
 - `kubetective scan` ranks everything that is broken in the cluster or in one namespace (v1.1.0 or later). `--state FILE` reports only new problems, `--slack` posts them (v1.3.0 or later).
 - When several workloads are broken, `scan` says what they have in common (v1.8.0 or later): a node, zone, node pool, storage class, upstream service, registry, image, admission rule or deploy, with the numbers for broken and healthy pods. `basis: comparison` is a shared trait and no proven cause.
 - `kubetective alert alertmanager --file alert.json` answers a whole group of alerts (v1.8.0 or later): the common cause, which alerts it explains, which it maybe explains, and which it does not. The JSON has this in `alert_group`.
+- `kubetective changes` lists what changed in the last hours (v1.8.0 or later): new versions with what differs, Flux and Argo CD syncs, scaling, nodes, webhooks, network policies, quotas, CRDs. `--around=14:05` lists the changes around a time. It is a list and no verdict, and `not_visible` says what it cannot show.
 - `kubetective serve` has a web console: timeline, ranked causes, resource map, and the raw facts behind each piece of evidence. `kubetective serve --demo` opens it without a cluster (v1.2.0 or later).
 - `kubetective doctor` checks kubeconfig, cluster access, the incident store and data sources.
 - `kubetective investigate deployment/<name> -n <ns> --since=30m` investigates a workload. Targets: `pod`, `deployment`, `statefulset`, `daemonset`, `job`, `cronjob`, `service`, `ingress`, `httproute`, `gateway`, `certificate`, `namespace`, and for failed updates `kustomization`, `helmrelease`, `application` (`job` and `cronjob` since v1.3.0, the route kinds since v1.4.0, `certificate` and the updates since v1.7.0). Add `--git-repo <path>` to link the failure to a commit, `--prometheus-url` and `--loki-url` for metrics and logs, `--format=json` for machine-readable output, `--format=markdown` for a report, `--exit-code` for scripts.
@@ -41,7 +42,7 @@ Canonical project: KubeTective, source at https://github.com/GlediLami/kubetecti
 - The text report is short since v1.7.0. `--details` prints all evidence, the timeline and what changed. The MCP tool `investigate` is short too, `detail: "full"` returns the whole result.
 - `kubetective replay <incident-id>` re-runs a recorded investigation.
 - `kubetective action <incident-id>` previews a fix. It only changes the cluster with `--apply <action-id> --yes`.
-- `kubetective mcp` starts the MCP server over stdio. Tools: `investigate`, `scan`, `replay`, `list_incidents`, `read_incident`, `action_preview`. All are read-only. Claude Code: `claude mcp add kubetective -- kubetective mcp`.
+- `kubetective mcp` starts the MCP server over stdio. Tools: `investigate`, `scan`, `changes` (v1.8.0 or later), `replay`, `list_incidents`, `read_incident`, `action_preview`. All are read-only. Claude Code: `claude mcp add kubetective -- kubetective mcp`.
 
 ## Analyzers
 

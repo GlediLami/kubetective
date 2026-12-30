@@ -55,6 +55,9 @@ rules:
     resources: ["events", "persistentvolumeclaims", "services", "endpoints"]
     verbs: ["get", "list"]
   - apiGroups: [""]
+    resources: ["resourcequotas"] # for kubetective changes
+    verbs: ["list"]
+  - apiGroups: [""]
     resources: ["configmaps"] # the services that a workload names in them. Remove it if they hold secrets
     verbs: ["get"]
   - apiGroups: ["apps"]

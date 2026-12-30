@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/GlediLami/kubetective/docs"
+	"github.com/GlediLami/kubetective/internal/changes"
 	"github.com/GlediLami/kubetective/internal/engine"
 	"github.com/GlediLami/kubetective/internal/logging"
 	"github.com/GlediLami/kubetective/internal/memory"
@@ -41,6 +42,8 @@ type REST struct {
 	Replay func(ctx context.Context, inc *model.Incident) (*api.InvestigationResult, error)
 	// Scan ranks what is broken in the cluster. Nil without a live cluster.
 	Scan func(ctx context.Context, namespace string) (any, error)
+	// Changes lists what changed. Nil without a live cluster.
+	Changes func(ctx context.Context, opt changes.Options) (*changes.Result, error)
 	// Demo marks a server that shows sample incidents and has no cluster.
 	Demo bool
 
@@ -62,10 +65,12 @@ func (s *REST) Handler() http.Handler {
 	// Read-only web UI + self-telemetry (v0.8).
 	mux.HandleFunc("GET /{$}", s.handleConsole)
 	mux.HandleFunc("GET /scan", s.handleConsole)
+	mux.HandleFunc("GET /changes", s.handleConsole)
 	mux.HandleFunc("GET /incidents/{id}", s.handleConsole)
 	mux.Handle("GET /ui/", consoleAssets())
 	mux.HandleFunc("GET /v1/incidents/{id}/report", s.handleIncidentReport)
 	mux.HandleFunc("POST /v1/scan", s.handleScan)
+	mux.HandleFunc("POST /v1/changes", s.handleChanges)
 	mux.HandleFunc("GET /v1/server", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"version": engine.Version, "cluster_id": s.ClusterID, "demo": s.Demo, "live": s.Scan != nil})
 	})

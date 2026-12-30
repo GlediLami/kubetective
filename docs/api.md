@@ -33,12 +33,13 @@ docker run -p 8081:8080 -e SWAGGER_JSON=/spec/openapi.yaml \
 | `GET` | `/v1/incidents/{id}` | Read a full incident record |
 | `GET` | `/v1/incidents/{id}/report` | The record analyzed by the running version: timeline, graph, evidence with its facts, next steps |
 | `POST` | `/v1/scan` | Rank everything that is broken right now. Body: `{"namespace": ""}`. See [what a scan covers](#what-a-scan-covers) |
+| `POST` | `/v1/changes` | List [what changed](guide.md#what-changed). Body: `{"namespace": "", "since": "3h", "around": "", "limit": 50, "page": ""}`, all optional. See [the list of changes](#the-list-of-changes) |
 | `GET` | `/v1/server` | Version, cluster id, and whether a live cluster is connected |
 | `POST` | `/v1/alerts/{provider}` | Investigate an alert and answer in its thread. Only with a token, see [alerts](alerts.md) |
 | `GET` | `/openapi.json` | Description of this API |
 | `GET` | `/healthz` | Liveness |
 | `GET` | `/metrics` | Self-telemetry (expvar counters) |
-| `GET` | `/`, `/scan`, `/incidents/{id}` | [Web console](#web-console) |
+| `GET` | `/`, `/scan`, `/changes`, `/incidents/{id}` | [Web console](#web-console) |
 
 ### What a scan covers
 
@@ -74,6 +75,21 @@ already stops. `same_as` is the item of the scan that is broken behind the webho
 
 If not even one namespace can be read, the scan is an error that says what to do.
 
+### The list of changes
+
+The MCP tool `changes` returns the same.
+
+| Field | Meaning |
+|---|---|
+| `from`, `to`, `order` | The window, and `newest-first` or `oldest-first`. The second one is for `around` |
+| `changes` | One page. Each has `at`, `kind`, `object`, `text`, `source`, and maybe `by` and `hint` |
+| `kind` | `rollout`, `sync`, `scale`, `node`, `workload`, `policy` or `crd` |
+| `source` | Where the time comes from: `creation-time`, `event`, `status` or `managed-fields` |
+| `hint` | True when the time or the kind of change is not certain |
+| `total`, `offset`, `next` | How many there are, where this page starts, and the value of `page` for the next one |
+| `not_visible` | What no list can show. Always there |
+| `unchecked`, `limits`, `notice` | Kinds that could not be read, kinds with too many objects, and a sentence when only one namespace was read |
+
 ### Login and limits
 
 ```sh
@@ -95,7 +111,7 @@ crosses the network in plain text.
 `serve` prints a warning when it then listens on an address that others can
 reach. `--no-auth` says that you mean it.
 
-One address can start 60 investigations and scans per minute. More get a 429 with
+One address can start 60 investigations, scans and lists of changes per minute. More get a 429 with
 `Retry-After`. `--rate-limit` changes the number, and 0 turns it off. Wrong tokens
 have a limit of their own. Behind a proxy all users have the address of the proxy and share
 the limits. An empty token stops the server at the start, so a variable that was not filled in
@@ -201,7 +217,7 @@ answer. Do not send it to a team.
 kubetective mcp   # JSON-RPC 2.0 over stdio
 ```
 
-Tools: `investigate`, `scan`, `replay`, `list_incidents`, `read_incident`,
+Tools: `investigate`, `scan`, `changes`, `replay`, `list_incidents`, `read_incident`,
 `action_preview`. All read-only.
 
 `investigate` returns a short answer since v1.7.0: `target`, `status`, `severity`, `cause`,

@@ -118,7 +118,7 @@ error, such as a timeout. The areas that no scan looks at are always there.
 
 ```
   WARN  access
-       team-a: 18 of 25 reads allowed
+       team-a: 19 of 26 reads allowed
        nodes unreadable: node causes will be missing
        ingressclasses unreadable: ingress classes that do not exist will be missing
        networkpolicies unreadable: network policies that block traffic will be missing
@@ -164,6 +164,9 @@ deployment/wbe does not exist in namespace team-a. Did you mean deployment/web?
 Each file has the namespace `prod` or `kubetective` in it. The comments at the top say what to
 replace. A Role cannot give the right to read nodes, webhook configurations and other things
 without a namespace. The comments list them, and a report names what it could not read.
+
+Since v1.8.0 the roles also list `resourcequotas`. Only `kubetective changes` reads them. With an
+older role it names them as not checked, and the rest of the list is there.
 
 **When you update from v1.6 or older.** `deploy/rbac.yaml` had the write role
 `kubetective-actions` in the namespace `prod`. Now it is in its own file.
@@ -419,6 +422,73 @@ certificate, with the message of cert-manager and with the Ingresses and Gateway
 
 A TLS Secret that cert-manager does not manage is not checked. Its expiry is only in the Secret, and
 KubeTective never reads Secrets.
+
+### What changed
+
+`kubetective changes` lists what changed in the cluster in the last three hours, the newest first:
+
+```
+$ kubetective changes
+6 change(s) in the cluster from 2026-10-01 09:00 to 2026-10-01 12:00 UTC, newest first
+This is a list and no verdict. A change before a failure is not always its cause.
+
+10-01 11:46  node/node-1
+             cordoned, so no new pods go there
+10-01 11:38  deployment/prod/orders
+             scaled from 3 to 1 replicas (by kubectl)
+10-01 11:34  networkpolicy/prod/default-deny
+             created (by kubectl-client-side-apply)
+10-01 11:30  application/argocd/shop
+             synced revision 9f2c1a7d
+10-01 11:30  deployment/prod/web
+             new version, revision 3: image of app: registry.example.com/web:2 to registry.example.com/web:3, env DB_URL of app (by argocd-controller)
+10-01 10:25  validatingwebhookconfiguration/policy
+             hint: edited, and what changed is not recorded (by cainjector)
+
+what this list cannot show:
+  - events live about one hour, so scaling by hand, cordons and deletions before that can be missing
+  - changes of the values in ConfigMaps and Secrets are never read
+  - an update that leaves no new version, no event and no time is invisible, and so is an earlier one when the same manager changed the object again
+  - a deletion is only seen when an event names it
+  - Helm releases without Flux or Argo CD are not named, only the new versions of their workloads
+```
+
+`--since=24h` looks further back, up to 30 days. `-n prod` lists one namespace. `--around=11:36 --since=3m`
+lists what changed before and after a time, from old to new:
+
+```
+2 change(s) in the cluster from 2026-10-01 11:33 to 2026-10-01 11:39 UTC, oldest first
+This is a list and no verdict. A change before a failure is not always its cause.
+
+10-01 11:34  networkpolicy/prod/default-deny
+             created (by kubectl-client-side-apply)
+10-01 11:36  ---- the time you asked for ----
+10-01 11:38  deployment/prod/orders
+             scaled from 3 to 1 replicas (by kubectl)
+...
+```
+
+| What | Where it comes from |
+|---|---|
+| New versions of Deployments, StatefulSets and DaemonSets, and what differs | ReplicaSets and ControllerRevisions. A variable is named without its value |
+| A Deployment that went back to an old version | The scale event, because the old ReplicaSet keeps its age |
+| Syncs of Flux and Argo CD | Their status. The revision is there only when it is certain |
+| Scaling | Events, and the last scale time of a HorizontalPodAutoscaler |
+| Nodes that joined, left or were cordoned | Creation time, events and the time of the taint |
+| Webhooks, network policies, quotas, custom resource definitions | Creation time and the times of the field managers |
+| Deleted workloads | An event about an object that is not there any more |
+
+- **A hint** is not certain. Kubernetes keeps the last time at which each field manager changed an
+  object, and not what changed. `by` is that manager. It is a tool, and seldom a person.
+- Nodes, webhooks and custom resource definitions belong to the whole cluster. A list of one
+  namespace does not have them.
+- All times are UTC. `--around` also takes `"2026-10-01 11:36"` or a time with a zone.
+- A page has 50 changes. `--limit` goes up to 500, and `--page` shows the next page with the same window.
+- 20000 objects of a kind are read at most. The list says so when there are more.
+- A kind that your account may not read is named, and the rest of the list is still there.
+- `--slack` also posts the list to the channel of the [alerts](alerts.md).
+
+Use `investigate` for a cause. It compares the changes with the facts of the failure.
 
 ### In CI and in alerts
 

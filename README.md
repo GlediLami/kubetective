@@ -25,6 +25,7 @@ kubetective serve --demo     # the console from the picture, on http://127.0.0.1
 
 ```sh
 kubetective scan                                       # rank everything that is broken
+kubetective changes                                    # list what changed in the last hours
 kubetective investigate deployment/checkout -n prod    # find the cause of one failure
 kubetective investigate deployment/checkout -n prod --git-repo ~/code/manifests
 ```
@@ -57,6 +58,9 @@ Access to one namespace is enough. `scan` then covers that namespace and says so
   custom resources of operators.
 - **Finds the change.** It reads commits from Git, Flux and Argo CD, and what the last rollout
   changed.
+- **Lists what changed.** `kubetective changes` puts new versions, syncs, scaling, nodes, webhooks
+  and policies [in one list](docs/guide.md#what-changed). It says what it cannot see, and it blames
+  nothing.
 - **Finds what failed silently.** `scan` also lists [updates](docs/guide.md#failed-updates) of
   Flux and Argo CD that did not go in while the old pods still run, and
   [custom resources](docs/guide.md#custom-resources) that are not ready.

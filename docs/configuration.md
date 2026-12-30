@@ -16,7 +16,7 @@ The file is chosen in this order: `--kubeconfig`, `KUBECONFIG`, `kubeconfig:` in
 `kubetective.yaml`, `~/.kube/config`.
 
 The chosen context also selects the profile under `clusters:`, the default namespace
-and the cluster name in answers to alerts. This holds for `investigate`, `scan`,
+and the cluster name in answers to alerts. This holds for `investigate`, `scan`, `changes`,
 `alert`, `serve`, `mcp`, `doctor` and `action`. `serve` chooses once, when it starts.
 
 A context that is not in the kubeconfig is an error:
@@ -140,7 +140,7 @@ Precedence is CLI flag > environment variable > per-context profile
 | `KUBETECTIVE_SERVER_TOKEN` | Token that `serve` asks for on every request (see [login](api.md#login-and-limits)) |
 | `KUBETECTIVE_ALERT_TOKEN` | Bearer token for `POST /v1/alerts/{provider}`. Without it the endpoint is off |
 | `KUBETECTIVE_SLACK_SIGNING_SECRET` | Lets Slack slash commands reach that endpoint |
-| `KUBETECTIVE_SLACK_TOKEN`, `KUBETECTIVE_SLACK_CHANNEL` | Bot token and channel id for answers in Slack threads |
+| `KUBETECTIVE_SLACK_TOKEN`, `KUBETECTIVE_SLACK_CHANNEL` | Bot token and channel id for answers in Slack threads, and for `scan --slack` and `changes --slack` |
 | `KUBETECTIVE_PAGERDUTY_TOKEN`, `KUBETECTIVE_PAGERDUTY_FROM` | API key and user email for notes on PagerDuty incidents |
 | `KUBETECTIVE_BASE_URL` | Address of the web console (`http` or `https`). Answers to alerts then [link to the incident](alerts.md#link-to-the-console) |
 | `KUBETECTIVE_LOG_FORMAT` | Structured logs to stderr: `json` or `text` (off unless set; same as `--log-format`) |

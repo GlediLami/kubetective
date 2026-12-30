@@ -10,6 +10,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/GlediLami/kubetective/internal/collect/gitops"
 )
 
 // servedKind is a kind that the cluster offers, in its preferred version.
@@ -93,4 +95,13 @@ func (r rights) mayList(k servedKind) bool {
 	return slices.ContainsFunc(r, func(rule authv1.ResourceRule) bool {
 		return len(rule.ResourceNames) == 0 && has(rule.Verbs, "list") && has(rule.APIGroups, k.Group) && has(rule.Resources, k.Resource)
 	})
+}
+
+// Serves asks the cluster in which version it has a kind.
+func Serves(client kubernetes.Interface) (gitops.Serves, []string, error) {
+	kinds, missed, err := served(client)
+	return func(gr schema.GroupResource) (schema.GroupVersionResource, bool) {
+		k, ok := kinds[gr]
+		return k.GroupVersionResource, ok
+	}, missed, err
 }

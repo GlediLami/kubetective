@@ -241,7 +241,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items, risks, pods_scanned, not_covered]
+                required: [items, groups, risks, pods_scanned, not_covered]
                 properties:
                   items:
                     type: array
@@ -347,6 +347,73 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '401': { $ref: '#/components/responses/NoToken' }
         '429': { $ref: '#/components/responses/TooMany' }
+
+  /v1/changes:
+    post:
+      tags: [investigate]
+      summary: List what changed in the cluster or a namespace
+      description: A list and no verdict. `not_visible` says what it cannot show.
+      operationId: listChanges
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                namespace: { type: string, description: 'Empty means the whole cluster, with nodes, webhooks and CRDs.' }
+                since: { type: string, description: 'How far back, at most 720h. The default is 3h. With `around` it is how far to both sides, and the default is 1h.', examples: [6h] }
+                around: { type: string, description: 'A time to list the changes around, oldest first. Without a zone it is UTC.', examples: ['2026-10-01T14:05:00Z'] }
+                limit: { type: integer, minimum: 1, maximum: 500, default: 50 }
+                page: { type: string, description: The value of `next` from the answer before. It brings its own window. }
+      responses:
+        '200':
+          description: One page of changes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from, to, order, changes, total, offset, not_visible]
+                properties:
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+                  around: { type: string, format: date-time }
+                  namespace: { type: string }
+                  order: { type: string, enum: [newest-first, oldest-first] }
+                  total: { type: integer }
+                  offset: { type: integer }
+                  next: { type: string, description: The cursor of the next page. Missing on the last one. }
+                  changes:
+                    type: array
+                    items:
+                      type: object
+                      required: [at, kind, object, text, source]
+                      properties:
+                        at: { type: string, format: date-time }
+                        kind: { type: string, enum: [rollout, sync, scale, node, workload, policy, crd] }
+                        object: { type: string, description: As kind/namespace/name. }
+                        text: { type: string }
+                        by: { type: string, description: 'The field manager. It is a tool, and seldom a person.' }
+                        source: { type: string, enum: [creation-time, event, status, managed-fields], description: Where the time comes from. }
+                        hint: { type: boolean, description: True when the time or the kind of change is not certain. }
+                  notice: { type: string, description: Set when only one namespace could be read. }
+                  unchecked: { type: array, items: { type: string }, description: Kinds that could not be read. }
+                  limits: { type: array, items: { type: string }, description: Kinds with more objects than were read. }
+                  not_visible: { type: array, items: { type: string }, description: What no list can show. }
+        '400':
+          description: A wrong duration, time, limit or page.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/NoToken' }
+        '415':
+          description: The content type is not `application/json`.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/TooMany' }
+        '501':
+          description: This server has no cluster.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '502':
+          description: The cluster could not be read.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
 
   /v1/server:
     get:

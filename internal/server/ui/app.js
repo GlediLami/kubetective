@@ -733,6 +733,40 @@ function drawScan() {
   $("case").replaceChildren(h("header", { class: "case-head" }, h("h1", { class: "verdict" }, "What is broken right now"), h("p", { class: "because" }, "Reads the cluster once and ranks every broken workload, failed update and unready custom resource by severity and by how many others it holds back. Nothing is changed."), h("div", { class: "scan-form" }, ns, btn)), out);
 }
 
+// ---- changes
+
+function drawChangeList() {
+  if (!app.server.live) {
+    $("case").replaceChildren(note("Changes need a cluster", h("p", {}, "This server only shows sample incidents. Start it with access to a cluster to list what changed:"), command("kubetective serve --listen 127.0.0.1:8080")));
+    return;
+  }
+  const out = h("div", {});
+  const ns = h("input", { class: "field", placeholder: "All namespaces", "aria-label": "Namespace" });
+  const since = h("input", { class: "field", placeholder: "Back, e.g. 3h", "aria-label": "How far back" });
+  const around = h("input", { class: "field", placeholder: "Around 14:05", "aria-label": "Around a time in UTC" });
+  const btn = h("button", { class: "act lead", type: "button" }, "List changes");
+  const upper = (s) => `${s[0].toUpperCase()}${s.slice(1)}`;
+  const run = async (page) => {
+    btn.disabled = true; btn.textContent = "Reading";
+    try {
+      const r = await ask("/v1/changes", page ? { page } : { namespace: ns.value.trim(), since: since.value.trim(), around: around.value.trim() });
+      const gaps = [r.notice && `${upper(r.notice)}.`, r.unchecked?.length && `Not checked, because this server could not read them: ${r.unchecked.join(", ")}.`, r.limits?.length && `Not complete: ${r.limits.join(", ")}.`]
+        .filter(Boolean).map((s) => h("p", {}, s));
+      const next = r.next ? h("button", { class: "act", type: "button", onclick: () => run(r.next) }, "Next page") : null;
+      const table = h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Time"), h("th", {}, "Object"), h("th", {}, "Change"), h("th", {}, "By"))),
+        h("tbody", {}, r.changes.map((c) => { const [kind, ...name] = c.object.split("/");
+          return h("tr", {}, h("td", {}, day.format(new Date(c.at))), h("td", { class: "what" }, h("strong", {}, name.at(-1)), h("br"), h("span", { class: "row-age" }, name.length > 1 ? `${kind} in ${name[0]}` : kind)),
+            h("td", { class: "say" }, upper(c.text), c.hint ? h("div", { class: "row-age" }, "A hint, not certain.") : null), h("td", {}, c.by || "")); }))));
+      out.replaceChildren(...[r.total ? part(count(r.total, "change"), `${r.offset + 1} to ${r.offset + r.changes.length}, ${r.order === "newest-first" ? "newest first" : "oldest first"}`, table) : note("No change was found", h("p", {}, "That does not mean that nothing changed. The list below says what it cannot show.")),
+        next, ...gaps, h("p", {}, "What this list cannot show:"), h("ul", {}, r.not_visible.map((s) => h("li", {}, `${upper(s)}.`)))].filter(Boolean));
+    } catch (e) { out.replaceChildren(note("The list did not finish", h("p", {}, e.message))); }
+    btn.disabled = false; btn.textContent = "List changes";
+  };
+  btn.addEventListener("click", () => run());
+  for (const f of [ns, since, around]) f.addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+  $("case").replaceChildren(h("header", { class: "case-head" }, h("h1", { class: "verdict" }, "What changed"), h("p", { class: "because" }, "New versions, syncs, scaling, nodes and rules of the cluster in a time window. This is a list and no verdict: a change before a failure is not always its cause. Nothing is changed."), h("div", { class: "scan-form" }, ns, since, around, btn)), out);
+}
+
 // ---- finder
 
 function openFinder() {
@@ -746,7 +780,7 @@ function openFinder() {
     items = [];
     if (app.server.live && /^[a-z]+\/[^/\s]+(\/[^/\s]+)?$/i.test(q)) items.push({ text: `Investigate ${q} now`, hint: "live cluster", run: () => investigate(q) });
     for (const r of app.rows) if (!low || [r.target, r.cause, statusText(r.status)].join(" ").toLowerCase().includes(low)) items.push({ text: `${splitTarget(r.target).name}: ${r.cause || statusText(r.status)}`, hint: statusText(r.status), run: () => go(`/incidents/${encodeURIComponent(r.id)}`) });
-    for (const c of [{ text: "Scan the cluster", hint: "view", run: () => go("/scan") }, { text: "Keyboard shortcuts", hint: "?", run: openKeys }]) if (!low || c.text.toLowerCase().includes(low)) items.push(c);
+    for (const c of [{ text: "Scan the cluster", hint: "view", run: () => go("/scan") }, { text: "List what changed", hint: "view", run: () => go("/changes") }, { text: "Keyboard shortcuts", hint: "?", run: openKeys }]) if (!low || c.text.toLowerCase().includes(low)) items.push(c);
     items = items.slice(0, 40); at = 0;
     list.replaceChildren(...(items.length ? items.map((it, i) => h("li", { role: "option", onclick: () => { at = i; run(); }, onmousemove: () => { if (at !== i) { at = i; mark(); } } }, h("span", { class: "say" }, it.text), h("span", { class: "hint" }, it.hint))) : [h("li", {}, h("span", { class: "hint" }, "Nothing matches."))]));
     mark();
@@ -771,12 +805,13 @@ function openKeys() {
 function go(path) { history.pushState(null, "", path); route(); }
 
 async function route() {
-  const m = /^\/incidents\/([^/]+)$/.exec(location.pathname), scan = location.pathname === "/scan";
-  app.view = scan ? "scan" : "incidents";
+  const m = /^\/incidents\/([^/]+)$/.exec(location.pathname), scan = location.pathname === "/scan", changes = location.pathname === "/changes";
+  app.view = scan ? "scan" : changes ? "changes" : "incidents";
   document.querySelectorAll("[data-view]").forEach((a) => (a.dataset.view === app.view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
-  $("desk").classList.toggle("wide", scan);
+  $("desk").classList.toggle("wide", scan || changes);
   $("desk").classList.toggle("reading", Boolean(m));
   if (scan) { app.id = ""; app.model = app.pick = null; document.title = "Live scan, KubeTective"; drawScan(); return; }
+  if (changes) { app.id = ""; app.model = app.pick = null; document.title = "Changes, KubeTective"; drawChangeList(); return; }
   let id = m ? decodeURIComponent(m[1]) : "";
   if (!id && app.rows.length) id = app.rows.find((r) => !r.error)?.id || ""; // the list alone would leave two thirds of the desk empty
   app.id = id;

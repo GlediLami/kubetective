@@ -62,6 +62,9 @@ rules:
     resources:
       ["events", "persistentvolumeclaims", "services", "endpoints"]
     verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["resourcequotas"] # for kubetective changes
+    verbs: ["list"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
     verbs: ["get", "list"]
