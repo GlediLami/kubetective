@@ -67,15 +67,15 @@ kbd {
 .mark { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 14px; text-decoration: none; }
 .mark svg { width: 18px; height: 18px; fill: var(--text); }
 .mark .cut { fill: none; stroke: var(--panel); stroke-width: 1.8; }
-.views { display: flex; align-self: stretch; }
+.views { flex: none; display: flex; align-self: stretch; }
 .views a {
-  display: flex; align-items: center; padding: 0 11px;
+  display: flex; align-items: center; padding: 0 11px; white-space: nowrap;
   color: var(--dim); text-decoration: none; border-bottom: 2px solid transparent; border-top: 2px solid transparent;
 }
 .views a:hover { color: var(--text); }
 .views a[aria-current] { color: var(--text); border-bottom-color: var(--text); }
 .finder {
-  flex: 0 1 420px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center;
+  flex: 0 1 420px; min-width: 0; margin: 0 auto; display: flex; justify-content: space-between; align-items: center;
   height: 28px; padding: 0 8px 0 10px; text-align: left; color: var(--dim);
   background: var(--floor); border: 1px solid var(--line); border-radius: 3px;
 }
@@ -333,11 +333,14 @@ dialog::backdrop { background: rgb(12 14 15 / .66); }
 @media (min-width: 1241px) { .lens-close { display: none; } }
 @media (max-width: 900px) { .pair { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
-  .bar { gap: 10px; padding: 0 10px; }
-  .finder { flex: 0 0 auto; margin-left: auto; }
+  /* The links have a line of their own, because next to the name they do not fit. */
+  .bar { flex-wrap: wrap; gap: 0; height: auto; padding: 0 10px; }
+  .mark { height: 44px; }
+  .finder { flex: 0 0 auto; height: 36px; margin: 0 0 0 auto; }
   .finder span { display: none; }
   .finder kbd { margin: 0; border: 0; }
-  .views a { padding: 0 8px; }
+  .views { order: 1; flex: 0 0 100%; }
+  .views a { flex: auto; justify-content: center; height: 44px; padding: 0 2px; }
   .desk, .desk:has(.lens:empty), .desk.desk.wide { grid-template-columns: minmax(0, 1fr); }
   .desk:not(.reading) .case, .desk:not(.reading) .lens { display: none; }
   .desk.reading .queue { display: none; }
