@@ -594,9 +594,10 @@ claude mcp add kubetective -- kubetective mcp</code></pre>
 
     <section id="cluster">
       <h2>Run it inside a cluster</h2>
-      <p><code>deploy/rbac.yaml</code> gives read access to what KubeTective needs. Write
-      access (rollback, restart) is limited to the namespaces you choose. Edit the
-      <code>prod</code> namespace in the file first.</p>
+      <p><code>deploy/rbac.yaml</code> gives read access to what KubeTective needs, and
+      nothing else. For one namespace use <code>deploy/rbac-namespace.yaml</code>. Write access
+      (rollback, restart) is in <code>deploy/rbac-actions.yaml</code>. Apply it only when you
+      want it, in the namespaces you choose.</p>
       <pre><code>kubectl create namespace kubetective
 kubectl apply -f https://raw.githubusercontent.com/GlediLami/kubetective/main/deploy/rbac.yaml
 
@@ -673,7 +674,7 @@ kubectl -n kubetective port-forward deployment/kubetective 8080:8080</code></pre
         <li>Without Prometheus, CPU throttling is a guess from a very small CPU limit and probe
         timeouts. The score stays below 80% then.</li>
       </ul>
-      <p>The engine is tested on 93 incidents on every commit. 58 were recorded on a real cluster
+      <p>The engine is tested on 95 incidents on every commit. 58 were recorded on a real cluster
       with faults put there on purpose. The others are written by hand or recorded from a fake one.
       All pass, but the rules were written with them in view, so this number does not predict how
       it does on your cluster. On 21 incidents it had never seen, version 1.6 named the cause of

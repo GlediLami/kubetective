@@ -35,7 +35,7 @@ func (r Read) Name() string {
 }
 
 // Reads is everything the collectors read. deploy/rbac.yaml grants the same, and
-// a test compares the two. Secrets are never read.
+// deploy/rbac-namespace.yaml what one namespace can have. A test compares them. Secrets are never read.
 var Reads = []Read{
 	{Resource: "pods", Verbs: []string{"get", "list"}, Lost: "broken pods"},
 	{Resource: "pods/log", Verbs: []string{"get"}, Lost: "causes that only a log names"},
@@ -62,7 +62,7 @@ var Reads = []Read{
 	{Group: "apiextensions.k8s.io", Resource: "customresourcedefinitions", Verbs: []string{"list"}, Lost: "custom resources that a pod waits for", Cluster: true},
 	{Group: gatewayGVR.Group, Resource: "gateways", Verbs: []string{"get", "list"}, Lost: "Gateway problems", Optional: true},
 	{Group: gatewayGVR.Group, Resource: "httproutes", Verbs: []string{"get", "list"}, Lost: "HTTPRoute problems", Optional: true},
-	{Group: certificateGVR.Group, Resource: "certificates", Verbs: []string{"list"}, Lost: "TLS certificates that expired or were not issued", Optional: true},
+	{Group: certificateGVR.Group, Resource: "certificates", Verbs: []string{"get", "list"}, Lost: "TLS certificates that expired or were not issued", Optional: true},
 	{Group: kueueWorkloadGVR.Group, Resource: "workloads", Verbs: []string{"list"}, Lost: "what a Job in a Kueue queue waits for", Optional: true, Qualified: true},
 	{Group: scaledObjectGVR.Group, Resource: "scaledobjects", Verbs: []string{"list"}, Lost: "workloads that KEDA scaled to 0 on purpose", Optional: true, Qualified: true},
 	{Group: "kustomize.toolkit.fluxcd.io", Resource: "kustomizations", Verbs: []string{"get", "list"}, Lost: "changes by Flux Kustomizations", Optional: true, Qualified: true},

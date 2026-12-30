@@ -64,7 +64,7 @@ jobs:
           bin/kubetective.exe benchmark --filter oom
 
   # Container smoke (v0.9 exit criterion): build the distroless image and
-  # run doctor + investigate in a kind cluster under deploy/rbac.yaml;
+  # run doctor + investigate in a kind cluster under deploy/rbac.yaml and deploy/rbac-actions.yaml;
   # fails on any RBAC gap.
   smoke:
     runs-on: ubuntu-latest

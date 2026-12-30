@@ -1,0 +1,49 @@
+# KubeTective: the write rights for `kubetective action --apply`.
+#
+# You do not need this file to investigate or to scan. Without it an action is
+# still shown, and --apply fails with "forbidden".
+#
+# It allows two things in ONE namespace, here prod:
+#   update deployments - roll a Deployment back
+#   delete pods        - restart a pod
+#
+# Change `namespace: prod` in the metadata of both objects, and apply the file once
+# for each namespace where this is allowed:
+#   sed 's/namespace: prod$/namespace: shop/' deploy/rbac-actions.yaml | kubectl apply -f -
+#
+# The account needs its read rights too, from rbac.yaml or rbac-namespace.yaml. With
+# rbac-namespace.yaml the ServiceAccount lives in that namespace, so change the
+# namespace of the subject as well.
+#
+# To take the rights back:
+#   kubectl -n prod delete rolebinding,role kubetective-actions
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubetective-actions
+  namespace: prod
+  labels:
+    app.kubernetes.io/name: kubetective
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["update"] # rollback action
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete"] # restart action
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubetective-actions
+  namespace: prod
+  labels:
+    app.kubernetes.io/name: kubetective
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubetective-actions
+subjects:
+  - kind: ServiceAccount
+    name: kubetective
+    namespace: kubetective

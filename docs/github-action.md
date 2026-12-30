@@ -61,7 +61,8 @@ the report is only in the job summary.
 | `pull-requests: write` | write the comment |
 
 In the cluster, the action only reads. The ClusterRole in
-[deploy/rbac.yaml](../deploy/rbac.yaml) is enough for it. Your own deploy step
+[deploy/rbac.yaml](../deploy/rbac.yaml) is enough for it, and [deploy/rbac-namespace.yaml](../deploy/rbac-namespace.yaml) when it checks
+one namespace. Your own deploy step
 needs more than that.
 
 ## Inputs
