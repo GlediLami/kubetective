@@ -389,6 +389,9 @@ func shortGap(g model.EvidenceGap, open bool) string {
 	if g.Category == model.GapPermission && g.Expected != "" {
 		return clean(kindName(g.Expected) + " (access denied)")
 	}
+	if g.Category == model.GapReadFailed && strings.Contains(g.Expected, " in full") {
+		return clean(g.Expected) // nothing failed, it is a limit
+	}
 	if g.Category == model.GapReadFailed && g.Expected != "" {
 		return clean(kindName(g.Expected) + " (" + failure(g.Description) + ")")
 	}

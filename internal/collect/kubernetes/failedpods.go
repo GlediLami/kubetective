@@ -38,7 +38,7 @@ func (c *run) collectPods(ctx context.Context, scope *collect.ScopePlan, pods []
 		for _, p := range l[maxFailedPods : len(l)-1] {
 			brief[p] = true
 		}
-		c.blind = append(c.blind, blindSpot{resource: "all failed pods", namespace: l[0].Namespace, lost: "the logs and the surroundings of the others", need: needTrouble,
+		c.blind = append(c.blind, blindSpot{resource: fmt.Sprintf("%d of %d failed pods in full", len(l)-maxFailedPods-1, len(l)), namespace: l[0].Namespace, lost: "their logs, events and nodes", need: needTrouble,
 			reason: fmt.Sprintf("only the newest %d and the oldest of %d failed pods are read in full", maxFailedPods, len(l))})
 	}
 	for _, p := range pods {
