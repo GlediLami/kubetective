@@ -75,6 +75,14 @@ func (c *Collector) Collect(ctx context.Context, scope *collect.ScopePlan) ([]mo
 		return nil, nil, nil
 	}
 	r := &run{Collector: c}
+	if t := scope.Targets[0]; model.IsUpdateKind(t.Kind) {
+		if len(scope.EvidenceRequests) > 0 {
+			return nil, nil, nil // one read says everything
+		}
+		t.Kind = model.CanonicalKind(t.Kind)
+		r.target(ctx, t, scope.Now)
+		return append(r.obs, r.unread.Observations("gitops", t)...), r.refs, nil
+	}
 	r.objects = r.objectsOf(ctx, scope)
 	if len(r.objects) == 0 {
 		return nil, nil, nil

@@ -159,8 +159,96 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		if m := find(requestRE, h.Claim); m != nil {
 			return fmt.Sprintf("add a %s request to container %s", m[2], m[1])
 		}
+	case model.CatFailedUpdate:
+		return update(res)
+	case model.CatUpdateWaiting:
+		target, _, _ := analyze.UpdateFacts(res.Observations)
+		if on, _ := target.Payload["waits_for"].(string); on != "" {
+			return lookAt(on)
+		}
 	case model.CatNodeDown:
 		return fmt.Sprintf("check the machine, the kubelet and the network of node %s", at.Name)
+	}
+	return ""
+}
+
+// lookAt is the next command for another object, given as kind/namespace/name.
+func lookAt(ref string) string {
+	p := strings.Split(ref, "/")
+	if len(p) != 3 || !safeRE.MatchString(p[1]) || !safeRE.MatchString(p[2]) || !safeRE.MatchString(p[0]) {
+		return ""
+	}
+	return fmt.Sprintf("look at %s first: %s", ref, Command(model.ResourceRef{Kind: p[0], Namespace: p[1], Name: p[2]}))
+}
+
+// Command looks closer at an object: an investigation where there is one for the
+// kind, and kubectl otherwise.
+func Command(at model.ResourceRef) string {
+	switch at.Kind {
+	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway":
+	default:
+		if !model.IsUpdateKind(at.Kind) {
+			return fmt.Sprintf("kubectl describe %s %s -n %s", at.Kind, at.Name, at.Namespace)
+		}
+	}
+	return fmt.Sprintf("kubetective investigate %s/%s -n %s", at.Kind, at.Name, at.Namespace)
+}
+
+func update(res *api.InvestigationResult) string {
+	target, failed, ok := analyze.UpdateFacts(res.Observations)
+	if !ok {
+		return ""
+	}
+	f := analyze.FailedUpdate(failed)
+	source := failed.Resource.String()
+	if s, _ := failed.Payload["source_object"].(string); s != "" && !analyze.IsUpdateSource(failed.Resource.Kind) {
+		source = s
+	}
+	object := "the object"
+	if f.Object.Name != "" {
+		object = f.Object.String()
+	}
+	switch f.Class {
+	case analyze.UpdateHealth:
+		if f.Object.Name != "" && f.Object.Namespace != "" {
+			return lookAt(f.Object.String())
+		}
+	case analyze.UpdateLogin:
+		return fmt.Sprintf("check the credentials that %s uses, and whether they still have access", source)
+	case analyze.UpdateUnreachable:
+		return fmt.Sprintf("check the address in %s, and whether the controller reaches it", source)
+	case analyze.UpdateNotFound:
+		return "fix the chart, the version, the branch or the path that the message names, or publish it in the source"
+	case analyze.UpdateNoSource:
+		return fmt.Sprintf("check that %s exists and has content", source)
+	case analyze.UpdateValues:
+		return fmt.Sprintf("fix the values of %s, or the ConfigMap or Secret that they come from", target.Resource)
+	case analyze.UpdateDecrypt:
+		return fmt.Sprintf("check the decryption key of %s, and with which key the file was encrypted", target.Resource)
+	case analyze.UpdateBuild:
+		return "fix the manifests that the message names. Build them on your machine first to see the same error"
+	case analyze.UpdateInvalid:
+		return fmt.Sprintf("fix the field of %s that the message names", object)
+	case analyze.UpdateImmutable:
+		return fmt.Sprintf("take the change of that field back, or plan to create %s again", object)
+	case analyze.UpdateForbidden:
+		return "give the controller, or the ServiceAccount it uses, the right that the message names"
+	case analyze.UpdateProject:
+		return "allow it in the AppProject, or change the source, the destination or the kind in the update"
+	case analyze.UpdatePolicy:
+		return fmt.Sprintf("change %s so that the rule accepts it, or ask the owner of the rule", object)
+	case analyze.UpdateWebhookDown:
+		return "find the pods behind the webhook that the message names, and check why they do not answer"
+	case analyze.UpdateNoKind:
+		return "install the CRD first, or use the version that the cluster has"
+	case analyze.UpdateTimeout:
+		return "find what did not get ready in time: kubetective scan"
+	case analyze.UpdateTest:
+		return "read the log of the test pod of the chart"
+	case analyze.UpdateNotSeen:
+		return "check that the controller for this kind runs"
+	case analyze.UpdateNotSynced:
+		return "check the sync windows of the project, then sync the app"
 	}
 	return ""
 }

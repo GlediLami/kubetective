@@ -31,6 +31,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/dns"
 	"github.com/GlediLami/kubetective/internal/analyze/drain"
 	"github.com/GlediLami/kubetective/internal/analyze/eviction"
+	"github.com/GlediLami/kubetective/internal/analyze/failedupdate"
 	"github.com/GlediLami/kubetective/internal/analyze/hpa"
 	"github.com/GlediLami/kubetective/internal/analyze/imagepull"
 	"github.com/GlediLami/kubetective/internal/analyze/initblocked"
@@ -264,6 +265,7 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(logcause.New())
 	ar.Register(readinessgate.New())
 	ar.Register(suspended.New())
+	ar.Register(failedupdate.New())
 	for _, r := range customRules {
 		ar.Register(r)
 	}

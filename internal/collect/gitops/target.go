@@ -1,0 +1,179 @@
+package gitops
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/GlediLami/kubetective/internal/collect"
+	"github.com/GlediLami/kubetective/internal/model"
+)
+
+const maxSimilar = 3
+
+// target reads one GitOps object, what it takes its manifests from, and what it
+// waits for.
+func (r *run) target(ctx context.Context, t model.ResourceRef, now time.Time) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	gvr, ok := r.serves(updateResources[t.Kind])
+	if !ok {
+		r.add(collect.NewObservation("target.missing", source("read the target"), time.Time{}, t, map[string]any{}, 1.0))
+		return
+	}
+	obj, err := r.dyn.Resource(gvr).Namespace(t.Namespace).Get(ctx, t.Name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		p := map[string]any{}
+		if s := r.similar(ctx, gvr, t); len(s) > 0 {
+			p["similar"] = s
+		}
+		r.add(collect.NewObservation("target.missing", source("read the target"), time.Time{}, t, p, 1.0))
+		return
+	case err != nil:
+		r.unread.Note(err, gvr, t.Namespace)
+		r.add(collect.NewObservation("target.unread", source("read the target"), time.Time{}, t, map[string]any{}, 1.0))
+		return
+	}
+	u := inspect(obj, now)
+	var around []Update
+	if u.State != StateSuspended {
+		around = r.follow(ctx, &u, now)
+	}
+	r.add(updateObservation(u, now))
+	for _, a := range around {
+		o := updateObservation(a, now)
+		o.Payload["context"] = true // the target comes first, and is the only one without
+		r.add(o)
+	}
+}
+
+// follow reads the objects around an update that can explain it.
+func (r *run) follow(ctx context.Context, u *Update, now time.Time) (around []Update) {
+	if chart := r.update(ctx, chartOf(u.obj), now); chart != nil {
+		u.ofChart(chart)
+	}
+	if src := r.update(ctx, u.Source, now); src != nil {
+		u.attempted(src)
+		if src.Ref.Kind == "helmchart" {
+			u.ofChart(src)
+		} else if src.Broken() || src.State == StateSuspended {
+			around = append(around, *src)
+		}
+	}
+	if dep := r.update(ctx, u.WaitsFor, now); dep != nil {
+		around = append(around, *dep)
+	}
+	if u.State == StateFailed && u.Message == "" && u.Reason != "NotSeen" {
+		u.Message = r.lastWarning(ctx, u.Ref)
+	}
+	return around
+}
+
+// update reads another object. One that is not there is an answer, and the
+// message of the controller already says so.
+func (r *run) update(ctx context.Context, ref model.ResourceRef, now time.Time) *Update {
+	if ref.Name == "" {
+		return nil
+	}
+	gvr, ok := r.serves(updateResources[ref.Kind])
+	if !ok {
+		return nil
+	}
+	obj, err := r.dyn.Resource(gvr).Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
+	if err != nil {
+		r.unread.Note(err, gvr, ref.Namespace)
+		return nil
+	}
+	u := inspect(obj, now)
+	return &u
+}
+
+// lastWarning is the message of the last failed try. While Flux tries again, the
+// status does not have it.
+func (r *run) lastWarning(ctx context.Context, ref model.ResourceRef) string {
+	gvr := schema.GroupVersionResource{Version: "v1", Resource: "events"}
+	list, err := r.dyn.Resource(gvr).Namespace(ref.Namespace).List(ctx, metav1.ListOptions{FieldSelector: "type=Warning,involvedObject.name=" + ref.Name})
+	if err != nil {
+		r.unread.Note(err, gvr, ref.Namespace)
+		return ""
+	}
+	var message, newest string
+	for i := range list.Items {
+		e := &list.Items[i]
+		if nestedString(e, "type") != "Warning" || nestedString(e, "involvedObject", "name") != ref.Name || !strings.EqualFold(nestedString(e, "involvedObject", "kind"), ref.Kind) {
+			continue
+		}
+		if t := nestedString(e, "lastTimestamp"); message == "" || before(newest, t) {
+			newest, message = t, nestedString(e, "message")
+		}
+	}
+	return message
+}
+
+// similar offers objects of the same name in other namespaces first. Nobody
+// remembers whether an Application is in argocd or in the namespace it fills.
+func (r *run) similar(ctx context.Context, gvr schema.GroupVersionResource, t model.ResourceRef) []string {
+	list, err := listPages(ctx, r.dyn, gvr, "")
+	if err != nil {
+		list, _ = listPages(ctx, r.dyn, gvr, t.Namespace)
+	}
+	var same, close []string
+	for i := range list {
+		ns, name := list[i].GetNamespace(), list[i].GetName()
+		switch {
+		case name == t.Name:
+			same = append(same, t.Kind+"/"+ns+"/"+name)
+		case strings.Contains(name, t.Name) || strings.Contains(t.Name, name):
+			close = append(close, t.Kind+"/"+ns+"/"+name)
+		}
+	}
+	sort.Strings(same)
+	sort.Strings(close)
+	all := append(same, close...)
+	return all[:min(len(all), maxSimilar)]
+}
+
+func source(query string) model.SourceRef { return model.SourceRef{System: "gitops", Query: query} }
+
+func updateObservation(u Update, now time.Time) model.Observation {
+	p := map[string]any{"state": u.State}
+	put := func(k, v string) {
+		if v != "" {
+			p[k] = v
+		}
+	}
+	put("reason", u.Reason)
+	put("message", truncate(u.Message, 1500))
+	put("revision", u.Revision)
+	put("applied_revision", u.Applied)
+	if u.Source.Name != "" {
+		p["source_object"] = u.Source.String()
+	}
+	if u.WaitsFor.Name != "" {
+		p["waits_for"] = u.WaitsFor.String()
+	}
+	if ns := destination(u.obj); ns != "" {
+		p["app_namespace"] = ns
+	}
+	if conds := condsOf(u.obj); conds["Remediated"].status == "True" {
+		p["rolled_back"] = true
+	}
+	if !u.Since.IsZero() && u.Broken() {
+		p["failing_seconds"] = int64(now.Sub(u.Since).Seconds())
+	}
+	return collect.NewObservation("gitops.update", source("GET "+u.Ref.String()), u.Since, u.Ref, p, 1.0)
+}
+
+// destination is the namespace that an Application fills. Argo CD leaves it out
+// of its messages.
+func destination(u *unstructured.Unstructured) string {
+	return nestedString(u, "spec", "destination", "namespace")
+}

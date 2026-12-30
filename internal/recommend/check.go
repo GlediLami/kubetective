@@ -63,6 +63,10 @@ var plural = map[string]string{
 	"persistentvolumeclaim": "pvc", "pvc": "pvc", "poddisruptionbudget": "pdb", "pdb": "pdb", "node": "node", "ingress": "ingress",
 	"httproute": "httproute", "gateway": "gateway", "certificate": "certificate", "hpa": "hpa", "horizontalpodautoscaler": "hpa",
 	"job": "job", "cronjob": "cronjob", "namespace": "namespace", "replicaset": "replicaset", "pod": "pod",
+	// With the group, because other tools have kinds with these names too.
+	"kustomization": "kustomizations.kustomize.toolkit.fluxcd.io", "helmrelease": "helmreleases.helm.toolkit.fluxcd.io", "application": "applications.argoproj.io",
+	"gitrepository": "gitrepositories.source.toolkit.fluxcd.io", "ocirepository": "ocirepositories.source.toolkit.fluxcd.io",
+	"helmrepository": "helmrepositories.source.toolkit.fluxcd.io", "helmchart": "helmcharts.source.toolkit.fluxcd.io", "bucket": "buckets.source.toolkit.fluxcd.io",
 }
 
 func command(at model.ResourceRef, top *model.Hypothesis) string {

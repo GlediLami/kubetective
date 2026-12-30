@@ -193,6 +193,16 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Risk:   model.RiskLow,
 			Reason: "the GPU is outside of the container's memory and CPU limits, so changing those does not help",
 		},
+		model.CatFailedUpdate: {
+			Action: "read the message of the controller, and fix in Git or in the cluster what it names",
+			Risk:   model.RiskLow,
+			Reason: "the old version stays until an update goes through - Flux and Argo CD try again after a fix",
+		},
+		model.CatUpdateWaiting: {
+			Action: "look at the update it waits for first, not at this one",
+			Risk:   model.RiskLow,
+			Reason: "it goes on by itself as soon as the other one is ready",
+		},
 		model.CatTerminating: {
 			Action: "find the controller that owns the finalizer or the node that does not answer, and fix that first",
 			Risk:   model.RiskMedium,

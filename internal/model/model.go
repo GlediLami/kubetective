@@ -6,6 +6,7 @@
 package model
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -157,6 +158,8 @@ const (
 	CatGPU            HypothesisCategory = "gpu"
 	CatSuspended      HypothesisCategory = "suspended"
 	CatReadinessGate  HypothesisCategory = "readiness-gate"
+	CatFailedUpdate   HypothesisCategory = "failed-update"
+	CatUpdateWaiting  HypothesisCategory = "update-waiting"
 )
 
 type HypothesisStatus string
@@ -388,7 +391,21 @@ var kindAliases = map[string]string{
 	"cj":   "cronjob", "cronjobs": "cronjob",
 	"ing": "ingress", "ingresses": "ingress",
 	"httproutes": "httproute", "gtw": "gateway", "gateways": "gateway",
+	"ks": "kustomization", "kustomizations": "kustomization",
+	"hr": "helmrelease", "helmreleases": "helmrelease",
+	"app": "application", "applications": "application",
+	"gitrepo": "gitrepository", "gitrepositories": "gitrepository",
+	"ocirepo": "ocirepository", "ocirepositories": "ocirepository",
+	"helmrepo": "helmrepository", "helmrepositories": "helmrepository",
+	"hc": "helmchart", "helmcharts": "helmchart",
+	"buckets": "bucket",
 }
+
+// updateKinds are the objects of Flux and Argo CD that can be investigated.
+var updateKinds = []string{"kustomization", "helmrelease", "application", "gitrepository", "ocirepository", "helmrepository", "helmchart", "bucket"}
+
+// IsUpdateKind reports an object of Flux or Argo CD. It has no pods of its own.
+func IsUpdateKind(kind string) bool { return slices.Contains(updateKinds, CanonicalKind(kind)) }
 
 // CanonicalKind turns a kind as typed into the form records use, so
 // "deploy/web" and "deployment/web" are the same workload everywhere.

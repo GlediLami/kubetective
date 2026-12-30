@@ -140,6 +140,9 @@ func (c *Collector) newRun(now time.Time) *run {
 }
 
 func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Observation, []model.SourceRef, error) {
+	if len(scope.Targets) > 0 && model.IsUpdateKind(scope.Targets[0].Kind) {
+		return nil, nil, nil // the collector for Flux and Argo CD reads these
+	}
 	var obs []model.Observation
 	var refs []model.SourceRef
 
@@ -176,7 +179,7 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		case "":
 			o, r, err = c.collectNamespace(ctx, scope, t.Namespace)
 		default:
-			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway or namespace)", t.Kind)
+			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, namespace, kustomization, helmrelease or application)", t.Kind)
 		}
 		obs = append(obs, o...)
 		refs = append(refs, r...)

@@ -10,8 +10,8 @@
 #   ingresses, ingress classes and network policies, ConfigMaps,
 #   disruption budgets, API services, custom resource definitions,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
-#   plus CRDs: Flux Kustomization/HelmRelease, ArgoCD Application, Gateway API
-#   Gateway/HTTPRoute, cert-manager Certificate, Kueue Workload, KEDA
+#   plus CRDs: Flux Kustomization/HelmRelease and the Flux sources, ArgoCD
+#   Application, Gateway API Gateway/HTTPRoute, cert-manager Certificate, Kueue Workload, KEDA
 #   ScaledObject.
 #
 # The namespace kube-system is read for its UID, which tells two clusters apart.
@@ -94,6 +94,10 @@ rules:
     verbs: ["get", "list"]
   - apiGroups: ["helm.toolkit.fluxcd.io"]
     resources: ["helmreleases"]
+    verbs: ["get", "list"]
+  - apiGroups: ["source.toolkit.fluxcd.io"] # why Flux cannot fetch an update
+    resources:
+      ["gitrepositories", "ocirepositories", "helmrepositories", "helmcharts", "buckets"]
     verbs: ["get", "list"]
   - apiGroups: ["argoproj.io"]
     resources: ["applications"]

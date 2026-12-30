@@ -296,6 +296,17 @@ var traceRules = map[string]traceRule{
 	"missingref.custom":       {onSelf, kind("customresource.state")},
 	"probe.custom":            {onSelf, kind("customresource.state")},
 
+	"failedupdate.state": {anywhere, updateNamed},
+	"failedupdate.message": {anywhere, func(o model.Observation, _ string) bool {
+		return brokenUpdate(o) && str(o.Payload, "message") != "" && o.Kind == "gitops.update"
+	}},
+	"failedupdate.source": {anywhere, func(o model.Observation, _ string) bool {
+		return brokenUpdate(o) && o.Payload["context"] == true && o.Kind == "gitops.update"
+	}},
+	"failedupdate.applied": {onSelf, func(o model.Observation, _ string) bool {
+		return o.Kind == "gitops.update" && o.Payload["context"] != true
+	}},
+
 	"logcause.line": {onSelf, kind("log.snippet")},
 	"logcause.exit": {onSelf, crash},
 
@@ -326,6 +337,11 @@ var traceRules = map[string]traceRule{
 	"dns.coredns": {anywhere, coreDNS},
 	"dns.symptom": {onSelf, anyOf(crash, waiting)},
 	"dns.oom":     {onSelf, oomKill},
+}
+
+// updateNamed matches the update that the label names.
+func updateNamed(o model.Observation, label string) bool {
+	return o.Kind == "gitops.update" && strings.Contains(label+",", " "+o.Resource.String()+",")
 }
 
 func evicted(o model.Observation, _ string) bool {
