@@ -661,7 +661,7 @@ kubectl -n kubetective port-forward deployment/kubetective 8080:8080</code></pre
         <li>Without Prometheus, CPU throttling is a guess from a very small CPU limit and probe
         timeouts. The score stays below 80% then.</li>
       </ul>
-      <p>The engine is tested on 91 incidents on every commit. 58 were recorded on a real cluster
+      <p>The engine is tested on 93 incidents on every commit. 58 were recorded on a real cluster
       with faults put there on purpose. The others are written by hand or recorded from a fake one.
       All pass, but the rules were written with them in view, so this number does not predict how
       it does on your cluster. On 21 incidents it had never seen, version 1.6 named the cause of

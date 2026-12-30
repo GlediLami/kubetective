@@ -373,10 +373,10 @@ the change. It runs only with `--apply <action-id> --yes`.
 The scenario suite runs on every commit:
 
 ```
-91/91 scenarios passed
-mutation gate: 70/70 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    91/91 verdicts held under 500 irrelevant observations
-calibration:   89 ground-truth points (0 incorrect), accuracy 100%
+93/93 scenarios passed
+mutation gate: 72/72 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    93/93 verdicts held under 500 irrelevant observations
+calibration:   91 ground-truth points (0 incorrect), accuracy 100%
 ```
 
 58 scenarios were recorded on a real cluster, with faults put there on purpose. The

@@ -131,7 +131,7 @@
 <p>KubeTective sends a short summary if you turn the model on. It holds the causes, the score lines and the changes. Text from the cluster goes through a filter for secrets and addresses, and log lines are left out. A filter can miss things, so use a local model if that matters.</p>
 <h2 id="where-the-score-helps-and-where-it-does-not">Where the score helps and where it does not</h2>
 <p>KubeTective prints every point of a score, and the same recording gives the same answer each time. You can check it and disagree with it.</p>
-<p>The score is not a probability that was measured on real clusters. The test suite has 91 incidents. 58 come from a real cluster with injected faults, and the others are written by hand or recorded from a fake one. If no rule fits, the answer is "Unknown".</p>
+<p>The score is not a probability that was measured on real clusters. The test suite has 93 incidents. 58 come from a real cluster with injected faults, and the others are written by hand or recorded from a fake one. If no rule fits, the answer is "Unknown".</p>
 <h2 id="other-tools">Other tools</h2>
 <ul>
 <li><strong><a href="https://github.com/HolmesGPT/holmesgpt">HolmesGPT</a></strong> is an agent. A language model decides what to look at next, in Kubernetes and in many other systems. It can find things no rule covers. It needs a model.</li>

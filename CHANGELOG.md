@@ -6,6 +6,50 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+Apply `deploy/rbac.yaml` again after the upgrade. The role has two new read rights: `workloads` of Kueue
+and `scaledobjects` of KEDA. If you use `deploy/scheduled-scan.yaml`, apply that again as well.
+
+### Fixed
+
+- **The wrong cluster:** `investigate`, `alert`, `serve`, `mcp` and `action` ignored `KUBETECTIVE_CONTEXT`
+  and the `context:` setting when they connected, and used the current context of the kubeconfig. `scan` and
+  `doctor` ignored `context:`. So `action --apply` could change another cluster than the one you had chosen. All
+  commands now choose the cluster in one place, and a context that does not exist is an error.
+- **Apps of other teams:** a Degraded Argo CD application or Flux object could be named as the cause although
+  it had nothing to do with the workload. Now only the one that manages the workload counts.
+- **Deploys blamed too early:** a workload that crashes makes its own app Degraded, and that looked like a
+  cause. Now a deploy by Flux or Argo CD is a cause only when the broken pods run a version that was made
+  during it. Otherwise the report names the deploy as a hint and does not advise a rollback.
+- **Paused on purpose:** the advice for a Job that waits in a Kueue queue or belongs to another controller is
+  no longer to resume it. The advice for a workload that KEDA or a downscaler set to 0 is no longer to scale
+  it up.
+- **Refused reads:** when the account may not read endpoints or pods, a healthy service or a network policy
+  is no longer blamed. The report lists what could not be read.
+- Flux objects in another namespace than the workload, such as `flux-system`, are found.
+- A Flux object without a status no longer stops the investigation.
+- Names in alert labels are checked, and control characters are not printed.
+
+### Added
+
+- **Access to one namespace is enough:** without rights in the whole cluster, `scan` looks at the namespace
+  of your context and says so. `scan -A` insists on all namespaces and fails without the rights.
+- `doctor` checks what your account may read and what would be missing without it. `-n` picks the namespace.
+- `scan` lists what it could not read and what it never checks.
+- **Answers to alerts** name the alert, and never say that nothing is wrong while it still fires. They list
+  what was not checked. A cause is given only when it fits the alert.
+- Answers name the cluster. A context name is shown only when it is one plain word, because it can hold a user
+  or an account number. Set `cluster_id` to choose the name yourself.
+- `alerts.base_url` or `KUBETECTIVE_BASE_URL` adds a link to your web console to each answer.
+- The queue that holds a Job, and the reason that Kueue gives.
+- The report names the application, the revision and the minutes between the deploy and the failure.
+- A target that does not exist gives names that are similar.
+
+### Changed
+
+- `action` names the cluster. `action --apply` refuses to run when the incident was recorded on another one.
+- The current context now also selects its profile under `clusters:` in the settings.
+- `sanitize` removes the messages of Kueue.
+
 ## [1.6.0] - 2026-12-30
 
 ### Added
