@@ -58,6 +58,11 @@ func shareNode(items []*Item) []string {
 				who.Side, who.Resource = model.SideUnclear, ""
 				who.Reason = fmt.Sprintf("%d workloads on node %s have the same symptom. Look at the node first.", len(at[p]), p.node)
 				it.Who = &who
+				it.Next = "look at node " + p.node + " first"
+				if nameRE.MatchString(p.node) {
+					it.Next += ": kubectl describe node " + p.node
+				}
+				it.nextNoLog = it.Next
 			}
 		}
 		slices.Sort(names)

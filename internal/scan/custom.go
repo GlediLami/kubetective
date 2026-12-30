@@ -78,6 +78,8 @@ type customFault struct {
 	id   objectID
 	kind string // plural.group
 	born time.Time
+	// young is set while it may still pass.
+	young bool
 	// also are the updates that wait for it, with their state keys.
 	also, alsoKeys []string
 }
@@ -197,8 +199,8 @@ func (s *customSet) look(u *unstructured.Unstructured, k servedKind, opt Options
 		o.owner = objectID{gv.Group, ref.Kind, u.GetNamespace(), ref.Name}
 	}
 	all[id] = o
-	if verdict == bad {
-		s.faults = append(s.faults, customFault{fault: f, id: id, kind: k.name(), born: u.GetCreationTimestamp().Time})
+	if verdict == bad || verdict == young {
+		s.faults = append(s.faults, customFault{fault: f, id: id, kind: k.name(), born: u.GetCreationTimestamp().Time, young: verdict == young})
 	}
 }
 
@@ -221,18 +223,22 @@ func ownerOf(id objectID, all map[objectID]customObject) (objectID, bool) {
 // as a former revision.
 func (s *customSet) causes(all map[objectID]customObject) {
 	above := map[objectID]bool{}
+	aboveYoung := map[objectID]bool{} // a part that may still pass does not explain an old fault
 	for _, f := range s.faults {
 		for id, hop := f.id, 0; hop < 5; hop++ {
 			owner, ok := ownerOf(id, all)
 			if !ok {
 				break
 			}
-			above[owner], id = true, owner
+			if !f.young {
+				above[owner] = true
+			}
+			aboveYoung[owner], id = true, owner
 		}
 	}
 	s.faults = slices.DeleteFunc(s.faults, func(f customFault) bool {
 		owner, ok := ownerOf(f.id, all)
-		return above[f.id] || ok && all[owner].verdict == good
+		return above[f.id] || f.young && aboveYoung[f.id] || ok && all[owner].verdict == good
 	})
 }
 
@@ -297,7 +303,8 @@ func customItems(faults []customFault) []Item {
 		if m := analyze.CleanLine(strings.Join(strings.Fields(first.message), " ")); m != "" {
 			it.Cause += ": " + m
 		}
-		it.Who = &model.Who{Side: model.SideUnclear, Reason: "The custom resource is not ready. Its own settings or its operator can be the reason."}
+		it.Who, it.Next = whoFor(first, it.command())
+		it.nextNoLog = it.Next
 		out = append(out, it)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -307,6 +314,14 @@ func customItems(faults []customFault) []Item {
 		return out[i].Objects.Kind+out[i].Objects.Reason < out[j].Objects.Kind+out[j].Objects.Reason
 	})
 	return out
+}
+
+// stateKey is empty for one that nobody reported yet.
+func (f customFault) stateKey() string {
+	if f.young {
+		return ""
+	}
+	return customKey(f)
 }
 
 func customKey(f customFault) string {

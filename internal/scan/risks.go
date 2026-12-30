@@ -59,7 +59,8 @@ func (k Risk) stateKey() string { return k.key() + "/" + string(k.Urgency) }
 
 // findRisks reads the webhooks and certificates. It only names those that need a
 // look.
-func findRisks(ctx context.Context, client kubernetes.Interface, opt Options) ([]Risk, []string) {
+// young are the certificates that cert-manager may still be at work on.
+func findRisks(ctx context.Context, client kubernetes.Interface, opt Options) (risks []Risk, young []Item, missed []string) {
 	obs, unchecked := k8scollect.Risks(ctx, client, opt.Dynamic, opt.Namespace, opt.Now, opt.CertPercent)
 	out := []Risk{} // never null in JSON
 	for _, o := range obs {
@@ -69,6 +70,8 @@ func findRisks(ctx context.Context, client kubernetes.Interface, opt Options) ([
 			out = append(out, r)
 		} else if r, ok := certificateRisk(o); ok {
 			out = append(out, r)
+		} else if it, ok := earlyCertificate(o, opt.Now); ok {
+			young = append(young, it)
 		}
 	}
 	order := map[Urgency]int{Urgent: 0, Later: 1, Note: 2}
@@ -78,7 +81,7 @@ func findRisks(ctx context.Context, client kubernetes.Interface, opt Options) ([
 		}
 		return out[i].key() < out[j].key()
 	})
-	return out, unchecked
+	return out, young, unchecked
 }
 
 func webhookRisk(p webhook.Problem) Risk {
@@ -121,13 +124,19 @@ func certificateRisk(o model.Observation) (Risk, bool) {
 		}
 		r.Text = e.Claim
 		for _, f := range e.Facts {
-			if f.Key == "failed" || f.Key == "message" {
+			if f.Key == "failed" || f.Key == "message" || f.Key == "issuer" {
 				r.Detail += sentence(redact.Scrub(f.Label)) + " "
 			}
 		}
-	} else if expired, _ := certificate.Broken(o); expired && len(by) == 0 {
+	} else if expired, notIssued := certificate.Broken(o); (expired || notIssued) && len(by) == 0 {
 		// One that a route uses is in the list of what is broken.
 		r.Urgency, r.Text = Urgent, certificate.ExpiredClaim(o)
+		if notIssued {
+			r.Text = "Certificate " + o.Resource.Name + " was never issued, so its Secret has no certificate"
+		}
+		if s := certificate.Issuer(o); s != "" {
+			r.Detail += sentence(redact.Scrub(s)) + " "
+		}
 	} else {
 		return Risk{}, false
 	}
@@ -138,11 +147,47 @@ func certificateRisk(o model.Observation) (Risk, bool) {
 	}
 	r.Who = &model.Who{Side: model.SideUnclear, Reason: "The certificate can name the wrong issuer, or the issuer can be broken."}
 	r.Next = "read why cert-manager does not renew Certificate " + o.Resource.Name
+	if _, issued := analyze.PayloadInt64(o.Payload, "seconds_left"); !issued {
+		r.Next = "read why cert-manager does not issue Certificate " + o.Resource.Name
+	}
 	if safe(o.Resource) {
 		r.Next += fmt.Sprintf(": kubectl describe certificates.cert-manager.io %s -n %s", o.Resource.Name, o.Resource.Namespace)
 		r.Check = fmt.Sprintf("kubectl get certificates.cert-manager.io %s -n %s", o.Resource.Name, o.Resource.Namespace)
 	}
+	r.ofIssuer(o)
 	return r, true
+}
+
+// ofIssuer takes the side and the next step from the issuer, when that is the fault.
+func (k *Risk) ofIssuer(o model.Observation) {
+	issuer, _ := o.Payload["issuer"].(string)
+	state, _ := o.Payload["issuer_state"].(string)
+	_, issued := analyze.PayloadInt64(o.Payload, "seconds_left")
+	shared := strings.HasPrefix(issuer, "clusterissuer/")
+	side := func(s model.Side, reason string) { k.Who = &model.Who{Side: s, Reason: reason} }
+	switch state {
+	case "missing":
+		k.Next = fmt.Sprintf("create %s again, or name an issuer that exists in Certificate %s", issuer, o.Resource.Name)
+		switch {
+		case !shared:
+			side(model.SideWorkload, "The Issuer has to be in the namespace of the certificate, and it is not there.")
+		case issued:
+			side(model.SideSetup, "The ClusterIssuer is shared by the whole cluster. It issued this certificate and is gone now.")
+		default:
+			k.Next = fmt.Sprintf("name an issuer that exists in Certificate %s, or create %s", o.Resource.Name, issuer)
+			side(model.SideUnclear, "The certificate can name the wrong ClusterIssuer, or the ClusterIssuer is missing.")
+		}
+	case "not-ready":
+		k.Next = fmt.Sprintf("repair %s. Then cert-manager tries again by itself", issuer)
+		if ref := strings.Split(issuer, "/"); shared && nameRE.MatchString(ref[len(ref)-1]) {
+			k.Next += ": kubectl describe clusterissuers.cert-manager.io " + ref[len(ref)-1]
+			side(model.SideSetup, "The ClusterIssuer is shared by the whole cluster, and it does not work.")
+		} else if len(ref) == 3 && nameRE.MatchString(ref[1]) && nameRE.MatchString(ref[2]) {
+			k.Next += ": kubectl describe issuers.cert-manager.io " + ref[2] + " -n " + ref[1]
+		}
+	case "unread":
+		k.Detail += " This account may not read " + issuer + ", so nobody checked whether it exists."
+	}
 }
 
 var nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
@@ -156,7 +201,7 @@ func sentence(s string) string {
 	if s = strings.TrimRight(s, ". "); s == "" {
 		return ""
 	}
-	return s + "."
+	return strings.ToUpper(s[:1]) + s[1:] + "."
 }
 
 // addRisks links the risks to what is broken, and leaves out the known ones.

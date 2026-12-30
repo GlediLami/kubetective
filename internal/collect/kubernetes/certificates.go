@@ -77,8 +77,9 @@ func (c *run) allCertificates(ctx context.Context, ns string) []model.Observatio
 		o := c.certificateState(&list[i], p)
 		left, issued := p["seconds_left"].(int64)
 		renew, planned := p["seconds_to_renewal"].(int64)
-		if issued && (left <= 0 || !planned || renew < 0) {
+		if !issued && p["ready"] == false || issued && (left <= 0 || !planned || renew < 0) {
 			p["used_by"] = c.usersOf(ctx, ns, &list[i])
+			c.issuance(ctx, &list[i], p)
 			o = c.certificateState(&list[i], p)
 		}
 		out = append(out, o)
@@ -117,7 +118,9 @@ func (c *run) collectCertificate(ctx context.Context, scope *collect.ScopePlan, 
 		c.unread(err, certificateGVR.Resource, ns)
 		return nil, nil, fmt.Errorf("get certificate %s/%s: %w", ns, name, err)
 	}
-	obs := []model.Observation{c.certificateState(u, map[string]any{"target": true, "used_by": c.usersOf(ctx, ns, u)})}
+	p := map[string]any{"target": true, "used_by": c.usersOf(ctx, ns, u)}
+	c.issuance(ctx, u, p)
+	obs := []model.Observation{c.certificateState(u, p)}
 	refs := []model.SourceRef{obs[0].Source}
 	if evs, err := c.eventsFor(ctx, ns, "Certificate", name, scope.Window); err == nil {
 		obs = append(obs, evs...)

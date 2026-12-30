@@ -110,7 +110,7 @@ status:
   lastAppliedRevision: main@sha1:aaa
   conditions: [{type: Ready, status: "False", reason: BuildFailed, message: "kustomize build failed", lastTransitionTime: "2026-10-01T11:59:00Z"}]
   history: [{digest: "sha256:1", firstReconciled: "2026-08-01T08:01:00Z", lastReconciled: "2026-10-01T11:49:30Z", lastReconciledStatus: ReconciliationSucceeded}]
-`, StateFailed, "BuildFailed", "kustomize build", "2026-10-01T11:59:00Z", false},
+`, StateFailed, "BuildFailed", "kustomize build", "2026-10-01T11:59:00Z", true}, // no retry repairs a build error
 		"a newer revision canceled the health check": {kustomizationHead + `
 status:
   conditions: [{type: Ready, status: "False", reason: HealthCheckCanceled, message: "New reconciliation triggered by GitRepository/flux-system/flux-system", lastTransitionTime: "2026-10-01T10:00:00Z"}]
@@ -188,7 +188,7 @@ status:
 status:
   sync: {status: OutOfSync, revision: bbb}
   operationState: {phase: Running, message: "waiting for healthy state of apps/Deployment/api", startedAt: "2026-10-01T11:55:00Z"}
-`, StateOK, "", "", "", false},
+`, StateProgressing, "", "waiting for healthy state", "", false}, // no failure, and no proof of health
 		"app: automated sync does not start": {automated + `
 status:
   sync: {status: OutOfSync, revision: bbb}

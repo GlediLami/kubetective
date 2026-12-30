@@ -682,18 +682,19 @@ func (c *run) hpaObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 	return obs
 }
 
+// HPAGrace is how long an autoscaler may be without a reading.
+const HPAGrace = 3 * time.Minute
+
 // HPAProblem returns the condition that keeps an autoscaler from working, or nil.
 // A new one has no metrics for the first minute, and one that is switched off by
 // zero replicas is not broken.
-const hpaGrace = 3 * time.Minute
-
 func HPAProblem(hpa *autoscalingv2.HorizontalPodAutoscaler, now time.Time) *autoscalingv2.HorizontalPodAutoscalerCondition {
 	if now.Sub(hpa.CreationTimestamp.Time) < time.Minute {
 		return nil
 	}
 	for i := range hpa.Status.Conditions {
 		cond := &hpa.Status.Conditions[i]
-		if now.Sub(cond.LastTransitionTime.Time) < hpaGrace {
+		if now.Sub(cond.LastTransitionTime.Time) < HPAGrace {
 			continue // one missed reading is normal
 		}
 		if cond.Status == corev1.ConditionFalse && cond.Reason != "ScalingDisabled" &&

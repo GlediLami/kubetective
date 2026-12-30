@@ -189,25 +189,29 @@ $ kubetective scan
     Image pull failure: ImagePullBackOff (Back-off pulling image) (89%)
     also failing because of it: kustomization/flux-system/web
     who acts: unclear
+    next: find out why image registry.example.com/web:2.4 cannot be pulled: kubectl describe pod web-5d-x1 -n prod. Change the workload in Git, because Flux Kustomization web can undo a change in the cluster
     details: kubetective investigate deployment/web -n prod
 ...
  4. HIGH     helmrelease/shop/redis
     Flux cannot find what the update asks for: invalid chart reference: failed to get chart version for remote reference: no 'redis' chart with version matching '99.1.0' found (87%)
-    since 2026-12-20 14:26 UTC (10 days)
+    since 2026-12-20 16:23 UTC (10 days)
     who acts: workload owner
+    next: fix the chart, the version, the branch or the path that the message names, or publish it in the source. If Git holds it, change it there, or revert the last change of it
     details: kubetective investigate helmrelease/redis -n shop
 
  5. WARNING  externalsecret/shop/shop-11
     12 externalsecrets.external-secrets.io are not ready (SecretSyncedError): could not get secret data from provider: AccessDeniedException
-    the first one since 2026-12-29 08:15 UTC (30 hours)
+    the first one since 2026-12-29 10:12 UTC (30 hours)
     such as externalsecret/shop/shop-11, externalsecret/shop/shop-10, externalsecret/shop/shop-09, externalsecret/shop/shop-08, externalsecret/shop/shop-07
     who acts: unclear
+    next: read the status and the events of externalsecret/shop/shop-11, and correct what they name: kubectl describe externalsecrets.external-secrets.io shop-11 -n shop. If they say too little, read the log of its operator
     details: kubectl describe externalsecrets.external-secrets.io shop-11 -n shop
 
  6. WARNING  kustomization/flux-system/tenants
     This update waits for kustomization/flux-system/infra, which is not ready (91%)
-    since 2026-12-28 13:26 UTC (2 days)
+    since 2026-12-28 15:23 UTC (2 days)
     who acts: unclear
+    next: look at kustomization/flux-system/infra first: kubetective investigate kustomization/infra -n flux-system
     details: kubetective investigate kustomization/tenants -n flux-system
 
 a scan never checks: Helm releases without Flux or Argo CD, volume usage, storage systems, TLS Secrets without cert-manager
@@ -216,13 +220,52 @@ a scan never checks: Helm releases without Flux or Argo CD, volume usage, storag
 One cause is one line. In the example the Kustomization `web` failed its health check, because
 the pods of the Deployment `web` cannot start. So it is listed with the Deployment.
 
+`next` is the first step of the investigation. `details` is the command for the rest.
+
+#### Too early to say
+
+Much of what fails right after a deploy passes by itself. A scan waits a while before it calls
+that a problem. Until then it names it, and it does not say that nothing is broken:
+
+```
+$ kubetective scan
+too early to say whether something is broken: 1 thing(s) changed a moment ago (0 pods checked)
+
+too early to say, scan again in some minutes: 1
+
+  kustomization/flux-system/shop
+    began to fail 1 minute ago, too early to say: The update was applied, and deployment/shop/web does not get healthy
+    details: kubetective investigate kustomization/shop -n flux-system
+...
+```
+
+| What | How long it may take |
+|---|---|
+| An update that failed and can pass, such as a timeout or a failed health check | 5 minutes |
+| An update that is going in | Until Flux or Argo CD ends it. A sync of Argo CD that waits for something for 30 minutes is a problem |
+| A custom resource that is not ready | 10 minutes, or one hour while it starts |
+| A pod that is not ready | 1 minute. A workload with a pod that fails already is a problem |
+| A workload without pods, a load balancer without an address, an autoscaler without readings | A few minutes |
+| A certificate that is not issued, or whose renewal is a little late | At least 10 minutes |
+
+- What does not pass by itself gets no such time. It is a problem at once. Examples are a release
+  that was rolled back, a field that cannot change, a build error, a missing branch, and a sync that
+  ended with `Failed`.
+- Nothing is posted for this list alone, and `--state` does not remember it. A scan that finds
+  the same thing later reports it as a new problem.
+- The list does not change the exit code. The text shows ten, and `--format=json` has all of them
+  in `too_early`.
+- A pod that is shutting down, a Job that waits in a queue and a new route are not in the list.
+
 #### Failed updates
 
 An update can fail for days while the old pods still run. Nothing looks broken then.
 
 | What Flux or Argo CD says | What the scan does |
 |---|---|
-| A Kustomization or HelmRelease is not ready for more than 5 minutes | A problem |
+| A Kustomization or HelmRelease is not ready for more than 5 minutes | A problem. Before that it is [too early to say](#too-early-to-say) |
+| It failed in a way that does not pass, such as a rollback, a build error or a field that cannot change | A problem at once |
+| A hook of the update failed, such as a `PreSync` Job of Argo CD or a `pre-upgrade` Job of Helm | One problem, the Job. It names the update |
 | Its source or its chart cannot be fetched | A problem of the source. The updates that wait for it are listed with it. A chart of a HelmRelease counts as the HelmRelease |
 | It waits for another update (`dependsOn`) | A problem at the end of the list, behind the one it waits for |
 | The sync of an Application failed, or Argo CD cannot compare it | A problem |
@@ -255,7 +298,8 @@ and KubeTective never reads Secrets. `helm list -A --failed --pending` shows the
 #### Custom resources
 
 Operators write into `status.conditions` whether an object works. A scan lists the custom
-resources and reports the ones that have been not ready for more than 10 minutes.
+resources and reports the ones that have been not ready for more than 10 minutes. Younger ones are
+[too early to say](#too-early-to-say).
 
 | Status | Condition types |
 |---|---|
@@ -265,6 +309,19 @@ resources and reports the ones that have been not ready for more than 10 minutes
 Everything else is left alone, because `False` is often the good answer, such as for
 `Progressing`. `Unknown` is no problem either. You can
 [change the list](configuration.md#custom-resources-in-a-scan).
+
+Some operators write no such condition, only a word in `status.phase`, `state`, `status`, `health`
+or `PostgresClusterStatus`. A scan reads it when no condition says whether the object works.
+
+- A phase counts when its first or last word is `Failed`, `Error`, `Failure` or a word like
+  these, such as `UpdateFailed`. `CrashLoopBackOff` counts, and `red` counts for `health`.
+- `NoError`, `FailedOver` and `RecoveringFromFailure` do not count. An old `lastError` next to the phase
+  `Running` does not count either.
+- An object that ran once and failed, such as a backup, is listed for a day after its end.
+
+When the message says that the account of the operator lacks a right, who acts is `cluster setup`,
+and the next step names the account and the right. This works for AWS, Google Cloud, Azure and
+Kubernetes. Without the name of an account it is `unclear`.
 
 - Objects of one kind with the same reason are one line, with a count, up to five names and the
   oldest time. The oldest one comes first.
@@ -391,8 +448,26 @@ time with `status.renewalTime`. It reports a certificate when
   and at most a day.
 - the renewal is due and attempts to renew it failed.
 - it has no time for a renewal, and little of its life is left.
-- it expired, and no Ingress or Gateway uses it. If one does, it is in the list of what is
-  broken.
+- its renewal is due and its issuer does not exist.
+- it expired or was never issued, and no Ingress or Gateway uses it. If one does, it is in the list
+  of what is broken.
+
+For such a certificate the scan reads the Issuer or ClusterIssuer that it names, and its newest
+CertificateRequest. An issuer that does not exist or is not ready becomes the reason and the next
+step:
+
+```
+  [low] certificate/mail-gw/mail-gw
+    Certificate mail-gw expires on 2026-12-30 17:06 UTC, in 44 minutes, and its renewal is 14 minutes late.
+    Its issuer clusterissuer/internal does not exist. No Ingress or Gateway in its namespace uses it, as far as this account can see. Something else can.
+    who acts: cluster setup
+    next: create clusterissuer/internal again, or name an issuer that exists in Certificate mail-gw
+    check: kubectl get certificates.cert-manager.io mail-gw -n mail-gw
+```
+
+This needs the right to `get` issuers and clusterissuers, and to `list` certificaterequests in
+`cert-manager.io`. A Role for one namespace cannot give the right for a ClusterIssuer. The risk then says
+that nobody checked the issuer. Issuers of other projects, with another API group, are not read.
 
 It is `high` when less than 10% of its life is left. Of a certificate for 90 days that is 9 days.
 Of a certificate for 24 hours it is 2.4 hours. Change it with
@@ -884,8 +959,8 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
   or by the name of a host the pod calls. The kubelet and the operator use other names
   sometimes, and then there is no link. The [cluster role](../deploy/rbac.yaml) does not
   include your custom resources. Add the groups you use.
-- A scan knows a custom resource by its conditions. An operator that reports its state in
-  another way, such as only in `status.phase`, is not seen.
+- A scan knows a custom resource by its conditions, or by [a phase](#custom-resources) with a word
+  such as `Failed`. A state in another field or with another word, such as `Lost`, is not seen.
 - The sync windows of an Argo CD project are not read. An Application that automated sync should
   have changed and did not is a note, not a problem. So automated sync that stopped for another
   reason is only a note too. Argo CD does not say since when an Application differs from Git.

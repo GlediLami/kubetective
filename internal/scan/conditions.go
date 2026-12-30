@@ -161,6 +161,7 @@ const (
 	silent verdictOf = iota // its conditions say nothing that counts
 	good
 	bad
+	young // it says so since a moment ago, and it can pass
 )
 
 // judge reads the conditions of a custom resource.
@@ -169,7 +170,7 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 		return silent, fault{}
 	}
 	list, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
-	found := map[string]fault{}
+	found, early := map[string]fault{}, map[string]fault{}
 	var custom []string
 	verdict, off := silent, switchedOff(u)
 	for _, x := range list {
@@ -209,9 +210,10 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 			grace = max(grace, startingGrace)
 		}
 		if now.Sub(began) < grace {
-			continue
+			early[key] = f
+		} else {
+			found[key] = f
 		}
-		found[key] = f
 		if badStatus[key] == "" {
 			custom = append(custom, key)
 		}
@@ -220,6 +222,14 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 		if f, ok := found[key]; ok {
 			return bad, f
 		}
+	}
+	for _, key := range append(conditionOrder, custom...) {
+		if f, ok := early[key]; ok {
+			return young, f
+		}
+	}
+	if verdict == silent && !off {
+		return c.judgePhase(u, now)
 	}
 	return verdict, fault{}
 }

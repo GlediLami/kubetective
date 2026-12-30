@@ -19,6 +19,7 @@
 #   API services          - an API that blocks a deletion
 #   custom resource definitions - databases and other resources a pod waits for
 #   webhook configurations - webhooks that can block every new pod
+#   cluster issuers       - a ClusterIssuer of cert-manager that does not exist or does not work
 #   Argo CD applications  - they usually live in the namespace of Argo CD
 #   Flux objects in flux-system - a scan reads them there too, for updates of this namespace
 #   the cluster DNS       - it runs in kube-system
@@ -87,6 +88,12 @@ rules:
   - apiGroups: ["cert-manager.io"]
     resources: ["certificates"]
     verbs: ["get", "list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificaterequests"] # why a certificate is not issued. It holds no private key
+    verbs: ["list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["issuers"] # an issuer that is gone or does not work
+    verbs: ["get"]
   - apiGroups: ["kustomize.toolkit.fluxcd.io"]
     resources: ["kustomizations"]
     verbs: ["get", "list"]

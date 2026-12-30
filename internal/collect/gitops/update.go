@@ -21,6 +21,9 @@ const (
 	StateDegraded  = "degraded"    // synced, and something in it is not healthy
 	StateDrifted   = "drifted"     // differs from Git, and nobody told it to sync that
 	StateSuspended = "suspended"
+	// StateProgressing is an update that goes in right now, and waits for something
+	// in it. It is no failure, and no proof that all is well.
+	StateProgressing = "progressing"
 )
 
 const (
@@ -45,14 +48,17 @@ type Update struct {
 	// LastSync is when the last sync of an out-of-sync app ended. It differs from
 	// Git since some time after that, and nothing says since when exactly.
 	LastSync time.Time
+	// Hooks are what the update started and what failed, so the update failed too.
+	Hooks []Hook
 
 	grace time.Duration
 	obj   *unstructured.Unstructured
 }
 
-// Overdue reports an update that is broken for longer than a retry takes.
+// Overdue reports an update that is broken for longer than a retry takes, or in a
+// way that no retry repairs.
 func (u Update) Overdue(now time.Time) bool {
-	return u.Broken() && (u.Since.IsZero() || now.Sub(u.Since) >= u.grace)
+	return u.Broken() && (u.Since.IsZero() || now.Sub(u.Since) >= u.grace || u.lasting(now))
 }
 
 // Broken reports an update that did not go through.
@@ -160,14 +166,22 @@ func inspectFlux(u *unstructured.Unstructured, now time.Time, out *Update) {
 		out.Reason, out.Message = released.reason, released.message
 	case ready.status != "True" && history.failing:
 		out.Reason = history.reason
+	case ready.status == "Unknown" && strings.HasPrefix(ready.message, "Running "): // health checks, or an action of Helm
+		if out.Ref.Kind == "kustomization" && out.Revision != "" && out.Revision == out.Applied {
+			return // the health check of each interval, nothing new goes in
+		}
+		out.State, out.Message, out.Since = StateProgressing, ready.message, ready.since
+		return
 	default:
 		return
 	}
 	out.State = StateFailed
-	if released.status == "False" && (stalled.status == "True" || out.Reason == "RetriesExceeded") {
-		// "Failed to upgrade after 1 attempt(s)" says nothing. This does.
+	if released.status == "False" && (stalled.status == "True" || conds["Remediated"].status == "True" || out.Reason == "RetriesExceeded") {
+		// "Failed to upgrade after 1 attempt(s)" says nothing, and "Helm rollback
+		// succeeded" sounds like good news. This says what is wrong.
 		out.Reason, out.Message = released.reason, released.message
 	}
+	out.Hooks = helmHooks(u, out.Message)
 	if slices.Contains(waitReasons, out.Reason) {
 		out.State = StateWaiting
 		if m := dependencyRE.FindStringSubmatch(out.Message); m != nil {
@@ -306,6 +320,9 @@ func inspectApp(u *unstructured.Unstructured, now time.Time, out *Update) {
 	phase, message := nestedString(u, "status", "operationState", "phase"), nestedString(u, "status", "operationState", "message")
 	started, finished := at(nestedString(u, "status", "operationState", "startedAt")), at(nestedString(u, "status", "operationState", "finishedAt"))
 	tried := revisions(u, "status", "operationState", "syncResult")
+	if phase == "Failed" || phase == "Error" || phase == "Running" {
+		message, out.Hooks = syncFaults(u, message)
+	}
 	retries, _, _ := unstructured.NestedInt64(u.Object, "status", "operationState", "retryCount")
 	dry, _, _ := unstructured.NestedBool(u.Object, "status", "operationState", "operation", "sync", "dryRun")
 	out.Revision, out.Applied = wanted, lastDeployed(u)
@@ -341,6 +358,7 @@ func inspectApp(u *unstructured.Unstructured, now time.Time, out *Update) {
 		out.State, out.Reason, out.Message, out.Since = StateFailed, "SyncWaiting", message, started
 		return
 	case phase == "Running":
+		out.State, out.Message, out.Since = StateProgressing, message, started
 		return
 	}
 	_, busy, _ := unstructured.NestedMap(u.Object, "operation")

@@ -45,6 +45,7 @@ var (
 	volumeRE    = regexp.MustCompile(`wrote more than (\S+) to emptyDir volume "([^"]+)"`)
 	pressureRE  = regexp.MustCompile(`^Node (\S+) is under pressure \((.+)\)`)
 	evictedRE   = regexp.MustCompile(`^Node ran out of (\S+) and evicted`)
+	issuerRE    = regexp.MustCompile(`^its issuer (\S+) (does not exist|is not ready)`)
 	zeroRE      = regexp.MustCompile(`(?:because )?(\w+/\S+) (?:behind service \S+ )?is scaled to 0`)
 )
 
@@ -83,6 +84,11 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			return fmt.Sprintf("install a load balancer controller, or give Service %s another type. MetalLB is common on bare metal", at.Name)
 		}
 	case model.CatCertificate:
+		if m := find(issuerRE, labels["issuer"]); m != nil && m[2] == "does not exist" {
+			return fmt.Sprintf("create %s again, or name an issuer that exists in Certificate %s", m[1], at.Name)
+		} else if m != nil {
+			return fmt.Sprintf("repair %s, then cert-manager tries Certificate %s again by itself", m[1], at.Name)
+		}
 		if strings.Contains(h.Claim, " expires on ") || strings.Contains(h.Claim, " expired on ") {
 			return read("read why cert-manager does not renew Certificate "+at.Name, "describe "+plural["certificate"], at)
 		}

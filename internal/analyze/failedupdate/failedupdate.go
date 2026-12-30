@@ -73,6 +73,8 @@ func (a *Analyzer) Hints(obs []model.Observation) []model.EvidenceGap {
 		switch analyze.UpdateState(o) {
 		case "suspended":
 			text = fmt.Sprintf("%s is suspended, so no update goes in until somebody resumes it", o.Resource)
+		case "progressing":
+			text = fmt.Sprintf("%s goes in right now, so it is too early to say whether it works: %s", o.Resource, line(o))
 		case "degraded":
 			text = fmt.Sprintf("%s is synced, and Argo CD calls it Degraded: something in it is not healthy. kubetective scan names the broken workloads", o.Resource)
 		case "out-of-sync":

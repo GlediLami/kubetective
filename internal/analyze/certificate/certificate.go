@@ -37,7 +37,7 @@ func Broken(o model.Observation) (expired, notIssued bool) {
 	}
 	left, issued := analyze.PayloadInt64(o.Payload, "seconds_left")
 	age, _ := analyze.PayloadInt64(o.Payload, "age_seconds")
-	return issued && left <= 0, !issued && o.Payload["ready"] == false && age >= issueGrace
+	return issued && left <= 0, !issued && o.Payload["ready"] == false && (age >= issueGrace || noIssuer(o))
 }
 
 func (a *Analyzer) Supports(o model.Observation) bool {
@@ -92,7 +92,7 @@ func Expiring(o model.Observation) (*Expiry, bool) {
 	switch {
 	case planned && renew >= 0:
 		return nil, false
-	case planned && failed == 0 && -renew < late && !(little && -renew > minLate):
+	case planned && failed == 0 && !noIssuer(o) && -renew < late && !(little && -renew > minLate):
 		return nil, false // cert-manager is at it
 	case !planned && !little:
 		return nil, false
@@ -116,14 +116,40 @@ func Expiring(o model.Observation) (*Expiry, bool) {
 	if msg := message(o); msg != "" {
 		e.Facts = append(e.Facts, Fact{"message", "cert-manager says: " + analyze.Short(msg, 200), score.WeightSupporting})
 	}
+	if s := Issuer(o); s != "" {
+		e.Facts = append(e.Facts, Fact{"issuer", s, score.WeightStrong})
+	}
 	if by := analyze.PayloadStrings(o.Payload, "used_by"); len(by) > 0 {
 		e.Facts = append(e.Facts, Fact{"users", "used by " + strings.Join(by, ", "), score.WeightContextual})
 	}
 	return e, true
 }
 
+// noIssuer reports an issuer that is not there. No waiting helps then.
+func noIssuer(o model.Observation) bool { return o.Payload["issuer_state"] == "missing" }
+
+// Issuer says what is wrong with the issuer of a certificate, or "". It is the
+// reason why nothing new comes.
+func Issuer(o model.Observation) string {
+	name, _ := o.Payload["issuer"].(string)
+	switch o.Payload["issuer_state"] {
+	case "missing":
+		return "its issuer " + name + " does not exist"
+	case "not-ready":
+		s := "its issuer " + name + " is not ready"
+		if m, _ := o.Payload["issuer_message"].(string); m != "" {
+			s += ": " + analyze.Short(m, 200)
+		}
+		return s
+	}
+	return ""
+}
+
 func message(o model.Observation) string {
 	if s, _ := o.Payload["issue_message"].(string); s != "" {
+		return s
+	}
+	if s, _ := o.Payload["request_message"].(string); s != "" {
 		return s
 	}
 	if s, _ := o.Payload["message"].(string); o.Payload["ready"] == false {
@@ -190,6 +216,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if msg, _ := o.Payload["message"].(string); msg != "" && o.Payload["ready"] == false {
 			c.For("message", "cert-manager: "+analyze.Short(msg, 200), score.WeightSupporting)
+		}
+		if s := Issuer(o); s != "" {
+			c.For("issuer", s, score.WeightStrong)
 		}
 		if len(pods) > 0 {
 			c.From(pods...).Against("pods", "a pod fails as well, and a certificate for clients rarely causes that", score.WeightCorroborating)

@@ -456,7 +456,7 @@ var structuralKeys = map[string]bool{
 	"health": true, "sync": true, "controller": true, "workload_health": true, "workload_sync": true,
 	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "root_failing_reason": true, "field": true, "blocked_direction": true,
 	"queue_state": true, "queue_reason": true, "held_by_kind": true, "held_by_group": true, "object_group": true, "scaled_down_by": true, "scaled_down_until": true,
-	"resource": true, "lost": true, "need": true, "state": true,
+	"resource": true, "lost": true, "need": true, "state": true, "issuer_state": true,
 }
 
 // refInText is how messages of Flux name an object: Deployment/prod/api,
@@ -596,7 +596,7 @@ func (r *Redactor) payloadString(key, val string) string {
 		return val
 	case "namespace_selector", "object_selector", "match_conditions":
 		return "<redacted>"
-	case "similar", "used_by", "backed_by", "source_object", "waits_for":
+	case "similar", "used_by", "backed_by", "source_object", "waits_for", "issuer":
 		return r.resourceString(val)
 	case "queue_message": // names ClusterQueues, flavors and checks, which nothing else holds
 		if val == "" || r.opts.KeepMessages {

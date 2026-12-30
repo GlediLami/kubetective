@@ -23,7 +23,8 @@
 #   validating and mutating webhook configurations,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
 #   plus CRDs: Flux Kustomization/HelmRelease and the Flux sources, ArgoCD
-#   Application, Gateway API Gateway/HTTPRoute, cert-manager Certificate, Kueue Workload, KEDA
+#   Application, Gateway API Gateway/HTTPRoute, cert-manager Certificate,
+#   CertificateRequest, Issuer and ClusterIssuer, Kueue Workload, KEDA
 #   ScaledObject.
 #
 # The namespace kube-system is read for its UID, which tells two clusters apart.
@@ -106,6 +107,12 @@ rules:
   - apiGroups: ["cert-manager.io"]
     resources: ["certificates"]
     verbs: ["get", "list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificaterequests"] # why a certificate is not issued. It holds no private key
+    verbs: ["list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["issuers", "clusterissuers"] # an issuer that is gone or does not work
+    verbs: ["get"]
   - apiGroups: ["kustomize.toolkit.fluxcd.io"]
     resources: ["kustomizations"]
     verbs: ["get", "list"]

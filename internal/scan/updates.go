@@ -26,6 +26,7 @@ const (
 type beyond struct {
 	updates []Item
 	custom  []customFault
+	early   []Item // what nobody can judge yet
 }
 
 // lookBeyond reads Flux, Argo CD and the custom resources. A failure that a
@@ -62,6 +63,14 @@ func lookBeyond(ctx context.Context, client kubernetes.Interface, opt Options, i
 	custom.explained(items, meta, all)
 	out.custom = custom.faults
 	out.updates = updateItems(ctx, updates, items, meta, out, opt, res)
+	var young []customFault
+	for _, f := range out.custom {
+		if f.young {
+			young = append(young, f)
+		}
+	}
+	out.custom = slices.DeleteFunc(out.custom, func(f customFault) bool { return f.young })
+	out.early = append(out.early, earlyCustom(young, opt.Now)...)
 	return out, nil
 }
 
@@ -80,6 +89,9 @@ func updateItems(ctx context.Context, us *gitops.Updates, items []Item, meta map
 	managed := func(u gitops.Update, it *Item) bool { return managers[it.Target.String()][u.Ref] }
 	var out []Item
 	for _, f := range us.Failing {
+		if hookItem(f, items, true) {
+			continue
+		}
 		fact := f.Fact(opt.Now)
 		class := analyze.FailedUpdate(fact).Class
 		key := f.Ref.String() + updateClass(class)
@@ -89,7 +101,7 @@ func updateItems(ctx context.Context, us *gitops.Updates, items []Item, meta map
 			}
 			continue
 		}
-		if class == analyze.UpdateHealth && seen.holdsUp(analyze.UpdateObjects(fact), f.Ref.String(), key) {
+		if class == analyze.UpdateHealth && seen.holdsUp(analyze.UpdateObjects(fact), f.Ref.String(), key, false) {
 			continue
 		}
 		it := Item{Type: TypeUpdate, Target: f.Ref, Symptom: symptomOf(f.Update), pod: f.Ref, key: key, names: analyze.UpdateObjects(fact)}
@@ -104,6 +116,7 @@ func updateItems(ctx context.Context, us *gitops.Updates, items []Item, meta map
 		}
 		out = append(out, it)
 	}
+	seen.early = earlyUpdates(us, items, managed, seen, opt)
 	var alone []string
 	for _, u := range us.Degraded {
 		found := false
@@ -132,6 +145,54 @@ func updateItems(ctx context.Context, us *gitops.Updates, items []Item, meta map
 	note("automated sync is on, and a newer revision of Git did not go in. A sync window of the project is one possible reason: %s", held)
 	note("Flux cannot fetch these, and nothing uses them: %s", names(us.Unused))
 	return out
+}
+
+// earlyUpdates are the updates that can still go in. One that waits for a broken
+// workload or a custom resource is listed there, without a mark in the state file.
+func earlyUpdates(us *gitops.Updates, items []Item, managed func(gitops.Update, *Item) bool, seen *beyond, opt Options) []Item {
+	var out []Item
+	for _, f := range us.Early {
+		if hookItem(f, items, false) {
+			continue
+		}
+		fact := f.Fact(opt.Now)
+		class := analyze.FailedUpdate(fact).Class
+		if f.State == gitops.StateProgressing {
+			class = analyze.UpdateHealth
+		}
+		if behind := explains(class, analyze.UpdateObjects(fact), items, func(it *Item) bool { return managed(f.Update, it) }); len(behind) > 0 {
+			for _, it := range behind {
+				if f.State != gitops.StateProgressing { // that one has not failed
+					it.also(f.Ref.String(), "")
+				}
+			}
+			continue
+		}
+		if f.State != gitops.StateProgressing && class == analyze.UpdateHealth && seen.holdsUp(analyze.UpdateObjects(fact), f.Ref.String(), "", true) {
+			continue
+		}
+		out = append(out, earlyUpdate(f, opt.Now))
+	}
+	return out
+}
+
+// hookItem adds a failed update to the broken workload that is its hook. Both are
+// one problem, and the hook has the reason.
+func hookItem(f gitops.Failing, items []Item, old bool) bool {
+	for _, h := range f.Hooks {
+		for i := range items {
+			it := &items[i]
+			if it.Target != h.Ref {
+				continue
+			}
+			it.HookOf = h.When + " hook of " + f.Ref.String()
+			if old {
+				it.seen = append(it.seen, f.Ref.String())
+			}
+			return true
+		}
+	}
+	return false
 }
 
 func names(refs []model.ResourceRef) []string {
@@ -188,10 +249,14 @@ func (it *Item) also(ref, key string) {
 
 // holdsUp reports whether a custom resource that is not ready holds an update up.
 // The resource keeps the line, because it has the reason.
-func (b *beyond) holdsUp(named []model.ResourceRef, update, key string) bool {
+// A resource that may still get ready explains only an update that may, too.
+func (b *beyond) holdsUp(named []model.ResourceRef, update, key string, young bool) bool {
 	for i := range b.custom {
-		if f := &b.custom[i]; slices.Contains(named, f.id.ref()) {
-			f.also, f.alsoKeys = append(f.also, update), append(f.alsoKeys, key)
+		if f := &b.custom[i]; slices.Contains(named, f.id.ref()) && (young || !f.young) {
+			f.also = append(f.also, update)
+			if key != "" {
+				f.alsoKeys = append(f.alsoKeys, key)
+			}
 			return true
 		}
 	}
@@ -223,7 +288,7 @@ func (s *customSet) explained(items []Item, meta map[string]objectMeta, all map[
 	s.faults = slices.DeleteFunc(s.faults, func(f customFault) bool {
 		it := behind[f.id]
 		if it != nil {
-			it.also(f.id.ref().String(), customKey(f))
+			it.also(f.id.ref().String(), f.stateKey())
 		}
 		return it != nil
 	})

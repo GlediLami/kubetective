@@ -257,6 +257,8 @@ paths:
                         type: { type: string, enum: [workload, update, custom-resource], description: 'A broken workload, a failed update of Flux or Argo CD, or custom resources that are not ready.' }
                         target: { type: object, properties: { kind: { type: string }, namespace: { type: string }, name: { type: string } }, description: What to investigate. For custom resources the one that broke first. }
                         who: { $ref: '#/components/schemas/Who' }
+                        next: { type: string, description: What to do now. The first step of the investigation. }
+                        hook_of: { type: string, description: 'The update that failed because this workload is its hook, such as `PreSync hook of application/argocd/billing`.' }
                         since: { type: string, format: date-time, description: When an update or a custom resource began to fail. Missing when nothing says so. }
                         affects:
                           type: array
@@ -282,6 +284,13 @@ paths:
                     items: { $ref: '#/components/schemas/ScanRisk' }
                   pods_scanned: { type: integer }
                   skipped: { type: integer, description: Problems over the limit. They are not in the list. }
+                  too_early:
+                    type: array
+                    description: What began to fail or to start a moment ago, so nobody can say yet whether it is broken. Missing when there is nothing. An empty `items` does not mean that nothing is broken while this is there.
+                    items:
+                      type: object
+                      additionalProperties: true
+                      required: [target, cause]
                   restarted:
                     type: array
                     description: Workloads that restarted once and are fine since then. They are not broken. At most five.
