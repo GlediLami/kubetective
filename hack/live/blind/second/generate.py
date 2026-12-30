@@ -63,7 +63,7 @@ workload("c-liveness", "ledger", [ctr("echo 'Starting LedgerApplication'; for i 
 workload("c-off", "search-index", replicas=0)
 svc("c-off", "search-index", 9200)
 workload("c-off", "shop", [ctr("echo shop up; sleep 36000", readinessProbe={"exec": {"command": ["sh", "-c", "wget -q -T 2 -O- http://search-index:9200/_health"]}, "periodSeconds": 5, "timeoutSeconds": 4})])
-workload("c-tls", "edge", pod={"volumes": [{"name": "tls", "secret": {"secretName": "edge-tls"}}]})
+workload("c-tls", "edge", [ctr(volumeMounts=[{"name": "tls", "mountPath": "/tls"}])], pod={"volumes": [{"name": "tls", "secret": {"secretName": "edge-tls"}}]})
 workload("c-envport", "worker", [ctr("echo connecting to queue-broker:5673; sleep 2; echo 'dial tcp 10.96.0.9:5673: i/o timeout'; exit 1", env=[{"name": "BROKER_ADDR", "value": "queue-broker:5673"}])])
 workload("c-envport", "queue-broker")
 svc("c-envport", "queue-broker", 5672)
