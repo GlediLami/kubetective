@@ -6,8 +6,6 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
-<!-- v1.8.0. The section of v1.7.0 follows below. Give it its heading `## [1.7.0]` when it is released. -->
-
 ### Action needed
 
 - **Apply `deploy/rbac.yaml` again.** The read role has new rights. Without them a report names what it could
@@ -57,6 +55,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 - An alert about a machine led to the pod of the exporter that reported it.
 - Alerts that waited when `serve` stopped were lost without a word. Now it answers them first, for up to 25 seconds,
   and logs the rest.
+
+<!-- The heading of v1.7.0 goes here. What follows is its section. -->
 
 ### Action needed
 
