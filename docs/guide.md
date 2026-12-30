@@ -41,8 +41,11 @@ A failure without a known cause counts as `high`.
 ### Seen before
 
 When the same workload fails for the same reason again, the report says so and
-shows what fixed it last time. The fix comes from `kubetective incidents
-resolve`, or from an action applied with `kubetective action --apply`.
+shows what fixed it last time. The fix comes from `kubetective incidents resolve`.
+
+An action applied with `kubetective action --apply` was only tried. It counts as the fix
+when a later investigation finds the workload healthy, and the same cause does not return
+within an hour. Until then the report says `tried before: ..., and it came back`.
 
 ### With access to one namespace
 
@@ -237,7 +240,8 @@ the rights that are needed.
 There are 33 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
-  readiness probes, applications that need longer to start than a probe allows, CPU
+  readiness probes, applications that need longer to start than a probe allows (only when
+  the log stops in the middle of some work, else a closed port is named as the other reason), CPU
   throttling, failed Jobs and CronJobs, Jobs that their queue can never admit. Some causes are named from the log: a denied
   permission (RBAC), a program for another CPU, and a GPU that is missing or full.
 - **Pods that do not start:** image pulls, missing Secrets and ConfigMaps, blocked
@@ -382,6 +386,25 @@ score, the cause or the action.
 Remediation is read-only by default. `kubetective action <incident-id>` shows
 the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD can undo the change, it
 [says so](#flux-and-argo-cd).
+
+A rollback goes to the newest revision that has ready pods now. During a failed rollout that is
+mostly the version from before, because its pods still run. A revision whose pods fail, or that
+has the same bad image, is never offered. Kubernetes does not keep whether a revision without
+pods ever worked. If there is only such a revision, the risk is one level higher and the preview
+says so:
+
+```
+    risk:    MEDIUM
+    WARNING: revision 1 is not known to work. It has no ready pod on record, and Kubernetes does not keep whether it ever had one. Check its image and settings first
+```
+
+`--apply` asks the cluster for the change. It does not wait for the pods, so it names the command
+that shows the result:
+
+```
+act-c13d7ccb: rollback of deployment/shop to revision 1 requested (template from replicaset shop-old1)
+This does not say that it worked. Check it: kubectl rollout status deployment/shop -n prod
+```
 
 ## Known limits
 

@@ -281,7 +281,6 @@ func targetOf(s string) string {
 // error messages.
 func Read(rd io.Reader, path string) (*model.Incident, error) {
 	inc := &model.Incident{ID: strings.TrimSuffix(filepath.Base(path), ".jsonl")}
-	explicit := false
 	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	lineNo := 0
@@ -313,15 +312,15 @@ func Read(rd io.Reader, path string) (*model.Incident, error) {
 			}
 		case "resolution":
 			if l.Resolution != nil {
-				inc.Resolution, explicit = l.Resolution, true // the last one wins
+				inc.Resolution = l.Resolution // the last one wins
 			}
 		case "":
-			// A fix that was applied through kubetective is a resolution too,
-			// unless a person wrote down a better one.
+			// That an action was applied does not say that it helped. GitOps can
+			// undo it a second later.
 			var result string
-			if l.Kind == "action.audit" && l.Error == "" && !explicit && json.Unmarshal(l.Result, &result) == nil && result != "" {
+			if l.Kind == "action.audit" && l.Error == "" && json.Unmarshal(l.Result, &result) == nil && result != "" {
 				at, _ := time.Parse(time.RFC3339, l.Timestamp)
-				inc.Resolution = &model.Resolution{Note: result, By: l.User, At: at}
+				inc.Tried = &model.Resolution{Note: result, By: l.User, At: at}
 			}
 		}
 	}

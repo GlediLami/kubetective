@@ -1,0 +1,16 @@
+name: live-ready-after-failed-scheduling
+description: >-
+  RECORDED LIVE. The only node had a taint for a few seconds, so the scheduler
+  refused the pod twice. The taint is gone, the pod got the node and is ready.
+ground_truth:
+  root_cause: >-
+    Nothing is broken. The FailedScheduling events are from before the pod started.
+  expect_no_findings: true
+  expected_status: INVESTIGATED
+mutations:
+  - name: without-the-state
+    reason: >-
+      The state of the pod shows that it has a node and runs. Without the state, the
+      events are all there is, and nothing proves that they are over.
+    remove_kinds: [pod.state]
+    expect_category: scheduling

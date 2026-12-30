@@ -572,7 +572,7 @@ Apply:  --apply <action-id> --yes
 			}
 
 			if applyID == "" {
-				return renderActionPreview(cmd.OutOrStdout(), acts, choice, inc.Meta)
+				return renderActionPreview(cmd.OutOrStdout(), acts, action.NoRollback(res), choice, inc.Meta)
 			}
 
 			// Apply path: approval required.
@@ -627,6 +627,7 @@ Apply:  --apply <action-id> --yes
 			if aerr != nil {
 				return fmt.Errorf("apply %s on %s: %w", chosen.ID, choice.describe(derivedID), aerr)
 			}
+			chosen.Check += choice.kubectlFlags()
 			renderApplied(cmd.OutOrStdout(), *chosen, result)
 			fmt.Fprintf(cmd.OutOrStdout(), "cluster: %s\n", choice.describe(derivedID))
 			fmt.Fprintf(cmd.OutOrStdout(), "audit appended to incident %s\n", inc.ID)
@@ -642,7 +643,10 @@ Apply:  --apply <action-id> --yes
 }
 
 func renderApplied(w io.Writer, a action.Action, result string) {
-	fmt.Fprintf(w, "✓ %s: %s\n", a.ID, result)
+	fmt.Fprintf(w, "%s: %s\n", a.ID, result)
+	if a.Check != "" {
+		fmt.Fprintf(w, "This does not say that it worked. Check it: %s\n", a.Check)
+	}
 	if a.Warning != "" {
 		fmt.Fprintf(w, "WARNING: %s\n", a.Warning)
 	}
@@ -650,7 +654,11 @@ func renderApplied(w io.Writer, a action.Action, result string) {
 
 // renderActionPreview reads the kubeconfig to name the cluster, and contacts
 // nothing.
-func renderActionPreview(w io.Writer, acts []action.Action, choice clusterChoice, recorded model.IncidentMeta) error {
+func renderActionPreview(w io.Writer, acts []action.Action, none string, choice clusterChoice, recorded model.IncidentMeta) error {
+	if len(acts) == 0 && none != "" {
+		fmt.Fprintf(w, "no remediation actions - %s\n", none)
+		return nil
+	}
 	if len(acts) == 0 {
 		fmt.Fprintln(w, "no remediation actions - the investigation found nothing actionable")
 		return nil

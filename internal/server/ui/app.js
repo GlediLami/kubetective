@@ -333,6 +333,7 @@ function drawCase() {
   $("case").replaceChildren(...[
     head,
     report.resolution && h("p", { class: "because" }, h("b", {}, "Fix noted: "), report.resolution.note, zero(report.resolution.at) ? "" : ` (${day.format(new Date(report.resolution.at))})`),
+    !report.resolution && report.tried && h("p", { class: "because" }, h("b", {}, "Tried: "), report.tried.note, zero(report.tried.at) ? "" : ` (${day.format(new Date(report.tried.at))})`),
     moved && h("p", { class: "because" }, h("b", {}, "Different from the recorded verdict. "), `Version ${report.recorded_engine} said: ${report.recorded_cause}`),
     drawTime(), drawCauses(), drawMap(), h("div", { class: "pair" }, drawSteps(), drawAround()), drawChanges(), drawFacts(),
   ].filter(Boolean));
@@ -556,7 +557,7 @@ function drawAround() {
   const { r } = app.model, seen = r.seen_before || [], deps = r.dependents || [], gaps = r.evidence_gaps || [], blocks = [];
   if (seen.length) blocks.push(part("Seen before", null, seen.map((p) => h("div", { class: "step" },
     h("p", {}, h("a", { href: `/incidents/${encodeURIComponent(p.id)}`, "data-nav": true }, p.cause)),
-    h("p", { class: "why" }, `${zero(p.at) ? "" : day.format(new Date(p.at)) + ", "}${p.same_workload ? "same workload" : splitTarget(p.target).name}. ${p.resolution ? `Fixed by: ${p.resolution.note}` : "No fix noted."}`)))));
+    h("p", { class: "why" }, `${zero(p.at) ? "" : day.format(new Date(p.at)) + ", "}${p.same_workload ? "same workload" : splitTarget(p.target).name}. ${p.resolution ? `Fixed by: ${p.resolution.note}` : p.tried ? `Tried: ${p.tried.note}. ${p.same_workload ? "It came back." : "Not known to have helped."}` : "No fix noted."}`)))));
   if (deps.length) blocks.push(part("Who calls this", `${deps.filter((d) => d.failing).length} of ${deps.length} failing too`, h("table", {}, h("tbody", {}, deps.map((d) => h("tr", {}, h("td", {}, h("i", { class: "dot", "data-role": d.failing ? "broke" : null }), d.workload), h("td", { class: "who" }, `through service ${d.service}`)))))));
   if (gaps.length) blocks.push(part("Evidence that is missing", "Each gap can hide a cause", gaps.map((g) => h("div", { class: "step" }, h("p", {}, g.description), g.expected && h("p", { class: "why" }, `Expected: ${g.expected}`)))));
   const mem = memoryMeter();

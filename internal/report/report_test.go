@@ -61,3 +61,23 @@ func TestPlain(t *testing.T) {
 		t.Errorf("plain:\n%s", out)
 	}
 }
+
+func TestPastSaysWhatWasTried(t *testing.T) {
+	at := time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)
+	tried := &model.Resolution{Note: "rolled back deployment/x to revision 3"}
+	for _, c := range []struct {
+		p    model.PastIncident
+		want string
+	}{
+		{model.PastIncident{At: at, SameWorkload: true, Tried: tried},
+			"same cause on 3 Nov 2026, tried before: rolled back deployment/x to revision 3, and it came back"},
+		{model.PastIncident{At: at, Target: "deployment/prod/y", Tried: tried},
+			"deployment/prod/y had the same cause on 3 Nov 2026, tried there: rolled back deployment/x to revision 3, not known to have helped"},
+		{model.PastIncident{At: at, SameWorkload: true, Tried: tried, Resolution: &model.Resolution{Note: "raised the limit"}},
+			"same cause on 3 Nov 2026, fixed by: raised the limit"},
+	} {
+		if got := Past(c.p); got != c.want {
+			t.Errorf("got  %s\nwant %s", got, c.want)
+		}
+	}
+}

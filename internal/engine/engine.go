@@ -200,7 +200,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 	if home == "" && req.Target.Kind == "namespace" {
 		home = req.Target.Name
 	}
-	res.EvidenceGaps = uniqueGaps(append(res.EvidenceGaps, unreadGaps(observations, home, len(hypotheses)+len(summary.Unexplained) > 0)...))
+	res.EvidenceGaps = uniqueGaps(append(res.EvidenceGaps, unreadGaps(analyze.Current(observations), home, len(hypotheses)+len(summary.Unexplained) > 0)...))
 	if g := missingTarget(observations); g != nil {
 		res.EvidenceGaps = append([]model.EvidenceGap{*g}, res.EvidenceGaps...)
 	}
@@ -319,6 +319,7 @@ func (e *Engine) analyzeAll(ctx context.Context, observations []model.Observatio
 	var hypotheses []model.Hypothesis
 	var evidence []model.Evidence
 	var gaps []model.EvidenceGap
+	observations = analyze.Current(observations)
 	for _, a := range e.analyzers.All() {
 		fs, hs, evs, err := a.Analyze(ctx, &analyze.AnalysisInput{
 			Observations: observations,

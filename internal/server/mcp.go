@@ -254,7 +254,11 @@ func (m *MCPServer) handleToolCall(id json.RawMessage, params json.RawMessage) (
 			if ierr != nil {
 				return textResult(map[string]string{"error": ierr.Error()}, true)
 			}
-			return textResult(map[string]any{"actions": action.Plan(res)}, false)
+			out := map[string]any{"actions": action.Plan(res)}
+			if why := action.NoRollback(res); why != "" {
+				out["no_rollback"] = why
+			}
+			return textResult(out, false)
 		default: // replay - via the CLI-wired Replay hook
 			target, terr := parseRef(inc.Meta.Target, "")
 			if terr != nil {

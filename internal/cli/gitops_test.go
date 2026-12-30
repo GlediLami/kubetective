@@ -443,11 +443,15 @@ func TestAdviceForAManagedWorkload(t *testing.T) {
 		for _, target := range [][2]string{{"deployment", "a"}, {"pod", "a-abc12-x1"}, {"namespace", "prod"}} {
 			app := argoApp("shop", "Degraded", "prod", "a")
 			_ = unstructured.SetNestedSlice(app.Object, []any{map[string]any{"revision": gitHash, "deployStartedAt": stamp(90 * time.Hour), "deployedAt": stamp(90 * time.Hour)}}, "status", "history")
-			res := gitopsDiagnoseWorkload(t, w, false, target[0], target[1], app)
+			res := gitopsDiagnoseIn(t, withEarlier(t, w, 1), false, target[0], target[1], app)
 			if len(res.Recommendations) == 0 || !strings.Contains(res.Recommendations[0].Action, "in Git") || !strings.Contains(res.Recommendations[0].Action, "Argo CD application shop") || strings.Contains(res.Recommendations[0].Action, "5cdf") {
 				t.Errorf("%s of %s: %+v", name, target[0], res.Recommendations)
 			}
-			for _, a := range action.Plan(res) {
+			acts := action.Plan(res)
+			if len(acts) == 0 || acts[0].Type != action.Rollback {
+				t.Errorf("%s of %s: no rollback in %+v", name, target[0], acts)
+			}
+			for _, a := range acts {
 				if want := "Argo CD application shop manages deployment/a and can undo this. Revert the change in Git instead, or pause the sync first"; a.Type == action.Rollback && a.Warning != want {
 					t.Errorf("%s of %s: warning %q", name, target[0], a.Warning)
 				}
@@ -455,12 +459,12 @@ func TestAdviceForAManagedWorkload(t *testing.T) {
 		}
 	}
 	// Without GitOps the advice stays.
-	res := gitopsDiagnose(t, false, "deployment", "a")
+	res := gitopsDiagnoseIn(t, withEarlier(t, crashing("a"), 1), false, "deployment", "a")
 	if acts := action.Plan(res); strings.Contains(res.Recommendations[0].Action, "Git") || len(acts) != 1 || acts[0].Warning != "" {
 		t.Errorf("%+v, %+v", res.Recommendations, acts)
 	}
 	// The proven change is named, also after the rollback.
-	acts := action.Plan(gitopsDiagnose(t, false, "deployment", "a", argoApp("shop", "Degraded", "prod", "a")))
+	acts := action.Plan(gitopsDiagnoseIn(t, withEarlier(t, crashing("a"), 1), false, "deployment", "a", argoApp("shop", "Degraded", "prod", "a")))
 	var out strings.Builder
 	renderApplied(&out, acts[0], "rolled back deployment/a to revision 1")
 	if !strings.Contains(out.String(), "WARNING: Argo CD application shop manages deployment/a and can undo this. Revert revision 9f2c1a7d in Git") {
