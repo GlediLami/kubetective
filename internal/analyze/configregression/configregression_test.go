@@ -125,6 +125,47 @@ func TestConfigRegressionGitOpsTrouble(t *testing.T) {
 	}
 }
 
+// Bad health is what a crash looks like from outside. Records from before 1.6.1
+// hold no time of a sync, and there OutOfSync is what is left to go by.
+func TestHealthAloneIsNoChange(t *testing.T) {
+	base := time.Date(2026, 8, 7, 14, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		payload map[string]any
+		want    int
+	}{
+		{map[string]any{"health": "Degraded", "sync": "Synced"}, 0},
+		{map[string]any{"health": "Missing", "sync": "OutOfSync"}, 1},
+		{map[string]any{"condition": "Ready:False (health check failed after 30s: timeout waiting for: [Deployment/prod/api status: 'InProgress'])"}, 0},
+		{map[string]any{"condition": "Ready:False (kustomize build failed)"}, 1},
+	} {
+		in := &analyze.AnalysisInput{Observations: []model.Observation{
+			mk("container.waiting", model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "api-abc"}, base, map[string]any{"reason": "CrashLoopBackOff"}),
+			mk("gitops.state", model.ResourceRef{Kind: "application", Namespace: "prod", Name: "api"}, base, c.payload),
+		}}
+		if _, hs, _, err := New().Analyze(context.Background(), in); err != nil || len(hs) != c.want {
+			t.Errorf("%v: %d hypotheses, want %d (%v)", c.payload, len(hs), c.want, err)
+		}
+	}
+}
+
+// A CronJob is known to the app, and its pods are not linked to it in the record.
+func TestDeployBeforeAFailedCronJob(t *testing.T) {
+	base := time.Date(2026, 8, 7, 14, 0, 0, 0, time.UTC)
+	pod := model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "report-1-x"}
+	in := &analyze.AnalysisInput{Observations: []model.Observation{
+		mk("pod.state", pod, base, map[string]any{"phase": "Failed"}),
+		mk("container.terminated", pod, base.Add(time.Minute), map[string]any{"reason": "Error", "exit_code": 1}),
+		mk("resource.owner", pod, base, map[string]any{"owner_kind": "Job", "owner_name": "report-1"}),
+		mk("gitops.state", model.ResourceRef{Kind: "helmrelease", Namespace: "prod", Name: "jobs"}, base.Add(-time.Hour), map[string]any{
+			"controller": "flux", "kind": "HelmRelease", "match": "labels", "workloads": []any{"report"},
+			"deploys": []any{map[string]any{"started": "2026-08-07T13:55:00Z", "finished": "2026-08-07T13:55:00Z", "revision": "1.2.0"}}}),
+	}}
+	_, hs, _, err := New().Analyze(context.Background(), in)
+	if err != nil || len(hs) != 1 || hs[0].Claim != changePreceded+". Flux HelmRelease jobs deployed revision 1.2.0 6 minutes before the failure" {
+		t.Errorf("got %+v (%v)", hs, err)
+	}
+}
+
 // Until 1.1 a commit made after the kill still scored 70 points as "preceded
 // the failure".
 func TestCommitAfterTheFailureIsNotTheCause(t *testing.T) {

@@ -358,6 +358,12 @@ func Trace(evidence []model.Evidence, hypotheses []model.Hypothesis, obs []model
 			labels[l.EvidenceID] = l.Label
 		}
 	}
+	managed := map[string][]string{} // GitOps object → the workloads it manages
+	for _, o := range obs {
+		if o.Kind == "gitops.state" && str(o.Payload, "match") != "" {
+			managed[o.Resource.Name] = append(managed[o.Resource.Name], PayloadStrings(o.Payload, "workloads")...)
+		}
+	}
 	for i := range evidence {
 		e := &evidence[i]
 		first, last := strings.Index(e.ID, "."), strings.LastIndex(e.ID, ".")
@@ -374,7 +380,8 @@ func Trace(evidence []model.Evidence, hypotheses []model.Hypothesis, obs []model
 		}
 		e.Facts = nil
 		for _, o := range obs {
-			if rule.scope.covers(name, o.Resource.Name) && rule.match(o, label) {
+			covered := rule.scope.covers(name, o.Resource.Name) || rule.scope == onWorkload && contains(managed[name], o.Resource.Name)
+			if covered && rule.match(o, label) {
 				e.Facts = append(e.Facts, o.ID)
 			}
 		}

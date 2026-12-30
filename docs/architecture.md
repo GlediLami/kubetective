@@ -25,6 +25,10 @@ kubectl investigate deployment/checkout
    it as an evidence gap. Everything the collectors read is on one list, `Reads` in
    `internal/collect/kubernetes/access.go`. `doctor` checks that list, and a test compares
    it with `deploy/rbac.yaml`.
+   The GitOps collector runs after the Kubernetes collector and uses its owner chain. It
+   keeps a Flux or Argo CD object only with evidence that the object manages the target.
+   The record says which evidence (`match`) and which workloads. The rules are in
+   `internal/collect/gitops/match.go` and in the [guide](guide.md#flux-and-argo-cd).
 2. **Build.** The timeline anchors every observation in time. The evidence graph
    links resources (owns, runs-on, changed-before). The change detector answers
    "what changed?".

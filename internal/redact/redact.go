@@ -404,6 +404,7 @@ var identityKeys = map[string]string{
 	"operator":         "workload",
 	"link":             "workload",
 	"cr_name":          "workload",
+	"workloads":        "workload",
 }
 
 // structuralKeys carry engine semantics ("OOMKilled", "Running", "MemoryPressure").
@@ -411,7 +412,7 @@ var identityKeys = map[string]string{
 var structuralKeys = map[string]bool{
 	"reason": true, "phase": true, "status": true, "type": true,
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
-	"health": true, "sync": true, "controller": true,
+	"health": true, "sync": true, "controller": true, "workload_health": true, "workload_sync": true,
 	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "field": true, "blocked_direction": true,
 	"queue_state": true, "queue_reason": true, "scaled_down_by": true, "scaled_down_until": true,
 	"resource": true, "lost": true, "need": true,
