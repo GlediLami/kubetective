@@ -168,6 +168,10 @@ of the first run.
 | `live-job-suspended` | spec.suspend is true. | wrong (1.6) |
 | `live-unrelated-custom-resource` | The variable DATABASE_URL is not set. | right (1.6) |
 
+Two are from a kind cluster with Kueue, made for version 1.6.1: `live-kueue-queue-missing` (the
+LocalQueue does not exist) and `live-kueue-exceeds-max-quota` (the Job asks for more than the whole
+queue can give). The cause was right at first, and the advice to wait for the queue was wrong.
+
 **From the fake cluster (14).** `upstream-dependency`, `upstream-two-hops`,
 `init-waits-for-dead-service`, `missing-configmap-key`,
 `service-selects-nothing` and `unexplained-not-ready` are recorded from

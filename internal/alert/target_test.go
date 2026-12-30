@@ -15,7 +15,7 @@ func TestTargetNamesAreChecked(t *testing.T) {
 		want   string // empty when there is no target
 	}{
 		"plain":               {map[string]string{"namespace": "prod", "deployment": "web.v2-a"}, "deployment/prod/web.v2-a"},
-		"escape sequence":     {map[string]string{"namespace": "prod", "deployment": "x\x1b[2J"}, "namespace/prod/prod"},
+		"escape sequence":     {map[string]string{"namespace": "prod", "deployment": "x\x1b[2J"}, "namespace/prod"},
 		"the next label":      {map[string]string{"namespace": "prod", "pod": "a b", "statefulset": "db"}, "statefulset/prod/db"},
 		"new line":            {map[string]string{"pod": "x\nCause: fine"}, ""},
 		"right to left":       {map[string]string{"pod": "x\u202ey"}, ""},

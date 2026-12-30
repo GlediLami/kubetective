@@ -49,7 +49,7 @@ The `scan` tool of the MCP server returns the same.
 |---|---|
 | `namespace` | The namespace that was scanned. Missing when all were |
 | `notice` | Set when all namespaces were asked for and only one could be read. A sentence for people |
-| `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error |
+| `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error. Kinds behind `not_covered` are left out |
 | `not_covered` | Areas that no scan looks at. Always there |
 
 If not even one namespace can be read, the scan is an error that says what to do.

@@ -680,6 +680,7 @@ components:
         confidence: { type: number, minimum: 0, maximum: 1 }
         onset: { type: string, format: date-time }
         unexplained: { type: array, items: { type: string }, description: What is visibly broken when the status is UNKNOWN. }
+        note: { type: string, description: 'Something to know that is no fault, for example that the target has 0 replicas, and who set that.' }
 
     ResultMeta:
       type: object

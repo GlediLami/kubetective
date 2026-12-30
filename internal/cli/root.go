@@ -738,5 +738,8 @@ func parseResourceRef(raw, namespace string) (model.ResourceRef, error) {
 	if ref.Kind == "" || ref.Name == "" {
 		return model.ResourceRef{}, fmt.Errorf("invalid target %q - use kind/name (e.g. deployment/checkout)", raw)
 	}
+	if ref.Kind == "namespace" {
+		ref.Namespace = ref.Name // it is in no other one
+	}
 	return ref, nil
 }

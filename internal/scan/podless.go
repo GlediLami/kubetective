@@ -23,9 +23,17 @@ import (
 	"github.com/GlediLami/kubetective/internal/model"
 )
 
+// jobOwner is the CronJob that made a Job, or the Job itself.
+func jobOwner(j *batchv1.Job) model.ResourceRef {
+	if len(j.OwnerReferences) > 0 && j.OwnerReferences[0].Kind == "CronJob" {
+		return model.ResourceRef{Kind: "cronjob", Namespace: j.Namespace, Name: j.OwnerReferences[0].Name}
+	}
+	return model.ResourceRef{Kind: "job", Namespace: j.Namespace, Name: j.Name}
+}
+
 // withoutPods finds broken things that no pod shows: workloads that cannot
 // create pods, load balancers without an address, failed Jobs whose pods are
-// gone, and namespaces that do not finish deleting. A kind that cannot be
+// gone, Jobs that their queue never admits, and namespaces that do not finish deleting. A kind that cannot be
 // listed is named in the second result.
 func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, have []Item) ([]Item, []string, error) {
 	known := map[string]bool{}
@@ -45,6 +53,7 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 	ns := opt.Namespace
 	var full []*policyv1.PodDisruptionBudget // budgets that allow no eviction
 	jobs := map[string][]*batchv1.Job{}      // finished Jobs by the workload that owns them
+	var queued []*batchv1.Job                // suspended Jobs that wait for Kueue
 	checks := []struct {
 		kind string
 		list func(context.Context, metav1.ListOptions) (runtime.Object, error)
@@ -111,13 +120,13 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 			return client.BatchV1().Jobs(ns).List(ctx, o)
 		}, func(obj runtime.Object) {
 			j := obj.(*batchv1.Job)
+			if k8scollect.InQueue(j) && old(j.CreationTimestamp) {
+				queued = append(queued, j)
+			}
 			if k8scollect.JobFailure(j) == nil && j.Status.Succeeded == 0 {
 				return
 			}
-			owner := model.ResourceRef{Kind: "job", Namespace: j.Namespace, Name: j.Name}
-			if len(j.OwnerReferences) > 0 && j.OwnerReferences[0].Kind == "CronJob" {
-				owner.Kind, owner.Name = "cronjob", j.OwnerReferences[0].Name
-			}
+			owner := jobOwner(j)
 			jobs[owner.String()] = append(jobs[owner.String()], j)
 		}},
 		{"namespaces", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
@@ -148,6 +157,13 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 		if err != nil {
 			unchecked = append(unchecked, c.kind)
 		}
+	}
+	never, unread := k8scollect.NeverAdmitted(ctx, opt.Dynamic, ns, queued)
+	if unread != "" {
+		unchecked = append(unchecked, unread)
+	}
+	for _, j := range never {
+		add(jobOwner(j), "never admitted by its queue", model.ResourceRef{Kind: "job", Namespace: j.Namespace, Name: j.Name})
 	}
 	drains, ok := k8scollect.DrainBlocked(ctx, client, full)
 	if !ok {
@@ -184,12 +200,7 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 		if cond == nil || opt.Now.Sub(cond.LastTransitionTime.Time) > opt.Since {
 			continue
 		}
-		ref := model.ResourceRef{Kind: "job", Namespace: last.Namespace, Name: last.Name}
-		target := ref
-		if len(last.OwnerReferences) > 0 && last.OwnerReferences[0].Kind == "CronJob" {
-			target.Kind, target.Name = "cronjob", last.OwnerReferences[0].Name
-		}
-		add(target, "Job failed: "+cond.Reason, ref)
+		add(jobOwner(last), "Job failed: "+cond.Reason, model.ResourceRef{Kind: "job", Namespace: last.Namespace, Name: last.Name})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Target.String() < out[j].Target.String() })
 	return out, unchecked, nil
