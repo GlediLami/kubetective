@@ -51,9 +51,9 @@ Exit code 1 on any failure - CI gate.`,
 				if werr := os.WriteFile(outFile, []byte(report), 0o644); werr != nil {
 					return werr
 				}
-				fmt.Printf("evaluation report written to %s\n", outFile)
+				fmt.Fprintf(textOut(cmd), "evaluation report written to %s\n", outFile)
 			} else {
-				fmt.Print(report)
+				fmt.Fprint(textOut(cmd), report)
 			}
 			failures := 0
 			for i := range suite.Results {

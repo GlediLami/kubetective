@@ -103,19 +103,20 @@ var ErrInput = errors.New("invalid request")
 
 type check struct {
 	Options
-	client  kubernetes.Interface
-	res     *Result
-	server  int // minor versions, 0 when unknown
-	to      int
-	targets []*corev1.Node
-	nodes   []*corev1.Node
-	pods    map[string][]*corev1.Pod // by node, without the finished ones
-	all     []*corev1.Pod
-	budgets []*policyv1.PodDisruptionBudget
-	volumes map[string]*corev1.PersistentVolume // by namespace/claim
-	free    map[string]corev1.ResourceList
-	stuck   map[string][]*corev1.Pod // pods that fit on no other node, by node
-	found   map[string]*Finding
+	client     kubernetes.Interface
+	res        *Result
+	server     int // minor versions, 0 when unknown
+	to         int
+	targets    []*corev1.Node
+	nodes      []*corev1.Node
+	pods       map[string][]*corev1.Pod // by node, without the finished ones
+	all        []*corev1.Pod
+	budgets    []*policyv1.PodDisruptionBudget
+	volumes    map[string]*corev1.PersistentVolume // by namespace/claim
+	namespaces map[string]*corev1.Namespace        // read so far, nil when that failed
+	free       map[string]corev1.ResourceList
+	stuck      map[string][]*corev1.Pod // pods that fit on no other node, by node
+	found      map[string]*Finding
 }
 
 // Run reads the cluster once. It fails only without nodes and pods.

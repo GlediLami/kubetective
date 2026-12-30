@@ -27,9 +27,9 @@ docs/rules.md explains the format.`,
 				return err
 			}
 			for _, r := range rules {
-				fmt.Fprintf(cmd.OutOrStdout(), "ok  %-30s %s\n", r.RuleID, r.Title)
+				fmt.Fprintf(textOut(cmd), "ok  %-30s %s\n", r.RuleID, r.Title)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%d rule(s). Try them on a record: kubetective replay <incident-id> --rules %s\n", len(rules), args[0])
+			fmt.Fprintf(textOut(cmd), "%d rule(s). Try them on a record: kubetective replay <incident-id> --rules %s\n", len(rules), args[0])
 			return nil
 		},
 	}, &cobra.Command{
@@ -37,8 +37,8 @@ docs/rules.md explains the format.`,
 		Short: "List the kinds of facts a rule can use",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			fmt.Fprintln(cmd.OutOrStdout(), strings.Join(custom.Kinds, "\n"))
-			fmt.Fprintln(cmd.OutOrStdout(), "\nTo see the fields, open a record in ~/.kubetective/incidents/, one fact per line.")
+			fmt.Fprintln(textOut(cmd), strings.Join(custom.Kinds, "\n"))
+			fmt.Fprintln(textOut(cmd), "\nTo see the fields, open a record in ~/.kubetective/incidents/, one fact per line.")
 			return nil
 		},
 	})

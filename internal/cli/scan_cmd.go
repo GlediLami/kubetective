@@ -90,7 +90,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			if err != nil {
 				return choice.inError(err)
 			}
-			w := cmd.OutOrStdout()
+			w := textOut(cmd)
 			switch format {
 			case "json":
 				if err := renderJSON(w, res); err != nil {

@@ -114,7 +114,7 @@ All ids are checked first: if one does not exist, nothing is removed.`,
 					ids = append(ids, id)
 				}
 			}
-			return remove(cmd.OutOrStdout(), store, ids, yes)
+			return remove(textOut(cmd), store, ids, yes)
 		},
 	}
 	confirmFlags(cmd, &yes)
@@ -153,10 +153,10 @@ are never touched.`,
 				return err
 			}
 			if len(ids) == 0 {
-				fmt.Fprintln(cmd.OutOrStdout(), "nothing to remove")
+				fmt.Fprintln(textOut(cmd), "nothing to remove")
 				return nil
 			}
-			return remove(cmd.OutOrStdout(), store, ids, yes)
+			return remove(textOut(cmd), store, ids, yes)
 		},
 	}
 	cmd.Flags().StringVar(&olderThan, "older-than", "", "remove records older than this (30d, 2w, 12h)")

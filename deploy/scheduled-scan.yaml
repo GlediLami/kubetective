@@ -51,7 +51,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: scan
-              image: ghcr.io/gledilami/kubetective:1.6.0
+              image: ghcr.io/gledilami/kubetective:1.6.1
               command: ["kubetective"]
               args: ["scan", "--all-namespaces", "--state", "/state/seen.json", "--slack"]
               env:

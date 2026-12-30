@@ -82,7 +82,7 @@ value, and ConfigMaps and Secrets are not read. Read-only.`,
 			if err != nil {
 				return choice.inError(err)
 			}
-			w := cmd.OutOrStdout()
+			w := textOut(cmd)
 			switch format {
 			case "json":
 				if err := renderJSON(w, res); err != nil {

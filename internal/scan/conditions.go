@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/GlediLami/kubetective/internal/redact"
 )
 
 // Operators report the state of a custom resource in status.conditions. The API
@@ -70,7 +72,15 @@ var (
 	startingRE = regexp.MustCompile(`(?i)^(creating|provisioning|progressing|pending|in-?progress|installing|initiali[sz]ing|reconciling|scaling|updating|upgrading|deploying|issuing|binding|waiting|starting|deleting)`)
 	pausedRE   = regexp.MustCompile(`(?i)paused|suspend|hibernat|scaledtozero`)
 	doneRE     = regexp.MustCompile(`(?i)^(\w*completed?|\w*succeeded|finished)$`)
+	// offRE are the words for something that is switched off, and personRE for
+	// something that waits until a person agrees.
+	offRE    = regexp.MustCompile(`(?i)^(stopped|stopped-?by-?user|user-?stopped|halted|off|(powered|switched|turned)-?off|shut-?down|disabled|inactive|\w*standby|scaled-?down|zero-?replicas|paused|suspended|hibernat(ed|ing))$`)
+	personRE = regexp.MustCompile(`(?i)^(\w*(wait|pend|need|requir|manual)\w*(approv|confirm)\w*|(approval|confirmation)-?(required|pending|needed)|not-?approved|unapproved)$`)
 )
+
+// upTypes are the conditions that are bad on everything that does not run. The
+// others can still say something about an object that is off.
+var upTypes = map[string]bool{"ready": true, "notready": true, "healthy": true, "available": true, "degraded": true, "resourceshealthy": true, "allmembersready": true}
 
 const (
 	// DefaultGrace is how long an object may be not ready.
@@ -161,7 +171,7 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 	list, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
 	found := map[string]fault{}
 	var custom []string
-	verdict := silent
+	verdict, off := silent, switchedOff(u)
 	for _, x := range list {
 		m, _ := x.(map[string]any)
 		str := func(k string) string { s, _ := m[k].(string); return s }
@@ -182,9 +192,12 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 		if str("severity") == "Info" {
 			continue
 		}
-		f := fault{typ: typ, status: status, reason: str("reason"), message: str("message")}
+		f := fault{typ: typ, status: status, reason: strings.Join(strings.Fields(redact.Credentials(str("reason"))), " "), message: redact.Credentials(str("message"))}
 		if doneRE.MatchString(f.reason) || pausedRE.MatchString(f.reason) {
 			return silent, fault{}
+		}
+		if upTypes[key] && (off || offRE.MatchString(f.reason)) || personRE.MatchString(f.reason) {
+			continue
 		}
 		f.since, _ = time.Parse(time.RFC3339, str("lastTransitionTime"))
 		began := f.since
@@ -225,4 +238,41 @@ func pausedObject(u *unstructured.Unstructured) bool {
 	}
 	phase, _, _ := unstructured.NestedString(u.Object, "status", "phase")
 	return doneRE.MatchString(phase)
+}
+
+// switchedOff reports an object that is not meant to run. Only what somebody asked
+// for counts, or a state that has no other reading. A virtual machine that should
+// run and does not is a problem.
+func switchedOff(u *unstructured.Unstructured) bool {
+	spec, _, _ := unstructured.NestedMap(u.Object, "spec")
+	for _, f := range []string{"stop", "stopped", "halted", "disabled", "shutdown", "hibernate", "hibernated", "standby", "pause"} {
+		if spec[f] == true {
+			return true
+		}
+	}
+	if spec["enabled"] == false || spec["running"] == false {
+		return true
+	}
+	if h, _ := spec["hibernation"].(map[string]any); h["enabled"] == true {
+		return true
+	}
+	for _, f := range []string{"replicas", "instances", "numberOfInstances", "size"} {
+		if n := spec[f]; n == int64(0) || n == float64(0) {
+			return true
+		}
+	}
+	for _, f := range []string{"runStrategy", "state", "desiredState", "powerState"} {
+		if s, _ := spec[f].(string); offRE.MatchString(s) {
+			return true
+		}
+	}
+	if spec["running"] == true || spec["runStrategy"] == "Always" {
+		return false
+	}
+	for _, f := range []string{"phase", "state", "printableStatus"} {
+		if s, _, _ := unstructured.NestedString(u.Object, "status", f); offRE.MatchString(s) {
+			return true
+		}
+	}
+	return false
 }

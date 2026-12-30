@@ -22,11 +22,23 @@ type Deploy struct {
 	ByHand bool
 
 	obj  *unstructured.Unstructured
-	apps []unstructured.Unstructured
+	apps *appIndex
 }
 
 // Manages reports whether the update of this deploy put the workload there.
-func (d Deploy) Manages(w Workload) bool { return manages(d.Ref.Kind, d.obj, d.apps, w) }
+func (d Deploy) Manages(w Workload) bool {
+	if d.obj == nil {
+		return false
+	}
+	set := &objectSet{byKey: map[string]*object{}}
+	o := set.add(w.Kind, w.Namespace, w.Name, false)
+	o.labels, o.annotations = w.Labels, w.Annotations
+	if d.Ref.Kind == "application" {
+		o.app = d.apps.tracking(o)
+		return len(argocdMatch(d.obj, set.list).objects) > 0
+	}
+	return !otherCluster(d.obj) && len(fluxMatch(d.obj, set.list).objects) > 0
+}
 
 // Deploys returns the deploys that ended in a window, in no order. A tool keeps
 // only the last ones of each object: ten in Argo CD, five in Flux.
@@ -43,6 +55,10 @@ func Deploys(ctx context.Context, dyn dynamic.Interface, serves Serves, ns strin
 		if err != nil {
 			missed = append(missed, gvr.Resource+"."+gvr.Group)
 		}
+		var index *appIndex
+		if kind == "application" {
+			index = indexApps(list)
+		}
 		for i := range list {
 			if !touches(&list[i], ns) || otherCluster(&list[i]) || kind == "application" && !deploysHere(&list[i]) {
 				continue
@@ -52,9 +68,7 @@ func Deploys(ctx context.Context, dyn dynamic.Interface, serves Serves, ns strin
 					continue
 				}
 				d.Ref, d.obj = refOf(&list[i]), &list[i]
-				if kind == "application" {
-					d.apps = list
-				}
+				d.apps = index
 				out = append(out, d)
 			}
 		}

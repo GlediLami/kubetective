@@ -98,6 +98,9 @@ type podFact struct {
 	images   []string
 	created  time.Time
 	broken   bool
+	// restarted is a pod that crashed once and is fine since then. It is no broken
+	// one, and no sign that all is well where it runs.
+	restarted bool
 }
 
 // seen collects what the parts of a scan read, so that the grouping compares the
@@ -108,11 +111,13 @@ type seen struct {
 	deploys   []gitops.Deploy // newest first, after byDeploy
 }
 
-func (s *seen) pod(p *corev1.Pod, w model.ResourceRef, broken bool) {
+func (s *seen) pod(p *corev1.Pod, w model.ResourceRef, reason string) {
 	if s == nil {
 		return
 	}
-	f := podFact{workload: w.String(), node: p.Spec.NodeName, created: p.CreationTimestamp.Time, broken: broken}
+	f := podFact{workload: w.String(), node: p.Spec.NodeName, created: p.CreationTimestamp.Time}
+	f.restarted = strings.HasPrefix(reason, restartedOnce)
+	f.broken = reason != "" && !f.restarted
 	for _, v := range p.Spec.Volumes {
 		if v.PersistentVolumeClaim != nil {
 			f.claims = append(f.claims, p.Namespace+"/"+v.PersistentVolumeClaim.ClaimName)
@@ -178,7 +183,7 @@ func (t trait) same(o trait) bool {
 	return t.counts == o.counts && len(t.members) == len(o.members) && !slices.ContainsFunc(keys(t.members), func(k string) bool { return !o.members[k] })
 }
 
-func keys(m map[string]bool) []string {
+func keys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)
@@ -436,6 +441,9 @@ func (g *grouping) compare(kind string, of func(podFact) []string, done map[stri
 	values := map[string]map[string]bool{}
 	var brokenPods, healthyPods int
 	for _, p := range g.pods {
+		if p.restarted {
+			continue
+		}
 		if p.broken {
 			brokenPods++
 		} else {
@@ -620,6 +628,9 @@ func (g *grouping) group(best []trait) Group {
 			x.Basis, x.Who = BasisVerdict, g.who(slices.DeleteFunc(keys(t.members), func(w string) bool { _, ok := g.verdict[w]; return !ok }))
 		}
 		x.Facts = append(g.saidOfNode(t.members, t.name), x.Facts...)
+		if k := len(g.restartedOn(t.name)); k > 0 {
+			x.Facts = append(x.Facts, fmt.Sprintf("%d more workload(s) there restarted once and are ready again", k))
+		}
 		if s := notReady(n); s != "" {
 			x.Facts = append([]string{"the node is not ready since " + s}, x.Facts...)
 			x.Who = &model.Who{Side: model.SidePlatform, Reason: "The node is not ready."}
@@ -649,6 +660,55 @@ func (g *grouping) group(best []trait) Group {
 		x.Next = "kubectl describe storageclass " + t.name
 	}
 	return x
+}
+
+// restartedOn are the workloads with a pod on the node that crashed once and is fine
+// since then, without those that are broken elsewhere.
+func (g *grouping) restartedOn(node string) []string {
+	on := map[string]bool{}
+	for _, p := range g.pods {
+		if p.restarted && p.node == node && !g.broken[p.workload] {
+			on[p.workload] = true
+		}
+	}
+	return keys(on)
+}
+
+// restartsOnNode finds a node where more workloads restarted once than chance
+// explains. Nothing is broken there now, so it is a note and no group.
+func restartsOnNode(opt Options, listed []Item, groups []Group, notes []string) []string {
+	g := &grouping{pods: opt.seen.pods}
+	at, on := map[string]map[string]bool{}, map[string]map[string]bool{} // node, workload
+	restarted, all := 0, 0
+	for _, p := range g.pods {
+		if p.node == "" || p.broken {
+			continue
+		}
+		if at[p.node] == nil {
+			at[p.node], on[p.node] = map[string]bool{}, map[string]bool{}
+		}
+		if !at[p.node][p.workload] {
+			at[p.node][p.workload] = true
+			all++
+		}
+		if p.restarted && !on[p.node][p.workload] {
+			on[p.node][p.workload] = true
+			restarted++
+		}
+	}
+	var out []string
+	for _, node := range keys(at) {
+		k, n := len(on[node]), len(at[node])
+		news := slices.ContainsFunc(listed, func(it Item) bool { return on[node][it.Target.String()] })
+		named := slices.ContainsFunc(groups, func(x Group) bool { return x.ID == together.Node+"/"+node }) ||
+			slices.ContainsFunc(notes, func(s string) bool { return strings.HasSuffix(s, " investigate node/"+node) })
+		if k < groupMin || !news || named || chance(k, n, restarted, all)*float64(len(at)) > groupChance {
+			continue
+		}
+		out = append(out, fmt.Sprintf("%d of the %d workloads that restarted once run on node %s, and %d of the %d others, so look at the node: %s. Next: kubetective investigate node/%s",
+			k, restarted, node, n-k, all-restarted, some(keys(on[node]), maxExamples), node))
+	}
+	return out
 }
 
 // notReady says since when a node is not ready, or "" when it is.

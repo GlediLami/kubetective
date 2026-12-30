@@ -28,7 +28,9 @@ func sharesTrait(g *Group) bool { return g != nil && kindWords[g.Kind] != "" }
 // shareNode takes the owner out of the answer for workloads whose symptom can come
 // from what they share. A group answers for its members. For two workloads on one
 // node that are in no group it returns a note.
-func shareNode(items []Item, groups []Group) []string {
+// A workload that restarted once counts too: a node that was slow for a minute shows
+// only in such restarts.
+func shareNode(items []*Item, groups []Group) []string {
 	of, nodes := map[string]*Group{}, map[string]bool{}
 	for i := range groups {
 		g := &groups[i]
@@ -43,9 +45,8 @@ func shareNode(items []Item, groups []Group) []string {
 	}
 	at := map[place][]*Item{}
 	var order []place
-	for i := range items {
-		it := &items[i]
-		if it.Who == nil || !slices.Contains(nodeSymptoms, it.Category) {
+	for _, it := range items {
+		if it.Who == nil && it.Status != statusRestarted || !slices.Contains(nodeSymptoms, it.Category) {
 			continue
 		}
 		if g := of[it.Target.String()]; sharesTrait(g) {
@@ -92,6 +93,9 @@ func groupReason(g *Group) string {
 // lookFirst replaces an answer that a shared problem can explain. The other sides
 // stay, because they rest on a fact of their own.
 func (it *Item) lookFirst(side model.Side, reason string) {
+	if it.Who == nil { // it is fine again, so nobody has to act
+		return
+	}
 	if it.Who.Side != model.SideWorkload && it.Who.Side != model.SideUnclear {
 		return
 	}

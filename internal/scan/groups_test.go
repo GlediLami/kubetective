@@ -206,7 +206,10 @@ func TestGroupByStorageClass(t *testing.T) {
 func pullFails(image, message string) *api.InvestigationResult {
 	r := verdict(model.SevHigh, 0.89, model.CatImage, "Image pull failure: "+message)
 	r.Incident.Target = model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "x"}
-	r.Observations = []model.Observation{{Kind: "container.waiting", Payload: map[string]any{"reason": "ImagePullBackOff", "image": image}}}
+	r.Observations = []model.Observation{
+		{Kind: "container.spec", Payload: map[string]any{"container": "app", "image": image}},
+		{Kind: "container.waiting", Payload: map[string]any{"container": "app", "reason": "ImagePullBackOff"}},
+	}
 	return r
 }
 

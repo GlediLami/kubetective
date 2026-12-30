@@ -147,8 +147,9 @@ func (r *run) argocd(ctx context.Context) {
 	if r.failed(argocdAppGVR, "", err) {
 		return
 	}
+	index := indexApps(list)
 	for _, o := range r.objects {
-		o.app = trackingApp(o, list)
+		o.app = index.tracking(o)
 	}
 	for i := range list {
 		if m := argocdMatch(&list[i], r.objects); len(m.objects) > 0 {

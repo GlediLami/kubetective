@@ -36,7 +36,6 @@ const (
 	UpdateTest        UpdateClass = "test"
 	UpdateLocked      UpdateClass = "locked"
 	UpdateNotSeen     UpdateClass = "not-seen"
-	UpdateNotSynced   UpdateClass = "not-synced"
 	UpdateOther       UpdateClass = "other"
 )
 
@@ -93,7 +92,7 @@ var fetchReasons = []string{"ChartFailed", "ComparisonError", "InvalidSpecError"
 func UpdateState(o model.Observation) string { return str(o.Payload, "state") }
 
 func brokenUpdate(o model.Observation) bool {
-	return slices.Contains([]string{"failed", "waiting", "out-of-sync"}, UpdateState(o))
+	return slices.Contains([]string{"failed", "waiting"}, UpdateState(o))
 }
 
 // UpdateFacts finds the update that was investigated, and the object that failed.
@@ -152,8 +151,6 @@ func FailedUpdate(o model.Observation) UpdateFault {
 	switch {
 	case str(o.Payload, "state") == "waiting":
 		f.Class = UpdateWaits
-	case str(o.Payload, "state") == "out-of-sync":
-		f.Class = UpdateNotSynced
 	case reason == "NotSeen":
 		f.Class = UpdateNotSeen
 	case reason == "HealthCheckFailed" || reason == "SyncWaiting" || argoObjectRE.MatchString(message):

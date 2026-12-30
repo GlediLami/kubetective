@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -26,6 +27,9 @@ import (
 
 // DefaultMaxLogLines caps log tail per container (Stage B, on demand only).
 const DefaultMaxLogLines = 50
+
+// logTimeout is for one log. It is a variable for the tests.
+var logTimeout = 15 * time.Second
 
 // namespacePodCap bounds namespace-wide investigations (large-cluster guard).
 const namespacePodCap = 500
@@ -726,7 +730,9 @@ func (c *run) servicesInNamespace(ctx context.Context, ns string) ([]corev1.Serv
 func (c *run) endpointsCount(ctx context.Context, svc *corev1.Service) (ready, total int, known bool) {
 	ep, err := c.client.CoreV1().Endpoints(svc.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return 0, 0, true
+		// Kubernetes writes Endpoints only for a Service with a selector. Without
+		// one, an EndpointSlice can hold the addresses, and nobody read that.
+		return 0, 0, len(svc.Spec.Selector) > 0
 	}
 	if err != nil {
 		c.unread(err, "endpoints", svc.Namespace)
@@ -907,20 +913,19 @@ func (c *run) logSnippets(ctx context.Context, scope *collect.ScopePlan, pod *co
 		// A container that is up again after a crash logs its new start. What
 		// it said before the crash is in the log of the previous one.
 		previous := restartedAfterCrash(pod, name, scope.Window)
-		lines, err := c.client.CoreV1().Pods(pod.Namespace).
-			GetLogs(pod.Name, &corev1.PodLogOptions{Container: name, TailLines: int64Ptr(int64(tail)), Previous: previous}).
-			Do(ctx).Raw()
-		if err != nil && previous {
+		lines, err := c.readLog(ctx, pod, name, tail, previous)
+		if err != nil && previous && !errors.Is(err, context.DeadlineExceeded) {
 			// The old log can be gone already. The current one is still useful.
 			previous = false
-			lines, err = c.client.CoreV1().Pods(pod.Namespace).
-				GetLogs(pod.Name, &corev1.PodLogOptions{Container: name, TailLines: int64Ptr(int64(tail))}).
-				Do(ctx).Raw()
+			lines, err = c.readLog(ctx, pod, name, tail, false)
 		}
 		if err != nil {
 			// A container that has not started has no log. That is no gap.
 			if !apierrors.IsBadRequest(err) {
 				c.unreadFor(err, "pods/log", pod.Namespace, lost("pods/log"), needTrouble)
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				break // the node does not answer, for no container
 			}
 			continue
 		}
@@ -947,6 +952,16 @@ func (c *run) logSnippets(ctx context.Context, scope *collect.ScopePlan, pod *co
 		))
 	}
 	return obs
+}
+
+// readLog asks the node of the pod, through the API server. A node that is gone does
+// not answer, and a few hundred lines never take long.
+func (c *run) readLog(ctx context.Context, pod *corev1.Pod, container string, tail int, previous bool) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, logTimeout)
+	defer cancel()
+	return c.client.CoreV1().Pods(pod.Namespace).
+		GetLogs(pod.Name, &corev1.PodLogOptions{Container: container, TailLines: int64Ptr(int64(tail)), Previous: previous}).
+		Do(ctx).Raw()
 }
 
 func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.SourceRef, now time.Time) model.Observation {

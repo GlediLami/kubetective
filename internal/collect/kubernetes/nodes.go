@@ -34,6 +34,10 @@ const (
 	maxNamespaces = 20
 )
 
+// compareTimeout is for the lists of other namespaces, all together. They only add to
+// the answer, and an API server that hangs would hold it up for each of them.
+var compareTimeout = 90 * time.Second
+
 func (c *run) collectNode(ctx context.Context, scope *collect.ScopePlan, name string) ([]model.Observation, []model.SourceRef, error) {
 	node, err := c.client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
@@ -50,6 +54,8 @@ func (c *run) collectNode(ctx context.Context, scope *collect.ScopePlan, name st
 		obs = append(obs, collect.NewObservation(e.Kind, e.Source, e.Timestamp, res, e.Payload, 1.0))
 	}
 	obs = append(obs, c.volumesOf(ctx, node, res)...)
+	ctx, cancel := context.WithTimeout(ctx, compareTimeout)
+	defer cancel()
 	if o, ok := c.failingHere(ctx, node, pods, res); ok {
 		obs = append(obs, o)
 	}

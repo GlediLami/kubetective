@@ -29,6 +29,8 @@ func str(p map[string]any, key string) string {
 type Symptom struct {
 	Resource model.ResourceRef
 	Text     string
+
+	fact string // the id of the observation
 }
 
 // ClosedGates returns the readiness gates that keep a pod from being ready. A
@@ -66,9 +68,9 @@ func Symptoms(obs []model.Observation) []Symptom {
 	}
 	var out []Symptom
 	seen := map[string]bool{}
-	add := func(r model.ResourceRef, format string, args ...any) {
-		s := Symptom{Resource: r, Text: fmt.Sprintf(format, args...)}
-		if k := r.String() + "|" + s.Text; !seen[k] {
+	add := func(o model.Observation, format string, args ...any) {
+		s := Symptom{Resource: o.Resource, Text: fmt.Sprintf(format, args...), fact: o.ID}
+		if k := o.Resource.String() + "|" + s.Text; !seen[k] {
 			seen[k] = true
 			out = append(out, s)
 		}
@@ -77,14 +79,14 @@ func Symptoms(obs []model.Observation) []Symptom {
 		switch o.Kind {
 		case "pod.state":
 			if gates := ClosedGates(o); len(gates) > 0 {
-				add(o.Resource, "%s waits for the readiness gate %s", o.Resource, strings.Join(gates, ", "))
+				add(o, "%s waits for the readiness gate %s", o.Resource, strings.Join(gates, ", "))
 			}
 			switch str(o.Payload, "phase") {
 			case "Failed":
-				add(o.Resource, "%s failed %s", o.Resource, paren(str(o.Payload, "reason")))
+				add(o, "%s failed %s", o.Resource, paren(str(o.Payload, "reason")))
 			case "Pending":
 				if !young[o.Resource.String()] {
-					add(o.Resource, "%s is stuck in Pending", o.Resource)
+					add(o, "%s is stuck in Pending", o.Resource)
 				}
 			}
 		case "container.waiting":
@@ -93,17 +95,17 @@ func Symptoms(obs []model.Observation) []Symptom {
 				// Normal on the way up. A pod that stays here is Pending,
 				// which the case above reports.
 			default:
-				add(o.Resource, "%s: container %s is waiting (%s)", o.Resource, str(o.Payload, "container"), r)
+				add(o, "%s: container %s is waiting (%s)", o.Resource, str(o.Payload, "container"), r)
 			}
 		case "container.terminated":
 			if r := str(o.Payload, "reason"); r != "Completed" {
 				code, _ := PayloadInt64(o.Payload, "exit_code")
-				add(o.Resource, "%s: container %s stopped (%s, exit code %d)", o.Resource, str(o.Payload, "container"), r, code)
+				add(o, "%s: container %s stopped (%s, exit code %d)", o.Resource, str(o.Payload, "container"), r, code)
 			}
 		case "container.running":
 			up, timed := PayloadInt64(o.Payload, "running_seconds")
 			if ready, ok := o.Payload["ready"].(bool); ok && !ready && !(timed && up < StartupGrace) && o.Payload["init"] != true && !young[o.Resource.String()] {
-				add(o.Resource, "%s: container %s runs but is not ready", o.Resource, str(o.Payload, "container"))
+				add(o, "%s: container %s runs but is not ready", o.Resource, str(o.Payload, "container"))
 			}
 		case "deployment.state", "workload.state":
 			if o.Payload["context"] == true {
@@ -113,30 +115,30 @@ func Symptoms(obs []model.Observation) []Symptom {
 			have, counted := PayloadInt64(o.Payload, "replicas")
 			age, _ := PayloadInt64(o.Payload, "age_seconds")
 			if ReplicaFailure(o) != nil {
-				add(o.Resource, "%s cannot create its pods", o.Resource)
+				add(o, "%s cannot create its pods", o.Resource)
 			} else if counted && !pods && desired > 0 && have == 0 && age >= StartupGrace {
-				add(o.Resource, "%s has no pods and wants %d", o.Resource, desired)
+				add(o, "%s has no pods and wants %d", o.Resource, desired)
 			}
 		case "node.condition":
 			if NodeDown(o) {
-				add(o.Resource, "%s is not ready %s", o.Resource, paren(str(o.Payload, "reason")))
+				add(o, "%s is not ready %s", o.Resource, paren(str(o.Payload, "reason")))
 			}
 		case "loadbalancer.state":
 			if LoadBalancerPending(o) {
-				add(o.Resource, "%s has no external address", o.Resource)
+				add(o, "%s has no external address", o.Resource)
 			}
 		case "job.state":
 			if o.Payload["failed_condition"] == true {
-				add(o.Resource, "%s failed %s", o.Resource, paren(str(o.Payload, "reason")))
+				add(o, "%s failed %s", o.Resource, paren(str(o.Payload, "reason")))
 			}
 		case "resource.terminating":
-			add(o.Resource, "%s is stuck in Terminating", o.Resource)
+			add(o, "%s is stuck in Terminating", o.Resource)
 		case "service.state":
 			for _, p := range PayloadStrings(o.Payload, "missing_port_names") {
-				add(o.Resource, "%s sends traffic to port %q, which no container has", o.Resource, p)
+				add(o, "%s sends traffic to port %q, which no container has", o.Resource, p)
 			}
 			if ready, ok := PayloadInt64(o.Payload, "ready_endpoints"); ok && ready == 0 {
-				add(o.Resource, "%s has no ready endpoints", o.Resource)
+				add(o, "%s has no ready endpoints", o.Resource)
 			}
 		}
 	}

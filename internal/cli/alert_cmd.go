@@ -106,7 +106,7 @@ alerts it explains and which it does not explain.`,
 			}
 			p, err := parseAlertPayload(alertType, file)
 			if errors.Is(err, alert.ErrNotFiring) {
-				fmt.Fprintln(cmd.ErrOrStderr(), "note: nothing to do,", err)
+				fmt.Fprintln(textErr(cmd), "note: nothing to do,", err)
 				return nil
 			}
 			if err != nil {
@@ -163,7 +163,7 @@ alerts it explains and which it does not explain.`,
 				if answer {
 					sendAnswer(cmd, st, p, report.Group(ans.Group, ans.Results[0].Meta, nil), groupLink(baseURL, ans.Group))
 				}
-				return gate.finishAll(renderGroup(cmd.OutOrStdout(), format, details, choice, ans), ans.Results, ans.Missing)
+				return gate.finishAll(renderGroup(textOut(cmd), format, details, choice, ans), ans.Results, ans.Missing)
 			}
 			res, err := one(cmd.Context(), p.Target, p.Firing())
 			if err != nil {
@@ -176,7 +176,7 @@ alerts it explains and which it does not explain.`,
 			if format == "text" {
 				shown = choice.forTerminal(res)
 			}
-			return gate.finish(render(cmd.OutOrStdout(), format, details, shown), res)
+			return gate.finish(render(textOut(cmd), format, details, shown), res)
 		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "payload file (default: read stdin; use - for stdin)")
@@ -204,10 +204,10 @@ const cliBudget = 5 * time.Minute
 func sendAnswer(cmd *cobra.Command, st config.Settings, p *alert.Payload, text, link string) {
 	where, err := reply.New(replyConfig(st)).SendWithLink(cmd.Context(), p, text, link)
 	if err != nil {
-		fmt.Fprintln(cmd.ErrOrStderr(), "note: reply not sent:", err)
+		fmt.Fprintln(textErr(cmd), "note: reply not sent:", err)
 		return
 	}
-	fmt.Fprintln(cmd.ErrOrStderr(), "note: replied to", where)
+	fmt.Fprintln(textErr(cmd), "note: replied to", where)
 }
 
 func groupLink(baseURL string, g *model.AlertGroup) string {

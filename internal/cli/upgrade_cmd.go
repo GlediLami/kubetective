@@ -71,7 +71,7 @@ With --exit-code it returns 2 when something blocks (or hurts, with
 				if err != nil {
 					return choice.inError(err)
 				}
-				if err := renderUpgrade(cmd.OutOrStdout(), format, choice, res); err != nil {
+				if err := renderUpgrade(textOut(cmd), format, choice, res); err != nil {
 					return err
 				}
 				return upgradeExit(res, level)

@@ -8,12 +8,15 @@ import (
 	"time"
 
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/redact"
 )
 
 // NewObservation builds a normalized Observation with a stable content-hashed
 // ID so identical facts from different queries dedup to the same ID (the
-// timeline builder and graph rely on this).
+// timeline builder and graph rely on this). A credential in a message of the cluster
+// is taken out here, for all collectors.
 func NewObservation(kind string, source model.SourceRef, ts time.Time, res model.ResourceRef, payload map[string]any, confidence float64) model.Observation {
+	redact.Payload(payload)
 	o := model.Observation{
 		Kind:       kind,
 		Source:     source,

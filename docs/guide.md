@@ -290,7 +290,7 @@ An update can fail for days while the old pods still run. Nothing looks broken t
 | Its source or its chart cannot be fetched | A problem of the source. The updates that wait for it are listed with it. A chart of a HelmRelease counts as the HelmRelease |
 | It waits for another update (`dependsOn`) | A problem at the end of the list, behind the one it waits for |
 | The sync of an Application failed, or Argo CD cannot compare it | A problem |
-| `OutOfSync` with automated sync, and the last sync ended more than 30 minutes ago | A problem, if Git has a revision that was not applied |
+| `OutOfSync` with automated sync, and Git has a revision that Argo CD did not try | A note with the time of the last sync. The app differs from Git since some time after that. A sync window of the project is one possible reason |
 | `OutOfSync` without automated sync, or only objects to prune | Nothing |
 | `OutOfSync` with the newest revision applied | A note. Something in the cluster changes the object back |
 | Degraded | Listed with the broken workload that the Application manages. Without one it is a note |
@@ -332,6 +332,9 @@ Everything else is left alone, because `False` is often the good answer, such as
 
 - Objects of one kind with the same reason are one line, with a count, up to five names and the
   oldest time. The oldest one comes first.
+- No line for objects that are switched off, such as a halted virtual machine, or a database with
+  0 instances. The same goes for objects on standby, and for those that wait for an approval.
+  A condition that says that the settings do not apply still counts.
 - No line for objects that are finished, paused, suspended or being deleted. An object whose
   reason is a word such as `Creating` gets one hour.
 - If a custom resource and one of its parts are both not ready, only the part is listed. A part
@@ -340,12 +343,44 @@ Everything else is left alone, because `False` is often the good answer, such as
 - Kinds without a `status` subresource are not read. Gateway, HTTPRoute and Certificate are
   checked with the traffic from outside, and Flux and Argo CD as updates.
 
+A list that the API server does not answer is asked for once per scan and not again for each
+workload. A request ends after 75 seconds, and the read of a log after 15 seconds. The scan then
+names what is missing.
+
 A scan stops after 2000 objects of one kind, 10000 objects in total or 20 seconds. It says so
 when that happens. It asks for at most 8 kinds at the same time.
 
 [deploy/rbac.yaml](../deploy/rbac.yaml) grants no custom resources, because it cannot know your
 operators. [deploy/rbac-custom-resources.yaml](../deploy/rbac-custom-resources.yaml) is an
 example that you can fit to them. What the account may not read is one line of the scan.
+
+#### Restarted once
+
+A container can crash once, start again and work since then. Nothing is broken then, so it is no
+problem of the scan. It gets a line below the problems:
+
+```
+$ kubetective scan
+nothing is broken (1 pods checked)
+
+restarted once, and not broken now: 1 workload(s):
+
+  deployment/prod/once
+    Container app of pod/prod/once-abc12-x1 restarted once, 4 minutes ago (Error, exit code 1). It runs and is ready since then. Before that it logged: "ERROR: first start"
+    details: kubetective investigate deployment/once -n prod
+...
+```
+
+- The container has to be ready and up for a minute or more. Until then it counts as broken.
+- With a second restart it counts as broken. That is how a crash loop begins.
+- If something around it is still broken, it is a problem with the severity WARNING. An example is
+  a service that it needs and that has no endpoints.
+- They are no members of a [group](#what-broken-workloads-have-in-common), and they do not count as
+  healthy pods in its numbers. A group about a node says how many workloads there restarted once. If
+  many of them ran on one node and few elsewhere, a note names that node.
+- The scan investigates and shows five of these workloads. It posts nothing to Slack for them alone.
+- `investigate` says the same in a NOTE. When it knows the cause, such as an OOM kill, it names the
+  cause with the severity WARNING.
 
 ### Risks
 
@@ -410,7 +445,8 @@ Repair the Service first. If that takes too long, a person who may change the cl
 objects that it matches. Pods can then start that break your policies, or that miss an injected
 sidecar. Deleting the webhook has the same effect, and it is harder to undo.
 
-Not seen: a webhook with a `url` instead of a Service, a webhook whose pods are ready but answer with
+Not seen: a webhook with a `url` instead of a Service, a webhook whose Service has no selector and
+no Endpoints object (its addresses can be in an EndpointSlice, which is not read), a webhook whose pods are ready but answer with
 an error, and an expired certificate that the webhook itself serves, when cert-manager does not
 manage it. If the API server names one of these problems in an event, the investigation
 shows it.
@@ -613,6 +649,14 @@ earlier scan did not report. An update that fails for a new reason is not a new 
 is one again when it went in and its workload does not get healthy. [scheduled-scan.yaml](../deploy/scheduled-scan.yaml) runs
 it every ten minutes in the cluster. It uses `-A`, so it fails when it may not read all
 namespaces.
+
+**After an update from v1.6.** A scan of v1.6 did not look for failed updates, custom resources and
+risks. The first scan with the old file counts those that it finds as known, because they can be
+weeks old. It posts one line that says how many there are:
+
+```
+this version also looks for failed updates, custom resources that are not ready, and risks. It found 30, 1 and 1 of them. They count as known from now on, because they can be old. To see them, scan once without --state
+```
 
 More evidence sources are optional. If a source is missing, the report lists
 it under EVIDENCE GAPS.
@@ -1077,8 +1121,9 @@ would say so too. A pod in `CrashLoopBackOff` alone does not say why. NEXT still
 If several workloads on one node have the same symptom, a [scan](#what-a-scan-finds) gives none of
 them to its owner. If they are in a [group](#what-broken-workloads-have-in-common), such as a node or
 a zone, each of them has the answer of the group, and the group is the only place that says where to
-look. Two of them are too few for a comparison. Then a note under the list names the node. A
-workload whose own facts name another cause keeps its answer.
+look. Two of them are too few for a comparison. Then a note under the list names the node. Workloads
+that restarted once and are ready again count for that note too. A workload whose own facts name
+another cause keeps its answer.
 
 **Not visible** lists what the answer could not take into account. No collector reads the control
 plane. The report says so only when the answer is platform or unclear and the control plane could
@@ -1193,8 +1238,9 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
   include your custom resources. Add the groups you use.
 - A scan knows a custom resource by its conditions. An operator that reports its state in
   another way, such as only in `status.phase`, is not seen.
-- Argo CD does not say since when an Application is `OutOfSync`. The end of the last sync is
-  used, so the time in the report can be too early.
+- The sync windows of an Argo CD project are not read. An Application that automated sync should
+  have changed and did not is a note, not a problem. So automated sync that stopped for another
+  reason is only a note too. Argo CD does not say since when an Application differs from Git.
 - A Job in a queue is recognised by the label of Kueue or by `spec.managedBy`. Other queue
   systems that suspend a Job without a mark look like a person did it.
 - Causes that only the log names need the log. With `--no-logs`, `scan` and `investigate` say
@@ -1211,13 +1257,13 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 The scenario suite runs on every commit:
 
 ```
-125/125 scenarios passed
+126/126 scenarios passed
 mutation gate: 100/100 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    125/125 verdicts held under 500 irrelevant observations
+noise gate:    126/126 verdicts held under 500 irrelevant observations
 calibration:   119 ground-truth points (0 incorrect), accuracy 100%
 ```
 
-67 scenarios were recorded on a real cluster, with faults put there on purpose. The
+68 scenarios were recorded on a real cluster, with faults put there on purpose. The
 analyzers were written with the scenarios in view, so the 100% says that known bugs are
 fixed. It is not a measure of new incidents. For that there are three tests, where the
 engine saw the incidents for the first time:

@@ -24,6 +24,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/recommend"
 	"github.com/GlediLami/kubetective/internal/redact"
+	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/internal/score"
 	"github.com/GlediLami/kubetective/internal/together"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -115,10 +116,18 @@ type Result struct {
 	PodsScanned int    `json:"pods_scanned"`
 	// Skipped counts broken workloads beyond Options.Max.
 	Skipped int `json:"skipped,omitempty"`
+	// Restarted are workloads that crashed once and are fine since then. They are not
+	// broken, so they are no items.
+	Restarted        []Item `json:"restarted,omitempty"`
+	RestartedSkipped int    `json:"restarted_skipped,omitempty"`
+	KnownRestarted   int    `json:"known_restarted,omitempty"`
 	// Known counts broken workloads that an earlier scan reported (Options.State).
 	Known int `json:"known,omitempty"`
 	// KnownRisks counts risks that an earlier scan reported (Options.State).
 	KnownRisks int `json:"known_risks,omitempty"`
+	// CaughtUp counts what this scan marked as known without a report, because the
+	// state file is from a version that did not look for it. A note says so.
+	CaughtUp int `json:"caught_up,omitempty"`
 	// Namespace is the one that was scanned. Empty means all of them.
 	Namespace string `json:"namespace,omitempty"`
 	// Notice says that the scan covers less than was asked for.
@@ -150,11 +159,11 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 		opt.Since = 30 * time.Minute
 	}
 	opt.seen = &seen{}
-	items, total, err := broken(ctx, client, opt)
+	items, once, total, err := broken(ctx, client, opt)
 	notice := ""
 	if apierrors.IsForbidden(err) && opt.Namespace == "" && opt.Fallback != "" {
 		opt.Namespace, opt.seen = opt.Fallback, &seen{}
-		if items, total, err = broken(ctx, client, opt); apierrors.IsForbidden(err) {
+		if items, once, total, err = broken(ctx, client, opt); apierrors.IsForbidden(err) {
 			return nil, fmt.Errorf("this account may not list pods in all namespaces, and not in namespace %s either. Name one that you may read: kubetective scan -n <namespace>. To see what is missing: kubetective doctor -n <namespace> (%w)", opt.Namespace, err)
 		}
 		notice = narrowedTo(opt.Namespace)
@@ -187,8 +196,13 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 		return nil, err
 	}
 	updates, custom := others.updates, others.custom
-	all := items // the known ones too, for what they have in common
+	all := slices.Clone(items) // the known ones too, for what they have in common
+	res.addRestarted(once, items, opt)
 	if opt.State != nil {
+		var note string
+		if note, res.CaughtUp = opt.State.catchUp(updates, custom, risks, opt.Now); note != "" {
+			res.Notes = append([]string{note}, res.Notes...)
+		}
 		known := [3]int{}
 		items, known[0] = opt.State.fresh(items, opt.Now)
 		updates, known[1] = opt.State.fresh(updates, opt.Now)
@@ -201,14 +215,14 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, parallel)
-	for i := range res.Items {
+	for _, it := range slices.Concat(pointers(res.Items), pointers(res.Restarted)) {
 		wg.Add(1)
 		go func(it *Item) {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			diagnose(ctx, inv, it, opt)
-		}(&res.Items[i])
+		}(it)
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
@@ -217,11 +231,16 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	for i := range res.Items {
 		res.uncheck(res.Items[i].unread...)
 	}
+	for i := range res.Restarted {
+		res.uncheck(res.Restarted[i].unread...)
+	}
+	all = append(all, res.moveBroken()...)
 	common := findGroups(ctx, client, opt, all, res.Items, res)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	res.Notes = append(res.Notes, shareNode(res.Items, common)...)
+	res.Notes = append(res.Notes, shareNode(slices.Concat(pointers(res.Items), pointers(res.Restarted)), common)...)
+	res.Notes = append(res.Notes, restartsOnNode(opt, res.Restarted, common, res.Notes)...)
 	res.Items = foldMissing(res.Items)
 	groups := customItems(foldNamed(res.Items, custom))
 	n := min(len(groups), opt.Max)
@@ -236,6 +255,14 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	return res, nil
 }
 
+func pointers(items []Item) []*Item {
+	out := make([]*Item, len(items))
+	for i := range items {
+		out[i] = &items[i]
+	}
+	return out
+}
+
 func (r *Result) skip(items []Item) {
 	r.Skipped += len(items)
 	for _, it := range items {
@@ -243,22 +270,23 @@ func (r *Result) skip(items []Item) {
 	}
 }
 
-// broken groups the unhealthy pods by workload, the widest failure first.
-func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]Item, int, error) {
+// broken groups the unhealthy pods by workload, the widest failure first. once are
+// the workloads that are fine again after one restart.
+func broken(ctx context.Context, client kubernetes.Interface, opt Options) (failing, once []Item, total int, err error) {
 	type group struct {
 		Item
 		worst   int // symptom rank of the pod to investigate
 		now     int // pods failing inside the window
 		old     int // pods that failed before it
 		healthy int
+		once    *Item // a pod that is fine again
 	}
 	groups := map[string]*group{}
 	stuck := map[string]*Item{} // deletions that do not finish, by workload
-	total := 0
 	for next := ""; ; {
 		list, err := client.CoreV1().Pods(opt.Namespace).List(ctx, metav1.ListOptions{Limit: pageSize, Continue: next})
 		if err != nil {
-			return nil, 0, fmt.Errorf("list pods: %w", err)
+			return nil, nil, 0, fmt.Errorf("list pods: %w", err)
 		}
 		for i := range list.Items {
 			p := &list.Items[i]
@@ -286,11 +314,15 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]It
 			}
 			reason, old := problem(p, opt)
 			if !old {
-				opt.seen.pod(p, w, reason != "")
+				opt.seen.pod(p, w, reason)
 			}
 			rank := 3
 			switch {
-			case reason == "":
+			case reason == "" || strings.HasPrefix(reason, restartedOnce):
+				if reason != "" && g.once == nil {
+					g.once = &Item{Type: TypeWorkload, Target: w, Symptom: reason, pod: model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name}}
+					g.once.key = restartedKey(*g.once)
+				}
 				g.healthy++
 				g.PodsTotal++
 				continue
@@ -325,6 +357,10 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]It
 			g.Pods = g.now
 		case g.old > 0 && g.healthy == 0:
 			g.Pods, g.PodsTotal = g.old, g.old
+		case g.once != nil && stuck[g.Target.String()] == nil:
+			g.once.PodsTotal = g.PodsTotal
+			once = append(once, *g.once)
+			continue
 		default:
 			continue
 		}
@@ -340,7 +376,8 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]It
 		}
 		return out[i].Target.String() < out[j].Target.String()
 	})
-	return out, total, nil
+	sort.Slice(once, func(i, j int) bool { return once[i].Target.String() < once[j].Target.String() })
+	return out, once, total, nil
 }
 
 // restarted starts the symptom of a pod that is up again after a crash.
@@ -363,13 +400,17 @@ func problem(p *corev1.Pod, opt Options) (reason string, old bool) {
 	// Up or starting again, after a crash inside the window.
 	for _, s := range p.Status.ContainerStatuses {
 		if t := s.LastTerminationState.Terminated; t != nil && t.Reason != "Completed" && t.FinishedAt.After(start) {
-			if t.Reason == "" {
-				return fmt.Sprintf("%sexit code %d", restarted, t.ExitCode), false
+			why := t.Reason
+			if why == "" {
+				why = fmt.Sprintf("exit code %d", t.ExitCode)
 			}
-			return restarted + t.Reason, false
+			if !settled(s, opt.Now) {
+				return restarted + why, false
+			}
+			reason = restartedOnce + why
 		}
 	}
-	return "", false
+	return reason, false
 }
 
 // since is when the pod started to be not ready.
@@ -400,9 +441,16 @@ func failedAt(p *corev1.Pod) time.Time {
 }
 
 func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) {
+	var res *api.InvestigationResult
+	defer func() {
+		if strings.HasPrefix(it.Symptom, restartedOnce) {
+			it.inPast(res)
+		}
+	}()
 	it.Severity, it.Status = model.SevHigh, model.StatusUnknown
 	it.Cause = "unknown (" + it.Symptom + ")"
-	res, err := inv.Investigate(ctx, &api.InvestigationRequest{
+	var err error
+	res, err = inv.Investigate(ctx, &api.InvestigationRequest{
 		Target: it.pod,
 		Window: api.Window{Start: opt.Now.Add(-opt.Since), End: opt.Now},
 		// The log line can decide between two causes, so without it a scan and
@@ -484,11 +532,22 @@ func (r *Result) WithoutLogs() *Result {
 			it.Cause = it.noLog
 		}
 	}
+	out.Restarted = slices.Clone(r.Restarted)
+	for i := range out.Restarted {
+		out.Restarted[i].Cause = out.Restarted[i].noLog
+	}
 	return &out
 }
 
-// Text writes the ranking for a terminal.
+// Text writes the ranking for a terminal. Operators write reasons and messages, so
+// nothing in it can be what a terminal acts on.
 func (r *Result) Text(w io.Writer) {
+	var b strings.Builder
+	r.text(&b)
+	_, _ = io.WriteString(w, report.Visible(b.String()))
+}
+
+func (r *Result) text(w io.Writer) {
 	r.head(w, "%s\n")
 	if len(r.Items) == 0 {
 		if r.Known > 0 {
@@ -496,6 +555,7 @@ func (r *Result) Text(w io.Writer) {
 		} else {
 			fmt.Fprintf(w, "nothing is broken (%d pods checked)\n", r.PodsScanned)
 		}
+		r.restarted(w)
 		r.risks(w)
 		r.notes(w)
 		return
@@ -528,9 +588,10 @@ func (r *Result) Text(w io.Writer) {
 	if r.Known > 0 {
 		fmt.Fprintf(w, "\n%d known problem(s) not shown\n", r.Known)
 	}
-	if len(r.Risks)+r.KnownRisks == 0 {
+	if len(r.Risks)+r.KnownRisks+len(r.Restarted) == 0 {
 		fmt.Fprintln(w)
 	}
+	r.restarted(w)
 	r.risks(w)
 	r.notes(w)
 }
@@ -601,10 +662,11 @@ func (it Item) line() string {
 	if it.Error != "" {
 		return "could not be investigated: " + it.Error
 	}
+	cause := strings.Join(strings.Fields(it.Cause), " ") // a line break could look like the next item
 	if it.Confidence > 0 {
-		return fmt.Sprintf("%s (%.0f%%)", it.Cause, it.Confidence*100)
+		return fmt.Sprintf("%s (%.0f%%)", cause, it.Confidence*100)
 	}
-	return it.Cause
+	return cause
 }
 
 // who is who has to act, in a few words, or "" when the investigation failed.
@@ -640,6 +702,12 @@ func (it Item) command() string {
 // Markdown writes the ranking as a table. esc must make a string safe for a
 // table cell.
 func (r *Result) Markdown(w io.Writer, esc func(string) string) {
+	var b strings.Builder
+	r.markdown(&b, esc)
+	_, _ = io.WriteString(w, report.Visible(b.String()))
+}
+
+func (r *Result) markdown(w io.Writer, esc func(string) string) {
 	r.head(w, "**%s.**\n\n")
 	if len(r.Items) == 0 {
 		if r.Known > 0 {
@@ -648,6 +716,7 @@ func (r *Result) Markdown(w io.Writer, esc func(string) string) {
 			fmt.Fprintf(w, "Nothing is broken (%d pods checked).\n", r.PodsScanned)
 		}
 		fmt.Fprintln(w)
+		r.mdRestarted(w, esc)
 		r.mdRisks(w, esc)
 		r.mdNotes(w)
 		return
@@ -669,6 +738,7 @@ func (r *Result) Markdown(w io.Writer, esc func(string) string) {
 		fmt.Fprintf(w, "\n%d more not investigated.\n", r.Skipped)
 	}
 	fmt.Fprintln(w)
+	r.mdRestarted(w, esc)
 	r.mdRisks(w, esc)
 	r.mdNotes(w)
 }

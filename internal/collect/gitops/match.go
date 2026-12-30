@@ -44,7 +44,7 @@ func (m match) payload(p map[string]any) map[string]any {
 }
 
 func argocdMatch(app *unstructured.Unstructured, objects []*object) match {
-	listed, _, _ := unstructured.NestedSlice(app.Object, "status", "resources")
+	listed := sliceAt(app, "status", "resources")
 	m := match{by: "status.resources"}
 	if len(listed) == 0 {
 		m.by = "tracking"
@@ -62,13 +62,13 @@ func appKey(app *unstructured.Unstructured) string { return app.GetNamespace() +
 // unclear is no key of an application, so an object with it matches none.
 const unclear = "?"
 
-// trackingApp finds the application that the mark of Argo CD on an object names,
+// tracking finds the application that the mark of Argo CD on an object names,
 // or "" without one. The list of the application has to agree, if it has one: a
 // mark can be left over, or come from an Argo CD in another cluster.
 //
 // The label app.kubernetes.io/instance does not count: Helm charts set it too, to
 // a release name. Where Argo CD tracks with it, status.resources has the answer.
-func trackingApp(o *object, apps []unstructured.Unstructured) string {
+func (x *appIndex) tracking(o *object) string {
 	name := o.labels[instanceLabel]
 	if id := strings.SplitN(o.annotations[trackingID], ":", 3); len(id) == 3 {
 		// <app>:<group>/<kind>:<namespace>/<name>. Operators copy annotations,
@@ -80,9 +80,8 @@ func trackingApp(o *object, apps []unstructured.Unstructured) string {
 		}
 	}
 	var here, away []string
-	for i := range apps {
-		app := &apps[i]
-		listed, _, _ := unstructured.NestedSlice(app.Object, "status", "resources")
+	for _, app := range x.byName[name] {
+		listed := sliceAt(app, "status", "resources")
 		if !instanceNamed(app, name) || len(listed) > 0 && entryOf(listed, o) == nil {
 			continue
 		}
@@ -130,7 +129,7 @@ func otherCluster(u *unstructured.Unstructured) bool {
 
 func fluxMatch(u *unstructured.Unstructured, objects []*object) match {
 	m := match{by: "status.inventory"}
-	entries, _, _ := unstructured.NestedSlice(u.Object, "status", "inventory", "entries")
+	entries := sliceAt(u, "status", "inventory", "entries")
 	for _, o := range objects {
 		for _, x := range entries {
 			e, _ := x.(map[string]any)

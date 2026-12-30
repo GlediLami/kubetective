@@ -66,16 +66,23 @@ func lookBeyond(ctx context.Context, client kubernetes.Interface, opt Options, i
 	custom.causes(all)
 	custom.explained(items, meta, all)
 	out.custom = custom.faults
-	out.updates = updateItems(updates, items, meta, out, opt, res)
+	out.updates = updateItems(ctx, updates, items, meta, out, opt, res)
 	return out, nil
 }
 
 // updateItems makes a line for each failed update that nothing else explains.
-func updateItems(us *gitops.Updates, items []Item, meta map[string]objectMeta, seen *beyond, opt Options, res *Result) []Item {
-	managed := func(u gitops.Update, it *Item) bool {
-		m := meta[it.Target.String()]
-		return it.Type == TypeWorkload && us.Manages(u, gitops.Workload{ResourceRef: it.Target, Labels: m.labels, Annotations: m.annotations})
+func updateItems(ctx context.Context, us *gitops.Updates, items []Item, meta map[string]objectMeta, seen *beyond, opt Options, res *Result) []Item {
+	managers := map[string]map[model.ResourceRef]bool{}
+	for i := range items {
+		if ctx.Err() != nil {
+			return nil // Run reports it
+		}
+		if it := &items[i]; it.Type == TypeWorkload {
+			m := meta[it.Target.String()]
+			managers[it.Target.String()] = us.Managers(gitops.Workload{ResourceRef: it.Target, Labels: m.labels, Annotations: m.annotations})
+		}
 	}
+	managed := func(u gitops.Update, it *Item) bool { return managers[it.Target.String()][u.Ref] }
 	var out []Item
 	for _, f := range us.Failing {
 		fact := f.Fact(opt.Now)
@@ -123,6 +130,11 @@ func updateItems(us *gitops.Updates, items []Item, meta map[string]objectMeta, s
 	note("Argo CD calls these Degraded, and no broken workload of this scan belongs to them: %s", alone)
 	note("suspended, so no update goes in: %s", names(us.Suspended))
 	note("OutOfSync, and not set to sync that by itself: %s", names(us.Drifted))
+	var held []string
+	for _, u := range us.Held {
+		held = append(held, fmt.Sprintf("%s (differs from Git since some time after its last sync, %s, %s ago)", u.Ref, u.LastSync.UTC().Format("2006-01-02 15:04 UTC"), analyze.Age(opt.Now.Sub(u.LastSync))))
+	}
+	note("automated sync is on, and a newer revision of Git did not go in. A sync window of the project is one possible reason: %s", held)
 	note("Flux cannot fetch these, and nothing uses them: %s", names(us.Unused))
 	return out
 }

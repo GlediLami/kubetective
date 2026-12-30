@@ -100,7 +100,7 @@ func Execute() {
 	currentSettings, serr = config.LoadSettings()
 	if serr != nil {
 		settingsLoadErr = serr
-		fmt.Fprintln(os.Stderr, "note: kubetective.yaml:", serr)
+		fmt.Fprintln(visible{os.Stderr}, "note: kubetective.yaml:", serr)
 	} else if _, statErr := os.Stat(config.SettingsPath()); os.IsNotExist(statErr) {
 		settingsMissing = true
 	}
@@ -127,11 +127,11 @@ func Execute() {
 		var ex *exitError
 		if errors.As(err, &ex) {
 			if ex.err != nil {
-				fmt.Fprintln(os.Stderr, "error:", ex.err)
+				printError(os.Stderr, ex.err)
 			}
 			os.Exit(ex.code)
 		}
-		fmt.Fprintln(os.Stderr, "error:", err)
+		printError(os.Stderr, err)
 		os.Exit(1)
 	}
 }
@@ -416,7 +416,7 @@ func newInvestigateCmd() *cobra.Command {
 				return err
 			}
 			if format != "text" {
-				return gate.finish(render(cmd.OutOrStdout(), format, details, res), res)
+				return gate.finish(render(textOut(cmd), format, details, res), res)
 			}
 			// Optional AI synthesis: digest-only, validated, never
 			// authoritative - the engine's verdicts stand alone.
@@ -445,12 +445,12 @@ func newInvestigateCmd() *cobra.Command {
 				if xerr != nil {
 					// Graceful degradation: the deterministic verdict stands
 					// alone; the AI layer is optional.
-					fmt.Fprintln(os.Stderr, "note: AI synthesis unavailable:", xerr)
+					fmt.Fprintln(textErr(cmd), "note: AI synthesis unavailable:", xerr)
 				} else {
 					explanation = exp
 				}
 			}
-			return gate.finish(renderReport(cmd.OutOrStdout(), details, choice.forTerminal(res), explanation), res)
+			return gate.finish(renderReport(textOut(cmd), details, choice.forTerminal(res), explanation), res)
 		}),
 	}
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "kubernetes namespace")
@@ -545,7 +545,7 @@ func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, sin
 		}
 		secret := config.FirstNonEmpty(os.Getenv("KUBETECTIVE_WEBHOOK_SECRET"), st.WebhookSecret)
 		if werr := notify.Send(ctx, url, secret, n); werr != nil {
-			fmt.Fprintf(os.Stderr, "note: webhook notification failed: %v\n", werr)
+			fmt.Fprintf(visible{os.Stderr}, "note: webhook notification failed: %v\n", werr)
 		}
 	}
 	return res, nil
@@ -578,10 +578,10 @@ same result.`,
 				return err
 			}
 			res.Meta.RecordID, res.Meta.Cluster = args[0], namedCluster(inc.Meta.ClusterID)
-			rerr := render(cmd.OutOrStdout(), format, details, res)
+			rerr := render(textOut(cmd), format, details, res)
 			if rerr == nil && format == "text" && res.Meta.Cluster != "" {
 				// The record does not hold the context, so the commands cannot name it.
-				fmt.Fprintf(cmd.OutOrStdout(), "CLUSTER: %s. The commands above use the current context, so check that it is this one.\n", report.Visible(res.Meta.Cluster))
+				fmt.Fprintf(textOut(cmd), "CLUSTER: %s. The commands above use the current context, so check that it is this one.\n", report.Visible(res.Meta.Cluster))
 			}
 			return gate.finish(rerr, res)
 		}),
@@ -632,9 +632,9 @@ While you write an analyzer, run only its scenarios and look at the evidence:
 				return err
 			}
 			if verbose {
-				renderEvidence(cmd.OutOrStdout(), suite)
+				renderEvidence(textOut(cmd), suite)
 			}
-			return renderBenchmark(suite, adopt)
+			return renderBenchmark(textOut(cmd), suite, adopt)
 		},
 	}
 	cmd.Flags().StringVar(&scenariosDir, "scenarios", "scenarios", "directory containing benchmark scenarios")
@@ -700,7 +700,7 @@ Exits 1 when anything is broken; warnings never fail the command.
 				},
 			})
 			choice.inReport(&rep)
-			return renderDoctor(&rep)
+			return renderDoctorReport(textOut(cmd), &rep)
 		},
 	}
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "kubeconfig path to check (default: KUBECONFIG or ~/.kube/config)")
@@ -718,7 +718,7 @@ func newVersionCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if short || format == "" {
-				fmt.Fprintln(cmd.OutOrStdout(), engine.Version)
+				fmt.Fprintln(textOut(cmd), engine.Version)
 				return nil
 			}
 			if format != "json" {

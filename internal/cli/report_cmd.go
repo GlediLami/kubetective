@@ -75,7 +75,7 @@ read the file, open the link and attach the file yourself.
 				return err
 			}
 
-			w := cmd.OutOrStdout()
+			w := textOut(cmd)
 			fmt.Fprint(w, rep.String())
 			if a, b := verdictOf(before), verdictOf(after); a != b {
 				fmt.Fprintf(w, "\nNote: without the names the answer is %q and no longer %q. Say so in the report.\n", b, a)

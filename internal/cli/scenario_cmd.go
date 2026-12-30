@@ -78,7 +78,7 @@ gets wrong is worth more to the suite than one it gets right.
   kubetective scenario new ./record.jsonl --name cert-expiry --dir scenarios`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			w := cmd.OutOrStdout()
+			w := textOut(cmd)
 			src := args[0]
 
 			store := record.NewDefaultStore()

@@ -5,6 +5,7 @@ package together
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
@@ -153,16 +154,7 @@ func admission(claim, ns string) *Cause {
 // pull blames the registry only when it did not answer. An image that is missing
 // or refused says nothing about another image of the same registry.
 func pull(res *api.InvestigationResult, top *model.Hypothesis) *Cause {
-	image := ""
-	for _, o := range res.Observations {
-		if o.Kind != "container.waiting" || o.Payload["context"] == true {
-			continue
-		}
-		if reason, _ := o.Payload["reason"].(string); strings.Contains(reason, "Image") || reason == "RegistryUnavailable" {
-			image, _ = o.Payload["image"].(string)
-			break
-		}
-	}
+	image := pulledImage(res.Observations)
 	if image == "" {
 		return nil
 	}
@@ -180,6 +172,25 @@ func pull(res *api.InvestigationResult, top *model.Hypothesis) *Cause {
 		return &Cause{Kind: Image, Name: image, Problem: p, Text: "the registry refuses the pull of " + image, Next: "check the pull secret for " + RegistryOf(image)}
 	}
 	return nil
+}
+
+// pulledImage is the image of the container that waits for one. The state of a
+// container does not name it, its spec does.
+func pulledImage(obs []model.Observation) string {
+	i := slices.IndexFunc(obs, func(o model.Observation) bool {
+		reason, _ := o.Payload["reason"].(string)
+		return o.Kind == "container.waiting" && o.Payload["context"] != true && (strings.Contains(reason, "Image") || reason == "RegistryUnavailable")
+	})
+	if i < 0 {
+		return ""
+	}
+	for _, o := range obs {
+		if o.Kind == "container.spec" && o.Resource == obs[i].Resource && o.Payload["container"] == obs[i].Payload["container"] {
+			image, _ := o.Payload["image"].(string)
+			return image
+		}
+	}
+	return ""
 }
 
 // RegistryOf is the host of an image, by the rules of the container runtimes.

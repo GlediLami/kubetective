@@ -83,12 +83,12 @@ complete by construction.
 				}
 			}
 
-			fmt.Fprint(cmd.OutOrStdout(), report.String())
-			fmt.Fprintf(cmd.OutOrStdout(), "\nwrote %s\n", dest)
-			fmt.Fprintf(cmd.OutOrStdout(),
+			fmt.Fprint(textOut(cmd), report.String())
+			fmt.Fprintf(textOut(cmd), "\nwrote %s\n", dest)
+			fmt.Fprintf(textOut(cmd),
 				"review it before sharing: free-text scrubbing is pattern-based, not exhaustive.\n")
 			if keepMessages {
-				fmt.Fprintf(cmd.OutOrStdout(),
+				fmt.Fprintf(textOut(cmd),
 					"warning: --keep-messages left every message intact; secrets in log or event text were NOT removed.\n")
 			}
 			return nil

@@ -149,7 +149,7 @@ function roleOf(o) {
   const p = o.payload || {};
   // The state of the workload counts, if the tool gives it. The app holds more than that.
   const health = p.workload_health || p.health;
-  if (o.kind === "gitops.update") return ["failed", "waiting", "out-of-sync"].includes(p.state) ? "broke" : "changed";
+  if (o.kind === "gitops.update") return ["failed", "waiting"].includes(p.state) ? "broke" : "changed";
   if (o.kind === "gitops.state") return !p.context && (health === "Degraded" || health === "Missing" || health === "Failed") ? "broke" : "changed";
   if (CHANGES.has(o.kind)) return "changed";
   switch (o.kind) {
@@ -725,7 +725,8 @@ function drawScan() {
         h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, own ? "Workload" : "What"), h("th", {}, "Cause"), h("th", {}, "Who acts"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),
         h("tbody", {}, items.map((x) => h("tr", {}, h("td", {}, sevIcon(x.severity)), h("td", { class: "what" }, h("strong", {}, x.target.name), h("br"), h("span", { class: "row-age" }, x.target.namespace ? `${x.target.kind} in ${x.target.namespace}` : x.target.kind)), h("td", { class: "say" }, x.error || x.cause || x.symptom, inGroup(x) >= 0 ? h("div", { class: "row-age" }, `Belongs to ${letter(inGroup(x))}.`) : null, context(x) ? h("div", { class: "row-age" }, context(x)) : null), h("td", { title: x.who?.reason }, x.who ? whoText(x.who) : ""),
           h("td", { class: "num" }, x.pods_total ? `${x.pods_failing} of ${x.pods_total}` : "None"), h("td", { class: "num" }, x.dependents || 0), h("td", { class: "num" }, x.confidence ? pct(x.confidence) : "None"), h("td", {}, x.type === "custom-resource" ? null : h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(x.target), e.currentTarget) }, "Investigate"))))))))
-        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)), ...riskPart(r.risks || []), ...gaps].filter(Boolean));
+        : note("Nothing is broken", h("p", {}, `${r.pods_scanned} pods checked.`)),
+        ...(r.restarted?.length ? [part("Restarted once", "Not broken now", h("div", {}, ...r.restarted.map((x) => h("p", {}, h("strong", {}, refText(x.target)), `: ${x.cause}`))))] : []), ...riskPart(r.risks || []), ...gaps].filter(Boolean));
     } catch (e) { out.replaceChildren(note("The scan did not finish", h("p", {}, e.message))); }
     btn.disabled = false; btn.textContent = "Scan the cluster";
   };

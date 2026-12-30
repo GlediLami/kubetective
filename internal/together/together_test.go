@@ -15,8 +15,13 @@ func result(cat model.HypothesisCategory, id, claim string, score float64, obs .
 	}
 }
 
-func waiting(image string) model.Observation {
-	return model.Observation{Kind: "container.waiting", Payload: map[string]any{"reason": "ImagePullBackOff", "image": image}}
+// waiting has the two facts of the collector: the state does not name the image.
+func waiting(image string) []model.Observation {
+	return []model.Observation{
+		{Kind: "container.spec", Payload: map[string]any{"container": "sidecar", "image": "quay.io/other:1"}},
+		{Kind: "container.spec", Payload: map[string]any{"container": "app", "image": image}},
+		{Kind: "container.waiting", Payload: map[string]any{"container": "app", "reason": "ImagePullBackOff"}},
+	}
 }
 
 func TestOf(t *testing.T) {
@@ -32,9 +37,9 @@ func TestOf(t *testing.T) {
 		"webhook is silent":       {result(model.CatCreateBlocked, "x", "Pods cannot be created: the admission webhook check.example.com does not answer", 0.9), "admission/check.example.com"},
 		"quota has its namespace": {result(model.CatCreateBlocked, "x", "Pods cannot be created: the quota compute is used up (requested 1)", 0.9), "admission/prod/compute"},
 		"another refusal":         {result(model.CatCreateBlocked, "x", "Pods cannot be created: serviceaccount \"x\" not found", 0.9), ""},
-		"missing image":           {result(model.CatImage, "x", "Image pull failure: manifest unknown: not found", 0.9, waiting("ghcr.io/a/b:1")), "image/ghcr.io/a/b:1"},
-		"registry is silent":      {result(model.CatImage, "x", "Image pull failure: dial tcp: lookup ghcr.io: i/o timeout", 0.9, waiting("ghcr.io/a/b:1")), "registry/ghcr.io"},
-		"no message about why":    {result(model.CatImage, "x", "Image pull failure: ImagePullBackOff (Back-off pulling image)", 0.9, waiting("ghcr.io/a/b:1")), ""},
+		"missing image":           {result(model.CatImage, "x", "Image pull failure: manifest unknown: not found", 0.9, waiting("ghcr.io/a/b:1")...), "image/ghcr.io/a/b:1"},
+		"registry is silent":      {result(model.CatImage, "x", "Image pull failure: dial tcp: lookup ghcr.io: i/o timeout", 0.9, waiting("ghcr.io/a/b:1")...), "registry/ghcr.io"},
+		"no message about why":    {result(model.CatImage, "x", "Image pull failure: ImagePullBackOff (Back-off pulling image)", 0.9, waiting("ghcr.io/a/b:1")...), ""},
 		"pressure":                {result(model.CatNode, "nodepressure.node-7", "Node node-7 is under pressure (DiskPressure)", 0.9), "node/node-7"},
 		"disk of a node":          {result(model.CatStorage, "diskfull.x", "The disk of node node-7 is full. The application writes to the emptyDir volume tmp, which is on that disk", 0.9), "node/node-7"},
 		"volume":                  {result(model.CatStorage, "diskfull.x", "The volume of PersistentVolumeClaim data (10Gi) is full", 0.9), "volume/prod/data"},

@@ -260,7 +260,7 @@ func TestCommandsForAnotherContext(t *testing.T) {
 	}
 
 	t.Setenv("KUBECONFIG", "")
-	check("kubectl --kubeconfig "+kubeconfig+" --context staging rollout", "investigate", brokenPod, "--context", "staging", "--kubeconfig", kubeconfig)
+	check("kubectl --kubeconfig "+shellQuote(kubeconfig)+" --context staging rollout", "investigate", brokenPod, "--context", "staging", "--kubeconfig", kubeconfig)
 }
 
 // A record does not hold the context. It names the cluster when somebody named it.

@@ -28,7 +28,7 @@ how many answers were right, unclear and wrong. An answer that is `unclear` wher
 side is allowed. A wrong side fails the gate, also in an advisory scenario:
 
 ```
-who acts:      101 right, 24 unclear, 0 wrong (only wrong ones fail the gate)
+who acts:      102 right, 24 unclear, 0 wrong (only wrong ones fail the gate)
 ```
 
 The mutation gate is the one worth explaining. A suite where every scenario
@@ -78,9 +78,9 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (125)
+## Current suite (126)
 
-**From a live cluster (67).** Recorded on real kind clusters with real kubelet
+**From a live cluster (68).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
 
 | Scenario | What it is | Engine 1.0 | Engine 1.1 |
@@ -176,6 +176,10 @@ of the first run.
 | `live-readiness-gate` | The controller that sets the condition of the readiness gate does not do it. | wrong (1.6) |
 | `live-job-suspended` | spec.suspend is true. | wrong (1.6) |
 | `live-unrelated-custom-resource` | The variable DATABASE_URL is not set. | right (1.6) |
+
+One is from the test of version 1.6.1 on a kind cluster: `live-restarted-once`. The container ended
+once with an error, and the pod is ready since then. The verdict was wrong at first, "something is
+broken".
 
 Two are from a kind cluster with Kueue, made for version 1.6.1: `live-kueue-queue-missing` (the
 LocalQueue does not exist) and `live-kueue-exceeds-max-quota` (the Job asks for more than the whole

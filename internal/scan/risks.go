@@ -54,6 +54,9 @@ type Risk struct {
 
 func (k Risk) key() string { return "risk/" + k.Kind + "/" + k.Target.String() + "/" + k.Webhook }
 
+// stateKey has the urgency, so a risk that gets more urgent is new again.
+func (k Risk) stateKey() string { return k.key() + "/" + string(k.Urgency) }
+
 // findRisks reads the webhooks and certificates. It only names those that need a
 // look.
 func findRisks(ctx context.Context, client kubernetes.Interface, opt Options) ([]Risk, []string) {
@@ -191,7 +194,7 @@ func (it Item) isBehind(refs []string) bool {
 func (s *State) freshRisks(risks []Risk, now time.Time) (out []Risk, known int) {
 	out = []Risk{}
 	for _, r := range risks {
-		k := r.key() + "/" + string(r.Urgency)
+		k := r.stateKey()
 		if _, ok := s.Seen[k]; ok {
 			known++
 		} else {
@@ -205,7 +208,7 @@ func (s *State) freshRisks(risks []Risk, now time.Time) (out []Risk, known int) 
 // WorthPosting reports whether a chat should hear about this result. A note alone
 // is no reason to write to people.
 func (r *Result) WorthPosting() bool {
-	if len(r.Items) > 0 {
+	if len(r.Items) > 0 || r.CaughtUp > 0 {
 		return true
 	}
 	for _, k := range r.Risks {

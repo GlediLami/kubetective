@@ -53,6 +53,13 @@ KubeTective is designed to be safe to run in production clusters. The invariants
   predictions, the fit must sit inside its search grid, and it must beat the
   default out-of-sample. It currently does not, and the engine says so in
   every report rather than showing a number it cannot support.
+- **No credentials in facts.** Passwords in URLs, tokens, keys and private keys
+  in messages, events and log lines are taken out when a fact is made. So they
+  are in no record, no API or MCP answer and no report. This goes by patterns,
+  so an unusual format can get through.
+- **Text from the cluster is shown and not run.** Escape sequences and marks
+  that turn text around are taken out of everything that a command prints as
+  text. JSON keeps them in the escaped form.
 - **Redaction before sharing.** A recording captures a real cluster.
   `kubetective sanitize` pseudonymises identifiers and scrubs free text
   before a record leaves the machine, and a gate asserts the verdict survives
@@ -70,7 +77,7 @@ you can check independently.
 Set the version you are verifying:
 
 ```sh
-VERSION=v1.6.0
+VERSION=v1.6.1
 REPO=GlediLami/kubetective
 IDENTITY="^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/tags/"
 ISSUER="https://token.actions.githubusercontent.com"

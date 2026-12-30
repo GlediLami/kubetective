@@ -109,7 +109,7 @@ or a binary (Linux, macOS, and Windows from 1.6.0 on), package or container imag
 On 21 incidents it had never seen, version 1.6 named the cause of 15. In 4 it was partly right
 and in 2 it found nothing. That is the number to go by. The answers were
 [written down first](hack/live/blind/second/answers.md), and the misses are fixed since then.
-125 recorded incidents, 67 of them from a real cluster, also run on every commit. All pass, but
+126 recorded incidents, 68 of them from a real cluster, also run on every commit. All pass, but
 the rules were written with them in view, so they only show that known bugs stay fixed. The
 [scenario notes](scenarios/README.md) list each one, and the [guide](docs/guide.md#known-limits)
 lists the limits.

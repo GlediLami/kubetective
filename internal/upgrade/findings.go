@@ -422,8 +422,22 @@ func (c *check) matchesOwn(ctx context.Context, h k8scollect.PodHook, p *corev1.
 	if h.Namespaces == nil || len(h.Namespaces.MatchLabels)+len(h.Namespaces.MatchExpressions) == 0 {
 		return true
 	}
-	ns, err := c.client.CoreV1().Namespaces().Get(ctx, p.Namespace, metav1.GetOptions{})
-	return err == nil && matches(h.Namespaces, ns.Labels)
+	// Asked once, because a server that hangs would hold up every webhook.
+	ns, asked := c.namespaces[p.Namespace]
+	if !asked {
+		var err error
+		if ns, err = c.client.CoreV1().Namespaces().Get(ctx, p.Namespace, metav1.GetOptions{}); err != nil {
+			ns = nil
+			if !apierrors.IsNotFound(err) {
+				c.gap("namespaces", "whether a webhook matches its own pods", Note, err)
+			}
+		}
+		if c.namespaces == nil {
+			c.namespaces = map[string]*corev1.Namespace{}
+		}
+		c.namespaces[p.Namespace] = ns
+	}
+	return ns != nil && matches(h.Namespaces, ns.Labels)
 }
 
 func podReady(p *corev1.Pod) bool {

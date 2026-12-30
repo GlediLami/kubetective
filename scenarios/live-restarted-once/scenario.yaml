@@ -1,0 +1,10 @@
+name: live-restarted-once
+description: >-
+  RECORDED LIVE. The container ended once with exit code 1 right after its first start.
+  The second start worked, and the pod is ready since then. Nothing is broken now, so
+  "something is broken" is a false alarm. The restart is worth a note.
+ground_truth:
+  root_cause: ""
+  expect_no_findings: true
+  expected_status: INVESTIGATED
+  who: none
