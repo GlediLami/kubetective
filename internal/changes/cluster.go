@@ -23,12 +23,19 @@ import (
 
 // events are the ones that tell about a change.
 type events struct {
-	scaled   map[string][]scaling       // by Deployment
-	rescaled map[string][]*corev1.Event // by autoscaler
-	nodes    []*corev1.Event
+	scaled   map[string][]scaling // by Deployment
+	rescaled map[string][]heardOf // by autoscaler
+	nodes    []heardOf
+	lost     map[string][]lost     // by kind/namespace/name
 	last     map[string]time.Time  // the last event of each object that can be gone
 	auto     map[string]bool       // kind/namespace/name of what an autoscaler scales
 	there    map[string]*workloads // what exists of each kind
+}
+
+// heardOf is one time at which an event happened.
+type heardOf struct {
+	name, reason, message string
+	at                    time.Time
 }
 
 var nodeEvents = map[string]string{
@@ -39,28 +46,42 @@ var nodeEvents = map[string]string{
 }
 
 func (r *run) events(ctx context.Context) *events {
-	ev := &events{scaled: map[string][]scaling{}, rescaled: map[string][]*corev1.Event{}, last: map[string]time.Time{}, auto: map[string]bool{}, there: map[string]*workloads{}}
+	ev := &events{scaled: map[string][]scaling{}, rescaled: map[string][]heardOf{}, lost: map[string][]lost{}, last: map[string]time.Time{}, auto: map[string]bool{}, there: map[string]*workloads{}}
 	r.eachOr(ctx, "events", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 		return r.client.CoreV1().Events(r.opt.Namespace).List(ctx, o)
 	}, func(o runtime.Object) {
 		e := o.(*corev1.Event)
-		at := eventTime(e)
+		message, times, more := told(e)
 		on := e.InvolvedObject
 		k := key(on.Namespace, on.Name)
 		if on.Kind == "Deployment" && e.Reason == "ScalingReplicaSet" {
 			// Also outside of the window: it dates a rollback.
-			if s, ok := scalingOf(e); ok {
-				ev.scaled[k] = append(ev.scaled[k], s)
+			for _, at := range times {
+				if s, ok := scalingOf(message, at); ok {
+					ev.scaled[k] = append(ev.scaled[k], s)
+				}
 			}
+			ev.lose("deployment/"+k, more)
 		}
-		if !r.in(at) {
-			return
+		for _, at := range times {
+			h := heardOf{on.Name, e.Reason, message, at}
+			switch {
+			case !r.in(at):
+			case on.Kind == "Node" && nodeEvents[e.Reason] != "":
+				ev.nodes = append(ev.nodes, h)
+			case on.Kind == "HorizontalPodAutoscaler" && e.Reason == "SuccessfulRescale":
+				ev.rescaled[k] = append(ev.rescaled[k], h)
+			}
 		}
 		switch {
 		case on.Kind == "Node" && nodeEvents[e.Reason] != "":
-			ev.nodes = append(ev.nodes, e.DeepCopy())
+			ev.lose("node/"+on.Name, more)
 		case on.Kind == "HorizontalPodAutoscaler" && e.Reason == "SuccessfulRescale":
-			ev.rescaled[k] = append(ev.rescaled[k], e.DeepCopy())
+			ev.lose("hpa/"+k, more)
+		}
+		at := times[0] // the last one
+		if !r.in(at) {
+			return
 		}
 		switch on.Kind {
 		case "Deployment", "StatefulSet", "DaemonSet", "HorizontalPodAutoscaler":
@@ -71,6 +92,12 @@ func (r *run) events(ctx context.Context) *events {
 		}
 	})
 	return ev
+}
+
+func (ev *events) lose(object string, l lost) {
+	if l.n > 0 {
+		ev.lost[object] = append(ev.lost[object], l)
+	}
 }
 
 // gone lists workloads that events name and that do not exist any more. When they
@@ -101,8 +128,8 @@ func (r *run) nodes(ctx context.Context, ev *events) {
 			if t.Key != corev1.TaintNodeUnschedulable || t.TimeAdded == nil {
 				continue
 			}
-			named := slices.ContainsFunc(ev.nodes, func(e *corev1.Event) bool {
-				return e.Reason == "NodeNotSchedulable" && e.InvolvedObject.Name == n.Name && eventTime(e).Sub(t.TimeAdded.Time).Abs() < time.Minute
+			named := slices.ContainsFunc(ev.nodes, func(e heardOf) bool {
+				return e.reason == "NodeNotSchedulable" && e.name == n.Name && e.at.Sub(t.TimeAdded.Time).Abs() < time.Minute
 			})
 			if !named {
 				r.add(Change{At: t.TimeAdded.Time, Kind: KindNode, Object: "node/" + n.Name, Text: nodeEvents["NodeNotSchedulable"], Source: FromStatus})
@@ -110,9 +137,8 @@ func (r *run) nodes(ctx context.Context, ev *events) {
 		}
 	})
 	for _, e := range ev.nodes {
-		name := e.InvolvedObject.Name
-		c := Change{At: eventTime(e), Kind: KindNode, Object: "node/" + name, Text: nodeEvents[e.Reason], Source: FromEvent}
-		if e.Reason == "RemovingNode" && all && there[name] {
+		c := Change{At: e.at, Kind: KindNode, Object: "node/" + e.name, Text: nodeEvents[e.reason], Source: FromEvent}
+		if e.reason == "RemovingNode" && all && there[e.name] {
 			c.Text += ", and a node with this name is there again"
 		}
 		r.add(c)

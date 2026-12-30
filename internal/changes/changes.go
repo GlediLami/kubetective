@@ -61,7 +61,7 @@ const (
 
 // NotVisible are the holes in every list.
 var NotVisible = []string{
-	"events live about one hour, so scaling by hand, cordons and deletions before that can be missing",
+	"events live about one hour, and Kubernetes combines or drops them when an object has many, so scaling by hand, cordons and deletions before that can be missing",
 	"changes of the values in ConfigMaps and Secrets are never read",
 	"an update that leaves no new version, no event and no time is invisible, and so is an earlier one when the same manager changed the object again",
 	"a deletion is only seen when an event names it",

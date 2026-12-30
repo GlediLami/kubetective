@@ -485,6 +485,12 @@ status:
 	if f := analyze.FailedUpdate(failed); !ok || f.Class != analyze.UpdateHealth || f.Object.String() != "deployment/prod/api" {
 		t.Errorf("fault %+v, %v", f, ok)
 	}
+	// After many tries Kubernetes puts a prefix before the message.
+	many := strings.Replace(event, `message: "`, `message: "(combined from similar events): `, 1)
+	_, failed, _ = analyze.UpdateFacts(investigated(t, updateClient(parse(t, k), parse(t, many)), "kustomization", "flux-system", "apps"))
+	if m, _ := failed.Payload["message"].(string); !strings.HasPrefix(m, "health check failed") {
+		t.Errorf("message %q", m)
+	}
 }
 
 func TestUpdateThatIsNotThere(t *testing.T) {
