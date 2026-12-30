@@ -582,6 +582,11 @@ func drain(v *view) answer {
 	if v.has("unhealthy") {
 		return unclear("The budget has no room because some of its pods are not healthy. Look at those pods first.")
 	}
+	if strings.Contains(v.h.Claim, "another budget selects") {
+		return workload("The budgets belong to the workload, and only one of them may select its pods.")
+	} else if strings.Contains(v.h.Claim, "has not counted its pods") || strings.Contains(v.h.Claim, "still counts pods") {
+		return platform("The disruption controller of kube-controller-manager does not count the pods of PodDisruptionBudget %s.", v.at.Name)
+	}
 	return setup("The PodDisruptionBudget %s allows no eviction, so the drain cannot finish.", v.at.Name)
 }
 

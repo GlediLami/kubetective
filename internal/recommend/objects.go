@@ -37,6 +37,7 @@ var (
 	initRE      = regexp.MustCompile(`init container (\S+) has not finished`)
 	crRE        = regexp.MustCompile(`^(\S+) (\S+) (is not ready|has no status)`)
 	operatorRE  = regexp.MustCompile(`^(.+), which looks like its operator, is down`)
+	noneGoesRE  = regexp.MustCompile(`\((?:maxUnavailable 0%?|minAvailable 100%), `)
 	drainRE     = regexp.MustCompile(`^The drain of node (\S+) cannot finish`)
 	overlapRE   = regexp.MustCompile(`the PodDisruptionBudgets (.+) select the same pods`)
 	partitionRE = regexp.MustCompile(`^partition (\d+)`)
@@ -111,7 +112,7 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		} else if m := find(drainRE, h.Claim); m != nil && labels["unhealthy"] != "" {
 			return fmt.Sprintf("repair the pods of PodDisruptionBudget %s that are not healthy, then drain node %s again", at.Name, m[1])
 		} else if m != nil {
-			return fmt.Sprintf("run one more pod behind PodDisruptionBudget %s, wait until it is ready, then drain node %s again", at.Name, m[1])
+			return budgetStep(h.Claim, at.Name) + fmt.Sprintf(", then drain node %s again", m[1])
 		}
 	case model.CatReadinessGate:
 		if m := find(gateRE, h.Claim); m != nil {
@@ -307,6 +308,24 @@ func ownValue(res *api.InvestigationResult, at model.ResourceRef, i analyze.Inje
 		out += ". " + why
 	}
 	return out
+}
+
+// budgetStep is the way out for a budget that allows no eviction. More pods help only one
+// that is counted and that needs a number of them.
+func budgetStep(claim, name string) string {
+	switch {
+	case strings.Contains(claim, "another budget selects"):
+		return fmt.Sprintf("keep one budget for each pod of PodDisruptionBudget %s", name)
+	case strings.Contains(claim, "has not counted its pods"), strings.Contains(claim, "still counts pods"):
+		return fmt.Sprintf("find out why kube-controller-manager does not count the pods of PodDisruptionBudget %s. More pods do not help. Its log says more: kubectl logs -n kube-system -l component=kube-controller-manager. A managed cluster hides it, so ask its provider", name)
+	case strings.Contains(claim, "cannot count its pods"):
+		return fmt.Sprintf("repair the selector of PodDisruptionBudget %s", name)
+	case strings.Contains(claim, "counts only pods of a controller"):
+		return fmt.Sprintf("give PodDisruptionBudget %s a whole number as minAvailable, or run the pods with a controller such as a Deployment", name)
+	case noneGoesRE.MatchString(claim):
+		return fmt.Sprintf("let PodDisruptionBudget %s allow one pod to go, such as maxUnavailable 1. More pods do not help. Wait until it is counted", name)
+	}
+	return fmt.Sprintf("run one more pod behind PodDisruptionBudget %s, wait until it is ready", name)
 }
 
 func refused(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {

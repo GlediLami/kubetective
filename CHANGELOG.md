@@ -67,6 +67,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
   and `investigate` finds one in a cluster with more than 2000 nodes.
 - A disruption budget that was just made or changed was reported as blocking a drain, before Kubernetes had
   counted its pods. For 2 minutes it is now too early to say.
+- The next step for a blocked drain was one more pod for every budget. That does not help when the budget lets no
+  pod go, cannot count its pods, or is not counted at all. Now each of these has its own step.
 - Alerts that waited when `serve` stopped were lost without a word. Now it answers them first, for up to 25 seconds,
   and logs the rest.
 
