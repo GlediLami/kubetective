@@ -143,6 +143,21 @@ func (r *Result) addEarly(list []Item, elsewhere ...[]Item) {
 	})
 }
 
+// moveStarting takes out what an investigation found to be on its way up.
+func (r *Result) moveStarting() {
+	var young []Item
+	r.Items = slices.DeleteFunc(r.Items, func(it Item) bool {
+		if it.Status != analyze.StatusStarting {
+			return false
+		}
+		e := early(it.Type, it.Target, time.Time{}, it.Cause)
+		e.Since, e.pod = it.Since, it.pod
+		young = append(young, e)
+		return true
+	})
+	r.addEarly(young, r.Items, r.TooEarly)
+}
+
 // quiet is the first line of a scan without a problem.
 func (r *Result) quiet() string {
 	switch {

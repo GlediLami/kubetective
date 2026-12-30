@@ -95,7 +95,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			findings = append(findings, model.Finding{ID: "service." + res.Name, Analyzer: a.ID(), Severity: model.SevHigh, Title: "Service points at a port that does not exist", Description: claim, Timestamp: s.obs.Timestamp})
 			continue
 		}
-		if ready > 0 {
+		if ready > 0 || analyze.WaitsForStart(s.obs, in.Observations) {
 			continue // endpoints exist - nothing to diagnose
 		}
 		selector, _ := analyze.PayloadStringMap(s.obs.Payload, "selector")

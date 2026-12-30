@@ -192,12 +192,27 @@ func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		return fmt.Sprintf("find out why the application answers its %s with status %s, or fix the path of the probe", name, s[1])
 	}
 	if strings.Contains(h.Claim, "connection refused") {
-		return fmt.Sprintf("fix the port of the %s, or make the application listen on it. If it starts slowly, add a startup probe", name)
+		slow := "add a startup probe"
+		if hasStartupProbe(res, at) {
+			slow = "raise failureThreshold of its startup probe"
+		}
+		return fmt.Sprintf("fix the port of the %s, or make the application listen on it. If it starts slowly, %s", name, slow)
 	}
 	if node := nodeOf(res, at); analyze.TimedOut(h.Claim) && safeRE.MatchString(node) {
 		return fmt.Sprintf("find out why the %s gets no answer in time: the application is slow, or its node is. Look at the node: kubectl describe node %s", name, node)
 	}
 	return ""
+}
+
+func hasStartupProbe(res *api.InvestigationResult, at model.ResourceRef) bool {
+	for _, o := range res.Observations {
+		for _, p := range analyze.PayloadMaps(o.Payload, "probes") {
+			if o.Resource == at && p["type"] == "startup" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // logNames is the advice when the log names a setting of the pod or a failed call. That

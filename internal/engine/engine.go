@@ -183,6 +183,11 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			summary.Status = model.StatusNoData
 		} else {
 			if summary.Note = analyze.AtZero(req.Target, observations); summary.Note == "" {
+				if summary.Note = analyze.StartNote(observations); summary.Note != "" {
+					summary.Status, summary.Severity = analyze.StatusStarting, model.SevInfo
+				}
+			}
+			if summary.Note == "" {
 				var warn bool
 				if summary.Note, warn = analyze.RestartNote(observations, true); warn {
 					summary.Severity = model.SevWarning

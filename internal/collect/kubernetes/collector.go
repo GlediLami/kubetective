@@ -1104,6 +1104,10 @@ func probeFacts(ctr *corev1.Container) []map[string]any {
 		}
 		out = append(out, map[string]any{"type": p.kind, "budget_seconds": p.probe.InitialDelaySeconds + period*failures})
 	}
+	// Of the readiness probe only the delay counts, because it never kills a container.
+	if r := ctr.ReadinessProbe; r != nil && r.InitialDelaySeconds > 0 {
+		out = append(out, map[string]any{"type": "readiness", "delay_seconds": r.InitialDelaySeconds})
+	}
 	return out
 }
 
@@ -1213,14 +1217,73 @@ func deploymentStateObservation(dep *appsv1.Deployment, res model.ResourceRef, r
 	if dep.Spec.Replicas != nil {
 		desired = *dep.Spec.Replicas
 	}
-	return collect.NewObservation("deployment.state", ref, dep.CreationTimestamp.Time, res, map[string]any{
+	payload := map[string]any{
 		"desired_replicas":   desired,
 		"age_seconds":        secondsSince(dep.CreationTimestamp.Time, now),
 		"replicas":           dep.Status.Replicas,
 		"updated_replicas":   dep.Status.UpdatedReplicas,
 		"available_replicas": dep.Status.AvailableReplicas,
 		"conditions":         deploymentConditions(dep),
-	}, 1.0)
+	}
+	if limit, left := progressLeft(dep, now); left > 0 {
+		payload["progress_deadline_seconds"], payload["progress_left_seconds"] = limit, left
+	}
+	return collect.NewObservation("deployment.state", ref, dep.CreationTimestamp.Time, res, payload, 1.0)
+}
+
+// progressLeft is how long a rollout that still moves may go on. The controller counts
+// from the last step forward.
+func progressLeft(dep *appsv1.Deployment, now time.Time) (limit, left int64) {
+	limit = 600
+	if dep.Spec.ProgressDeadlineSeconds != nil {
+		limit = int64(*dep.Spec.ProgressDeadlineSeconds)
+	}
+	for _, c := range dep.Status.Conditions {
+		if c.Type == appsv1.DeploymentProgressing && c.Status == corev1.ConditionTrue && c.Reason != "NewReplicaSetAvailable" && !c.LastUpdateTime.IsZero() {
+			return limit, limit - secondsSince(c.LastUpdateTime.Time, now)
+		}
+	}
+	return limit, 0
+}
+
+// StillStarting reports a pod whose own spec gives it more time: nothing in it failed, and
+// each container that is not ready is inside of its startup probe or before its first
+// readiness probe.
+func StillStarting(p *corev1.Pod, now time.Time) bool {
+	waits := false
+	for _, st := range p.Status.ContainerStatuses {
+		if st.RestartCount > 0 || st.State.Running == nil {
+			return false
+		}
+		if st.Ready {
+			continue
+		}
+		allowed := int64(0)
+		for i := range p.Spec.Containers {
+			if ctr := &p.Spec.Containers[i]; ctr.Name == st.Name {
+				allowed = startAllowance(ctr)
+			}
+		}
+		if secondsSince(st.State.Running.StartedAt.Time, now) >= allowed {
+			return false
+		}
+		waits = true
+	}
+	return waits
+}
+
+func startAllowance(ctr *corev1.Container) (n int64) {
+	for _, p := range probeFacts(ctr) {
+		budget, _ := p["budget_seconds"].(int32)
+		delay, _ := p["delay_seconds"].(int32)
+		switch p["type"] {
+		case "startup":
+			return int64(budget)
+		case "readiness":
+			n = int64(delay)
+		}
+	}
+	return n
 }
 
 func deploymentConditions(dep *appsv1.Deployment) []map[string]any {

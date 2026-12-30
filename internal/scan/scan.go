@@ -238,6 +238,7 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 		res.uncheck(res.Restarted[i].unread...)
 	}
 	res.moveBroken()
+	res.moveStarting()
 	res.Notes = append(res.Notes, shareNode(slices.Concat(pointers(res.Items), pointers(res.Restarted)))...)
 	res.Items = foldMissing(res.Items)
 	groups := customItems(foldNamed(res.Items, custom))
@@ -428,7 +429,7 @@ func problem(p *corev1.Pod, opt Options) (reason string, old bool) {
 	if p.Status.Phase == corev1.PodFailed {
 		return reason, failedAt(p).Before(start)
 	}
-	if (reason == "Pending" || reason == "NotReady") && opt.Now.Sub(since(p)) < analyze.StartupGrace*time.Second {
+	if (reason == "Pending" || reason == "NotReady") && opt.Now.Sub(since(p)) < analyze.StartupGrace*time.Second || reason == "NotReady" && k8scollect.StillStarting(p, opt.Now) {
 		reason = startingAt + reason
 	}
 	if reason != "" && !strings.HasPrefix(reason, startingAt) {
@@ -501,6 +502,9 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 		if (g.Category == model.GapPermission || g.Category == model.GapReadFailed) && g.Expected != "" {
 			it.unread = append(it.unread, g.Expected)
 		}
+	}
+	if res.Incident.Status == analyze.StatusStarting {
+		it.Status, it.Cause = analyze.StatusStarting, tooEarlyText+". "+res.Incident.Note
 	}
 	if top := score.Top(res.Hypotheses); top != nil {
 		it.Status, it.Severity = res.Incident.Status, res.Incident.Severity
