@@ -182,6 +182,12 @@ is a mistake that version made.
 | `live-crash-before-rollout` | A setting is missing, before the last rollout and after it. | said that the rollout brought it |
 | `live-flux-change-not-applied` | Nothing. The newest commit was not applied, and the workload is healthy. | did not mention it |
 
+The repeat of that test found more:
+
+| Scenario | What is wrong | First run |
+|---|---|---|
+| `live-ready-after-failed-scheduling` | Nothing. The pod waited for a node for a few seconds, and runs since then. | said that the pod cannot be scheduled |
+
 **From the fake cluster (14).** `upstream-dependency`, `upstream-two-hops`,
 `init-waits-for-dead-service`, `missing-configmap-key`,
 `service-selects-nothing` and `unexplained-not-ready` are recorded from
