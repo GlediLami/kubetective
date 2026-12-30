@@ -11,6 +11,8 @@ kubetective investigate service/checkout -n prod
 kubetective investigate cronjob/backup -n prod
 kubetective scan                       # rank everything that is broken
 kubetective incidents                  # list recorded investigations
+kubetective incidents --severity high  # only some of them
+kubetective incidents prune --older-than 30d   # what would be removed, --yes removes it
 kubetective replay <incident-id>       # run one again
 kubetective incidents resolve <incident-id> "rolled back 9f2c1a7"
 kubetective action <incident-id>       # preview a fix (read-only)
@@ -74,22 +76,35 @@ names of env variables, never their values.
 
 ## What it detects
 
-There are 27 analyzers:
+There are 33 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
-  readiness probes, CPU throttling, failed Jobs and CronJobs.
+  readiness probes, applications that need longer to start than a probe allows, CPU
+  throttling, failed Jobs and CronJobs. Some causes are named from the log: a denied
+  permission (RBAC), a program for another CPU, and a GPU that is missing or full.
 - **Pods that do not start:** image pulls, missing Secrets and ConfigMaps, blocked
   init containers, scheduling, PVC binding, volumes that cannot be attached,
-  network setup (CNI), and pods refused by a quota, a policy or a webhook.
+  network setup (CNI), suspended Jobs, and pods refused by a quota, a policy or a webhook.
+  For a pending pod it names the reason: a GPU that no node offers or that others
+  use, a request larger than every node, a label, a taint, a cordoned node, a host port, a
+  scheduling gate.
+- **Rollouts:** a rollout that is paused, held by a partition or by the strategy `OnDelete`,
+  or stopped by its first broken pod, for Deployments, StatefulSets and DaemonSets.
+- **Drains:** a PodDisruptionBudget that lets no pod go from a cordoned node.
+- **Operators:** a custom resource that is not ready, and the workload that waits for
+  it. If the operator is down, it says so.
 - **Nodes:** pressure, evictions, and nodes that stopped answering.
 - **Services:** selectors and ports that match nothing, load balancers without an
-  address, broken upstream services, HPA limits and DNS.
+  address, broken upstream services, calls to a port the service does not have, services
+  whose workload is scaled to 0, HPA limits, autoscalers that cannot read their
+  metric, readiness gates and DNS.
 - **Traffic from outside:** an Ingress, HTTPRoute or Gateway that points at a missing
   service, port or class, or that no controller accepts, and cert-manager certificates
   that expired or were never issued.
 - **Network policies:** a policy that blocks a call between two services, or DNS.
 - **Changes:** a configuration regression linked to a Git or GitOps commit.
-- **Deletions:** pods and namespaces stuck in Terminating.
+- **Deletions:** pods and namespaces stuck in Terminating, also because an extension API
+  of the cluster does not answer.
 
 A workload that fails because of another one is reported that way. The engine
 finds the services a pod calls in its probes, init containers, env values,
@@ -132,6 +147,14 @@ the change. It runs only with `--apply <action-id> --yes`.
   probe timeouts. The score stays below 80% then.
 - Dependencies are found by the name of a Service in the same namespace. A
   service named only in a Secret or in application code is not seen.
+- A custom resource is linked to a pod by the name of a Secret or ConfigMap the pod misses,
+  or by the name of a host the pod calls. The kubelet and the operator use other names
+  sometimes, and then there is no link. The [cluster role](../deploy/rbac.yaml) does not
+  include your custom resources. Add the groups you use.
+- Causes that only the log names need the log. `kubetective scan` does not read logs, so it says
+  "crash loop" where `investigate` says more.
+- A GPU is known by what the node offers. Broken drivers show only as a GPU that is missing,
+  or in the log of the application.
 - `namespace/...` reports only the strongest problem in the namespace. Use
   `kubetective scan -n <namespace>` to see all of them.
 
@@ -140,16 +163,28 @@ the change. It runs only with `--apply <action-id> --yes`.
 The scenario suite runs on every commit:
 
 ```
-65/65 scenarios passed
-mutation gate: 44/44 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    65/65 verdicts held under 500 irrelevant observations
-calibration:   63 ground-truth points (0 incorrect), accuracy 100%
+91/91 scenarios passed
+mutation gate: 70/70 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    91/91 verdicts held under 500 irrelevant observations
+calibration:   89 ground-truth points (0 incorrect), accuracy 100%
 ```
 
-32 scenarios were recorded on a real cluster, with faults put there on purpose. The
+58 scenarios were recorded on a real cluster, with faults put there on purpose. The
 analyzers were written with the scenarios in view, so the 100% says that known bugs are
-fixed. It is not a measure of new incidents. For that there is one number: version 1.3 ran
-on 23 of the recordings before anybody wrote a rule for them, and got 18 right (78%). The
+fixed. It is not a measure of new incidents. For that there are three tests, where the
+engine saw the incidents for the first time:
+
+| Version | New incidents | Right | Partly | Wrong |
+|---|---|---|---|---|
+| 1.3 | 23, mixed | 18 | | 5 |
+| 1.5.2 | 31, in areas it was weak in | 8 | 16 | 7 |
+| 1.6 | 21, in the same areas | 15 | 4 | 2 |
+
+In the last two, the [answers](../hack/live/blind/answers.md) were written down
+[before the run](../hack/live/blind/second/answers.md), and "partly" means that the reader has to
+find the last step alone. The misses are fixed since then, so the same incidents say nothing new.
+The same person wrote the incidents and the rules. Your cluster will have others. If it gets
+one wrong, `kubetective report` helps you to send it. The
 [scenario notes](../scenarios/README.md) list every case and its limits.
 
 A suite without a miss cannot show how sure the engine should be, so `--adopt` refuses to

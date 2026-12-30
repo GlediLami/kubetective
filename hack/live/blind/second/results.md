@@ -30,3 +30,10 @@
 
 One fixture was wrong and was corrected before this run: the pod of
 certificate-not-issued did not mount its volume, so it started without the Secret.
+
+## After the fixes, no longer blind
+
+All 21 are right. What changed is general and not made for one incident: the quotes of a message
+inside a JSON log, readiness gates, suspended Jobs and CronJobs, the text of an admission policy, spreading rules in plain
+words, the memory message of TensorFlow and JAX, and a custom resource is no longer blamed when a
+service of that name answers.

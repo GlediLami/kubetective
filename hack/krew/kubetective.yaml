@@ -64,3 +64,27 @@ spec:
     - from: LICENSE
       to: .
     bin: kubetective
+  - selector:
+      matchLabels:
+        os: windows
+        arch: amd64
+    uri: https://github.com/GlediLami/kubetective/releases/download/v1.1.0/kubetective_1.1.0_windows_amd64.zip
+    sha256: REPLACE_WITH_SHA256_windows_amd64
+    files:
+    - from: kubetective.exe
+      to: .
+    - from: LICENSE
+      to: .
+    bin: kubetective.exe
+  - selector:
+      matchLabels:
+        os: windows
+        arch: arm64
+    uri: https://github.com/GlediLami/kubetective/releases/download/v1.1.0/kubetective_1.1.0_windows_arm64.zip
+    sha256: REPLACE_WITH_SHA256_windows_arm64
+    files:
+    - from: kubetective.exe
+      to: .
+    - from: LICENSE
+      to: .
+    bin: kubetective.exe

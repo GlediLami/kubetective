@@ -66,6 +66,7 @@ type run struct {
 	budgets         map[string][]policyv1.PodDisruptionBudget
 	owned           map[string]ownedWorkload
 	unready         map[string][]customObject
+	unreadCRDs      map[string][]string // kinds that this account may not list
 	operatorsRead   bool
 	downDeployments []*appsv1.Deployment
 }
@@ -107,7 +108,7 @@ func (c *Collector) newRun(now time.Time) *run {
 
 		budgets: map[string][]policyv1.PodDisruptionBudget{},
 		owned:   map[string]ownedWorkload{},
-		unready: map[string][]customObject{},
+		unready: map[string][]customObject{}, unreadCRDs: map[string][]string{},
 	}
 	if r.now.IsZero() {
 		r.now = time.Now()

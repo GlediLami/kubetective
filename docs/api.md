@@ -7,7 +7,8 @@ door you come through.
 
 ## REST
 
-Full machine-readable spec: **[`openapi.yaml`](openapi.yaml)** (OpenAPI 3.1).
+Full machine-readable spec: **[`openapi.yaml`](openapi.yaml)** (OpenAPI 3.1). A running
+server has it as JSON under `/openapi.json`.
 
 ```sh
 kubetective serve --listen :8080
@@ -34,9 +35,35 @@ docker run -p 8081:8080 -e SWAGGER_JSON=/spec/openapi.yaml \
 | `POST` | `/v1/scan` | Rank everything that is broken right now. Body: `{"namespace": ""}` |
 | `GET` | `/v1/server` | Version, cluster id, and whether a live cluster is connected |
 | `POST` | `/v1/alerts/{provider}` | Investigate an alert and answer in its thread. Only with a token, see [alerts](alerts.md) |
+| `GET` | `/openapi.json` | Description of this API |
 | `GET` | `/healthz` | Liveness |
 | `GET` | `/metrics` | Self-telemetry (expvar counters) |
 | `GET` | `/`, `/scan`, `/incidents/{id}` | [Web console](#web-console) |
+
+### Login and limits
+
+```sh
+export KUBETECTIVE_SERVER_TOKEN=$(openssl rand -hex 32)
+kubetective serve
+curl -H "Authorization: Bearer $KUBETECTIVE_SERVER_TOKEN" localhost:8080/v1/incidents
+```
+
+With a token, every request needs it. The answer is 401 otherwise. Only
+`/healthz`, `/openapi.json` and the files of the console are open, because they
+contain no data. `/v1/alerts` has a [token of its own](alerts.md). The console
+asks for the token and keeps it until the tab closes.
+
+`--auth-token` does the same, but other users of the machine can see it in the process
+list. The server does not speak TLS. Put something in front of it that does, or the token
+crosses the network in plain text.
+
+**Without a token there is no login.** That is the default, for use on your own machine.
+`serve` prints a warning when it then listens on an address that others can
+reach. `--no-auth` says that you mean it.
+
+One address can start 60 investigations and scans per minute. More get a 429 with
+`Retry-After`. `--rate-limit` changes the number, and 0 turns it off. Wrong tokens
+count too. Behind a proxy all users have the address of the proxy and share the limit.
 
 ### Web console
 
@@ -60,8 +87,8 @@ the evidence, and `?` lists the shortcuts.
 
 The console is part of the binary and loads nothing from other hosts. It can start
 an investigation or a scan, which only read. It cannot change the cluster: it
-shows the dry-run command and you run it. The server has no login, so keep it on
-localhost or behind something that checks who is asking. Requests that another
+shows the dry-run command and you run it. Set a [token](#login-and-limits) when
+others can reach it. Requests that another
 website starts in your browser are refused.
 
 ### Example
@@ -99,8 +126,8 @@ argues *against* its own conclusion, not only what supports it.
 
 ### Things worth knowing
 
-- **No authentication**, except for `/v1/alerts`. Run it inside a cluster behind an ingress or mesh that
-  terminates auth, or on localhost. Do not expose it to untrusted networks.
+- **The login is optional.** Without a [token](#login-and-limits), keep the server on localhost or
+  behind something that checks who is asking.
 - **Read-only.** There is no remediation endpoint. Applying an action stays
   human-gated in the CLI behind an explicit `--yes`.
 - **Every investigation is recorded.** A successful `POST /v1/investigate`

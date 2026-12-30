@@ -12,3 +12,8 @@ Version 1.5.2, 31 incidents, graded with the rules in [answers.md](answers.md), 
 pending pod whose cause is the raw scheduler message.
 
 In 1, two pods of the StatefulSet crashed instead of one. The cause is the same.
+
+# After the fixes, no longer blind
+
+With the code of 1.6 all 31 are right. The rules were written with these incidents in view, so this
+only shows that the bugs are gone. The [second set](second/results.md) is the test that counts.

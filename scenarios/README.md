@@ -69,9 +69,9 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (65)
+## Current suite (91)
 
-**From a live cluster (32).** Recorded on real kind clusters with real kubelet
+**From a live cluster (58).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
 
 | Scenario | What it is | Engine 1.0 | Engine 1.1 |
@@ -93,11 +93,11 @@ that the probe asks another address and gets no answer. It says that, at 76%, an
 claim to know more.
 `upstream-dependency` is the same incident with that fact recorded.
 
-The other 26 come from [hack/live](../hack/live), which breaks one thing after the
+The next 26 come from [hack/live](../hack/live), which breaks one thing after the
 other in a throwaway cluster. The faults are injected and the applications are small.
 The states, events, exit codes and times are real. Version 1.3 ran on 23 of them before
-any rule for 1.4 was written, and named the right cause for 18. That is the only number here
-that says something about incidents the engine had not seen, and it is 78%. Four of the five misses were
+any rule for 1.4 was written, and named the right cause for 18. That is 78% of incidents
+the engine had not seen. Four of the five misses were
 put in because 1.3 was known not to cover them, so a random set would look different. The other three
 need facts that 1.3 did not collect.
 
@@ -132,6 +132,41 @@ need facts that 1.3 did not collect.
 
 Version 1.4 gets all 26 right, and its rules were written with these recordings in view.
 `live-egress-policy-no-dns` was wrong in its first run and was fixed afterwards.
+
+Another 26 are from the [blind test](../hack/live/blind) for version 1.6. The first set has 31
+incidents in areas the engine was weak in: rollouts, drains, GPUs, autoscalers and operators. Version
+1.5.2 got 8 right, 16 partly and 7 wrong. The second set has 21 new ones, made after the fixes, and
+the first run got 15 right, 4 partly and 2 wrong. The most useful of both are here, with the grade
+of the first run.
+
+| Scenario | What is wrong | First run |
+|---|---|---|
+| `live-sts-rollout-stops` | The last rollout changed the command, and the process exits with an unknown flag. | partly (1.5.2) |
+| `live-sts-partition` | The partition of the update strategy keeps every pod on the old version. | wrong (1.5.2) |
+| `live-ds-on-delete` | OnDelete updates a pod only after somebody deletes it. | wrong (1.5.2) |
+| `live-deployment-paused` | The Deployment is paused, so the change is not rolled out. | wrong (1.5.2) |
+| `live-drain-blocked` | The budget wants one pod available, and there is only one. | wrong (1.5.2) |
+| `live-gpu-not-offered` | No node has this device, or its device plugin does not run. | partly (1.5.2) |
+| `live-gpu-in-use` | The only GPU is in use. | partly (1.5.2) |
+| `live-gpu-taint` | The taint of the GPU node keeps the pod away. | partly (1.5.2) |
+| `live-node-cordoned` | The only node that fits is cordoned. | partly (1.5.2) |
+| `live-scheduling-gate` | The pod waits for its scheduling gate. | right (1.6) |
+| `live-model-loads-slowly` | The startup probe gives up before the model is loaded. | partly (1.5.2) |
+| `live-gpu-memory-full` | The GPU has not enough memory. | partly (1.5.2) |
+| `live-hpa-no-adapter` | The external metrics API is not there. | wrong (1.5.2) |
+| `live-hpa-no-request` | The container has no CPU request. | wrong (1.5.2) |
+| `live-operator-down` | The operator is down, so nobody creates the Secret. | partly (1.5.2) |
+| `live-custom-resource-not-ready` | The Database resource is not ready, because its storage quota is used up. | partly (1.5.2) |
+| `live-certificate-secret-missing` | The issuer of the certificate does not exist. | right (1.6) |
+| `live-apiservice-down` | The APIService does not answer, so nobody can list what is left. | wrong (1.5.2) |
+| `live-wrong-port` | The port in the configuration is wrong. | partly (1.5.2) |
+| `live-upstream-scaled-down` | The Deployment behind the service has 0 replicas. | right (1.6) |
+| `live-rbac-denied` | A Role for this ServiceAccount is missing. | partly (1.5.2) |
+| `live-wrong-architecture` | The binary does not fit the CPU of the node. | partly (1.5.2) |
+| `live-service-scaled-down` | The Deployment has 0 replicas. | partly (1.5.2) |
+| `live-readiness-gate` | The controller that sets the condition of the readiness gate does not do it. | wrong (1.6) |
+| `live-job-suspended` | spec.suspend is true. | wrong (1.6) |
+| `live-unrelated-custom-resource` | The variable DATABASE_URL is not set. | right (1.6) |
 
 **From the fake cluster (14).** `upstream-dependency`, `upstream-two-hops`,
 `init-waits-for-dead-service`, `missing-configmap-key`,

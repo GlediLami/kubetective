@@ -9,6 +9,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -23,8 +24,8 @@ import (
 // it names a Secret or ConfigMap that is missing, or the pod calls a host with
 // its name.
 //
-// Reading them needs permission for each API group. Without it nothing is
-// reported, and the rest of the investigation is the same.
+// Reading them needs permission for each API group. Without it the report says
+// what was not read, and the rest of the investigation is the same.
 
 var (
 	crdGVR        = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
@@ -65,6 +66,9 @@ func (c *run) unreadyCustom(ctx context.Context, ns string) []customObject {
 	defer cancel()
 	crds, err := c.dyn.Resource(crdGVR).List(ctx, metav1.ListOptions{Limit: 1000})
 	if err != nil {
+		if apierrors.IsForbidden(err) {
+			c.unreadCRDs[ns] = []string{crdGVR.Resource + "." + crdGVR.Group}
+		}
 		return nil
 	}
 	var mu sync.Mutex
@@ -88,6 +92,11 @@ func (c *run) unreadyCustom(ctx context.Context, ns string) []customObject {
 			defer func() { <-slots }()
 			list, err := c.dyn.Resource(gvr).Namespace(ns).List(ctx, metav1.ListOptions{Limit: maxCustomPerCRD})
 			if err != nil {
+				if apierrors.IsForbidden(err) {
+					mu.Lock()
+					c.unreadCRDs[ns] = append(c.unreadCRDs[ns], gvr.Resource+"."+gvr.Group)
+					mu.Unlock()
+				}
 				return
 			}
 			for j := range list.Items {
@@ -103,6 +112,7 @@ func (c *run) unreadyCustom(ctx context.Context, ns string) []customObject {
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].group+out[i].kind+out[i].name < out[j].group+out[j].kind+out[j].name
 	})
+	sort.Strings(c.unreadCRDs[ns])
 	c.unready[ns] = out
 	return out
 }
@@ -237,6 +247,12 @@ func (c *run) customObservations(ctx context.Context, pod *corev1.Pod, res model
 			}
 		}
 		out = append(out, collect.NewObservation("customresource.state", model.SourceRef{System: "k8s", Query: "list " + o.plural + "." + o.group}, o.created, res, p, 1.0))
+	}
+	// Say so when the resource behind a missing object could be one of those that
+	// this account may not read.
+	if unread := c.unreadCRDs[pod.Namespace]; len(unread) > 0 && len(out) == 0 && !started && len(podObjectRefs(pod)) > 0 {
+		out = append(out, collect.NewObservation("customresource.unread", model.SourceRef{System: "k8s", Query: "list custom resources"}, c.now, res,
+			map[string]any{"resources": unread[:min(len(unread), 3)], "count": len(unread)}, 1.0))
 	}
 	return out
 }
