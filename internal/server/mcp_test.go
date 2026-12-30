@@ -63,7 +63,7 @@ func TestMCPToolsList(t *testing.T) {
 }
 
 func TestMCPToolCallInvestigate(t *testing.T) {
-	r := call(t, mcpTestServer(t), `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"investigate","arguments":{"target":"deployment/checkout","namespace":"prod"}}}`)
+	r := call(t, mcpTestServer(t), `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"investigate","arguments":{"target":"deployment/checkout","namespace":"prod","detail":"full"}}}`)
 	content := r["result"].(map[string]any)["content"].([]any)
 	text := content[0].(map[string]any)["text"].(string)
 	var res struct {
@@ -188,5 +188,44 @@ func TestMCPToolDefinitions(t *testing.T) {
 	text := r["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"]
 	if text != `{"incidents":[]}` {
 		t.Errorf("empty store = %v", text)
+	}
+}
+
+// The default answer is short. A gap and an unclear owner are still in it.
+func TestMCPInvestigateIsCompact(t *testing.T) {
+	res := testResult()
+	res.Hypotheses = []model.Hypothesis{{ID: "memory.checkout", Category: model.CatMemory, Claim: "Container memory limit exceeded",
+		Score: &model.ScoreBreakdown{Score: 0.9, Margin: 60, Lines: []model.ScoreLine{
+			{Label: "one", Delta: 10}, {Label: "two", Delta: 20}, {Label: "three", Delta: 5}, {Label: "four", Delta: 5},
+			{Label: "five", Delta: 5}, {Label: "six", Delta: 5}, {Label: "node is fine", Delta: -2}}}}}
+	res.Who = &model.Who{Side: model.SideUnclear, Reason: "No limit was seen.", NotVisible: []string{"nodes"}}
+	res.Recommendations = []model.Recommendation{{Action: "raise the memory limit above 1Gi"}}
+	res.Check = "kubectl rollout status deployment/checkout -n prod"
+	m := mcpTestServer(t)
+	m.Inv = &scriptedInvestigator{res: res}
+
+	ask := func(detail string) (string, bool) {
+		r := call(t, m, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"investigate","arguments":{"target":"deployment/checkout","namespace":"prod"`+detail+`}}}`)["result"].(map[string]any)
+		return r["content"].([]any)[0].(map[string]any)["text"].(string), r["isError"].(bool)
+	}
+	text, _ := ask("")
+	var got compact
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Cause == "" || got.Next == "" || got.Check == "" || got.Who == nil || got.Who.Side != model.SideUnclear || !strings.Contains(got.NotChecked, "nodes") {
+		t.Errorf("compact = %s", text)
+	}
+	if len(got.Facts) != 5 || got.Facts[0] != "two" || got.Facts[4] != "against it: node is fine" {
+		t.Errorf("facts = %q", got.Facts)
+	}
+	if strings.Contains(text, `"hypotheses"`) || !strings.Contains(got.More, "full") {
+		t.Errorf("compact = %s", text)
+	}
+	if text, _ = ask(`,"detail":"full"`); !strings.Contains(text, `"hypotheses"`) {
+		t.Errorf("full = %s", text)
+	}
+	if text, bad := ask(`,"detail":"long"`); !bad || !strings.Contains(text, "long") {
+		t.Errorf("a wrong detail: %s", text)
 	}
 }

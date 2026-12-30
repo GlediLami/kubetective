@@ -54,7 +54,7 @@ type view struct {
 }
 
 func look(res *api.InvestigationResult, h *model.Hypothesis) *view {
-	v := &view{h: h, res: res, labels: map[string]string{}, at: res.Incident.Target}
+	v := &view{h: h, res: res, labels: map[string]string{}, at: Subject(res, h)}
 	byID := map[string]model.Observation{}
 	for _, o := range res.Observations {
 		byID[o.ID] = o
@@ -77,17 +77,38 @@ func look(res *api.InvestigationResult, h *model.Hypothesis) *view {
 			}
 		}
 	}
-	if len(v.facts) > 0 {
-		v.at = v.facts[0].Resource
-	}
+	return v
+}
+
+// Subject is the resource that a hypothesis is about. Its id holds only the
+// name, so a cited fact with that name decides, and then any fact with it.
+func Subject(res *api.InvestigationResult, h *model.Hypothesis) model.ResourceRef {
 	name := h.ID[strings.Index(h.ID, ".")+1:]
-	for _, o := range append(slices.Clone(v.facts), res.Observations...) {
-		if o.Resource.Name == name {
-			v.at = o.Resource
-			break
+	cited := map[string]bool{}
+	for _, e := range res.Evidence {
+		if slices.Contains(h.Evidence, e.ID) {
+			for _, f := range e.Facts {
+				cited[f] = true
+			}
 		}
 	}
-	return v
+	var named, first model.ResourceRef
+	for _, o := range res.Observations {
+		switch {
+		case cited[o.ID] && o.Resource.Name == name:
+			return o.Resource
+		case o.Resource.Name == name && named.Name == "":
+			named = o.Resource
+		case cited[o.ID] && first.Name == "":
+			first = o.Resource
+		}
+	}
+	for _, r := range []model.ResourceRef{named, first} {
+		if r.Name != "" {
+			return r
+		}
+	}
+	return res.Incident.Target
 }
 
 func (v *view) has(key string) bool { _, ok := v.labels[key]; return ok }

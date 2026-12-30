@@ -55,6 +55,7 @@ func newAlertCmd() *cobra.Command {
 		file          string
 		since         time.Duration
 		format        string
+		details       bool
 		noLogs        bool
 		namespace     string
 		kubeconfig    string
@@ -156,12 +157,13 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 					fmt.Fprintln(cmd.ErrOrStderr(), "note: replied to", where)
 				}
 			}
-			return gate.finish(render(cmd.OutOrStdout(), format, res), res)
+			return gate.finish(render(cmd.OutOrStdout(), format, details, res), res)
 		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "payload file (default: read stdin; use - for stdin)")
 	cmd.Flags().DurationVar(&since, "since", 0, "investigation window (overrides the payload window)")
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
+	cmd.Flags().BoolVar(&details, "details", false, detailsHelp)
 	cmd.Flags().BoolVar(&answer, "reply", false, "post the verdict where the alert came from (needs tokens, see docs/alerts.md)")
 	gate.register(cmd)
 	cmd.Flags().BoolVar(&noLogs, "no-logs", false, "skip container log collection")

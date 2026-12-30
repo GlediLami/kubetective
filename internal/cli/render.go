@@ -18,7 +18,7 @@ import (
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
-// renderText renders the narrow, human-visible slice of the result:
+// renderText renders the long report, for --details:
 // header card → ALERT → ROOT CAUSE → EVIDENCE → TIMELINE → WHAT CHANGED →
 // RELATIONSHIPS → GAPS → RECOMMENDATION → AI SYNTHESIS (optional).
 // "Collect more than you show".
@@ -164,10 +164,28 @@ func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 		for _, r := range res.Recommendations {
 			fmt.Fprintf(w, "  %s [%s] - %s\n", r.Action, r.Risk, r.Reason)
 		}
+		if res.Check != "" {
+			fmt.Fprintf(w, "  check: %s\n", res.Check)
+		}
 	}
 
-	// AI synthesis: clearly separate from the deterministic verdict, and the
-	// model's own confidence is never confused with the engine's.
+	renderExplanation(w, explanation)
+
+	fmt.Fprintf(w, "\n%d observations · %d sources · %s",
+		len(res.Observations), len(res.Meta.SourcesHit), res.Meta.Duration.Round(time.Millisecond))
+	if res.Meta.RecordID != "" {
+		fmt.Fprintf(w, "\nrecord: %s (replay with: kubetective replay <incident-id>)", res.Meta.RecordID)
+		if res.Incident != nil && len(res.Hypotheses) > 0 {
+			fmt.Fprint(w, "\nwrong answer? kubetective report <incident-id>")
+		}
+	}
+	fmt.Fprintln(w)
+	return nil
+}
+
+// renderExplanation keeps the AI synthesis apart from the deterministic verdict.
+// The confidence of the model is never confused with the one of the engine.
+func renderExplanation(w io.Writer, explanation *llm.Explanation) {
 	if explanation != nil {
 		fmt.Fprintln(w, "\nAI SYNTHESIS (non-authoritative)")
 		fmt.Fprintf(w, "  Summary: %s\n", explanation.Summary)
@@ -183,17 +201,6 @@ func renderText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expl
 		}
 		fmt.Fprintf(w, "  Model confidence: %.0f%% (engine confidence above is authoritative)\n", explanation.ConfidenceInOwnAnswer*100)
 	}
-
-	fmt.Fprintf(w, "\n%d observations · %d sources · %s",
-		len(res.Observations), len(res.Meta.SourcesHit), res.Meta.Duration.Round(time.Millisecond))
-	if res.Meta.RecordID != "" {
-		fmt.Fprintf(w, "\nrecord: %s (replay with: kubetective replay <incident-id>)", res.Meta.RecordID)
-		if res.Incident != nil && len(res.Hypotheses) > 0 {
-			fmt.Fprint(w, "\nwrong answer? kubetective report <incident-id>")
-		}
-	}
-	fmt.Fprintln(w)
-	return nil
 }
 
 // card draws the incident header box. Every row is padded to one width taken
@@ -247,6 +254,9 @@ func renderEvidence(w io.Writer, suite *benchmark.SuiteResult) {
 				fmt.Fprintf(w, " [%s]", r.Who)
 			}
 			fmt.Fprintln(w)
+		}
+		if r.Output != nil && len(r.Output.Recommendations) > 0 {
+			fmt.Fprintf(w, "  next: %s\n  check: %s\n", r.Output.Recommendations[0].Action, r.Output.Check)
 		}
 		if r.Output == nil || len(r.Output.Hypotheses) == 0 {
 			fmt.Fprint(w, "  no hypothesis\n\n")

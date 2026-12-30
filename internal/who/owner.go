@@ -1,7 +1,6 @@
 package who
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
@@ -16,7 +15,9 @@ func owner(res *api.InvestigationResult, at model.ResourceRef, upstream string) 
 	if upstream != "" {
 		chain = append(chain, upstream)
 	} else {
-		chain = append(owners(res.Observations, at), at.String())
+		for _, r := range append(analyze.OwnerChain(res.Observations, at), at) {
+			chain = append(chain, r.String())
+		}
 		if t := res.Incident.Target; at.Kind != "pod" {
 			chain = append(chain, t.String())
 		}
@@ -46,24 +47,6 @@ func notesOn(obs []model.Observation, is func(model.ResourceRef) bool) []model.O
 				out = append(out, model.OwnerNote{Key: key, Value: value, From: o.Resource.String()})
 			}
 		}
-	}
-	return out
-}
-
-// owners walks from a pod up to its workload and returns the highest first.
-func owners(obs []model.Observation, at model.ResourceRef) []string {
-	var out []string
-	for range 3 {
-		i := slices.IndexFunc(obs, func(o model.Observation) bool {
-			return o.Kind == "resource.owner" && o.Resource.Name == at.Name && o.Resource.Namespace == at.Namespace && strings.EqualFold(o.Resource.Kind, at.Kind)
-		})
-		if i < 0 {
-			break
-		}
-		kind, _ := obs[i].Payload["owner_kind"].(string)
-		name, _ := obs[i].Payload["owner_name"].(string)
-		at = model.ResourceRef{Kind: strings.ToLower(kind), Namespace: at.Namespace, Name: name}
-		out = append([]string{at.String()}, out...)
 	}
 	return out
 }

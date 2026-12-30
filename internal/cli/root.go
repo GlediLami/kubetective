@@ -334,6 +334,7 @@ func newInvestigateCmd() *cobra.Command {
 		since         time.Duration
 		noLogs        bool
 		format        string
+		details       bool
 		kubeconfig    string
 		context       string
 		prometheusURL string
@@ -390,7 +391,7 @@ func newInvestigateCmd() *cobra.Command {
 				return err
 			}
 			if format != "text" {
-				return gate.finish(render(cmd.OutOrStdout(), format, res), res)
+				return gate.finish(render(cmd.OutOrStdout(), format, details, res), res)
 			}
 			// Optional AI synthesis: digest-only, validated, never
 			// authoritative - the engine's verdicts stand alone.
@@ -424,13 +425,14 @@ func newInvestigateCmd() *cobra.Command {
 					explanation = exp
 				}
 			}
-			return gate.finish(renderText(cmd.OutOrStdout(), res, explanation), res)
+			return gate.finish(renderReport(cmd.OutOrStdout(), details, res, explanation), res)
 		}),
 	}
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "kubernetes namespace")
 	cmd.Flags().DurationVar(&since, "since", 30*time.Minute, "investigation window: how far back to look")
 	cmd.Flags().BoolVar(&noLogs, "no-logs", false, "skip container log collection")
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
+	cmd.Flags().BoolVar(&details, "details", false, detailsHelp)
 	gate.register(cmd)
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "path to kubeconfig (default: KUBECONFIG or ~/.kube/config)")
 	cmd.Flags().StringVar(&context, "context", "", "kubeconfig context to use")
@@ -525,8 +527,9 @@ func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, sin
 
 func newReplayCmd() *cobra.Command {
 	var (
-		format string
-		gate   exitGate
+		format  string
+		details bool
+		gate    exitGate
 	)
 	cmd := &cobra.Command{
 		Use:   "replay <incident-id>",
@@ -549,10 +552,11 @@ same result.`,
 				return err
 			}
 			res.Meta.RecordID = args[0]
-			return gate.finish(render(cmd.OutOrStdout(), format, res), res)
+			return gate.finish(render(cmd.OutOrStdout(), format, details, res), res)
 		}),
 	}
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
+	cmd.Flags().BoolVar(&details, "details", false, detailsHelp)
 	gate.register(cmd)
 	return cmd
 }

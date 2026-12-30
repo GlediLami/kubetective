@@ -153,7 +153,7 @@ func regression(v *view) answer {
 	case v.has("unrelated") || v.has("old") || v.has("earlier") || v.has("upstream") || v.has("nodepressure"):
 		return unclear("A change came first, but other facts say that it is not the cause.")
 	case v.has("diff"):
-		return workload("%s changed the setting that failed: %s.", sentenceStart(commit), after(v.labels["diff"], "the failure: "))
+		return workload("%s changed the setting that failed.", sentenceStart(commit))
 	case commit == "":
 		return unclear("A change came before the failure. What it changed was not seen.")
 	case !v.has("symptom"):
@@ -165,26 +165,19 @@ func regression(v *view) answer {
 	return workload("The failure follows %s of this workload. Time is the link, which is no proof.", commit)
 }
 
-var (
-	registryRE = regexp.MustCompile(`(?i)no such host|i/o timeout|deadline exceeded|connection (?:refused|reset)|tls handshake|x509|50\d |service unavailable|too ?many ?requests|rate limit|unreachable|no route to host|server misbehaving|unexpected EOF|no space left|RegistryUnavailable`)
-	pullAuthRE = regexp.MustCompile(`(?i)unauthorized|authentication required|access denied|denied|forbidden|no basic auth|may require`)
-	noImageRE  = regexp.MustCompile(`(?i)not ?found|manifest unknown|does not exist|no matching manifest|no match for platform|invalid reference format|couldn't parse image`)
-)
-
 func image(v *view) answer {
-	text := v.messages() + "\n" + v.h.Claim
-	switch {
-	case strings.Contains(text, "ErrImageNeverPull"):
+	switch analyze.PullProblem(v.messages() + "\n" + v.h.Claim) {
+	case "never":
 		return workload("The pull policy is Never, and the image is not on the node.")
-	case strings.Contains(text, "SignatureValidationFailed"):
+	case "signature":
 		return unclear("The signature check refuses the image. The image or the policy of the node can be wrong.")
-	case registryRE.MatchString(text):
+	case "registry":
 		return unclear("The registry did not give a normal answer. The image itself can be fine.")
-	case strings.Contains(text, "InvalidImageName"):
+	case "name":
 		return workload("The name of the image is not valid.")
-	case pullAuthRE.MatchString(text):
+	case "refused":
 		return workload("The registry refuses the pull. The image name or the pull secret of the workload is wrong.")
-	case noImageRE.MatchString(text):
+	case "missing":
 		return workload("The registry answers, and it does not have the image.")
 	}
 	return unclear("The image cannot be pulled, and the reason was not recorded.")

@@ -88,7 +88,9 @@ type InvestigationResult struct {
 	Hypotheses      []model.Hypothesis     `json:"hypotheses,omitempty"`
 	Findings        []model.Finding        `json:"findings,omitempty"`
 	Recommendations []model.Recommendation `json:"recommendations,omitempty"`
-	EvidenceGaps    []model.EvidenceGap    `json:"evidence_gaps,omitempty"`
+	// Check is a read-only command that shows whether a fix worked.
+	Check        string              `json:"check,omitempty"`
+	EvidenceGaps []model.EvidenceGap `json:"evidence_gaps,omitempty"`
 	// Who says who has to act on the top hypothesis.
 	Who *model.Who `json:"who,omitempty"`
 	// Alert is set when an alert asked for the investigation.

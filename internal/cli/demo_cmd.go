@@ -20,6 +20,7 @@ var demos = []demo{
 
 func newDemoCmd() *cobra.Command {
 	var format string
+	var details bool
 	var help strings.Builder
 	names := make([]string, 0, len(demos))
 	for _, d := range demos {
@@ -61,7 +62,7 @@ analysis a live investigation runs, not a stored answer.
 			}
 			// Notes go to stderr, so --format=json stays valid JSON.
 			fmt.Fprintf(cmd.ErrOrStderr(), "Demo: %s.\n\n", d.about)
-			if err := render(cmd.OutOrStdout(), format, res); err != nil {
+			if err := render(cmd.OutOrStdout(), format, details, res); err != nil {
 				return err
 			}
 			var others []string
@@ -70,10 +71,14 @@ analysis a live investigation runs, not a stored answer.
 					others = append(others, "kubetective demo "+n)
 				}
 			}
+			if !details && format == "text" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "\nAll the evidence: kubetective demo %s --details", d.name)
+			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "\nMore: %s\nYour cluster (read-only): kubetective scan\n", strings.Join(others, ", "))
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
+	cmd.Flags().BoolVar(&details, "details", false, detailsHelp)
 	return cmd
 }

@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -192,6 +193,41 @@ func NotChecked(res *api.InvestigationResult) string {
 	return strings.Join(items, ", ")
 }
 
+// NotSeen is NotChecked plus what the answer to who acts could not see.
+func NotSeen(res *api.InvestigationResult) string {
+	out := NotChecked(res)
+	if res.Who == nil {
+		return out
+	}
+	for _, s := range res.Who.NotVisible {
+		if name := clean(kindName(s)); !strings.Contains(out, name) {
+			if out != "" {
+				out += ", "
+			}
+			out += name
+		}
+	}
+	return out
+}
+
+// Facts returns the strongest evidence of the top cause, the heaviest first, at
+// most n lines. What argues against the cause is never left out.
+func Facts(res *api.InvestigationResult, n int) []model.ScoreLine {
+	top := score.Top(res.Hypotheses)
+	if top == nil {
+		return nil
+	}
+	lines := slices.Clone(top.Score.Lines)
+	slices.SortStableFunc(lines, func(a, b model.ScoreLine) int {
+		return int(math.Abs(b.Delta) - math.Abs(a.Delta))
+	})
+	i := slices.IndexFunc(lines, func(l model.ScoreLine) bool { return l.Delta < 0 })
+	if i >= n && n > 0 {
+		lines[n-1] = lines[i]
+	}
+	return lines[:min(n, len(lines))]
+}
+
 // silentGaps finds the sources that gave nothing without an error.
 func silentGaps(res *api.InvestigationResult, open bool) []string {
 	configured := func(id string) bool { return slices.Contains(res.Meta.SourcesConfigured, id) }
@@ -328,6 +364,9 @@ func Link(base string, res *api.InvestigationResult) string {
 	}
 	return base + "/incidents/" + url.PathEscape(id)
 }
+
+// RecordName is the id of the record of a result, or "".
+func RecordName(res *api.InvestigationResult) string { return recordName(res.Meta.RecordID) }
 
 // recordName is the ID in the path of a record.
 func recordName(path string) string {

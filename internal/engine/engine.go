@@ -179,8 +179,6 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		}
 	} else {
 		summary.Confidence = top.Score.Score
-		// Deterministic, risk-leveled recommendations (Phase 2, read-only).
-		res.Recommendations = recommend.ForTop(top, req.Target)
 	}
 	home := req.Target.Namespace
 	if home == "" && req.Target.Kind == "namespace" {
@@ -191,6 +189,8 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		res.EvidenceGaps = append([]model.EvidenceGap{*g}, res.EvidenceGaps...)
 	}
 	res.Who = who.Decide(res)
+	// Deterministic, risk-leveled recommendations (Phase 2, read-only).
+	res.Recommendations, res.Check = recommend.For(res), recommend.Check(res)
 	return res, nil
 }
 

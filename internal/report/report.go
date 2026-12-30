@@ -120,6 +120,9 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 		for _, r := range res.Recommendations {
 			p("- **%s** (risk: %s). %s\n", esc(r.Action), esc(strings.ToLower(string(r.Risk))), esc(r.Reason))
 		}
+		if res.Check != "" {
+			p("\nHow to check: %s\n", code(res.Check))
+		}
 	}
 	if len(res.EvidenceGaps) > 0 {
 		p("\n### EVIDENCE GAPS\n\n")
@@ -223,6 +226,9 @@ func Plain(res *api.InvestigationResult) string {
 	}
 	if len(res.Recommendations) > 0 {
 		line("Next: %s", res.Recommendations[0].Action)
+	}
+	if res.Check != "" {
+		line("Check: %s", res.Check)
 	}
 	if name := clusterName(res.Meta); name != "" {
 		line("Cluster: %s", name)

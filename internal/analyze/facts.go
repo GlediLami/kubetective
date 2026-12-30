@@ -3,6 +3,7 @@ package analyze
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -509,3 +510,45 @@ func timedOut(msg string) bool {
 	m := strings.ToLower(msg)
 	return strings.Contains(m, "timed out") || strings.Contains(m, "timeout") || strings.Contains(m, "deadline exceeded")
 }
+
+// OwnerChain walks from a pod up to its workload and returns the highest first.
+func OwnerChain(obs []model.Observation, at model.ResourceRef) []model.ResourceRef {
+	var out []model.ResourceRef
+	for range 3 {
+		i := slices.IndexFunc(obs, func(o model.Observation) bool {
+			return o.Kind == "resource.owner" && o.Resource.Name == at.Name && o.Resource.Namespace == at.Namespace && strings.EqualFold(o.Resource.Kind, at.Kind)
+		})
+		if i < 0 {
+			break
+		}
+		at = model.ResourceRef{Kind: strings.ToLower(str(obs[i].Payload, "owner_kind")), Namespace: at.Namespace, Name: str(obs[i].Payload, "owner_name")}
+		out = append([]model.ResourceRef{at}, out...)
+	}
+	return out
+}
+
+// PullProblem sorts the message of a failed image pull: "never", "signature",
+// "registry", "name", "refused", "missing", or "" when it gives no reason.
+func PullProblem(msg string) string {
+	switch {
+	case strings.Contains(msg, "ErrImageNeverPull"):
+		return "never"
+	case strings.Contains(msg, "SignatureValidationFailed"):
+		return "signature"
+	case registryRE.MatchString(msg): // first: "lookup x: no such host" also says that something was not found
+		return "registry"
+	case strings.Contains(msg, "InvalidImageName"):
+		return "name"
+	case pullAuthRE.MatchString(msg):
+		return "refused"
+	case noImageRE.MatchString(msg):
+		return "missing"
+	}
+	return ""
+}
+
+var (
+	registryRE = regexp.MustCompile(`(?i)no such host|i/o timeout|deadline exceeded|connection (?:refused|reset)|tls handshake|x509|\b50\d |service unavailable|too ?many ?requests|rate limit|unreachable|no route to host|server misbehaving|unexpected EOF|no space left|RegistryUnavailable`)
+	pullAuthRE = regexp.MustCompile(`(?i)unauthorized|authentication required|denied|forbidden|no basic auth|may require`)
+	noImageRE  = regexp.MustCompile(`(?i)not ?found|manifest unknown|does not exist|no matching manifest|no match for platform|invalid reference format|couldn't parse image`)
+)

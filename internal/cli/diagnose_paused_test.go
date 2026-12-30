@@ -111,7 +111,7 @@ func cond(typ, status, reason, message string) any {
 const (
 	noQuota  = "couldn't assign flavors to pod set main: insufficient unused quota for cpu in flavor default-flavor, 4 more needed"
 	byHand   = "set spec.suspend to false"
-	scaleUp  = "scale the workload up, if it is meant to run"
+	scaleUp  = "scale deployment/prices up, if it is meant to run"
 	resumes  = "until somebody resumes it"
 	leaveJob = "Do not change spec.suspend"
 )
