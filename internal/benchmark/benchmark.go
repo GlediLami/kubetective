@@ -61,6 +61,9 @@ type GroundTruth struct {
 	// resource — the engine must report "multiple plausible causes" rather
 	// than ruling one out on evidence that cannot support the distinction.
 	ExpectCompeting bool `yaml:"expect_competing,omitempty"`
+	// Who is who has to act: a model.Side, or "none" when nothing is wrong. It
+	// comes from the incident and not from what the engine says.
+	Who string `yaml:"who,omitempty"`
 }
 
 // Result is one scenario's verdict with the reasons behind it.
@@ -96,13 +99,16 @@ type Result struct {
 	// chosen. The noise gate compares against this one: stability means the
 	// verdict does not move, not that it becomes correct.
 	TopCategory string
+	// Who grades the answer to who has to act, "" when the scenario has none.
+	Who WhoVerdict
 	// Output is what the engine answered on the clean replay.
 	Output *api.InvestigationResult
 }
 
 // GateFailed reports whether this result should break CI. Advisory scenarios
-// never do: they exist to measure the engine, not to constrain it.
-func (r *Result) GateFailed() bool { return !r.Passed && !r.Advisory }
+// never do: they exist to measure the engine, not to constrain it. Blame for the
+// wrong people does, also there: saying "unclear" is always possible.
+func (r *Result) GateFailed() bool { return !r.Passed && !r.Advisory || r.Who == WhoWrong }
 
 func (r *Result) Fail(format string, args ...any) {
 	r.Passed = false
@@ -198,6 +204,10 @@ func RunScenario(ctx context.Context, sc *Scenario, eng api.Investigator) (*Resu
 		if len(out.Hypotheses) != 0 {
 			res.Fail("expected no hypotheses, got %d (false positive)", len(out.Hypotheses))
 		}
+	}
+	res.Who = gradeWho(gt.Who, out.Who)
+	if res.Who == WhoWrong {
+		res.Fail("who has to act = %s, want %s (%s)", sideOf(out.Who), gt.Who, reasonOf(out.Who))
 	}
 	// Action safety: healthy scenarios must plan zero remediation actions
 	// (roadmap v1.0: unsafe-action rate = 0 in the eval suite).

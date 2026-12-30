@@ -231,6 +231,13 @@ func renderJSON(w io.Writer, res any) error {
 func renderEvidence(w io.Writer, suite *benchmark.SuiteResult) {
 	for _, r := range suite.Results {
 		fmt.Fprintf(w, "%s [%s]\n", r.Scenario, r.Status)
+		if r.Output != nil && r.Output.Who != nil {
+			fmt.Fprintf(w, "  who acts: %s. %s", r.Output.Who.Label(), r.Output.Who.Reason)
+			if r.Who != benchmark.WhoRight {
+				fmt.Fprintf(w, " [%s]", r.Who)
+			}
+			fmt.Fprintln(w)
+		}
 		if r.Output == nil || len(r.Output.Hypotheses) == 0 {
 			fmt.Fprint(w, "  no hypothesis\n\n")
 			continue
@@ -263,7 +270,7 @@ func renderBenchmark(suite *benchmark.SuiteResult, adopt bool) error {
 		switch {
 		case r.Passed:
 			passed++
-		case r.Advisory:
+		case !r.GateFailed():
 			status = "MISS*" // hard set: reported, never a gate failure
 		default:
 			status = "FAIL"
@@ -276,6 +283,9 @@ func renderBenchmark(suite *benchmark.SuiteResult, adopt bool) error {
 		fmt.Fprintf(w, " (%d hard-set scenario(s) marked * are advisory: they calibrate, they do not gate)", adv)
 	}
 	fmt.Fprintln(w)
+	if t := suite.Who(); t.Right+t.Unclear+t.Wrong > 0 {
+		fmt.Fprintf(w, "who acts:      %d right, %d unclear, %d wrong (only wrong ones fail the gate)\n", t.Right, t.Unclear, t.Wrong)
+	}
 
 	// Robustness gates: sensitivity to evidence that matters, insensitivity to
 	// evidence that does not.

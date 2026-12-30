@@ -24,6 +24,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/recommend"
 	"github.com/GlediLami/kubetective/internal/score"
 	"github.com/GlediLami/kubetective/internal/timeline"
+	"github.com/GlediLami/kubetective/internal/who"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -189,6 +190,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 	if g := missingTarget(observations); g != nil {
 		res.EvidenceGaps = append([]model.EvidenceGap{*g}, res.EvidenceGaps...)
 	}
+	res.Who = who.Decide(res)
 	return res, nil
 }
 

@@ -89,6 +89,8 @@ type InvestigationResult struct {
 	Findings        []model.Finding        `json:"findings,omitempty"`
 	Recommendations []model.Recommendation `json:"recommendations,omitempty"`
 	EvidenceGaps    []model.EvidenceGap    `json:"evidence_gaps,omitempty"`
+	// Who says who has to act on the top hypothesis.
+	Who *model.Who `json:"who,omitempty"`
 	// Alert is set when an alert asked for the investigation.
 	Alert *model.FiringAlert `json:"alert,omitempty"`
 	// Dependents is the blast radius: workloads that call the target.

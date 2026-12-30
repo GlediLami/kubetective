@@ -1,0 +1,506 @@
+package who
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/model"
+)
+
+// rule is what one category of causes says about who has to act.
+type rule struct {
+	side model.Side // the answer when decide is nil, and the usual one otherwise
+	why  string     // the reason behind that side
+	// needs are reads that can change the answer. When one was refused, the
+	// answer is unclear.
+	needs []string
+	// symptom marks what a deeper cause looks like from outside. It does not
+	// compete with a cause of another category.
+	symptom bool
+	// decide looks at the facts, for a category that has several owners.
+	decide func(*view) answer
+}
+
+// rules is the only place that maps categories to sides. A test fails when a
+// category of internal/model is missing here.
+var rules = map[model.HypothesisCategory]rule{
+	// The application, its image and its own configuration.
+	model.CatMemory:         {side: model.SideWorkload, why: "A container that goes over its own memory limit needs less memory or a higher limit.", decide: memory},
+	model.CatCrashLoop:      {side: model.SideWorkload, why: "The process ends by itself.", symptom: true, decide: crash},
+	model.CatJob:            {side: model.SideWorkload, why: "The process of the Job ends with an error.", symptom: true, decide: job},
+	model.CatConfig:         {side: model.SideWorkload, why: "A change of this workload came before the failure.", decide: regression},
+	model.CatImage:          {side: model.SideWorkload, why: "The image name and the pull secret belong to the workload. The registry does not.", decide: image},
+	model.CatContainerStart: {side: model.SideWorkload, why: "The command, the user and the CPU architecture come from the image and the pod spec.", decide: start},
+	model.CatProbe:          {side: model.SideWorkload, why: "The probe and the endpoint it asks belong to the workload.", needs: []string{"services", "endpoints", "networkpolicies"}, symptom: true, decide: probe},
+	model.CatCPU:            {side: model.SideWorkload, why: "The CPU limit is part of the workload.", decide: cpu},
+	model.CatMissingSecret:  {side: model.SideWorkload, why: "The pod names a Secret that is not there.", decide: missingRef},
+	model.CatMissingConfig:  {side: model.SideWorkload, why: "The pod names a ConfigMap or a key that is not there.", decide: missingRef},
+	model.CatService:        {side: model.SideWorkload, why: "The selector and the ports of a Service belong to the application.", decide: service},
+	model.CatScaledDown:     {side: model.SideWorkload, why: "Somebody set the replicas of the workload to 0.", decide: scaledDown},
+	model.CatRollout:        {side: model.SideWorkload, why: "The rollout settings are part of the workload.", decide: rollout},
+	model.CatStorage:        {side: model.SideWorkload, why: "The pod wrote more than its own storage limit.", decide: storage},
+	model.CatHPA:            {side: model.SideWorkload, why: "The owner of the autoscaler sets its maximum.", symptom: true},
+	model.CatUpstream:       {side: model.SideWorkload, why: "The owner of the service that is down has to act.", decide: upstream},
+
+	// Rules that somebody set in the cluster.
+	model.CatNetPolicy:     {side: model.SideSetup, why: "A NetworkPolicy blocks the traffic.", decide: netPolicy},
+	model.CatCreateBlocked: {side: model.SideSetup, why: "A rule of the cluster refuses the pods.", decide: createBlocked},
+	model.CatDrain:         {side: model.SideSetup, why: "A PodDisruptionBudget allows no eviction, so the drain waits.", decide: drain},
+	model.CatPermission:    {side: model.SideSetup, why: "RBAC does not give the ServiceAccount this right."},
+	model.CatSuspended:     {side: model.SideWorkload, why: "Somebody suspended the Job. A queue belongs to the cluster setup.", decide: suspended},
+	model.CatRouting:       {side: model.SideWorkload, why: "The backend of a route belongs to the application. The class and the controller do not.", decide: routing},
+
+	// What the cluster itself has to provide.
+	model.CatNodeDown:     {side: model.SidePlatform, why: "The node does not answer."},
+	model.CatNetwork:      {side: model.SidePlatform, why: "The node cannot give the pod a network.", decide: network},
+	model.CatDNS:          {side: model.SidePlatform, why: "The cluster DNS has no ready pods.", decide: dns},
+	model.CatLoadBalancer: {side: model.SidePlatform, why: "The load balancer controller reports an error.", decide: loadBalancer},
+
+	// Facts that do not name one owner.
+	model.CatScheduling:     {side: model.SideUnclear, why: "The pod can ask for too much, and the cluster can have too little.", symptom: true, decide: scheduling},
+	model.CatNode:           {side: model.SideUnclear, why: "The node runs out of something. It can be too small, or a pod on it can use too much."},
+	model.CatPVC:            {side: model.SideUnclear, why: "The claim can ask for the wrong storage, or the cluster can lack it."},
+	model.CatVolumeAttach:   {side: model.SideUnclear, why: "The volume is not at the node. The storage system, the old node or the update strategy of the workload can cause that."},
+	model.CatInit:           {side: model.SideUnclear, why: "The init container still runs. What it waits for was not recorded.", symptom: true},
+	model.CatCertificate:    {side: model.SideUnclear, why: "The certificate can name the wrong issuer, or the issuer can be missing or broken."},
+	model.CatCustomResource: {side: model.SideUnclear, why: "The custom resource is not ready. Its own settings or its operator can be the reason."},
+	model.CatReadinessGate:  {side: model.SideUnclear, why: "The controller that sets the readiness gate did not set it. Who runs that controller was not recorded."},
+	model.CatTerminating:    {side: model.SideUnclear, why: "The deletion waits for something. Who runs the controller for it was not recorded.", decide: terminating},
+	model.CatAutoscaling:    {side: model.SideUnclear, why: "The autoscaler gets no metric. The metric can be wrong, or nothing serves it.", decide: autoscaling},
+	model.CatGPU:            {side: model.SideUnclear, why: "The program can ask for too much, and the GPU can be shared or have the wrong driver.", decide: gpu},
+	model.CatCustom:     {side: model.SideUnclear, why: "The rule does not say who has to act.", decide: customRule},
+	model.CatUnknown:        {side: model.SideUnclear, why: "The cause is not known."},
+}
+
+func memory(v *view) answer {
+	if limit := after(v.labels["limit"], "configured: "); limit != "" {
+		return workload("The container went over its own memory limit of %s.", limit)
+	}
+	return unclear("The container was killed for memory, and no memory limit was recorded. The node can be short of memory too.")
+}
+
+// outsideRE matches a log line about something outside of the process: a
+// connection, a name, a login, a disk. Such a line does not say who is at fault.
+var outsideRE = regexp.MustCompile(`(?i)connection (?:refused|reset|timed out|closed)|i/o timeout|deadline exceeded|no such host|name resolution|bad address|unreachable|no route to host|` +
+	`(?:could not|cannot|can't|unable to|failed to) (?:connect|reach|resolve)|connect(?:ion)? to .{0,60}failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|dial tcp|server misbehaving|` +
+	`x509:|tls handshake|status(?: code)?:? 50\d|authentication failed|access denied for user|unauthorized|forbidden|no space left|input/output error|stale file handle|too many open files|cannot allocate memory`)
+
+// said reads why a process ended out of the logs.
+func said(logs []model.Observation) (line string, outside bool) {
+	for _, o := range logs {
+		for _, l := range analyze.PayloadStrings(o.Payload, "lines") {
+			outside = outside || outsideRE.MatchString(l)
+		}
+		if l, ok := analyze.ErrorLine(o); ok {
+			line = l
+		}
+	}
+	return line, outside
+}
+
+func crash(v *view) answer {
+	line, outside := said(v.about("log.snippet"))
+	return ended(v, exitCode(v), line, outside)
+}
+
+func job(v *view) answer {
+	if strings.Contains(v.h.Claim, "activeDeadlineSeconds") {
+		return workload("The Job ran longer than its own activeDeadlineSeconds allows.")
+	}
+	var logs []model.Observation
+	for _, o := range v.res.Observations {
+		if o.Kind == "log.snippet" && o.Resource.Namespace == v.at.Namespace && strings.HasPrefix(o.Resource.Name, v.at.Name) {
+			logs = append(logs, o)
+		}
+	}
+	line, outside := said(logs)
+	return ended(v, after(v.labels["exit"], "exit code "), line, outside)
+}
+
+// ended decides for a process that came to an end. Only its own words, its exit
+// code or its last change can blame it.
+func ended(v *view, code, line string, outside bool) answer {
+	switch {
+	case outside:
+		return unclear("The log names something outside of the process, such as a connection. What is behind it was not recorded.")
+	case line != "":
+		return workload("The process ends by itself, and its log says: %q.", analyze.Short(line, 100))
+	case code == "126" || code == "127":
+		return workload("Exit code %s means that the command cannot be run in this image.", code)
+	case code == "0":
+		return workload("The process ends without an error, and its container has to keep running.")
+	case v.has("rollout"):
+		return workload("It began with the last rollout, which changed %s.", after(v.labels["rollout"], "changed "))
+	case code == "":
+		return unclear("The process ends, and neither an exit code nor a log line says why.")
+	}
+	return unclear("The process ends with exit code %s, and no log line says why.", code)
+}
+
+var codesRE = regexp.MustCompile(`\[(\d+)`)
+
+func exitCode(v *view) string {
+	if m := codesRE.FindStringSubmatch(v.labels["exit"]); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+func regression(v *view) answer {
+	commit, _, _ := strings.Cut(v.labels["commit"], ":")
+	switch {
+	case v.has("unrelated") || v.has("old") || v.has("earlier") || v.has("upstream") || v.has("nodepressure"):
+		return unclear("A change came first, but other facts say that it is not the cause.")
+	case v.has("diff"):
+		return workload("%s changed the setting that failed: %s.", sentenceStart(commit), after(v.labels["diff"], "the failure: "))
+	case commit == "":
+		return unclear("A change came before the failure. What it changed was not seen.")
+	case !v.has("symptom"):
+		return unclear("%s is near in time. Nothing else links it to the failure.", sentenceStart(commit))
+	}
+	if kind := v.unread("services", "endpoints"); kind != "" {
+		return unclear("KubeTective could not read %s, and that can change the answer.", kind)
+	}
+	return workload("The failure follows %s of this workload. Time is the link, which is no proof.", commit)
+}
+
+var (
+	registryRE = regexp.MustCompile(`(?i)no such host|i/o timeout|deadline exceeded|connection (?:refused|reset)|tls handshake|x509|50\d |service unavailable|too ?many ?requests|rate limit|unreachable|no route to host|server misbehaving|unexpected EOF|no space left|RegistryUnavailable`)
+	pullAuthRE = regexp.MustCompile(`(?i)unauthorized|authentication required|access denied|denied|forbidden|no basic auth|may require`)
+	noImageRE  = regexp.MustCompile(`(?i)not ?found|manifest unknown|does not exist|no matching manifest|no match for platform|invalid reference format|couldn't parse image`)
+)
+
+func image(v *view) answer {
+	text := v.messages() + "\n" + v.h.Claim
+	switch {
+	case strings.Contains(text, "ErrImageNeverPull"):
+		return workload("The pull policy is Never, and the image is not on the node.")
+	case strings.Contains(text, "SignatureValidationFailed"):
+		return unclear("The signature check refuses the image. The image or the policy of the node can be wrong.")
+	case registryRE.MatchString(text):
+		return unclear("The registry did not give a normal answer. The image itself can be fine.")
+	case strings.Contains(text, "InvalidImageName"):
+		return workload("The name of the image is not valid.")
+	case pullAuthRE.MatchString(text):
+		return workload("The registry refuses the pull. The image name or the pull secret of the workload is wrong.")
+	case noImageRE.MatchString(text):
+		return workload("The registry answers, and it does not have the image.")
+	}
+	return unclear("The image cannot be pulled, and the reason was not recorded.")
+}
+
+func start(v *view) answer {
+	if strings.Contains(v.h.Claim, "exec format error") {
+		return workload("The image was built for another CPU architecture.")
+	}
+	_, why, _ := strings.Cut(v.h.Claim, "cannot start: ")
+	if why == "" || strings.Contains(why, "the container runtime reports an error") {
+		return unclear("The container runtime reports an error that no rule knows.")
+	}
+	return workload("%s.", sentenceStart(why))
+}
+
+var probeNetRE = regexp.MustCompile(`(?i)i/o timeout|no route to host|unreachable|no such host`)
+
+func probe(v *view) answer {
+	text := v.messages()
+	switch {
+	case probeNetRE.MatchString(text):
+		return unclear("The probe gets no answer from the network. The application, a policy or the network of the node can cause that.")
+	case v.has("budget"):
+		return workload("The application needs longer to start than its own probe allows.")
+	case strings.Contains(text, "statuscode"):
+		return workload("The application answers its own probe with an error.")
+	case strings.Contains(text, "connection refused"):
+		return workload("Nothing listens at the port that the probe asks.")
+	}
+	return workload("The probe of the workload fails, and no fact points outside of it.")
+}
+
+func cpu(v *view) answer {
+	return workload("The workload has a %s, and its probes time out.", v.labels["limit"])
+}
+
+var missingRE = regexp.MustCompile(`^Missing (?:key "([^"]+)" in )?(\w+) "([^"]+)"`)
+
+func missingRef(v *view) answer {
+	m := missingRE.FindStringSubmatch(v.h.Claim)
+	if m == nil {
+		return unclear("The pod waits for an object that was not recorded.")
+	}
+	if m[1] != "" {
+		return workload("The %s key %s is missing in %s.", m[2], m[1], m[3])
+	}
+	// An operator can be the one that should create it.
+	for _, g := range v.res.EvidenceGaps {
+		if g.Category == "custom-resources-unread" {
+			return unclear("The %s %s is missing. An operator can be the one that creates it, and its resources could not be read.", m[2], m[3])
+		}
+	}
+	return workload("The pod names the %s %s, and it does not exist.", m[2], m[3])
+}
+
+func service(v *view) answer {
+	switch {
+	case v.has("port"):
+		return workload("The Service names a port that no container of its pods has.")
+	case v.has("nomatch"):
+		return workload("No pod in the namespace has the labels that the Service selects.")
+	}
+	return unclear("The Service has no ready endpoints although pods run. Why was not recorded.")
+}
+
+func scaledDown(v *view) answer {
+	why := v.labels["onpurpose"]
+	switch {
+	case strings.HasPrefix(why, "dependency-watchdog"):
+		return platform("dependency-watchdog scaled it down, because nodes do not renew their leases at the API server.")
+	case why != "":
+		tool, _, _ := strings.Cut(why, " ")
+		return unclear("%s scaled it down on purpose. Who set that up was not recorded.", tool)
+	}
+	return workload("The workload has 0 replicas, and no controller left a mark that says it did that.")
+}
+
+func rollout(v *view) answer {
+	return workload("The workload itself holds the rollout back: %s.", v.labels["held"])
+}
+
+func storage(v *view) answer {
+	if !v.has("limit") {
+		return unclear("The kubelet evicted the pod, and the reason was not recorded.")
+	}
+	return workload("The pod wrote more than its own storage limit allows.")
+}
+
+var serviceRE = regexp.MustCompile(`service (\S+?)[,.]? (?:has no ready endpoints|does not exist|, which)`)
+
+// laterRE are states of a pod that its owner may not be able to change.
+var laterRE = regexp.MustCompile(`(?i)evicted|pending|nodelost|shutdown|unknown`)
+
+func upstream(v *view) answer {
+	switch {
+	case v.has("noanswer"):
+		return unclear("The probe asks another address and gets no answer. What is behind it was not recorded.")
+	case v.has("port"):
+		return workload("This workload calls a port that does not exist: %s.", v.labels["port"])
+	}
+	m := serviceRE.FindStringSubmatch(v.h.Claim)
+	if m == nil {
+		return unclear("A service that this workload calls is down. Which one was not recorded.")
+	}
+	if strings.Contains(v.h.Claim, "does not exist") {
+		return workload("The service %s does not exist. It was never deployed, or this workload has the wrong name.", m[1])
+	}
+	var d analyze.Dependency
+	for _, x := range analyze.DeadDependencies(v.res.Observations)[v.at.String()] {
+		if x.Service == m[1] {
+			d = x
+		}
+	}
+	name := m[1]
+	fact := "It has no ready endpoints."
+	switch {
+	case d.OnPurpose != "":
+		tool, _, _ := strings.Cut(d.OnPurpose, " ")
+		return unclear("The service %s is down because %s scaled it to 0 on purpose.", name, tool)
+	case d.ScaledToZero != "":
+		fact = d.ScaledToZero + " behind it is scaled to 0."
+	case d.RootService != "":
+		name = d.RootService
+		fact = "The service " + d.Service + " waits for it."
+	case laterRE.MatchString(d.FailingReason):
+		return unclear("The service %s is down, and its pod %s is %s. The reason for that was not looked at.", name, d.FailingPod, d.FailingReason)
+	case d.FailingPod != "":
+		fact = "Its pod " + d.FailingPod + " fails (" + d.FailingReason + ")."
+	}
+	a := workload("The service %s is down, and this workload needs it. %s", name, fact)
+	a.resource = model.ResourceRef{Kind: "service", Namespace: v.at.Namespace, Name: name}.String()
+	return a
+}
+
+func netPolicy(v *view) answer {
+	if l := v.labels["dns"]; l != "" {
+		return setup("The %s.", l)
+	}
+	return setup("The %s.", v.labels["policy"])
+}
+
+func createBlocked(v *view) answer {
+	_, why, _ := strings.Cut(v.h.Claim, "cannot be created: ")
+	switch {
+	case strings.HasPrefix(why, "the service account"):
+		return workload("%s.", sentenceStart(why))
+	case strings.HasPrefix(why, "the priority class"):
+		return unclear("%s. The pod can have the wrong name, or the cluster lacks the class.", sentenceStart(why))
+	case strings.HasPrefix(why, "the quota"), strings.HasPrefix(why, "the admission "), strings.HasPrefix(why, "the pod "):
+		why, _, _ = strings.Cut(why, " (")
+		return setup("%s. The rule has to change, or the pod has to fit it.", sentenceStart(why))
+	}
+	return unclear("The API server refuses the pods with a message that no rule knows.")
+}
+
+func drain(v *view) answer {
+	if v.has("unhealthy") {
+		return unclear("The budget has no room because some of its pods are not healthy. Look at those pods first.")
+	}
+	return setup("The PodDisruptionBudget %s allows no eviction, so the drain cannot finish.", v.at.Name)
+}
+
+func suspended(v *view) answer {
+	switch {
+	case v.has("queue") && v.has("reason") && !v.has("deactivated") && strings.Contains(v.labels["reason"], "quota"):
+		return setup("The Job waits in a Kueue queue, and the queue has no free quota.")
+	case v.has("queue") || v.has("managedby"):
+		return unclear("A controller holds the Job back. Who set that up was not recorded.")
+	}
+	return workload("spec.suspend of the Job is true, and no controller left a mark that says it did that.")
+}
+
+func routing(v *view) answer {
+	switch {
+	case v.has("backend"):
+		return withNeeds(v, workload("%s.", sentenceStart(v.labels["backend"])), "services")
+	case v.has("port"):
+		return withNeeds(v, workload("%s.", sentenceStart(v.labels["port"])), "services")
+	case v.has("gateway"):
+		return unclear("The route names a Gateway that does not exist. The name can be wrong, or the Gateway is missing.")
+	case v.has("class"):
+		return unclear("No controller handles the ingress class. The class can be wrong, or the controller is missing.")
+	}
+	return unclear("The route or its gateway is not accepted. The route, the gateway or the controller can be the reason.")
+}
+
+func withNeeds(v *view, a answer, kinds ...string) answer {
+	if kind := v.unread(kinds...); kind != "" {
+		return unclear("KubeTective could not read %s, and that can change the answer.", kind)
+	}
+	return a
+}
+
+func network(v *view) answer {
+	text := strings.ToLower(v.messages())
+	if strings.Contains(text, "networkattachmentdefinition") || strings.Contains(text, "network-attachment-definition") || strings.Contains(text, "runtimeclass") || strings.Contains(text, "runtime handler") {
+		return unclear("The pod asks for a network or a runtime by name, and the node cannot provide it.")
+	}
+	if strings.Contains(v.h.Claim, "network plugin") || strings.Contains(v.h.Claim, "no free IP") {
+		_, why, _ := strings.Cut(v.h.Claim, ": ")
+		return platform("%s.", sentenceStart(why))
+	}
+	return unclear("The node cannot create the sandbox of the pod, and the message names no reason.")
+}
+
+func dns(v *view) answer {
+	if v.has("coredns") {
+		return platform("The cluster DNS has no ready pods.")
+	}
+	return unclear("Names cannot be resolved, and the cluster DNS was not seen to be down. The name can be wrong too.")
+}
+
+func loadBalancer(v *view) answer {
+	if v.has("failure") {
+		return platform("The load balancer controller reports an error.")
+	}
+	return unclear("The Service has no external address, and no controller said why.")
+}
+
+// ofTheNode are taints that Kubernetes sets when a node has a problem.
+func ofTheNode(taint string) bool { return strings.HasPrefix(taint, "node.kubernetes.io/") }
+
+func scheduling(v *view) answer {
+	placed := v.about("scheduling.nodes")
+	if len(placed) == 0 {
+		return unclear("The scheduler finds no node. Whether the pod asks for too much or the cluster is full was not seen.")
+	}
+	p := placed[len(placed)-1].Payload
+	num := func(k string) int64 { n, _ := analyze.PayloadInt64(p, k); return n }
+	if gates := analyze.PayloadStrings(p, "gates"); len(gates) > 0 {
+		return unclear("The pod waits for the scheduling gate %s. Who runs the controller for it was not recorded.", strings.Join(gates, ", "))
+	}
+	if num("matching") == 0 {
+		return unclear("No node has the labels that the pod asks for. The selector can be wrong, or the label is missing on the nodes.")
+	}
+	for _, r := range analyze.PayloadMaps(p, "resources") {
+		name, _ := r["name"].(string)
+		offered, _ := analyze.PayloadInt64(r, "offered_by")
+		switch {
+		case r["too_large"] != true:
+		case offered == 0:
+			return unclear("No node offers %s. The device can be missing, or its plugin does not run.", name)
+		default:
+			return workload("The pod asks for %v of %s, and the largest node has %v.", r["request"], name, r["largest"])
+		}
+	}
+	if num("candidates") == 0 {
+		return workload("No node is large enough for all requests of the pod together.")
+	}
+	if num("open") == 0 {
+		taints := analyze.PayloadMaps(p, "untolerated")
+		for _, t := range taints {
+			if name, _ := t["taint"].(string); !ofTheNode(name) {
+				return unclear("Every node that fits has the taint %s. The pod can lack a toleration, or the nodes are not meant for it.", name)
+			}
+		}
+		if num("cordoned") > 0 {
+			return platform("Every node that fits is cordoned or has a problem (%s).", strings.Join(analyze.PayloadStrings(p, "cordoned_nodes"), ", "))
+		}
+		if len(taints) > 0 {
+			return platform("Every node that fits has a problem of its own (%v).", taints[0]["taint"])
+		}
+	}
+	return unclear("The nodes that fit have no room. Somebody has to add nodes, or to ask for less.")
+}
+
+func terminating(v *view) answer {
+	if v.has("node") {
+		return platform("The node of the pod does not answer, so nobody can confirm that it stopped.")
+	}
+	return answer{side: model.SideUnclear}
+}
+
+func autoscaling(v *view) answer {
+	_, why, _ := strings.Cut(v.h.Claim, ": ")
+	switch {
+	case v.has("pods"):
+		return unclear("The autoscaler gets no metric, and pods of the workload are broken. Look at the pods first.")
+	case strings.Contains(why, "the target is a percentage"):
+		why, _, _ = strings.Cut(why, ",")
+		return workload("%s, and the autoscaler needs it.", sentenceStart(why))
+	case strings.HasPrefix(why, "the resource metrics API"):
+		return platform("The resource metrics API of the cluster does not answer.")
+	}
+	return answer{side: model.SideUnclear}
+}
+
+func gpu(v *view) answer {
+	if strings.Contains(v.h.Claim, "the pod does not ask for one") {
+		return workload("The application needs a GPU, and the pod does not ask for one.")
+	}
+	return answer{side: model.SideUnclear}
+}
+
+func customRule(v *view) answer {
+	if v.h.Side == "" {
+		return answer{side: model.SideUnclear}
+	}
+	return answer{side: v.h.Side, reason: "Your rule says so."}
+}
+
+// after returns the text behind a marker, or "".
+func after(s, marker string) string {
+	_, rest, _ := strings.Cut(s, marker)
+	return rest
+}
+
+// sentenceStart makes a label start like a sentence. "it" is the resource.
+func sentenceStart(s string) string {
+	s = strings.TrimRight(strings.TrimSpace(s), ".")
+	if s == "" {
+		return "Something"
+	}
+	if rest, ok := strings.CutPrefix(s, "it "); ok {
+		return "The route " + rest
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}

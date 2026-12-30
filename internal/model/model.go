@@ -179,6 +179,7 @@ type Hypothesis struct {
 	Contradictions []string           `json:"contradictions,omitempty"` // Evidence.IDs contradicting
 	Missing        []string           `json:"missing,omitempty"`        // Evidence.IDs expected but absent
 	Action         string             `json:"action,omitempty"`         // what to do, when the rule that made it says so
+	Side           Side               `json:"side,omitempty"`           // who has to act, when the rule that made it says so
 	AIGenerated    bool               `json:"ai_generated,omitempty"`   // labeled, never CAUSED_BY-capable
 }
 
@@ -394,4 +395,64 @@ func CanonicalKind(kind string) string {
 		return full
 	}
 	return k
+}
+
+// Side is who has to act on a verdict.
+type Side string
+
+const (
+	SideWorkload Side = "workload"      // the owner of the application
+	SideSetup    Side = "cluster-setup" // whoever set a rule in the cluster
+	SidePlatform Side = "platform"      // whoever runs the cluster
+	SideUnclear  Side = "unclear"       // the facts do not settle it
+)
+
+// Sides are all of them.
+var Sides = []Side{SideWorkload, SideSetup, SidePlatform, SideUnclear}
+
+// Who says who has to act. It is nil when nothing is wrong.
+type Who struct {
+	Side Side `json:"side"`
+	// Reason is one short text with the fact behind the side.
+	Reason string `json:"reason"`
+	// Resource is set when its owner has to act and not the one of the target.
+	Resource string `json:"resource,omitempty"`
+	// NotVisible lists what nobody could look at.
+	NotVisible []string `json:"not_visible,omitempty"`
+	// Owner is what labels and annotations say. It is information and did not
+	// decide the side.
+	Owner []OwnerNote `json:"owner,omitempty"`
+}
+
+// OwnerNote is one label or annotation that names an owner. Its text comes from
+// the cluster and can name a person.
+type OwnerNote struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	From  string `json:"from"` // the object that carries it
+}
+
+// Label is the side in words, with the upstream when it is about that.
+func (w *Who) Label() string {
+	switch {
+	case w.Side == SideWorkload && w.Resource != "":
+		return "owner of " + w.Resource
+	case w.Side == SideWorkload:
+		return "workload owner"
+	case w.Side == SideSetup:
+		return "cluster setup"
+	}
+	return string(w.Side)
+}
+
+// OwnerText is the owner information in one line, or "".
+func (w *Who) OwnerText() string {
+	var parts []string
+	for _, o := range w.Owner {
+		parts = append(parts, o.Key+" "+o.Value)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ", ") + " (" + w.Owner[0].From + ")"
 }
