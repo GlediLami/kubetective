@@ -37,7 +37,7 @@ func TestNoCommandWritesEscapeSequences(t *testing.T) {
 	for _, args := range [][]string{
 		{"replay", "evil"}, {"replay", "evil", "--details"}, {"replay", "evil", "--format=markdown"},
 		{"incidents", "list"}, {"incidents", "search"}, {"incidents", "similar", "evil"}, {"incidents", "resolve", "evil", "more \x1b[2J memory"},
-		{"action", "evil"}, {"action", "\x1b[2Jgone"}, {"sanitize", "evil"}, {"benchmark", "--evidence", home},
+		{"action", "evil"}, {"action", "\x1b[2Jgone"}, {"sanitize", "evil", "--out", filepath.Join(home, "clean.jsonl")}, {"benchmark", "--evidence", home},
 	} {
 		out, errOut, _ := run(t, args...)
 		if out+errOut == "" {
