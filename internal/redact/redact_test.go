@@ -213,3 +213,18 @@ func TestRedactPullOfAnUpstream(t *testing.T) {
 		t.Errorf("the reason is lost: %v", p)
 	}
 }
+
+// A name can be a part of the phrase that the API server uses.
+func TestRedactKeepsTheRefusalOfAWebhook(t *testing.T) {
+	for _, service := range []string{"webhook", "hook"} {
+		inc := &model.Incident{Observations: []model.Observation{
+			{ID: "o1", Kind: "event.recorded", Payload: map[string]any{"message": `failed calling webhook "check.acme.io": no endpoints available for service "` + service + `"`}},
+			{ID: "o2", Kind: "webhook.state", Payload: map[string]any{"webhook": "check.acme.io", "service": service}},
+		}}
+		out, _ := New(Options{}).Incident(inc)
+		msg, hook := out.Observations[0].Payload["message"].(string), out.Observations[1].Payload
+		if want := `failed calling webhook "` + hook["webhook"].(string) + `": no endpoints available for service "` + hook["service"].(string) + `"`; msg != want {
+			t.Errorf("%s: message = %s, want %s", service, msg, want)
+		}
+	}
+}

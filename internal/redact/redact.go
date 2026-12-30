@@ -630,8 +630,14 @@ func (r *Redactor) replaceKnownNames(s string) string {
 		}
 		return pairs[i].from < pairs[j].from // stable across map walks
 	})
-	for _, p := range pairs {
-		s = strings.ReplaceAll(s, p.from, p.to)
+	// Many services are called "webhook", and the verdict needs this phrase.
+	parts := strings.Split(s, refusedCall)
+	for i := range parts {
+		for _, p := range pairs {
+			parts[i] = strings.ReplaceAll(parts[i], p.from, p.to)
+		}
 	}
-	return s
+	return strings.Join(parts, refusedCall)
 }
+
+const refusedCall = `failed calling webhook "`
