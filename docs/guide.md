@@ -62,7 +62,8 @@ like a quiet cluster.
 
 The last lines of a scan name what it did not check. A kind that could not be read is
 on a line of its own, because your account may not read it or because the API server gave an
-error, such as a timeout. The areas that no scan looks at are always there.
+error, such as a timeout. Flux and Argo CD are only on the last line, because no scan looks at
+them. The areas that no scan looks at are always there.
 
 `kubetective doctor` asks the API server what your account may read. This changes nothing.
 
@@ -209,7 +210,7 @@ There are 33 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
   readiness probes, applications that need longer to start than a probe allows, CPU
-  throttling, failed Jobs and CronJobs. Some causes are named from the log: a denied
+  throttling, failed Jobs and CronJobs, Jobs that their queue can never admit. Some causes are named from the log: a denied
   permission (RBAC), a program for another CPU, and a GPU that is missing or full.
 - **Pods that do not start:** image pulls, missing Secrets and ConfigMaps, blocked
   init containers, scheduling, PVC binding, volumes that cannot be attached,
@@ -268,6 +269,20 @@ RECOMMENDATION
   wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job [LOW] - Kueue starts the Job when the queue admits it - resuming it by hand goes around the queue
 ```
 
+Sometimes waiting never helps. The queue does not exist, another setting is wrong, or the Job
+asks for more than the whole queue can give. The report says so and what to change:
+
+```
+ROOT CAUSE
+  job/batch/noqueue waits in the Kueue queue nope, and waiting does not help: LocalQueue nope doesn't exist
+
+RECOMMENDATION
+  create the queue that the cause names, or name one that exists in the label kueue.x-k8s.io/queue-name of the Job. Do not change spec.suspend of the Job [LOW] - Kueue starts the Job on its own once the queue exists
+```
+
+`kubetective scan` finds these Jobs too. It does not list Jobs that wait their turn, or that a
+person suspended.
+
 It also tells apart a Job that Kueue stopped, one that waits for an admission check, and one
 that Kueue deactivated. A suspended Job with another controller in `spec.managedBy` is
 reported with the name of that controller. The same goes for a Job that another object owns,
@@ -306,10 +321,19 @@ RECOMMENDATION
   check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobject). Do not scale the workload up by hand [LOW] - KEDA owns the number of replicas - it goes back to 0 while no trigger is active
 ```
 
-The workload itself is not reported then, because waiting for work is normal.
-
 In all other cases the report says that the workload is scaled to 0, and nothing about the
 reason.
+
+When you investigate such a workload itself, 0 replicas are a note and not a fault. The
+severity is `INFO`, and a scan does not list it:
+
+```
+NOTE
+  deployment/prod/prices has 0 replicas, so it runs no pods. KEDA did that, because none of its triggers is active. It scales it up again when one is active
+```
+
+Without a mark, the note ends with `No mark shows who set that`. A workload that a tool of the
+table above scaled down on purpose is still reported with that tool as the cause.
 
 The [cluster role](../deploy/rbac.yaml) lets KubeTective list the Workloads of Kueue and the
 ScaledObjects of KEDA. Without that right the verdict still names the queue, and the report

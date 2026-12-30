@@ -1,0 +1,18 @@
+name: live-kueue-queue-missing
+description: >-
+  RECORDED LIVE. A suspended Job names a Kueue LocalQueue that does not exist.
+  Kueue gives the reason Misconfigured, so waiting never helps. The message is
+  redacted.
+ground_truth:
+  root_cause: >-
+    The label of the Job names a LocalQueue that nobody created.
+  top_hypothesis_category: suspended
+  min_score: 0.95
+  expected_finding_analyzers: [suspended]
+  expected_status: SUSPENDED
+mutations:
+  - name: without-the-job
+    reason: >-
+      The Job is suspended, so there is no pod to look at.
+    remove_kinds: [job.state]
+    expect_category: "-"

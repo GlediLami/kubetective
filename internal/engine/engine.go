@@ -180,11 +180,13 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			// No access is not good health. Without this, a typo in the name
 			// or a missing permission reads as "nothing found".
 			summary.Status = model.StatusNoData
+		} else {
+			summary.Note = analyze.AtZero(req.Target, observations)
 		}
 	} else {
 		summary.Confidence = top.Score.Score
 		// Deterministic, risk-leveled recommendations (Phase 2, read-only).
-		res.Recommendations = recommend.ForTop(top, req.Target)
+		res.Recommendations = recommend.ForTop(top, analyze.Subject(top, req.Target, evidence, observations))
 	}
 	home := req.Target.Namespace
 	if home == "" && req.Target.Kind == "namespace" {

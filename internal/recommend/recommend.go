@@ -12,24 +12,29 @@ import (
 )
 
 // ForTop returns recommendations for the top hypothesis. Evidence links are
-// attached so every action is traceable to the observations behind it.
+// attached so every action is traceable to the observations behind it. target is
+// the workload that the hypothesis is about, see analyze.Subject.
 func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendation {
 	if h == nil || h.Score == nil {
 		return nil
 	}
+	name := target.String()
+	if target.Kind == "namespace" {
+		name = "the workload named in the cause"
+	}
 	table := map[model.HypothesisCategory]rule{
 		model.CatMemory: {
-			Action: fmt.Sprintf("roll back %s to the last known-good revision", target.String()),
+			Action: fmt.Sprintf("roll back %s to the last known-good revision", name),
 			Risk:   model.RiskMedium,
 			Reason: "memory exhaustion after a change - rollback reverts the configuration that grew memory past the limit",
 		},
 		model.CatConfig: {
-			Action: fmt.Sprintf("roll back %s - a commit/change immediately preceded the failure", target.String()),
+			Action: fmt.Sprintf("roll back %s - a commit/change immediately preceded the failure", name),
 			Risk:   model.RiskMedium,
 			Reason: "configuration regression: the change is temporally correlated with the incident onset",
 		},
 		model.CatCrashLoop: {
-			Action: fmt.Sprintf("inspect %s container logs, then fix or roll back the crashing revision", target.String()),
+			Action: fmt.Sprintf("inspect %s container logs, then fix or roll back the crashing revision", name),
 			Risk:   model.RiskMedium,
 			Reason: "application exits repeatedly - logs (already captured in the record) show the exit cause",
 		},
@@ -230,6 +235,21 @@ func onPurpose(h *model.Hypothesis) (rule, bool) {
 			Action: "fix what the cause names, then set spec.active of its Kueue Workload to true. Do not change spec.suspend of the Job",
 			Risk:   model.RiskLow,
 			Reason: "Kueue does not queue a deactivated Workload again on its own",
+		}},
+		{"missing", rule{
+			Action: "create the queue that the cause names, or name one that exists in the label kueue.x-k8s.io/queue-name of the Job. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "Kueue starts the Job on its own once the queue exists",
+		}},
+		{"misconfigured", rule{
+			Action: "correct what the cause names, in the Job or in its queue. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "Kueue cannot admit the Job with these settings, however long it waits",
+		}},
+		{"toobig", rule{
+			Action: "lower the request of the Job, or raise the quota of its ClusterQueue. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "the Job asks for more than the whole queue can give, so it does not fit even when the queue is empty",
 		}},
 		{"queue", rule{
 			Action: "wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job",

@@ -65,7 +65,7 @@ const LEVEL = { INFO: 0, WARNING: 1, HIGH: 2, CRITICAL: 3 };
 const levelText = (v) => (v ? v.charAt(0) + v.slice(1).toLowerCase() : "Info");
 const pct = (x) => Math.round((x || 0) * 100) + "%";
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
-const refText = (r) => (r.kind ? [r.kind, r.namespace, r.name].filter(Boolean).join("/") : "");
+const refText = (r) => (r.kind ? [r.kind, r.kind === "namespace" ? "" : r.namespace, r.name].filter(Boolean).join("/") : "");
 const zero = (t) => !t || t.startsWith("0001-");
 
 function splitTarget(t) {
@@ -287,7 +287,7 @@ function part(title, sub, body, action) {
 
 function drawCase() {
   const { report, model } = app, { r, top, causes } = model, inc = r.incident;
-  const t = splitTarget([inc.target.kind, inc.target.namespace, inc.target.name].join("/"));
+  const t = splitTarget(refText(inc.target));
   const same = causes.filter((c) => c !== top && c.claim === top?.claim), second = causes.find((c) => c !== top && c.claim !== top?.claim && c.status !== "ruled-out");
   const live = app.server.live;
   app.redraw = [];
@@ -309,7 +309,7 @@ function drawCase() {
     because = gone ? "Check the name and the namespace." : "This says nothing about the health of the workload. The missing evidence is listed below.";
   } else {
     verdict = "Nothing wrong was found";
-    because = "No rule matched, and nothing in the record looks broken.";
+    because = inc.note ? `${inc.note}.` : "No rule matched, and nothing in the record looks broken.";
   }
 
   const cell = (k, v, title) => h("div", { title }, h("dt", {}, k), h("dd", {}, v));
