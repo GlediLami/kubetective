@@ -3,10 +3,32 @@ package scheduling
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 )
+
+var otherRules = []struct {
+	re   *regexp.Regexp
+	text string
+}{
+	{regexp.MustCompile(`(\d+) node\(s\) didn't match pod anti-affinity rules`), "its anti-affinity does not allow it next to a pod that already runs on every free node. It needs more nodes, or a softer rule"},
+	{regexp.MustCompile(`(\d+) node\(s\) didn't match pod affinity rules`), "its affinity asks for a pod to run next to, and no free node has one"},
+	{regexp.MustCompile(`(\d+) node\(s\) had volume node affinity conflict`), "its volume exists in one place only, and no free node is there"},
+	{regexp.MustCompile(`(\d+) node\(s\) didn't match pod topology spread constraints`), "its topology spread constraints do not allow another pod on any free node"},
+}
+
+// readable turns 10182740Ki into 9.7Gi.
+func readable(name, q string) string {
+	v, err := resource.ParseQuantity(q)
+	if err != nil || (name != "memory" && !strings.Contains(name, "storage")) || v.Value() < 1<<30 {
+		return q
+	}
+	return strings.TrimSuffix(fmt.Sprintf("%.1f", float64(v.Value())/(1<<30)), ".0") + "Gi"
+}
 
 var shortRE = regexp.MustCompile(`Insufficient ([\w./-]+[\w])`)
 
@@ -49,6 +71,7 @@ func cause(p map[string]any, msg string) (why, label string) {
 		name, _ := r["name"].(string)
 		want, _ := r["request"].(string)
 		largest, _ := r["largest"].(string)
+		largest = readable(name, largest)
 		offered, _ := analyze.PayloadInt64(r, "offered_by")
 		switch {
 		case r["too_large"] != true:
@@ -86,6 +109,15 @@ func cause(p map[string]any, msg string) (why, label string) {
 			by = strings.Join(h, ", ")
 		}
 		return fmt.Sprintf("the host port %s it asks for is already used by %s", strings.Join(ports, ", "), by), fmt.Sprintf("%s, and their host port %s is taken", fit, strings.Join(ports, ", "))
+	}
+	// Rules that only the scheduler checks. They explain the pod when they hold on
+	// every node that is left.
+	for _, r := range otherRules {
+		if m := r.re.FindStringSubmatch(msg); m != nil {
+			if n, _ := strconv.ParseInt(m[1], 10, 64); n >= open {
+				return r.text, fit + ", and all that are free break this rule"
+			}
+		}
 	}
 	// The nodes that are left are full. Only the scheduler knows how full.
 	for _, m := range shortRE.FindAllStringSubmatch(msg, -1) {

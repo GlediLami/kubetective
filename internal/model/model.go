@@ -155,6 +155,8 @@ const (
 	CatCustomResource HypothesisCategory = "custom-resource"
 	CatPermission     HypothesisCategory = "permission-denied"
 	CatGPU            HypothesisCategory = "gpu"
+	CatSuspended      HypothesisCategory = "suspended"
+	CatReadinessGate  HypothesisCategory = "readiness-gate"
 )
 
 type HypothesisStatus string

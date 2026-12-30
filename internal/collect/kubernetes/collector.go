@@ -819,25 +819,46 @@ func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.Sourc
 	for _, s := range pod.Status.ContainerStatuses {
 		restarts += s.RestartCount
 	}
-	return collect.NewObservation(
-		"pod.state",
-		ref,
-		ts,
-		res,
-		map[string]any{
-			"phase":      string(pod.Status.Phase),
-			"reason":     pod.Status.Reason,
-			"message":    pod.Status.Message,
-			"node":       pod.Spec.NodeName,
-			"owner_kind": ownerKind,
-			"owner_name": ownerName,
-			"restarts":   restarts,
-			// How old the pod was when it was looked at. Without it, a pod
-			// that is still starting cannot be told from one that is stuck.
-			"age_seconds": secondsSince(ts, now),
-		},
-		1.0,
-	)
+	payload := map[string]any{
+		"phase":      string(pod.Status.Phase),
+		"reason":     pod.Status.Reason,
+		"message":    pod.Status.Message,
+		"node":       pod.Spec.NodeName,
+		"owner_kind": ownerKind,
+		"owner_name": ownerName,
+		"restarts":   restarts,
+		// How old the pod was when it was looked at. Without it, a pod
+		// that is still starting cannot be told from one that is stuck.
+		"age_seconds": secondsSince(ts, now),
+	}
+	if gates := closedGates(pod); len(gates) > 0 {
+		payload["closed_gates"] = gates
+	}
+	return collect.NewObservation("pod.state", ref, ts, res, payload, 1.0)
+}
+
+// closedGates lists the readiness gates that are not open, when they are the
+// only thing that keeps the pod from being ready.
+func closedGates(pod *corev1.Pod) []string {
+	if pod.Status.Phase != corev1.PodRunning || pod.DeletionTimestamp != nil {
+		return nil
+	}
+	for i := range pod.Status.ContainerStatuses {
+		if !pod.Status.ContainerStatuses[i].Ready {
+			return nil
+		}
+	}
+	open := map[corev1.PodConditionType]bool{}
+	for _, cond := range pod.Status.Conditions {
+		open[cond.Type] = cond.Status == corev1.ConditionTrue
+	}
+	var out []string
+	for _, g := range pod.Spec.ReadinessGates {
+		if !open[g.ConditionType] {
+			out = append(out, string(g.ConditionType))
+		}
+	}
+	return out
 }
 
 func containerSpecObservation(pod *corev1.Pod, ctr *corev1.Container, res model.ResourceRef, ref model.SourceRef, init bool) model.Observation {

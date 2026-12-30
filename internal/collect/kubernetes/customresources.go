@@ -215,6 +215,12 @@ func (c *run) customObservations(ctx context.Context, pod *corev1.Pod, res model
 				}
 			}
 		} else if len(o.name) > 2 && podCalls(pod, o.name) {
+			// A service of that name that answers is all the pod needs.
+			if svc := c.service(ctx, pod.Namespace, o.name); svc != nil {
+				if ready, _ := c.endpointsCount(ctx, svc); ready > 0 {
+					continue
+				}
+			}
 			link, via = o.name, "host"
 		}
 		if link == "" {

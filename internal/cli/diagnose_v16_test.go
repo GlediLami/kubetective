@@ -10,6 +10,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -21,6 +22,8 @@ import (
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/analyze/logcause"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -204,9 +207,9 @@ func TestDiagnoseWrongPortAndScaledDown(t *testing.T) {
 	call := func(url string) *fake.Clientset {
 		return cluster([]runtime.Object{event("shop-abc12-x1", "Unhealthy", "Readiness probe failed: ", 9)}, notReady("shop", []string{"wget", "-q", url}), healthy("prices"))
 	}
-	wantTop(t, diagnose(t, call("http://prices:9090/x"), "deployment", "shop"), model.CatUpstream, "calls service prices on port 9090, and the service only has port 80")
-	if top := topHypothesis(diagnose(t, call("http://prices/x"), "deployment", "shop")); top != nil && top.Category == model.CatUpstream {
-		t.Errorf("port 80 is right: %q", top.Claim)
+	wantTop(t, diagnose(t, call("http://prices:9090/x"), "deployment", "shop"), model.CatUpstream, "calls service prices on port 9090, and the service only has port 8080")
+	if top := topHypothesis(diagnose(t, call("http://prices:8080/x"), "deployment", "shop")); top != nil && top.Category == model.CatUpstream {
+		t.Errorf("port 8080 is right: %q", top.Claim)
 	}
 	zero := int32(0)
 	labels := map[string]string{"app": "prices"}
@@ -268,4 +271,62 @@ func TestDiagnoseCustomResource(t *testing.T) {
 
 	waits := cluster([]runtime.Object{event("orders-abc12-x1", "Unhealthy", "Readiness probe failed: ", 9)}, notReady("orders", []string{"sh", "-c", "nc -z main 5432"}))
 	wantTop(t, run(waits, customObj("example.com/v1", "Database", "prod", "main", map[string]any{"status": ready("False")})), model.CatCustomResource, "This pod waits for Database main")
+}
+
+func TestDiagnoseLogCauses(t *testing.T) {
+	// The fake API server always answers "fake logs", so the lines are put in here.
+	run := func(crashed bool, gpu bool, line string) []model.Hypothesis {
+		ref := model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "app-1"}
+		limits := map[string]string{}
+		if gpu {
+			limits["nvidia.com/gpu"] = "1"
+		}
+		obs := []model.Observation{{ID: "1", Kind: "log.snippet", Resource: ref, Payload: map[string]any{"lines": []string{"starting", line}}},
+			{ID: "2", Kind: "container.spec", Resource: ref, Payload: map[string]any{"limits": limits}}}
+		if crashed {
+			obs = append(obs, model.Observation{ID: "3", Kind: "container.terminated", Resource: ref, Payload: map[string]any{"exit_code": 1, "reason": "Error"}})
+		}
+		_, hs, _, err := logcause.New().Analyze(context.Background(), &analyze.AnalysisInput{Observations: obs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hs
+	}
+	for _, c := range []struct {
+		line string
+		gpu  bool
+		cat  model.HypothesisCategory
+		want string
+	}{
+		{`User "system:serviceaccount:prod:watcher" cannot list resource "pods" in API group "" in the namespace "prod"`, false, model.CatPermission, "ServiceAccount prod/watcher may not list pods in namespace prod"},
+		{`{"msg":"User \\"system:serviceaccount:prod:w\\" cannot watch resource \\"ingresses\\" in API group \\"networking.k8s.io\\" at the cluster scope"}`, false, model.CatPermission, "may not watch ingresses.networking.k8s.io in the whole cluster"},
+		{"exec /opt/agent: exec format error", false, model.CatContainerStart, "another CPU architecture"},
+		{"torch.cuda.OutOfMemoryError: CUDA out of memory. Tried to allocate 2 GiB", true, model.CatGPU, "memory of the GPU is full"},
+		{"RESOURCE_EXHAUSTED: Out of memory while trying to allocate 48 bytes.", true, model.CatGPU, "memory of the GPU is full"},
+		{"RuntimeError: No CUDA GPUs are available", false, model.CatGPU, "the pod does not ask for one"},
+		{"RuntimeError: No CUDA GPUs are available", true, model.CatGPU, "although the pod asks for one"},
+	} {
+		hs := run(true, c.gpu, c.line)
+		if len(hs) != 1 || hs[0].Category != c.cat || !strings.Contains(hs[0].Claim, c.want) || hs[0].Score.Score < 0.9 {
+			t.Errorf("%s: %+v", c.line, hs)
+		}
+	}
+	if hs := run(false, true, "CUDA out of memory, retrying with a smaller batch"); len(hs) != 0 {
+		t.Errorf("a pod that works: %+v", hs)
+	}
+	if hs := run(true, false, "java.lang.OutOfMemoryError: Java heap space"); len(hs) != 0 {
+		t.Errorf("not a GPU: %+v", hs)
+	}
+}
+
+func TestDiagnoseReadinessGateAndSuspended(t *testing.T) {
+	w := healthy("api")
+	w.spec.ReadinessGates = []corev1.PodReadinessGate{{ConditionType: "lb.example.com/target"}}
+	wantTop(t, diagnose(t, cluster(nil, w), "deployment", "api"), model.CatReadinessGate, "nobody has set its readiness gate lb.example.com/target")
+	w.status.Conditions = []corev1.PodCondition{{Type: "lb.example.com/target", Status: corev1.ConditionTrue}}
+	quiet(t, diagnose(t, cluster(nil, w), "deployment", "api"))
+
+	yes := true
+	wantTop(t, diagnose(t, fake.NewSimpleClientset(&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "prod"}, Spec: batchv1.JobSpec{Suspend: &yes}}), "job", "x"), model.CatSuspended, "suspended")
+	wantTop(t, diagnose(t, fake.NewSimpleClientset(&batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: "x", Namespace: "prod"}, Spec: batchv1.CronJobSpec{Suspend: &yes}}), "cronjob", "x"), model.CatSuspended, "suspended")
 }

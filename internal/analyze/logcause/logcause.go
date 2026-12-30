@@ -39,10 +39,13 @@ type sign struct {
 
 func fixed(s string) func([]string, bool) string { return func([]string, bool) string { return s } }
 
+// escapedRE matches the quotes of a message inside a JSON log.
+var escapedRE = regexp.MustCompile(`\\+"`)
+
 var signs = []sign{
 	{regexp.MustCompile(`(?i)User "([^"]+)" cannot (\w+) resource "([^"]+)"(?: in API group "([^"]*)")?(?: in the namespace "([^"]+)"| at the (cluster) scope)?`), model.CatPermission, denied},
 	{regexp.MustCompile(`(?i)exec format error`), model.CatContainerStart, fixed("The program was built for another CPU architecture than the one of the node (exec format error)")},
-	{regexp.MustCompile(`(?i)(?:CUDA|HIP|GPU|VRAM)[ :.a-z]{0,30}out of memory|CUDA_ERROR_OUT_OF_MEMORY|CUDA error: out of memory|no available memory for the cache blocks`), model.CatGPU,
+	{regexp.MustCompile(`(?i)(?:CUDA|HIP|GPU|VRAM)[ :.a-z]{0,30}out of memory|CUDA_ERROR_OUT_OF_MEMORY|CUDA error: out of memory|no available memory for the cache blocks|RESOURCE_EXHAUSTED: (?:OOM|Out of memory)|OOM when allocating tensor.*GPU`), model.CatGPU,
 		fixed("The memory of the GPU is full. This is not the memory limit of the container")},
 	{regexp.MustCompile(`(?i)no CUDA GPUs are available|found no NVIDIA driver|no CUDA-capable device|libcuda\.so[.\d]*: cannot open|couldn't communicate with the NVIDIA driver|torch not compiled with CUDA`), model.CatGPU, noGPU},
 	{regexp.MustCompile(`(?i)CUDA driver version is insufficient|NVIDIA driver on your system is too old|driver/library version mismatch`), model.CatGPU,
@@ -114,6 +117,8 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		c.For("line", fmt.Sprintf("log: %q", analyze.CleanLine(line)), score.WeightDecisive)
 		if n := exits[key]; n != 0 {
 			c.For("exit", fmt.Sprintf("the container ends with exit code %d", n), score.WeightPrimary)
+		} else {
+			c.For("broken", "the pod is not ready", score.WeightCorroborating)
 		}
 		hypotheses = append(hypotheses, c.Hypothesis(claim, s.cat))
 		evidence = append(evidence, c.Evidence()...)
@@ -125,7 +130,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 // match returns the last line that names a cause.
 func match(lines []string) (*sign, []string, string) {
 	for i := len(lines) - 1; i >= 0; i-- {
-		l := strings.ReplaceAll(lines[i], `\"`, `"`) // a message inside a JSON log
+		l := escapedRE.ReplaceAllString(lines[i], `"`)
 		for j := range signs {
 			if m := signs[j].re.FindStringSubmatch(l); m != nil {
 				return &signs[j], m, strings.TrimSpace(l)

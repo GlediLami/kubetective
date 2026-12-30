@@ -33,6 +33,7 @@ var (
 	quotaRE    = regexp.MustCompile(`exceeded quota: ([^,]+), requested: (.+?), used: (.+?), limited: (.+)$`)
 	policyRE   = regexp.MustCompile(`violates PodSecurity "([^"]+)"`)
 	deniedRE   = regexp.MustCompile(`admission webhook "([^"]+)" denied the request`)
+	admitRE    = regexp.MustCompile(`ValidatingAdmissionPolicy '([^']+)' with binding '[^']+' denied request: (.+)$`)
 	callingRE  = regexp.MustCompile(`failed calling webhook "([^"]+)"`)
 	accountRE  = regexp.MustCompile(`serviceaccount "([^"]+)" not found`)
 	limitsRE   = regexp.MustCompile(`(?:maximum|minimum) (?:cpu|memory|ephemeral-storage) usage per (?:Container|Pod) is`)
@@ -49,6 +50,9 @@ func why(msg string) string {
 	}
 	if g := deniedRE.FindStringSubmatch(msg); g != nil {
 		return fmt.Sprintf("the admission webhook %s denied the pod", g[1])
+	}
+	if g := admitRE.FindStringSubmatch(msg); g != nil {
+		return fmt.Sprintf("the admission policy %s denied the pod: %s", g[1], g[2])
 	}
 	if g := callingRE.FindStringSubmatch(msg); g != nil {
 		return fmt.Sprintf("the admission webhook %s does not answer", g[1])

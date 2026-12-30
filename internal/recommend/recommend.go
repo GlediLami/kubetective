@@ -148,6 +148,16 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Risk:   model.RiskLow,
 			Reason: "a failed Job does not start again on its own",
 		},
+		model.CatSuspended: {
+			Action: "set spec.suspend to false, if it is meant to run",
+			Risk:   model.RiskLow,
+			Reason: "somebody or a queue controller suspended it - find out who before you change it",
+		},
+		model.CatReadinessGate: {
+			Action: "check the controller that sets this condition, usually the one of the load balancer",
+			Risk:   model.RiskLow,
+			Reason: "the application is fine - traffic starts as soon as the condition is True",
+		},
 		model.CatRollout: {
 			Action: "if the new version should go out: resume the Deployment, lower the partition, or delete the old pods one by one",
 			Risk:   model.RiskMedium,

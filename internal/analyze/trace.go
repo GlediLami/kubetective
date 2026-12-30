@@ -265,6 +265,11 @@ var traceRules = map[string]traceRule{
 	"terminating.finalizers": {onSelf, kind("resource.terminating")},
 	"terminating.node":       {anywhere, nodeDown},
 
+	"readinessgate.gate":       {onSelf, kind("pod.state")},
+	"readinessgate.containers": {onSelf, kind("pod.state")},
+	"job.suspended":            {onSelf, kind("job.state", "cronjob.state")},
+	"logcause.broken":          {onSelf, anyOf(kind("container.running", "pod.state"), waiting)},
+
 	"rollout.held":   {onSelf, kind("deployment.state", "workload.state")},
 	"rollout.behind": {onSelf, kind("deployment.state", "workload.state")},
 

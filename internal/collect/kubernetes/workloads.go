@@ -121,6 +121,10 @@ func (c *run) collectCronJob(ctx context.Context, scope *collect.ScopePlan, ns, 
 	if err != nil {
 		refs = append(refs, model.SourceRef{System: "k8s", Query: "list events", RawRef: err.Error()})
 	}
+	if cj.Spec.Suspend != nil && *cj.Spec.Suspend {
+		obs = append(obs, collect.NewObservation("cronjob.state", refs[0], cj.CreationTimestamp.Time,
+			model.ResourceRef{Kind: "cronjob", Namespace: ns, Name: name}, map[string]any{"suspended": true}, 1.0))
+	}
 	list, err := c.client.BatchV1().Jobs(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return obs, refs, fmt.Errorf("list jobs in namespace %s: %w", ns, err)

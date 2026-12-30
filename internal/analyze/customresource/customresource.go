@@ -18,7 +18,9 @@ func New() *Analyzer { return &Analyzer{} }
 func (a *Analyzer) ID() string          { return "customresource" }
 func (a *Analyzer) Name() string        { return "Custom Resource Not Ready" }
 func (a *Analyzer) StatusLabel() string { return "WAITSFORRESOURCE" }
-func (a *Analyzer) Precedence() int     { return 5 }
+
+// Precedence: a pod that crashes is reported as that.
+func (a *Analyzer) Precedence() int { return 3 }
 
 func (a *Analyzer) NeedsEvidence(_ model.Hypothesis) []analyze.EvidenceRequest { return nil }
 

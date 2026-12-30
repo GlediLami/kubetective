@@ -39,6 +39,16 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	oom := analyze.OOMKilled(in.Observations)
 	seen := map[string]bool{}
 	for _, o := range in.Observations {
+		if o.Payload["suspended"] == true && (o.Kind == "job.state" || o.Kind == "cronjob.state") && !seen[o.Resource.String()] {
+			seen[o.Resource.String()] = true
+			claim := fmt.Sprintf("%s is suspended, so it starts no pods until somebody resumes it", o.Resource)
+			c := analyze.NewCase("job", o.Resource.Name)
+			c.For("suspended", "suspend is true", score.WeightDecisive)
+			hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatSuspended))
+			evidence = append(evidence, c.Evidence()...)
+			findings = append(findings, model.Finding{ID: "job." + o.Resource.Name, Analyzer: a.ID(), Severity: model.SevWarning, Title: "Suspended", Description: claim, Timestamp: o.Timestamp})
+			continue
+		}
 		if !a.Supports(o) || seen[o.Resource.String()] {
 			continue
 		}

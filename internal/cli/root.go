@@ -44,6 +44,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/oom"
 	"github.com/GlediLami/kubetective/internal/analyze/probe"
 	"github.com/GlediLami/kubetective/internal/analyze/pvc"
+	"github.com/GlediLami/kubetective/internal/analyze/readinessgate"
 	"github.com/GlediLami/kubetective/internal/analyze/rollout"
 	"github.com/GlediLami/kubetective/internal/analyze/route"
 	"github.com/GlediLami/kubetective/internal/analyze/sandbox"
@@ -260,6 +261,7 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(drain.New())
 	ar.Register(customresource.New())
 	ar.Register(logcause.New())
+	ar.Register(readinessgate.New())
 	for _, r := range customRules {
 		ar.Register(r)
 	}
