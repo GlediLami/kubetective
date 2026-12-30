@@ -30,6 +30,7 @@ ground_truth:
   max_score: 0.60
   expected_finding_analyzers: [initblocked]
   expected_status: INITBLOCKED
+  who: workload
 mutations:
   - name: without-waiting-state
     reason: PodInitializing is the only sign that an init container is in the way.

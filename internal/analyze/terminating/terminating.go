@@ -82,7 +82,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		switch {
 		case cause != "":
-			c.For("conditions", "namespace: "+analyze.Short(message, 240), score.WeightDecisive)
+			c.For("conditions", "namespace: "+analyze.Message(message), score.WeightDecisive)
 		case down[node]:
 			cause = fmt.Sprintf("node %s does not answer, so nobody can confirm that the containers stopped", node)
 			c.For("node", fmt.Sprintf("node %s is not ready", node), score.WeightSupporting)

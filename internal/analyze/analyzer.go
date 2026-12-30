@@ -66,6 +66,16 @@ type Hinter interface {
 	Hints(observations []model.Observation) []model.EvidenceGap
 }
 
+// GapHint is the category of the gap behind a hint, and HintPrefix how its text
+// starts.
+const (
+	GapHint    = "unverified-deploy"
+	GapPort    = "unverified-port"
+	HintPrefix = "a hint, not a proven cause: "
+	// GapNotApplied is a newest change in Git that did not reach the cluster.
+	GapNotApplied = "change-not-applied"
+)
+
 // PayloadInt64 reads an int64 field tolerating both live (int64) and
 // JSON-round-tripped (float64) payloads — analyzers must not depend on the
 // in-memory representation, because replay serves JSON-decoded observations.

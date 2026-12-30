@@ -1,0 +1,49 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: kiosk}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kiosk, namespace: kiosk}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: kiosk}}
+  template:
+    metadata: {labels: {app: kiosk}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kiosk, namespace: kiosk}
+spec: {selector: {app: kiosk}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: menu-sync, namespace: kiosk}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: menu-sync}}
+  template:
+    metadata: {labels: {app: menu-sync}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          while true; do echo menu synced; sleep 30; done
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

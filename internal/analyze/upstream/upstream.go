@@ -87,7 +87,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		} else {
 			c.For("endpoints", fmt.Sprintf("service %s does not exist", d.Service), score.WeightPrimary)
 		}
-		if d.ViaKind == "probe" || d.ViaKind == "init" {
+		if named(d) {
 			c.For("calls", fmt.Sprintf("this pod waits for it (%s)", d.Via), score.WeightStrong)
 		} else {
 			c.For("calls", fmt.Sprintf("this pod is configured to call it (%s)", d.Via), score.WeightSupporting)
@@ -121,12 +121,17 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	return findings, hypotheses, evidence, nil
 }
 
+// named reports a dependency that the pod surely waits for, and not only has in a setting.
+func named(d analyze.Dependency) bool {
+	return d.ViaKind == "probe" || d.ViaKind == "init" || d.ViaKind == "log"
+}
+
 // strongest picks the dependency with the most evidence. The first one wins a
 // tie, and the collector emits them sorted by name.
 func strongest(ds []analyze.Dependency) analyze.Dependency {
 	rank := func(d analyze.Dependency) int {
 		n := 0
-		if d.ViaKind == "probe" || d.ViaKind == "init" {
+		if named(d) {
 			n += 2
 		}
 		if d.FailingPod != "" || d.ScaledToZero != "" {
@@ -146,7 +151,11 @@ func strongest(ds []analyze.Dependency) analyze.Dependency {
 // Claim states which service is down and what is wrong behind it.
 func Claim(d analyze.Dependency) string {
 	if !d.Exists {
-		return fmt.Sprintf("Upstream dependency: service %s does not exist, and this workload needs it", d.Service)
+		s := fmt.Sprintf("Upstream dependency: service %s does not exist, and this workload needs it", d.Service)
+		if len(d.Similar) > 0 {
+			s += ". A similar name exists: " + strings.Join(d.Similar, ", ")
+		}
+		return s
 	}
 	s := fmt.Sprintf("Upstream dependency: service %s has no ready endpoints", d.Service)
 	if d.ScaledToZero != "" {

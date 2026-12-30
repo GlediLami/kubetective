@@ -1,0 +1,23 @@
+name: live-partner-times-out
+description: >-
+  RECORDED LIVE. A pod is not ready. Its probe is a command that prints nothing, so the event has an
+  empty message. The log names a partner outside of the cluster that does not answer. Both
+  versions fail, so the rollout before it is not the reason.
+
+ground_truth:
+  root_cause: >-
+    The connection to the partner times out. The pod waits for it before it gets ready.
+  who: unclear
+  top_hypothesis_category: upstream-dependency
+  min_score: 0.80
+  expected_finding_analyzers: [unreached, probe]
+  expected_status: UNHEALTHY
+  names: its log names a connection that fails
+  never_names: [RELEASE]
+
+mutations:
+  - name: without-the-log
+    reason: >-
+      Without the log, only a probe without a message is left.
+    remove_kinds: [log.snippet]
+    expect_category: probe

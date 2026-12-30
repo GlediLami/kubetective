@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/analyze/failedupdate"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/score"
 	"github.com/GlediLami/kubetective/internal/timeline"
@@ -318,10 +319,10 @@ func unprovenDeploy(obs []model.Observation, g model.Observation) *model.Evidenc
 		}
 		what := strings.Join(workloads, ", ")
 		return &model.EvidenceGap{
-			Category: "unverified-deploy",
+			Category: analyze.GapHint,
 			Expected: fmt.Sprintf("whether %s changed %s", appName(g), what),
 			// The doubt comes first, because a model gets this text shortened.
-			Description: fmt.Sprintf("a hint, not a proven cause: %s %s %s before the failure. Nothing shows that it changed %s",
+			Description: fmt.Sprintf(analyze.HintPrefix+"%s %s %s before the failure. Nothing shows that it changed %s",
 				appName(g), d.text(), minutes(onset.Sub(d.started)), what),
 		}
 	}
@@ -334,17 +335,35 @@ func notApplied(g model.Observation) *model.EvidenceGap {
 	if g.Payload["controller"] == "argocd" {
 		return syncFailed(g)
 	}
-	cond, _ := g.Payload["condition"].(string)
-	why, failed := strings.CutPrefix(cond, "Ready:False (")
-	if g.Payload["controller"] != "flux" || !failed || strings.Contains(strings.ToLower(why), "health check failed") {
+	why := failedUpdate(g)
+	if g.Payload["controller"] != "flux" || why == "" {
 		return nil
 	}
-	why = strings.TrimSuffix(why, ")")
 	return &model.EvidenceGap{
-		Category:    "change-not-applied",
+		Category:    analyze.GapNotApplied,
 		Expected:    fmt.Sprintf("the newest change of %s, which failed", appName(g)),
 		Description: fmt.Sprintf("the newest change of %s failed, so what runs can be older than what is in Git: %s", appName(g), why),
 	}
+}
+
+// failedUpdate says why an update failed, in the words of an investigation of the
+// update itself. It is empty when the update went in, also if a health check then
+// failed.
+func failedUpdate(g model.Observation) string {
+	if p, _ := g.Payload["update"].(map[string]any); p != nil {
+		o := model.Observation{Kind: "gitops.update", Resource: g.Resource, Payload: p}
+		if class := analyze.FailedUpdate(o).Class; class == analyze.UpdateHealth || class == analyze.UpdateNotSeen {
+			return ""
+		}
+		return failedupdate.Claim(o)
+	}
+	// A record from before v1.7 has only the text of the condition.
+	cond, _ := g.Payload["condition"].(string)
+	why, failed := strings.CutPrefix(cond, "Ready:False (")
+	if !failed || strings.Contains(strings.ToLower(why), "health check failed") {
+		return ""
+	}
+	return strings.TrimSuffix(why, ")")
 }
 
 func syncFailed(g model.Observation) *model.EvidenceGap {
@@ -356,7 +375,7 @@ func syncFailed(g model.Observation) *model.EvidenceGap {
 		why = ": " + why
 	}
 	return &model.EvidenceGap{
-		Category:    "change-not-applied",
+		Category:    analyze.GapNotApplied,
 		Expected:    fmt.Sprintf("the last sync of %s, which failed", appName(g)),
 		Description: fmt.Sprintf("the last sync of %s failed, so what runs can be older than what is in Git%s", appName(g), why),
 	}

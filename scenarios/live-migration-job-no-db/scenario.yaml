@@ -10,6 +10,7 @@ ground_truth:
   min_score: 0.90
   expected_finding_analyzers: [job]
   expected_status: UPSTREAMDOWN
+  who: workload
 mutations:
   - name: without-the-job
     reason: >-

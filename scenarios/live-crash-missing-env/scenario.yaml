@@ -9,3 +9,4 @@ ground_truth:
   min_score: 0.90
   expected_finding_analyzers: [crashloop]
   expected_status: CRASHLOOPBACKOFF
+  who: workload

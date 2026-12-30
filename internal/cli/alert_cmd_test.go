@@ -163,8 +163,12 @@ func TestAlertCommandNamesTheAlert(t *testing.T) {
 	}
 	out, err := run()
 	t.Logf("output:\n%s", out)
-	if err != nil || !strings.Contains(out, "ALERT\n  HighLatency is firing. No Kubernetes fault found on deployment/prod/checkout.\n  Not checked: Prometheus (not configured), application metrics\n") {
+	if err != nil || !strings.Contains(out, "HighLatency is firing. No Kubernetes fault found on deployment/prod/checkout.\n") ||
+		!strings.Contains(out, "\nNOT CHECKED: Prometheus (not configured), application metrics\n") {
 		t.Errorf("text: %v", err)
+	}
+	if out, err = run("--details"); err != nil || !strings.Contains(out, "ALERT\n  HighLatency is firing. No Kubernetes fault found on deployment/prod/checkout.\n  Not checked: Prometheus (not configured), application metrics\n") {
+		t.Errorf("details: %v\n%s", err, out)
 	}
 	out, err = run("--format=json")
 	var res api.InvestigationResult

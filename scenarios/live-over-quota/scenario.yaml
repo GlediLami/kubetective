@@ -10,3 +10,4 @@ ground_truth:
   min_score: 0.90
   expected_finding_analyzers: [createblocked]
   expected_status: CREATEBLOCKED
+  who: cluster-setup

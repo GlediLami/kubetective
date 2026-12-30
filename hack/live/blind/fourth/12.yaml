@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: reports}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: reports-db, namespace: reports}
+stringData: {password: example-one}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: reports-db, namespace: reports}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: reports-db}}
+  template:
+    metadata: {labels: {app: reports-db}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w
+          echo ok >/w/index.html
+          echo "/:reports:$DB_PASSWORD" >/tmp/users
+          echo "database ready to accept connections"
+          exec httpd -f -p 5432 -h /w -c /tmp/users
+        env: [{name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: reports-db, key: password}}}]
+        readinessProbe: {tcpSocket: {port: 5432}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: reports-db, namespace: reports}
+spec: {selector: {app: reports-db}, ports: [{port: 5432, targetPort: 5432}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: reports, namespace: reports}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: reports}}
+  template:
+    metadata: {labels: {app: reports}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w
+          httpd -p 8080 -h /w
+          echo "listening on 8080"
+          while true; do
+            if wget -q -T 3 -O /dev/null "http://reports:$DB_PASSWORD@reports-db:5432/" 2>/dev/null; then
+              echo ok >/w/ready
+            else
+              echo 'ERROR connect to reports-db: pq: password authentication failed for user "reports"'
+              rm -f /w/ready
+            fi
+            sleep 5
+          done
+        env: [{name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: reports-db, key: password}}}]
+        readinessProbe: {httpGet: {path: /ready, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: reports, namespace: reports}
+spec: {selector: {app: reports}, ports: [{port: 80, targetPort: 8080}]}

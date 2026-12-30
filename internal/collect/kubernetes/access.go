@@ -35,7 +35,7 @@ func (r Read) Name() string {
 }
 
 // Reads is everything the collectors read. deploy/rbac.yaml grants the same, and
-// a test compares the two. Secrets are never read.
+// deploy/rbac-namespace.yaml what one namespace can have. A test compares them. Secrets are never read.
 var Reads = []Read{
 	{Resource: "pods", Verbs: []string{"get", "list"}, Lost: "broken pods"},
 	{Resource: "pods/log", Verbs: []string{"get"}, Lost: "causes that only a log names"},
@@ -45,6 +45,7 @@ var Reads = []Read{
 	{Resource: "persistentvolumeclaims", Verbs: []string{"get"}, Lost: "volume claims that are not bound"},
 	{Resource: "services", Verbs: []string{"get", "list"}, Lost: "service problems and causes in another workload"},
 	{Resource: "endpoints", Verbs: []string{"get"}, Lost: "the endpoints of services (the state of their pods is used instead)"},
+	{Resource: "limitranges", Verbs: []string{"list"}, Lost: "which LimitRange set a limit that the workload does not have"},
 	{Resource: "configmaps", Verbs: []string{"get"}, Lost: "services that only a ConfigMap names"},
 	{Group: "apps", Resource: "deployments", Verbs: []string{"get", "list"}, Lost: "rollout problems of Deployments"},
 	{Group: "apps", Resource: "replicasets", Verbs: []string{"get", "list"}, Lost: "what the last rollout of a Deployment changed"},
@@ -60,14 +61,24 @@ var Reads = []Read{
 	{Group: "networking.k8s.io", Resource: "networkpolicies", Verbs: []string{"list"}, Lost: "network policies that block traffic"},
 	{Group: "apiregistration.k8s.io", Resource: "apiservices", Verbs: []string{"get"}, Lost: "why an API that blocks a deletion is down", Cluster: true},
 	{Group: "apiextensions.k8s.io", Resource: "customresourcedefinitions", Verbs: []string{"list"}, Lost: "custom resources that a pod waits for", Cluster: true},
+	{Group: webhookGroup, Resource: "validatingwebhookconfigurations", Verbs: []string{"list"}, Lost: lostWebhooks, Cluster: true},
+	{Group: webhookGroup, Resource: "mutatingwebhookconfigurations", Verbs: []string{"list"}, Lost: lostWebhooks, Cluster: true},
 	{Group: gatewayGVR.Group, Resource: "gateways", Verbs: []string{"get", "list"}, Lost: "Gateway problems", Optional: true},
 	{Group: gatewayGVR.Group, Resource: "httproutes", Verbs: []string{"get", "list"}, Lost: "HTTPRoute problems", Optional: true},
-	{Group: certificateGVR.Group, Resource: "certificates", Verbs: []string{"list"}, Lost: "TLS certificates that expired or were not issued", Optional: true},
+	{Group: certificateGVR.Group, Resource: "certificates", Verbs: []string{"get", "list"}, Lost: "TLS certificates that expired, expire soon or were not issued", Optional: true},
+	{Group: certManager, Resource: "certificaterequests", Verbs: []string{"list"}, Lost: "why a TLS certificate is not issued", Optional: true},
+	{Group: certManager, Resource: "issuers", Verbs: []string{"get"}, Lost: "Issuers that do not exist or do not work", Optional: true},
+	{Group: certManager, Resource: "clusterissuers", Verbs: []string{"get"}, Lost: "ClusterIssuers that do not exist or do not work", Cluster: true, Optional: true},
 	{Group: kueueWorkloadGVR.Group, Resource: "workloads", Verbs: []string{"list"}, Lost: "what a Job in a Kueue queue waits for", Optional: true, Qualified: true},
 	{Group: scaledObjectGVR.Group, Resource: "scaledobjects", Verbs: []string{"list"}, Lost: "workloads that KEDA scaled to 0 on purpose", Optional: true, Qualified: true},
 	{Group: "kustomize.toolkit.fluxcd.io", Resource: "kustomizations", Verbs: []string{"get", "list"}, Lost: "changes by Flux Kustomizations", Optional: true, Qualified: true},
 	{Group: "helm.toolkit.fluxcd.io", Resource: "helmreleases", Verbs: []string{"get", "list"}, Lost: "changes by Flux HelmReleases", Optional: true, Qualified: true},
-	{Group: "argoproj.io", Resource: "applications", Verbs: []string{"list"}, Lost: "changes by Argo CD", Cluster: true, Optional: true, Qualified: true},
+	{Group: "source.toolkit.fluxcd.io", Resource: "gitrepositories", Verbs: []string{"get", "list"}, Lost: "Git sources of Flux that cannot be fetched", Optional: true, Qualified: true},
+	{Group: "source.toolkit.fluxcd.io", Resource: "ocirepositories", Verbs: []string{"get", "list"}, Lost: "OCI sources of Flux that cannot be fetched", Optional: true, Qualified: true},
+	{Group: "source.toolkit.fluxcd.io", Resource: "helmrepositories", Verbs: []string{"get", "list"}, Lost: "Helm repositories of Flux that cannot be fetched", Optional: true, Qualified: true},
+	{Group: "source.toolkit.fluxcd.io", Resource: "helmcharts", Verbs: []string{"get", "list"}, Lost: "charts that Flux cannot fetch", Optional: true, Qualified: true},
+	{Group: "source.toolkit.fluxcd.io", Resource: "buckets", Verbs: []string{"get", "list"}, Lost: "buckets of Flux that cannot be fetched", Optional: true, Qualified: true},
+	{Group: "argoproj.io", Resource: "applications", Verbs: []string{"get", "list"}, Lost: "changes by Argo CD", Cluster: true, Optional: true, Qualified: true},
 }
 
 func nameOf(gvr schema.GroupVersionResource) string {

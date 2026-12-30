@@ -3,6 +3,7 @@
 package manifest
 
 import (
+	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -17,6 +18,19 @@ func TemplateDiff(a, b *corev1.PodTemplateSpec) []map[string]any {
 	var out []map[string]any
 	add := func(container, field, from, to string) {
 		out = append(out, map[string]any{"container": container, "field": field, "from": from, "to": to})
+	}
+	// security names the settings that differ. One that is not in the list still counts.
+	security := func(container string, before, after [][2]string) {
+		named := false
+		for i := range after {
+			if x, y := before[i][1], after[i][1]; x != y {
+				add(container, "security context", after[i][0]+" "+x, y)
+				named = true
+			}
+		}
+		if !named {
+			add(container, "security context", "", "")
+		}
 	}
 	compare := func(before, after []corev1.Container) {
 		old := map[string]*corev1.Container{}
@@ -62,7 +76,7 @@ func TemplateDiff(a, b *corev1.PodTemplateSpec) []map[string]any {
 				add(n.Name, "volume mounts", "", "")
 			}
 			if !reflect.DeepEqual(o.SecurityContext, n.SecurityContext) {
-				add(n.Name, "security context", "", "")
+				security(n.Name, containerSecurity(o.SecurityContext), containerSecurity(n.SecurityContext))
 			}
 		}
 		for i := range before {
@@ -73,6 +87,9 @@ func TemplateDiff(a, b *corev1.PodTemplateSpec) []map[string]any {
 	}
 	compare(a.Spec.InitContainers, b.Spec.InitContainers)
 	compare(a.Spec.Containers, b.Spec.Containers)
+	if !reflect.DeepEqual(a.Spec.SecurityContext, b.Spec.SecurityContext) {
+		security("", podSecurity(a.Spec.SecurityContext), podSecurity(b.Spec.SecurityContext))
+	}
 	if !reflect.DeepEqual(a.Spec.Volumes, b.Spec.Volumes) {
 		add("", "volumes", "", "")
 	}
@@ -83,6 +100,28 @@ func TemplateDiff(a, b *corev1.PodTemplateSpec) []map[string]any {
 		add("", "service account", "", "")
 	}
 	return out
+}
+
+func containerSecurity(s *corev1.SecurityContext) [][2]string {
+	if s == nil {
+		s = &corev1.SecurityContext{}
+	}
+	return [][2]string{{"readOnlyRootFilesystem", value(s.ReadOnlyRootFilesystem)}, {"runAsUser", value(s.RunAsUser)}, {"runAsGroup", value(s.RunAsGroup)},
+		{"runAsNonRoot", value(s.RunAsNonRoot)}, {"privileged", value(s.Privileged)}, {"allowPrivilegeEscalation", value(s.AllowPrivilegeEscalation)}}
+}
+
+func podSecurity(s *corev1.PodSecurityContext) [][2]string {
+	if s == nil {
+		s = &corev1.PodSecurityContext{}
+	}
+	return [][2]string{{"runAsUser", value(s.RunAsUser)}, {"runAsGroup", value(s.RunAsGroup)}, {"runAsNonRoot", value(s.RunAsNonRoot)}, {"fsGroup", value(s.FSGroup)}}
+}
+
+func value[T any](p *T) string {
+	if p == nil {
+		return "none"
+	}
+	return fmt.Sprint(*p)
 }
 
 func quantity(l corev1.ResourceList, name corev1.ResourceName) string {

@@ -67,7 +67,9 @@ func (c *run) customFor(ctx context.Context, gvr schema.GroupVersionResource, ns
 		return l.items, l.err
 	}
 	var l customList
-	list, err := c.dyn.Resource(gvr).Namespace(ns).List(ctx, metav1.ListOptions{})
+	list, err := collect.List(ctx, gvr.String()+"/"+ns, func() (*unstructured.UnstructuredList, error) {
+		return c.dyn.Resource(gvr).Namespace(ns).List(ctx, metav1.ListOptions{})
+	})
 	switch {
 	case err == nil:
 		l.items = list.Items
@@ -89,7 +91,9 @@ func (c *run) ingressesIn(ctx context.Context, ns string) ([]netv1.Ingress, erro
 	if l, ok := c.ingresses[ns]; ok {
 		return l, nil
 	}
-	list, err := c.client.NetworkingV1().Ingresses(ns).List(ctx, metav1.ListOptions{})
+	list, err := collect.List(ctx, "ingresses/"+ns, func() (*netv1.IngressList, error) {
+		return c.client.NetworkingV1().Ingresses(ns).List(ctx, metav1.ListOptions{})
+	})
 	if err != nil {
 		c.unread(err, "ingresses", ns)
 		return nil, err
@@ -172,7 +176,9 @@ func (c *run) ingressState(ctx context.Context, ing *netv1.Ingress, only string)
 		payload["class"], payload["class_exists"] = a, true // the old way needs no IngressClass
 	}
 	if _, known := payload["class_exists"]; !known {
-		if list, err := c.client.NetworkingV1().IngressClasses().List(ctx, metav1.ListOptions{}); err == nil {
+		if list, err := collect.List(ctx, "ingressclasses", func() (*netv1.IngressClassList, error) {
+			return c.client.NetworkingV1().IngressClasses().List(ctx, metav1.ListOptions{})
+		}); err == nil {
 			exists := false
 			for _, ic := range list.Items {
 				if ic.Name == class || (class == "" && ic.Annotations[defaultClassAnnotation] == "true") {
@@ -202,34 +208,21 @@ func ingressSecrets(ing *netv1.Ingress) map[string]bool {
 
 // certificates reports the cert-manager Certificates that fill the given Secrets.
 func (c *run) certificates(ctx context.Context, via model.ResourceRef, secrets map[string]bool) []model.Observation {
-	ns := via.Namespace
 	if len(secrets) == 0 {
 		return nil
 	}
-	list, _ := c.custom(ctx, certificateGVR, ns)
+	list, _ := c.custom(ctx, certificateGVR, via.Namespace)
 	var out []model.Observation
 	for i := range list {
-		u := &list[i]
-		if !secrets[nested(u.Object, "spec", "secretName")] {
-			continue
-		}
-		p := map[string]any{"via": via.Kind + "/" + via.Name, "age_seconds": secondsSince(u.GetCreationTimestamp().Time, c.now), "ready": false}
-		for _, cond := range conditions(u.Object, "status", "conditions") {
-			if cond["type"] == "Ready" {
-				p["ready"], p["reason"], p["message"] = cond["status"] == "True", cond["reason"], cond["message"]
+		if u := &list[i]; secrets[nested(u.Object, "spec", "secretName")] {
+			p := map[string]any{"via": via.Kind + "/" + via.Name}
+			o := c.certificateState(u, p)
+			if needsLook(p) {
+				c.issuance(ctx, u, p)
+				o = c.certificateState(u, p)
 			}
+			out = append(out, o)
 		}
-		ts := u.GetCreationTimestamp().Time
-		if s := nested(u.Object, "status", "notAfter"); s != "" {
-			if t, err := time.Parse(time.RFC3339, s); err == nil {
-				p["not_after"], p["seconds_left"] = s, int64(t.Sub(c.now).Seconds())
-				if t.Before(c.now) {
-					ts = t
-				}
-			}
-		}
-		out = append(out, collect.NewObservation("certificate.state", model.SourceRef{System: "k8s", Query: "GET /apis/cert-manager.io/v1/namespaces/" + ns + "/certificates/" + u.GetName()},
-			ts, model.ResourceRef{Kind: "certificate", Namespace: ns, Name: u.GetName()}, p, 1.0))
 	}
 	return out
 }
@@ -306,6 +299,15 @@ func (c *run) gatewayState(ctx context.Context, u *unstructured.Unstructured) []
 			bad = append(bad, cond)
 		}
 	}
+	o := collect.NewObservation("gateway.state", model.SourceRef{System: "k8s", Query: fmt.Sprintf("GET /apis/gateway.networking.k8s.io/v1/namespaces/%s/gateways/%s", u.GetNamespace(), u.GetName())},
+		u.GetCreationTimestamp().Time, model.ResourceRef{Kind: "gateway", Namespace: u.GetNamespace(), Name: u.GetName()}, map[string]any{
+			"class": nested(u.Object, "spec", "gatewayClassName"), "conditions": bad,
+			"age_seconds": secondsSince(u.GetCreationTimestamp().Time, c.now),
+		}, 1.0)
+	return append([]model.Observation{o}, c.certificates(ctx, o.Resource, gatewaySecrets(u))...)
+}
+
+func gatewaySecrets(u *unstructured.Unstructured) map[string]bool {
 	secrets := map[string]bool{}
 	for _, l := range objects(u.Object, "spec", "listeners") {
 		for _, r := range objects(l, "tls", "certificateRefs") {
@@ -314,12 +316,7 @@ func (c *run) gatewayState(ctx context.Context, u *unstructured.Unstructured) []
 			}
 		}
 	}
-	o := collect.NewObservation("gateway.state", model.SourceRef{System: "k8s", Query: fmt.Sprintf("GET /apis/gateway.networking.k8s.io/v1/namespaces/%s/gateways/%s", u.GetNamespace(), u.GetName())},
-		u.GetCreationTimestamp().Time, model.ResourceRef{Kind: "gateway", Namespace: u.GetNamespace(), Name: u.GetName()}, map[string]any{
-			"class": nested(u.Object, "spec", "gatewayClassName"), "conditions": bad,
-			"age_seconds": secondsSince(u.GetCreationTimestamp().Time, c.now),
-		}, 1.0)
-	return append([]model.Observation{o}, c.certificates(ctx, o.Resource, secrets)...)
+	return secrets
 }
 
 // unhappy keeps the conditions that say something is wrong. All conditions of
@@ -414,6 +411,7 @@ func (c *run) collectRoute(ctx context.Context, scope *collect.ScopePlan, kind, 
 			c.unread(err, "ingresses", ns)
 			return nil, nil, fmt.Errorf("get ingress %s/%s: %w", ns, name, err)
 		}
+		c.noteOwner("ingress", ns, name, ing.ObjectMeta)
 		obs = append([]model.Observation{c.ingressState(ctx, ing, "")}, c.certificates(ctx, ingressRef(ing), ingressSecrets(ing))...)
 		backends = ingressBackends(ing)
 	} else {

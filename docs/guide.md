@@ -20,10 +20,60 @@ kubetective doctor                     # check kubeconfig, permissions, store an
 ```
 
 Supported targets are `pod`, `deployment`, `statefulset`, `daemonset`, `job`,
-`cronjob`, `service`, `ingress`, `httproute`, `gateway` and `namespace`.
+`cronjob`, `service`, `ingress`, `httproute`, `gateway`, `certificate` and `namespace`. For
+[failed updates](#failed-updates) there are also `kustomization`, `helmrelease` and
+`application`, and the Flux sources `gitrepository`, `ocirepository`, `helmrepository`,
+`helmchart` and `bucket`.
+
+### The report
+
+The text report is short. It has the cause, [who acts](#who-acts), up to four facts, the next
+step, a command that shows whether the fix worked, and what was not checked:
+
+```
+$ kubetective demo upstream
+deployment/prod/front: UPSTREAMDOWN, high, 80%
+
+CAUSE: Upstream dependency: service back has no ready endpoints, because it
+  waits for service db, which is also down
+WHO ACTS: unclear. The service db is down, and no broken pod was seen behind it.
+FACTS:
+  + service back has no ready endpoints (0 of 1)
+  + pod back-abc12-x1 behind it is failing (NotReady)
+  + this pod is configured to call it (env BACK_URL)
+  + back in turn waits for service db, which is also down
+NEXT: look at service/prod/db first, not at deployment/front
+CHECK: kubectl get endpointslices -l kubernetes.io/service-name=db -n prod
+NOT CHECKED: nodes
+```
+
+- `+` is a fact for the cause, `-` is one against it.
+- **NEXT** names the thing to change when the facts name it. If they do not, it is general
+  advice for this kind of cause.
+- **CHECK** only reads. Run it after the fix. It is missing when there is nothing to ask for.
+- **HINT** names a deploy of Argo CD or Flux shortly before the failure. Nothing shows that it
+  changed the workload, so it is not the cause and moves no points. Look at it when the cause
+  does not explain enough:
+
+  ```
+  HINT: Argo CD application shop deployed revision 9f2c1a7d 2 minutes before the
+    failure. Nothing shows that it changed a.
+  ```
+
+  It also says when Flux could not apply its newest change. The workload can be healthy then.
+- **NOTE** is something to know that is no fault, such as a workload with 0 replicas. It stands in
+  place of the cause.
+
+- **NOT CHECKED** lists what could not be read. The cause can be there. The line is missing when
+  there is nothing to say. See [what was not visible](#who-acts).
+- **RECORD** is the id of the saved incident. A replay of a file has no such line.
+
+`--details` prints everything: all evidence with its points, the timeline, what changed, the
+relationships and every gap. It works with `investigate`, `replay`, `alert` and `demo`. Up to
+v1.6 this was the default.
 
 `--format=markdown` prints a report for a pull request or a postmortem.
-`--format=json` prints everything.
+`--format=json` prints everything, with or without `--details`.
 
 ### Exit codes for scripts
 
@@ -56,7 +106,7 @@ refused, it scans the namespace of the current context and says so:
 $ kubetective scan
 only namespace team-a was scanned, because this account may not list pods in all namespaces. Problems elsewhere are not visible
 nothing is broken (2 pods checked)
-a scan never checks: Flux, Argo CD, Helm releases, volume usage, storage systems
+a scan never checks: Helm releases without Flux or Argo CD, volume usage, storage systems, TLS Secrets without cert-manager
 ```
 
 `kubetective scan -n team-a` picks a namespace. `kubetective scan -A` wants all of them and
@@ -65,24 +115,25 @@ like a quiet cluster.
 
 The last lines of a scan name what it did not check. A kind that could not be read is
 on a line of its own, because your account may not read it or because the API server gave an
-error, such as a timeout. Flux and Argo CD are only on the last line, because no scan looks at
-them. The areas that no scan looks at are always there.
+error, such as a timeout. The areas that no scan looks at are always there.
 
 `kubetective doctor` asks the API server what your account may read. This changes nothing.
 
 ```
   WARN  access
-       team-a: 18 of 23 reads allowed
+       team-a: 19 of 26 reads allowed
        nodes unreadable: node causes will be missing
        ingressclasses unreadable: ingress classes that do not exist will be missing
        networkpolicies unreadable: network policies that block traffic will be missing
        apiservices unreadable: why an API that blocks a deletion is down will be missing
        customresourcedefinitions unreadable: custom resources that a pod waits for will be missing
+       validatingwebhookconfigurations and mutatingwebhookconfigurations unreadable: webhooks that can block every new pod will be missing
        no access to all namespaces: a scan covers team-a only
 ```
 
 It fails only when pods cannot be read at all. `kubetective doctor -n <namespace>` checks
-another namespace. [deploy/rbac.yaml](../deploy/rbac.yaml) grants every read on the list.
+another namespace. [deploy/rbac.yaml](../deploy/rbac.yaml) grants every read on the list. For one namespace use
+[deploy/rbac-namespace.yaml](../deploy/rbac-namespace.yaml), see [roles](#ready-made-roles).
 
 `investigate` works with the same rights. Each kind that was refused is one line under
 EVIDENCE GAPS:
@@ -104,6 +155,389 @@ $ kubetective investigate deployment/wbe
 deployment/wbe does not exist in namespace team-a. Did you mean deployment/web?
 ```
 
+### Ready-made roles
+
+| File | What it gives |
+|---|---|
+| [deploy/rbac.yaml](../deploy/rbac.yaml) | Reads in the whole cluster. No write verb |
+| [deploy/rbac-namespace.yaml](../deploy/rbac-namespace.yaml) | Reads in one namespace, with a Role instead of a ClusterRole |
+| [deploy/rbac-custom-resources.yaml](../deploy/rbac-custom-resources.yaml) | An example for the [custom resources](#custom-resources) of your operators. Add it to one of the two above |
+| [deploy/rbac-actions.yaml](../deploy/rbac-actions.yaml) | The two write verbs for `kubetective action --apply`, in one namespace |
+
+Each file has the namespace `prod` or `kubetective` in it. The comments at the top say what to
+replace. A Role cannot give the right to read nodes, webhook configurations and other things
+without a namespace. The comments list them, and a report names what it could not read.
+
+**When you update from v1.6 or older.** `deploy/rbac.yaml` had the write role
+`kubetective-actions` in the namespace `prod`. Now it is in its own file.
+
+- `kubectl apply` does not delete the old role. It stays, and the actions keep working. If you
+  do not want it, remove it: `kubectl -n prod delete rolebinding,role kubetective-actions`.
+- Argo CD and Flux with pruning, and `kubectl apply --prune`, do delete it. If you use the
+  actions, add `deploy/rbac-actions.yaml` first.
+
+### What a scan finds
+
+A scan lists three kinds of problems, worst first: broken workloads, updates that did not go
+in, and custom resources that are not ready.
+
+```
+$ kubetective scan
+6 problem(s): 1 broken workload(s), 4 failed update(s), 1 kind(s) of custom resources that are not ready, 1 pods checked
+
+ 1. HIGH     deployment/prod/web  (1/1 pods failing)
+    Image pull failure: ImagePullBackOff (Back-off pulling image) (89%)
+    also failing because of it: kustomization/flux-system/web
+    who acts: unclear
+    next: find out why image registry.example.com/web:2.4 cannot be pulled: kubectl describe pod web-5d-x1 -n prod. Change deployment/web in Git, because Flux Kustomization web can undo a change in the cluster
+    details: kubetective investigate deployment/web -n prod
+...
+ 4. HIGH     helmrelease/shop/redis
+    Flux cannot find what the update asks for: invalid chart reference: failed to get chart version for remote reference: no 'redis' chart with version matching '99.1.0' found (87%)
+    since 2026-12-20 16:23 UTC (10 days)
+    who acts: workload owner
+    next: fix the chart, the version, the branch or the path of helmrelease/shop/redis that the message names, or publish it in the source. If Git holds it, change it there, or revert the last change of it
+    details: kubetective investigate helmrelease/redis -n shop
+
+ 5. WARNING  externalsecret/shop/shop-11
+    12 externalsecrets.external-secrets.io are not ready (SecretSyncedError): could not get secret data from provider: AccessDeniedException
+    the first one since 2026-12-29 10:12 UTC (30 hours)
+    such as externalsecret/shop/shop-11, externalsecret/shop/shop-10, externalsecret/shop/shop-09, externalsecret/shop/shop-08, externalsecret/shop/shop-07
+    who acts: unclear
+    next: read the status and the events of externalsecret/shop/shop-11, and correct what they name: kubectl describe externalsecrets.external-secrets.io shop-11 -n shop. If they say too little, read the log of its operator
+    details: kubectl describe externalsecrets.external-secrets.io shop-11 -n shop
+
+ 6. WARNING  kustomization/flux-system/tenants
+    This update waits for kustomization/flux-system/infra, which is not ready (91%)
+    since 2026-12-28 15:23 UTC (2 days)
+    who acts: unclear
+    next: look at kustomization/flux-system/infra first: kubetective investigate kustomization/infra -n flux-system
+    details: kubetective investigate kustomization/tenants -n flux-system
+
+a scan never checks: Helm releases without Flux or Argo CD, volume usage, storage systems, TLS Secrets without cert-manager
+```
+
+One cause is one line. In the example the Kustomization `web` failed its health check, because
+the pods of the Deployment `web` cannot start. So it is listed with the Deployment.
+
+`next` is the first step of the investigation. `details` is the command for the rest.
+
+#### Too early to say
+
+Much of what fails right after a deploy passes by itself. A scan waits a while before it calls
+that a problem. Until then it names it, and it does not say that nothing is broken:
+
+```
+$ kubetective scan
+too early to say whether something is broken: 1 thing(s) changed a moment ago (0 pods checked)
+
+too early to say, scan again in some minutes: 1
+
+  kustomization/flux-system/shop
+    began to fail 1 minute ago, too early to say: The update was applied, and deployment/shop/web does not get healthy
+    details: kubetective investigate kustomization/shop -n flux-system
+...
+```
+
+| What | How long it may take |
+|---|---|
+| An update that failed and can pass, such as a timeout or a failed health check | 5 minutes |
+| An update that is going in | Until Flux or Argo CD ends it. A sync of Argo CD that waits for something for 30 minutes is a problem |
+| A custom resource that is not ready | 10 minutes, or one hour while it starts |
+| A custom resource whose operator reports an error, such as `Error`, `Failed` or `ReconcileError` | 3 minutes |
+| A pod that is not ready | 1 minute. A workload with a pod that fails already is a problem |
+| A pod whose startup probe still has time, or whose first readiness check is not due yet | Until that time is over |
+| A workload without pods, a load balancer without an address, an autoscaler without readings | A few minutes |
+| A certificate that is not issued, or whose renewal is a little late | At least 10 minutes |
+| A Job with a failed pod and tries left | Until the Job is done or has no tries left |
+
+- What does not pass by itself gets no such time. It is a problem at once. Examples are a release
+  that was rolled back, a field that cannot change, a build error, a missing branch, and a sync that
+  ended with `Failed`.
+- Nothing is posted for this list alone, and `--state` does not remember it. A scan that finds
+  the same thing later reports it as a new problem.
+- The list does not change the exit code. The text shows ten, and `--format=json` has all of them
+  in `too_early`.
+- A pod that is shutting down, a Job that waits in a queue and a new route are not in the list.
+
+`investigate` does the same. A pod within its startup probe has the status `STARTING` and no owner.
+The report says how much time is left, and whether pods of the old version serve. When the time is
+over, or when the kubelet stopped the container because of the probe, it is a fault. A rollout within its
+`progressDeadlineSeconds` is `STARTING` too, but only when nothing else in it fails.
+
+#### Pods that failed earlier
+
+A pod in the phase `Failed` never runs again, and it stays in the list for a long time. It is a
+problem only while its work is missing.
+
+| Owner of the failed pod | What a scan says |
+|---|---|
+| A Job that is complete, or a CronJob whose later run worked | Nothing |
+| A Job that was deleted | Nothing |
+| A Job that has tries left | [Too early to say](#too-early-to-say) |
+| A Job that failed, or an indexed Job with an index that has no tries left | A problem |
+| A Deployment, StatefulSet or DaemonSet with all replicas ready | Nothing |
+| The same with a replica missing, or with a rollout that is not through | A problem |
+
+This covers pods that were evicted or preempted, and pods of a node that was shut down.
+`investigate` on the Job or the workload says the same, with a note that names the failed pods.
+Investigate the pod itself to see why it failed.
+
+#### Failed updates
+
+An update can fail for days while the old pods still run. Nothing looks broken then.
+
+| What Flux or Argo CD says | What the scan does |
+|---|---|
+| A Kustomization or HelmRelease is not ready for more than 5 minutes | A problem. Before that it is [too early to say](#too-early-to-say) |
+| It failed in a way that does not pass, such as a rollback, a build error or a field that cannot change | A problem at once |
+| A hook of the update failed, such as a `PreSync` Job of Argo CD or a `pre-upgrade` Job of Helm | One problem, the Job. It names the update |
+| Its source or its chart cannot be fetched | A problem of the source. The updates that wait for it are listed with it. A chart of a HelmRelease counts as the HelmRelease |
+| It waits for another update (`dependsOn`) | A problem at the end of the list, behind the one it waits for |
+| The sync of an Application failed, or Argo CD cannot compare it | A problem |
+| `OutOfSync` with automated sync, and Git has a revision that Argo CD did not try | A note with the time of the last sync. The app differs from Git since some time after that. A sync window of the project is one possible reason |
+| `OutOfSync` without automated sync, or only objects to prune | Nothing |
+| `OutOfSync` with the newest revision applied | A note. Something in the cluster changes the object back |
+| Degraded | Listed with the broken workload that the Application manages. Without one it is a note |
+| Suspended | A note |
+
+- An update is listed with a broken workload only if it manages that workload and failed while
+  it waited for it. A build error or a refused manifest is a line of its own, because the
+  workload did not cause it.
+- A pod can wait for a ConfigMap that a failed update should have brought. Then the pod is
+  listed with the update.
+- With `-n`, a scan also reads the updates in `flux-system` and the Applications everywhere, and
+  keeps those that manage something in the namespace.
+
+`kubetective investigate kustomization/apps -n flux-system` says why it failed. The short names
+of `kubectl` work too, such as `ks/apps`, `hr/redis` and `app/shop`. The cause comes from the
+message of the controller, and the message is in the evidence. A message that KubeTective does
+not know is shown as it is, and who acts is `unclear`. An investigation of a workload that the
+update should have changed names the [same cause](#flux-and-argo-cd).
+
+A long message is cut in the middle, and `…` marks the place. It keeps the start and the end,
+because the reason stands at the end. When the message names the field that the API server does
+not accept, the next step names the field, the object and the value:
+
+```
+next: fix spec.type of service/newsletter/newsletter-podinfo. The API server does not accept "loadbalancer"
+```
+
+If the fix is in the manifests, the next step says to change them in Git. A change in the cluster
+does not last. When the controller tells which revision fails, the next step names it.
+
+**Helm without Flux or Argo CD is not covered.** Helm keeps the state of a release in a Secret,
+and KubeTective never reads Secrets. `helm list -A --failed --pending` shows these releases.
+
+#### Custom resources
+
+Operators write into `status.conditions` whether an object works. A scan lists the custom
+resources and reports the ones that have been not ready for more than 10 minutes, or that report an
+error for more than 3 minutes. Younger ones are
+[too early to say](#too-early-to-say).
+
+| Status | Condition types |
+|---|---|
+| A problem when `False` | `Ready`, `Available`, `Healthy`, `Synced`, `Reconciled`, `ResourcesApplied`, `ResourcesHealthy`, `AllMembersReady`, `BackupReady`, and `ReconcileSuccess`, `ClusterAvailable` and `AllReplicasReady` of RabbitMQ |
+| A problem when `True` | `Error`, `Failed`, `Failure`, `Degraded`, `Stalled`, and every type that ends with one of these words, such as `ReconcileError`. Also `NotReady` and `InvalidSpec` |
+
+Capital and small letters are the same, so `error` of Percona counts. Percona keeps the conditions of
+earlier states at `True`. Only the one that `status.state` names counts there.
+
+Everything else is left alone, because `False` is often the good answer, such as for
+`Progressing`. A type that names a phase, such as `initializing`, or that turns the meaning around,
+such as `NoError`, is no problem. `Unknown` is no problem either. You can
+[change the list](configuration.md#custom-resources-in-a-scan).
+
+Some operators write no such condition, only a word in `status.phase`, `state`, `status`, `health`
+or `PostgresClusterStatus`. A scan reads it when no condition says whether the object works.
+
+- A phase counts when its first or last word is `Failed`, `Error`, `Failure` or a word like
+  these, such as `UpdateFailed`. `CrashLoopBackOff` counts, and `red` counts for `health`.
+- `NoError`, `FailedOver` and `RecoveringFromFailure` do not count. An old `lastError` next to the phase
+  `Running` does not count either.
+- An object that ran once and failed, such as a backup, is listed for a day after its end.
+
+When the message says that the account of the operator lacks a right, who acts is `cluster setup`,
+and the next step names the account and the right. This works for AWS, Google Cloud, Azure and
+Kubernetes. Without the name of an account it is `unclear`.
+
+- Objects of one kind with the same reason are one line, with a count, up to five names and the
+  oldest time. The oldest one comes first.
+- No line for objects that are switched off, such as a halted virtual machine, or a database with
+  0 instances. The same goes for objects on standby, and for those that wait for an approval.
+  A condition that says that the settings do not apply still counts.
+- No line for objects that are finished, paused, suspended or being deleted. An object whose
+  reason is a word such as `Creating` gets one hour.
+- If a custom resource and one of its parts are both not ready, only the part is listed. A part
+  that is not ready under a ready owner is not listed, such as an old Revision of Knative.
+- If a broken workload belongs to the custom resource, it is listed with the workload.
+- Kinds without a `status` subresource are not read. Gateway, HTTPRoute and Certificate are
+  checked with the traffic from outside, and Flux and Argo CD as updates.
+
+A list that the API server does not answer is asked for once per scan and not again for each
+workload. A request ends after 75 seconds, and the read of a log after 15 seconds. The scan then
+names what is missing.
+
+A scan stops after 2000 objects of one kind, 10000 objects in total or 20 seconds. It says so
+when that happens. It asks for at most 8 kinds at the same time.
+
+[deploy/rbac.yaml](../deploy/rbac.yaml) grants no custom resources, because it cannot know your
+operators. [deploy/rbac-custom-resources.yaml](../deploy/rbac-custom-resources.yaml) is an
+example that you can fit to them. What the account may not read is one line of the scan.
+
+#### Restarted once
+
+A container can crash, start again and work since then. Nothing is broken then, so it is no
+problem of the scan, however often it restarted. What counts is how long it is ready since the last
+crash. It gets a line below the problems:
+
+```
+$ kubetective scan
+nothing is broken (1 pods checked)
+
+restarted, and not broken now: 1 workload(s):
+
+  deployment/prod/once
+    Container app of pod/prod/once-abc12-x1 restarted once, 4 minutes ago (Error, exit code 1). It runs and is ready since then. Before that it logged: "ERROR: first start"
+    details: kubetective investigate deployment/once -n prod
+...
+```
+
+| The container | What the scan says |
+|---|---|
+| Is not ready, waits for its next start, or is up for less than a minute | Broken |
+| Restarted once, or is ready for 10 minutes or more | A line, INFO |
+| Restarted twice or more, and is ready for less than 10 minutes | A line, WARNING: `recovered 4 minutes ago, after 3 restarts`. Kubernetes waits up to 5 minutes between two starts, so this can be a crash loop between two crashes |
+| Restarted 5 times or more in the life of a pod that is 3 hours old or older, and at least once a day on average | A line, WARNING: `restarted 70 times in 3 days`. It has who acts and a next step |
+
+- With a WARNING in this list, the first line does not say that nothing is broken:
+
+```
+nothing fails right now, but 2 workload(s) crashed more than once and can fail again (4 pods checked)
+```
+
+- When the containers of a node end at the same time, the node or its container runtime restarted.
+  All pods that crashed within 5 minutes of it and are ready again are one line. A crash for lack of
+  memory keeps its own line. One pod is enough when the node says that it was not ready then.
+
+```
+node node-a, or only its container runtime, restarted at 2026-12-30 16:39 UTC (9 minutes ago). It is ready again since 16:40 UTC. 2 workload(s) on it restarted with it and are ready again: deployment/prod/dns, deployment/prod/kindnet
+```
+
+- If something around it is still broken, it is a problem with the severity WARNING. An example is
+  a service that it needs and that has no endpoints.
+- The scan investigates and shows five of these workloads. It posts to Slack only for
+  one that restarts again and again. With `--state` a crash loop that pauses is not new after that.
+- `investigate` says the same in a NOTE. When it knows the cause, such as an OOM kill, it names the
+  cause with the severity WARNING.
+
+### Risks
+
+A scan also lists what is not broken and can still hurt. This list is below what is broken:
+
+```
+$ kubetective scan
+nothing is broken (1 pods checked)
+
+2 risks, apart from what is broken:
+
+  [high] validatingwebhookconfiguration/policy-guard
+    Webhook check.policy.example.com cannot answer: its Service policy/hook has no ready endpoints (it has no pods). New pods that it matches are refused, because its failurePolicy is Fail.
+    It matches CREATE, UPDATE of pods, in 2 of 2 namespaces. It also matches the pods of its own Service, so they cannot come back by themselves.
+    who acts: cluster setup
+    next: repair service/policy/hook first. Do not delete the webhook, because then nothing checks what it protects
+    check: kubectl get endpointslices -l kubernetes.io/service-name=hook -n policy
+
+  [low] certificate/prod/web
+    Certificate web expires on 2026-10-21 12:00 UTC, in 20 days, and its renewal is 10 days late.
+    3 attempt(s) to renew it failed. No Ingress or Gateway in its namespace uses it, as far as this account can see. Something else can.
+    who acts: unclear
+    next: read why cert-manager does not renew Certificate web: kubectl describe certificates.cert-manager.io web -n prod
+    check: kubectl get certificates.cert-manager.io web -n prod
+
+a scan never checks: Helm releases without Flux or Argo CD, volume usage, storage systems, TLS Secrets without cert-manager
+```
+
+A risk is never counted as broken, and it does not change the exit code. `high` needs a look
+today, `low` can wait, and `note` is only good to know. The text shows ten risks, and
+`--format=json` has all of them. With `--state` a known risk is not repeated. It comes back when
+it gets more urgent. `--slack` posts for a new risk that is `high` or `low`, not for a note.
+
+**Webhooks that cannot answer.** The API server asks admission webhooks before it creates or
+changes an object. With `failurePolicy: Fail`, which is the default, it refuses the object when
+the webhook does not answer. If a policy engine crashes, a whole cluster can stop making pods, and
+the policy engine can block its own pods too. A scan reports a webhook when
+
+- its Service does not exist or has no ready endpoints. Pods younger than a minute may still start.
+- the CA certificate in its configuration expired, or the cert-manager Certificate that the
+  annotation `cert-manager.io/inject-ca-from` names.
+
+It is `high` when the webhook matches new pods, the workloads that make them, or the leases of
+the nodes. It is `low` when it matches something else, or no namespace. With
+`failurePolicy: Ignore` it is a `note`, because nothing is refused, but each request can wait for
+the timeout. The report shows the rules and selectors. It does not evaluate
+`matchConditions`, it only says that there are some.
+
+When pods are refused already, `scan` and `investigate` name the webhook, its configuration and
+its Service as the cause. An update that the webhook stops is listed as a
+[failed update](#failed-updates), and the risk counts it.
+
+What is behind the Service can be in the list of the same scan. It can be a workload that crashes,
+or the custom resource that an operator made the Service for. The next step then names it:
+
+```
+    next: repair policyserver/policy/main first, which is in the list above. Do not delete the webhook, because then nothing checks what it protects
+```
+
+Repair the Service first. If that takes too long, a person who may change the cluster can set
+`failurePolicy: Ignore` for that one webhook. Until you set it back, nothing checks or changes the
+objects that it matches. Pods can then start that break your policies, or that miss an injected
+sidecar. Deleting the webhook has the same effect, and it is harder to undo.
+
+Not seen: a webhook with a `url` instead of a Service, a webhook whose Service has no selector and
+no Endpoints object (its addresses can be in an EndpointSlice, which is not read), a webhook whose pods are ready but answer with
+an error, and an expired certificate that the webhook itself serves, when cert-manager does not
+manage it. If the API server names one of these problems in an event, the investigation
+shows it.
+
+**Certificates that are not renewed.** For each Certificate of cert-manager a scan compares the
+time with `status.renewalTime`. It reports a certificate when
+
+- the renewal is late by more than 5% of the life of the certificate. That is at least ten minutes
+  and at most a day.
+- the renewal is due and attempts to renew it failed.
+- it has no time for a renewal, and little of its life is left.
+- its renewal is due and its issuer does not exist.
+- it expired or was never issued, and no Ingress or Gateway uses it. If one does, it is in the list
+  of what is broken.
+
+For such a certificate the scan reads the Issuer or ClusterIssuer that it names, and its newest
+CertificateRequest. An issuer that does not exist or is not ready becomes the reason and the next
+step:
+
+```
+  [low] certificate/mail-gw/mail-gw
+    Certificate mail-gw expires on 2026-12-30 17:06 UTC, in 44 minutes, and its renewal is 14 minutes late.
+    Its issuer clusterissuer/internal does not exist. No Ingress or Gateway in its namespace uses it, as far as this account can see. Something else can.
+    who acts: cluster setup
+    next: create clusterissuer/internal again, or name an issuer that exists in Certificate mail-gw
+    check: kubectl get certificates.cert-manager.io mail-gw -n mail-gw
+```
+
+This needs the right to `get` issuers and clusterissuers, and to `list` certificaterequests in
+`cert-manager.io`. A Role for one namespace cannot give the right for a ClusterIssuer. The risk then says
+that nobody checked the issuer. Issuers of other projects, with another API group, are not read.
+
+It is `high` when less than 10% of its life is left. Of a certificate for 90 days that is 9 days.
+Of a certificate for 24 hours it is 2.4 hours. Change it with
+[`certificate_percent`](configuration.md#settings-file). A certificate that waits for its renewal
+is never reported, however little is left. `kubetective investigate certificate/web` explains one
+certificate, with the message of cert-manager and with the Ingresses and Gateways that use it.
+
+A TLS Secret that cert-manager does not manage is not checked. Its expiry is only in the Secret, and
+KubeTective never reads Secrets.
+
 ### In CI and in alerts
 
 - The [GitHub Action](github-action.md) waits for a rollout. When it fails,
@@ -114,9 +548,18 @@ deployment/wbe does not exist in namespace team-a. Did you mean deployment/web?
 ### On a schedule
 
 `kubetective scan --state seen.json --slack` posts only the problems that an
-earlier scan did not report. [scheduled-scan.yaml](../deploy/scheduled-scan.yaml) runs
+earlier scan did not report. An update that fails for a new reason is not a new problem. It
+is one again when it went in and its workload does not get healthy. [scheduled-scan.yaml](../deploy/scheduled-scan.yaml) runs
 it every ten minutes in the cluster. It uses `-A`, so it fails when it may not read all
 namespaces.
+
+**After an update from v1.6.** A scan of v1.6 did not look for failed updates, custom resources and
+risks. The first scan with the old file counts those that it finds as known, because they can be
+weeks old. It posts one line that says how many there are:
+
+```
+this version also looks for failed updates, custom resources that are not ready, and risks. It found 30, 1 and 1 of them. They count as known from now on, because they can be old. To see them, scan once without --state
+```
 
 More evidence sources are optional. If a source is missing, the report lists
 it under EVIDENCE GAPS.
@@ -208,19 +651,25 @@ check of Flux fails for the same reason. The report blames a change, so it looks
   verdict does not depend on it.
 
 A Kustomization, a HelmRelease or a sync of Argo CD can fail while the workload runs well. Then
-the newest change did not arrive. That is no incident, but it is listed under EVIDENCE GAPS:
+the newest change did not arrive. That is no incident, but the short report has a HINT, and `--details` lists it under
+EVIDENCE GAPS. `kubetective scan` lists the same failure as a [failed update](#failed-updates):
 
 ```
-! the newest change of Flux Kustomization bad-apps failed, so what runs can be older than what is in Git: Service/apps2/fbad dry-run failed (Invalid): Service "fbad" is invalid: spec.po… [change-not-applied]
-! the last sync of Argo CD application shop failed, so what runs can be older than what is in Git: Deployment/prod/a field is immutable [change-not-applied]
+deployment/prod/b: INVESTIGATED, info
+
+Nothing wrong was found.
+HINT: the newest change of Flux Kustomization apps failed, so what runs can be
+  older than what is in Git: The API server refuses deployment/prod/b of the
+  update, because a field is not valid: Deployment/prod/b dry-run failed
+  (Invalid): Deployment.apps "b" is invalid: spec.replicas: Invalid value: -1.
 ```
 
 Argo CD can try a failed sync again for a long time. It counts as failed from the first retry on.
 A failed sync of an app that is `Synced` again is not listed.
 
 If Flux or Argo CD manages the workload, a rollback in the cluster may not last. The
-advice is then to revert the change in Git, or to pause the sync first. This holds for every
-cause. `kubetective action` warns before and after a rollback:
+advice is then to revert the change in Git, or to pause the sync first. If the facts name what to
+change, such as a memory limit, the advice keeps that and says to change it in Git. `kubetective action` warns before and after a rollback:
 
 ```
 WARNING: Argo CD application ssa manages deployment/ssaapp and can undo this. Revert revision c8d92185 in Git instead, or pause the sync first
@@ -237,19 +686,24 @@ the rights that are needed.
 
 ## What it detects
 
-There are 33 analyzers:
+There are 37 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
   readiness probes, applications that need longer to start than a probe allows (only when
-  the log stops in the middle of some work, else a closed port is named as the other reason), CPU
-  throttling, failed Jobs and CronJobs, Jobs that their queue can never admit. Some causes are named from the log: a denied
+  the log stops in the middle of some work, else a closed port is named as the other reason), a
+  config file from a ConfigMap that the program cannot read, a write to a read-only root file
+  system, CPU throttling, failed Jobs and CronJobs, Jobs that their queue can never admit. A run that
+  does not end, so that `Forbid` skips the runs after it or `Replace` stops each one, and a Job
+  that a sidecar keeps alive. Some causes are named from the log: a denied
   permission (RBAC), a program for another CPU, and a GPU that is missing or full.
 - **Pods that do not start:** image pulls, missing Secrets and ConfigMaps, blocked
-  init containers, scheduling, PVC binding, volumes that cannot be attached,
+  init containers, scheduling, PVC binding (with the provisioner that has to make the volume, and
+  whether it runs), volumes that cannot be attached,
   network setup (CNI), suspended Jobs, Jobs that wait in a Kueue queue, and pods refused by a quota, a policy or a webhook.
   For a pending pod it names the reason: a GPU that no node offers or that others
   use, a request larger than every node, a label, a taint, a cordoned node, a host port, a
-  scheduling gate.
+  scheduling gate. When no scheduler has said anything about the pod for a minute, it says that,
+  names `spec.schedulerName`, and looks at the pods of kube-scheduler.
 - **Rollouts:** a rollout that is paused, held by a partition or by the strategy `OnDelete`,
   or stopped by its first broken pod, for Deployments, StatefulSets and DaemonSets.
 - **Drains:** a PodDisruptionBudget that lets no pod go from a cordoned node.
@@ -257,13 +711,21 @@ There are 33 analyzers:
   it. If the operator is down, it says so.
 - **Nodes:** pressure, evictions, and nodes that stopped answering.
 - **Services:** selectors and ports that match nothing, load balancers without an
-  address, broken upstream services, calls to a port the service does not have, services
+  address, broken upstream services, calls to a port the service does not have, a `targetPort` that
+  nobody listens on, a name that no Service has (with a similar one and the setting that holds the
+  name), services
   whose workload is scaled to 0 (and [who did that on purpose](#paused-on-purpose)), HPA limits, autoscalers that cannot read their
-  metric, readiness gates and DNS.
+  metric, readiness gates and DNS. When a probe fails without a message, the log can name the
+  connection that does not work. The report names its address then. When the log cannot resolve a
+  name, the pods of the cluster DNS are read too.
 - **Traffic from outside:** an Ingress, HTTPRoute or Gateway that points at a missing
   service, port or class, or that no controller accepts, and cert-manager certificates
-  that expired or were never issued.
+  that expired, were never issued or are [not renewed](#risks).
 - **Network policies:** a policy that blocks a call between two services, or DNS.
+- **Failed updates:** Flux and Argo CD objects that did not go in, with the reason: a chart or
+  a revision that does not exist, a login that is refused, values or manifests that are not
+  valid, an object that the API server, a webhook or missing rights refuse, or a workload that
+  does not get healthy.
 - **Changes:** a configuration regression linked to a Git or GitOps commit.
 - **Deletions:** pods and namespaces stuck in Terminating, also because an extension API
   of the cluster does not answer.
@@ -294,22 +756,27 @@ controller, and it does not advise to start the workload by hand.
 Workload that Kueue made for the Job:
 
 ```
-ROOT CAUSE
-  job/prod/train waits in the Kueue queue team-a: couldn't assign flavors to pod set main: insufficient unused quota for cpu in flavor default-flavor, 4 more needed
-
-RECOMMENDATION
-  wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job [LOW] - Kueue starts the Job when the queue admits it - resuming it by hand goes around the queue
+CAUSE: job/prod/train waits in the Kueue queue team-a: couldn't assign flavors
+  to pod set main: insufficient unused quota for cpu in flavor default-flavor, 4
+  more needed
+WHO ACTS: cluster setup. The Job waits in a Kueue queue, and the queue has no
+  free quota.
+NEXT: wait for the queue team-a, or look at its quota and at what is ahead
+  (kubectl get workloads.kueue.x-k8s.io -n prod). Do not change spec.suspend of
+  job/train
 ```
 
 Sometimes waiting never helps. The queue does not exist, another setting is wrong, or the Job
 asks for more than the whole queue can give. The report says so and what to change:
 
 ```
-ROOT CAUSE
-  job/batch/noqueue waits in the Kueue queue nope, and waiting does not help: LocalQueue nope doesn't exist
-
-RECOMMENDATION
-  create the queue that the cause names, or name one that exists in the label kueue.x-k8s.io/queue-name of the Job. Do not change spec.suspend of the Job [LOW] - Kueue starts the Job on its own once the queue exists
+CAUSE: job/prod/train waits in the Kueue queue team-a, and waiting does not
+  help: LocalQueue team-a doesn't exist
+WHO ACTS: unclear. The Job names a Kueue queue that does not exist. The name can
+  be wrong, or nobody created the queue.
+NEXT: create the queue that the cause names, or name one that exists in the
+  label kueue.x-k8s.io/queue-name of job/train. Do not change spec.suspend of
+  job/train
 ```
 
 `kubetective scan` finds these Jobs too. It does not list Jobs that wait their turn, or that a
@@ -325,6 +792,8 @@ ROOT CAUSE
   job/prod/train is suspended, and its controller JobSet nightly decides when it runs
 ```
 
+[Who acts](#who-acts) is unclear then, because the report does not know why the controller waits.
+
 A CronJob owns its Jobs too, but it never resumes one. A suspended Job without any of these
 gets the advice to resume it, if it is meant to run.
 
@@ -337,8 +806,11 @@ gets the advice to resume it, if it is meant to run.
 | [KEDA](https://keda.sh/docs/latest/concepts/scaling-deployments/#pausing-autoscaling) | annotation `autoscaling.keda.sh/paused-replicas: "0"` on the ScaledObject |
 
 ```
-ROOT CAUSE
-  Service prices has no pods, because deployment/prices is scaled to 0. dependency-watchdog did that on purpose. It scales it up again when the nodes renew their leases at the API server
+CAUSE: Service prices has no pods, because deployment/prices is scaled to 0.
+  dependency-watchdog did that on purpose. It scales it up again when the nodes
+  renew their leases at the API server
+WHO ACTS: platform. dependency-watchdog scaled it down, because nodes do not
+  renew their leases at the API server.
 ```
 
 KEDA also scales to 0 when there is no work. KubeTective sees that when the ScaledObject may
@@ -350,7 +822,7 @@ ROOT CAUSE
   Service prices has no pods, because deployment/prices is scaled to 0. KEDA did that, because none of its triggers is active. It scales it up again when one is active
 
 RECOMMENDATION
-  check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobject). Do not scale the workload up by hand [LOW] - KEDA owns the number of replicas - it goes back to 0 while no trigger is active
+  check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobjects.keda.sh -n prod). Do not scale deployment/prices up by hand [LOW] - KEDA owns the number of replicas - it goes back to 0 while no trigger is active
 ```
 
 In all other cases the report says that the workload is scaled to 0, and nothing about the
@@ -360,8 +832,9 @@ When you investigate such a workload itself, 0 replicas are a note and not a fau
 severity is `INFO`, and a scan does not list it:
 
 ```
-NOTE
-  deployment/prod/prices has 0 replicas, so it runs no pods. KEDA did that, because none of its triggers is active. It scales it up again when one is active
+NOTE: deployment/prod/prices has 0 replicas, so it runs no pods. KEDA did that,
+  because none of its triggers is active. It scales it up again when one is
+  active.
 ```
 
 Without a mark, the note ends with `No mark shows who set that`. A workload that a tool of the
@@ -369,12 +842,171 @@ table above scaled down on purpose is still reported with that tool as the cause
 
 The [cluster role](../deploy/rbac.yaml) lets KubeTective list the Workloads of Kueue and the
 ScaledObjects of KEDA. Without that right the verdict still names the queue, and the report
-says what it could not read:
+says what it could not read, here with `--details`:
 
 ```
 EVIDENCE GAPS
   ! no permission to read workloads.kueue.x-k8s.io. Not checked: what the Job waits for in the queue. Its label only names the queue [permission]
 ```
+
+## Who acts
+
+Every cause gets one answer to the question who has to do something:
+
+| Answer | JSON | Who that is |
+|---|---|---|
+| workload owner | `workload` | The owner of the application: code, image, configuration, probes, requests |
+| cluster setup | `cluster-setup` | Whoever set rules in the cluster: quota, admission policy, network policy, disruption budget, rights |
+| platform | `platform` | Whoever runs the cluster: nodes, network plugin, storage, load balancer, DNS |
+| unclear | `unclear` | The facts do not settle it |
+
+If another service is down, the answer names it: `owner of service/prod/db`.
+
+The answer comes from the facts and not only from the kind of cause. Some examples:
+
+| Cause | Answer |
+|---|---|
+| The registry does not have the image | workload owner |
+| The registry does not answer | unclear |
+| The registry refuses the pull (401 or 403), and the pod has a pull secret | workload owner |
+| The registry refuses the pull, and the pod has no pull secret | unclear |
+| A commit came first, and its diff changed the setting that failed | workload owner |
+| A commit came first, and the failure itself points at the workload, such as its memory limit | workload owner |
+| A deploy came first, and nothing says what in it breaks the pods | unclear |
+| A commit came first, and time is the only link | unclear |
+| Argo CD or Flux deployed the broken version, and a pod of another version works | workload owner |
+| A controller holds a Job back, or KEDA has no work | unclear |
+| A Job waits for a Kueue queue that has no free quota | cluster setup |
+| A Job asks for more than its whole Kueue queue can give | workload owner |
+| A Job names a Kueue queue that does not exist | unclear |
+| A Kueue queue points to a ClusterQueue that does not exist | cluster setup |
+| The pod asks for more than the largest node has | workload owner |
+| The pod asks for more than the largest node has, and an autoscaler is at work | unclear |
+| Nodes have room, but they are full or tainted | unclear, or platform when a node is cordoned |
+| A container passed its memory limit | workload owner |
+| A container passed its memory limit, and the limit comes from a LimitRange or a webhook | [cluster setup](#values-that-the-workload-did-not-set) |
+| The program cannot read its config file from a ConfigMap, and the log says so | workload owner |
+| The program writes to its root file system, and the workload made that read-only | workload owner |
+| A pod was evicted because its node ran out of memory | unclear |
+| A crash whose log names a panic, a missing setting, a syntax error or a missing module | workload owner |
+| A crash whose log names a connection, a full disk or another thing outside of the process | unclear |
+| A crash whose log says nothing that the tool knows, or no error | unclear |
+| A container ends with 137, and nothing in Kubernetes did that: no OOM kill, no memory limit, no failed probe | unclear |
+| Another service refuses the password | unclear |
+| No scheduler looked at the pod, and it asks for `default-scheduler` | platform |
+| No scheduler looked at the pod, and it asks for another one | unclear |
+| A Service sends traffic to a port that nobody listens on | workload owner |
+| Nothing listens at the port of the probe, or the answer is 404 | workload owner |
+| A probe times out, or the answer is a 5xx | unclear |
+| A probe fails, and the log names a connection that does not work | unclear |
+| The log cannot resolve a name, and the cluster DNS has no ready pods | platform |
+| A claim waits for a provisioner that does not run | platform |
+| A claim waits for a provisioner that runs or was not found | unclear |
+| A run of a CronJob does not end, and the runs after it are skipped | unclear |
+| A Job does not end because of its own sidecar | workload owner |
+| A Job does not end because of a sidecar that a webhook added | cluster setup |
+| The only nodes that fit do not report | platform |
+| A certificate is not issued or not renewed, because its ClusterIssuer does not work | cluster setup |
+| The ClusterIssuer that issued a certificate before is gone | cluster setup |
+| A certificate names an Issuer that is not in its namespace | workload owner |
+| A certificate is not renewed, and nothing says why | unclear |
+| Any failed probe on a node with a bad condition | unclear |
+| An update asks for a chart version that does not exist | workload owner |
+| The manifests of an update cannot be built, and the message names the fault in them | workload owner |
+| The repo-server of Argo CD does not answer | platform |
+| The tool that builds the manifests is slow, or its disk is full | unclear |
+| A webhook refuses an object of an update, or it does not answer | cluster setup |
+| An update waits for a workload that does not get healthy | unclear |
+| A custom resource is not ready | unclear |
+
+A wrong name is worse than none, because somebody forwards it. So the answer is `unclear`
+when:
+
+- the evidence is missing,
+- a read was refused that could change the answer,
+- two causes with different owners are close in score.
+
+The answer `workload owner` needs a fact that names the workload. That nothing else was seen is no
+such fact. So a log line that the tool does not know makes the answer unclear, and the reason
+quotes the line.
+
+If another service is down, its owner is the answer only when an investigation of that service
+would say so too. A pod in `CrashLoopBackOff` alone does not say why. NEXT still names the service.
+
+If several workloads on one node have the same symptom, a [scan](#what-a-scan-finds) gives none of
+them to its owner. The reason and a note under the list name the node. Workloads that restarted
+and are ready again count for that note too.
+
+**Not visible** lists what the answer could not take into account. No collector reads the control
+plane. The report says so only when the answer is platform or unclear and the control plane could
+be behind the cause, for example for a node that does not answer or a missing load balancer. The
+field `not_visible` in the JSON always has it.
+
+The whole table, with a reason for each kind of cause, is in
+[`internal/who/rules.go`](../internal/who/rules.go). Your [own rules](rules.md) can set the
+answer with `who`.
+
+### Values that the workload did not set
+
+The cluster can change a pod after the workload made it. A LimitRange adds default limits, and a
+webhook or the VPA adds or changes limits, images and sidecars. KubeTective compares the pod with
+the template of its owner. When the cause rests on a value that only the pod has, the report says
+where the value comes from:
+
+```
+CAUSE: Memory exhaustion: container terminated with OOMKilled 1 time(s) (memory
+  limit 32Mi, set by LimitRange object-1 and not by the workload) - 5 restart(s)
+WHO ACTS: cluster setup. deployment/workload-1 does not set the memory limit. It
+  comes from LimitRange object-1.
+NEXT: set an own memory limit in deployment/workload-1, or raise the default in
+  limitrange/object-1
+```
+
+The name of the LimitRange needs the right to list `limitranges`. Without it the report says
+LimitRange without a name. When neither a LimitRange nor the VPA left a mark, the report says that
+something in the cluster set the value. If the template could not be read, nothing is said about it.
+
+### The name of the owner
+
+If the workload or its namespace has a label or an annotation named `owner`, `team` or
+`contact`, the report shows it:
+
+```
+WHO ACTS: unclear. The image cannot be pulled, and the reason was not recorded.
+OWNER: example.com/team payments, contact #payments-oncall (namespace/prod)
+```
+
+It also finds these names after a prefix, such as `example.com/team`. Set other names with
+[`owner_keys`](configuration.md#settings-file). `app.kubernetes.io/managed-by` is not used,
+because it names a tool. The text is cut to 80 characters. It can name a person, so
+`sanitize` and `report` remove it.
+
+A label named `contact` often holds an e-mail address, and other people can read a chat or a pull
+request. So the text leaves your machine only when you set `owner_keys` or
+`KUBETECTIVE_OWNER_KEYS` yourself. The default names are enough for that, if you write them down:
+
+| Where | Default | After you set the keys |
+|---|---|---|
+| Terminal, `--format=json`, REST API, web console | shown | shown |
+| Answers in Slack and PagerDuty | not shown | shown |
+| `scan --slack` | not shown | shown |
+| `--format=markdown`, such as the comment of the GitHub Action | not shown | shown |
+| Answers of the MCP server, which go to a model provider | not shown | shown |
+| Webhooks of `serve`, and the text that `--llm` sends to a model | never | never |
+
+The choice is saved in the record of the incident. A record that was made without the keys stays
+without the text, also when you set them later.
+
+### Limits
+
+- It is advice for the first message, not a decision about fault. The reason is always next
+  to it. Read it before you forward it.
+- A refused pull without a pull secret is often the login of the node, as with ECR, ACR and GAR.
+  It can also be a wrong image name. The answer does not guess. KubeTective records the names of
+  the pull secrets and never reads a Secret. A record from before v1.7.0 has no such names, so its
+  answer is unclear.
+- KubeTective does not know who owns what in your company. If your platform team also writes
+  the network policies, read `cluster setup` as platform.
 
 ## How the score works
 
@@ -385,7 +1017,8 @@ score, the cause or the action.
 
 Remediation is read-only by default. `kubetective action <incident-id>` shows
 the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD can undo the change, it
-[says so](#flux-and-argo-cd).
+[says so](#flux-and-argo-cd). Inside of a cluster the account also needs
+[deploy/rbac-actions.yaml](../deploy/rbac-actions.yaml).
 
 A rollback goes to the newest revision that has ready pods now. During a failed rollout that is
 mostly the version from before, because its pods still run. A revision whose pods fail, or that
@@ -411,7 +1044,11 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 - The score is not a probability measured on real clusters. It adds up fixed
   weights.
 - A Service that sends traffic to a port number no container declares is only
-  listed as a hint, because declaring a port is optional.
+  listed as a hint, because declaring a port is optional. It is a cause when a second fact says the
+  same: a probe of the pod passes on another port, or a caller logs a refused connection.
+- When a password is refused, the report names the Secret and the key on both sides, as far as the
+  specs name them. It never reads the Secret, so it cannot say which side is wrong.
+- What sends a SIGKILL from outside of a container is not in the API. The report names the node.
 - A commit is linked by time and by what it changed. That is strong evidence, not proof.
   The report shows both, and you decide.
 - If somebody changes a workload by hand while a sync runs, the sync is blamed.
@@ -425,6 +1062,8 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 - A NetworkPolicy is read, not tested. Some network plugins do not enforce policies.
 - The expiry of a TLS certificate is known only when cert-manager manages it. Secrets are
   never read.
+- A webhook is checked by its Service and its CA, not by a call. One that runs and answers with
+  an error is found only after it refused something.
 - Without Prometheus, CPU throttling is inferred from a very small CPU limit and
   probe timeouts. The score stays below 80% then.
 - Dependencies are found by the name of a Service in the same namespace. A
@@ -433,6 +1072,11 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
   or by the name of a host the pod calls. The kubelet and the operator use other names
   sometimes, and then there is no link. The [cluster role](../deploy/rbac.yaml) does not
   include your custom resources. Add the groups you use.
+- A scan knows a custom resource by its conditions, or by [a phase](#custom-resources) with a word
+  such as `Failed`. A state in another field or with another word, such as `Lost`, is not seen.
+- The sync windows of an Argo CD project are not read. An Application that automated sync should
+  have changed and did not is a note, not a problem. So automated sync that stopped for another
+  reason is only a note too. Argo CD does not say since when an Application differs from Git.
 - A Job in a queue is recognised by the label of Kueue or by `spec.managedBy`. Other queue
   systems that suspend a Job without a mark look like a person did it.
 - Causes that only the log names need the log. With `--no-logs`, `scan` and `investigate` say
@@ -443,21 +1087,32 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 - `namespace/...` reports only the strongest problem in the namespace. The advice names its
   workload, for example "for deployment/prod/web: fix the probe". Use
   `kubetective scan -n <namespace>` to see all of them.
+- The connection that a log names is read, not tested. An address outside of the cluster cannot be
+  checked from the API.
+- A provisioner is found by the arguments and the name of its Deployment. One that runs as a
+  DaemonSet or outside of the cluster is not found, and then the report only names it.
+- A mounted ConfigMap is linked to a log line by the path of the file. A program that does not log
+  the path gives no link.
+- A workload whose pods are evicted again and again, each time with a new pod that gets ready, is
+  no problem in a scan. Pressure on the node is reported.
+- A CronJob with `Forbid` is reported from the second skipped run on, and only when the run takes
+  longer than each finished run that is still there. A run that is younger than three minutes is
+  never called stuck.
 
 ## Benchmark
 
 The scenario suite runs on every commit:
 
 ```
-102/102 scenarios passed
-mutation gate: 79/79 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    102/102 verdicts held under 500 irrelevant observations
-calibration:   98 ground-truth points (0 incorrect), accuracy 100%
+116/116 scenarios passed
+mutation gate: 91/91 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    116/116 verdicts held under 500 irrelevant observations
+calibration:   111 ground-truth points (0 incorrect), accuracy 100%
 ```
 
-67 scenarios were recorded on a real cluster, with faults put there on purpose. The
+75 scenarios were recorded on a real cluster, with faults put there on purpose. The
 analyzers were written with the scenarios in view, so the 100% says that known bugs are
-fixed. It is not a measure of new incidents. For that there are three tests, where the
+fixed. It is not a measure of new incidents. For that there are five tests, where the
 engine saw the incidents for the first time:
 
 | Version | New incidents | Right | Partly | Wrong |
@@ -465,10 +1120,14 @@ engine saw the incidents for the first time:
 | 1.3 | 23, mixed | 18 | | 5 |
 | 1.5.2 | 31, in areas it was weak in | 8 | 16 | 7 |
 | 1.6 | 21, in the same areas | 15 | 4 | 2 |
+| 1.7 | 24, mostly in what is new in 1.7 | 13 | 4 | 7 |
+| 1.7, second test | 14, six of them in areas that failed before | 6 | 3 | 5 |
 
-In the last two, the [answers](../hack/live/blind/answers.md) were written down
-[before the run](../hack/live/blind/second/answers.md), and "partly" means that the reader has to
-find the last step alone. The misses are fixed since then, so the same incidents say nothing new.
+In the last four, the [answers](../hack/live/blind/answers.md) were written down
+[before the run](../hack/live/blind/second/answers.md), also for
+[1.7](../hack/live/blind/third/results.md) and its
+[second test](../hack/live/blind/fourth/results.md), and "partly" means that the reader has to
+find the last step alone. The misses were worked on after each test, so the same incidents say nothing new.
 The same person wrote the incidents and the rules. Your cluster will have others. If it gets
 one wrong, `kubetective report` helps you to send it. The
 [scenario notes](../scenarios/README.md) list every case and its limits.

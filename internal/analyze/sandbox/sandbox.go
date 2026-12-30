@@ -66,7 +66,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			claim = "The pod gets no network: the network plugin (CNI) fails on its node"
 		}
 		c := analyze.NewCase("sandbox", o.Resource.Name)
-		c.For("event", "kubelet: "+analyze.Short(strings.TrimSpace(msg), 200), score.WeightDecisive)
+		c.For("event", "kubelet: "+analyze.Message(msg), score.WeightDecisive)
 		c.For("waiting", "no container of the pod has started", score.WeightCorroborating)
 		if repeats[key] > 2 {
 			c.For("repeats", fmt.Sprintf("still failing after %d attempts", repeats[key]), score.WeightContextual)

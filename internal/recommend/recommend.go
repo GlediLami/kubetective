@@ -6,6 +6,7 @@ package recommend
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/model"
@@ -13,7 +14,7 @@ import (
 
 // ForTop returns recommendations for the top hypothesis. Evidence links are
 // attached so every action is traceable to the observations behind it. target is
-// the workload that the hypothesis is about, see analyze.Subject.
+// the workload that the hypothesis is about, see subject.
 func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendation {
 	if h == nil || h.Score == nil {
 		return nil
@@ -44,9 +45,9 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Reason: "image pull failure - the referenced image/manifest was not found or is unauthorized",
 		},
 		model.CatScheduling: {
-			Action: "right-size the pod requests or add capacity to the nodes",
+			Action: "read what the scheduler says about the pod: kubectl describe pod",
 			Risk:   model.RiskLow,
-			Reason: "the scheduler cannot place the pod - requests exceed available node capacity",
+			Reason: "the pod has no node, so none of its containers can start",
 		},
 		model.CatNode: {
 			Action: "reduce node pressure: evict non-critical workloads, free disk, or add nodes",
@@ -189,7 +190,7 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Reason: "the pod recovers on its own once the operator has finished its work",
 		},
 		model.CatPermission: {
-			Action: "add a Role with exactly this verb and resource, and bind it to the ServiceAccount",
+			Action: "add a Role with exactly this verb and resource, and bind it to the ServiceAccount. For the whole cluster it has to be a ClusterRole",
 			Risk:   model.RiskMedium,
 			Reason: "the API server refuses the call - a wider role than needed is a security problem",
 		},
@@ -197,6 +198,16 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Action: "compare what the application needs with the GPU it gets: memory, driver version and resource limits",
 			Risk:   model.RiskLow,
 			Reason: "the GPU is outside of the container's memory and CPU limits, so changing those does not help",
+		},
+		model.CatFailedUpdate: {
+			Action: "read the message of the controller, and fix in Git or in the cluster what it names",
+			Risk:   model.RiskLow,
+			Reason: "the old version stays until an update goes through - Flux and Argo CD try again after a fix",
+		},
+		model.CatUpdateWaiting: {
+			Action: "look at the update it waits for first, not at this one",
+			Risk:   model.RiskLow,
+			Reason: "it goes on by itself as soon as the other one is ready",
 		},
 		model.CatTerminating: {
 			Action: "find the controller that owns the finalizer or the node that does not answer, and fix that first",
@@ -223,11 +234,12 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 	}}
 }
 
-// InGit rewrites the advice for a workload that Flux or Argo CD applies: a change
-// in the cluster does not last there. manager is the name of that object, and
-// revision the change that broke the workload, or empty when it is not certain.
-func InGit(recs []model.Recommendation, h *model.Hypothesis, target model.ResourceRef, manager, revision string) {
-	if _, held := onPurpose(h); held || h.Action != "" || len(recs) == 0 {
+// InGit fits the advice to a workload that Flux or Argo CD applies: a change in the
+// cluster does not last there. manager is the name of that object, and revision the
+// change that broke the workload, or empty when it is not certain. An advice that
+// names the thing to change (named) is kept.
+func InGit(rec *model.Recommendation, h *model.Hypothesis, target model.ResourceRef, manager, revision string, named bool) {
+	if h.Action != "" {
 		return
 	}
 	change := "the change"
@@ -235,14 +247,42 @@ func InGit(recs []model.Recommendation, h *model.Hypothesis, target model.Resour
 		change = "revision " + revision
 	}
 	const pause = " can undo a rollback in the cluster, so pause its sync first if you need one"
-	switch r := &recs[0]; h.Category {
-	case model.CatMemory, model.CatConfig:
-		r.Action = fmt.Sprintf("revert %s in Git, from where %s applies it. That%s", change, manager, pause)
-	case model.CatCrashLoop:
-		r.Action = fmt.Sprintf("inspect %s container logs, then fix it or revert %s in Git. %s%s", target.String(), change, manager, pause)
-	case model.CatImage, model.CatProbe, model.CatCPU, model.CatStorage, model.CatContainerStart, model.CatScaledDown, model.CatScheduling, model.CatSuspended, model.CatJob:
-		r.Action += fmt.Sprintf(". Change the workload in Git, because %s can undo a change in the cluster", manager)
+	inGit := fmt.Sprintf(". Change the workload in Git, because %s can undo a change in the cluster", manager)
+	if _, held := onPurpose(h); held {
+		if neverAdmitted(h) {
+			rec.Action += inGit
+		}
+		return
 	}
+	switch h.Category {
+	case model.CatConfig:
+		if named {
+			rec.Action += ". " + manager + pause
+			return
+		}
+		rec.Action = fmt.Sprintf("revert %s in Git, from where %s applies it. It%s", change, manager, pause)
+	case model.CatMemory:
+		if named {
+			rec.Action += inGit
+			return
+		}
+		rec.Action = fmt.Sprintf("revert %s in Git, from where %s applies it. It%s", change, manager, pause)
+	case model.CatCrashLoop:
+		if named {
+			rec.Action += fmt.Sprintf(". If the fix is in the workload, change it in Git, because %s can undo a change in the cluster", manager)
+			return
+		}
+		rec.Action = fmt.Sprintf("inspect %s container logs, then fix it or revert %s in Git. %s%s", target, change, manager, pause)
+	case model.CatImage, model.CatProbe, model.CatCPU, model.CatStorage, model.CatContainerStart, model.CatScaledDown, model.CatScheduling, model.CatSuspended, model.CatJob:
+		rec.Action += inGit
+	}
+}
+
+// neverAdmitted reports a Job whose own settings can keep it out of its queue.
+func neverAdmitted(h *model.Hypothesis) bool {
+	return slices.ContainsFunc(h.Evidence, func(id string) bool {
+		return strings.HasSuffix(id, ".missing") || strings.HasSuffix(id, ".misconfigured") || strings.HasSuffix(id, ".toobig")
+	})
 }
 
 // Named puts the workload into the advice for a whole namespace. Many causes say
@@ -296,7 +336,7 @@ func onPurpose(h *model.Hypothesis) (rule, bool) {
 			Reason: "the Job asks for more than the whole queue can give, so it does not fit even when the queue is empty",
 		}},
 		{"queue", rule{
-			Action: "wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job",
+			Action: "wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io -A). Do not change spec.suspend of the Job",
 			Risk:   model.RiskLow,
 			Reason: "Kueue starts the Job when the queue admits it - resuming it by hand goes around the queue",
 		}},
@@ -316,7 +356,7 @@ func onPurpose(h *model.Hypothesis) (rule, bool) {
 			Reason: "that controller decides when the Job runs, and it can undo a change made by hand",
 		}},
 		{"idle", rule{
-			Action: "check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobject). Do not scale the workload up by hand",
+			Action: "check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobjects.keda.sh -A). Do not scale the workload up by hand",
 			Risk:   model.RiskLow,
 			Reason: "KEDA owns the number of replicas - it goes back to 0 while no trigger is active",
 		}},

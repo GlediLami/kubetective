@@ -34,6 +34,7 @@ func (c *run) collectJob(ctx context.Context, scope *collect.ScopePlan, ns, name
 		c.unread(err, "jobs", ns)
 		return nil, nil, fmt.Errorf("get job %s/%s: %w", ns, name, err)
 	}
+	c.noteOwner("job", ns, name, job.ObjectMeta)
 	refs := []model.SourceRef{jobRef(ns, name)}
 	obs := c.jobObservations(ctx, ns, name, scope.Window)
 	pods, err := c.podsInNamespace(ctx, ns)
@@ -67,6 +68,7 @@ func (c *run) jobObservations(ctx context.Context, ns, name string, w api.Window
 		c.unread(err, "jobs", ns)
 		return nil // no permission, or deleted: the pods still speak
 	}
+	c.noteOwner("job", ns, name, job.ObjectMeta)
 	state := jobStateObservation(job, c.now)
 	out := []model.Observation{state}
 	before, changed := c.changedAfter[key]
@@ -102,16 +104,17 @@ func jobStateObservation(job *batchv1.Job, now time.Time) model.Observation {
 	if job.Spec.Parallelism != nil {
 		desired = *job.Spec.Parallelism
 	}
-	limit := int32(6) // the API default
-	if job.Spec.BackoffLimit != nil {
-		limit = *job.Spec.BackoffLimit
-	}
 	payload := map[string]any{
 		"active": job.Status.Active, "succeeded": job.Status.Succeeded, "failed": job.Status.Failed,
-		"backoff_limit": limit, "desired_replicas": desired, "failed_condition": false,
+		"backoff_limit": backoffLimit(job), "desired_replicas": desired, "failed_condition": false,
 		"suspended":   job.Spec.Suspend != nil && *job.Spec.Suspend,
 		"created":     job.CreationTimestamp.UTC().Format(time.RFC3339),
 		"age_seconds": secondsSince(job.CreationTimestamp.Time, now),
+	}
+	if JobDone(job) {
+		payload["complete"] = true
+	} else if JobTrying(job) {
+		payload["trying"] = true
 	}
 	ts := job.CreationTimestamp.Time
 	if cond := JobFailure(job); cond != nil {
@@ -132,18 +135,16 @@ func (c *run) collectCronJob(ctx context.Context, scope *collect.ScopePlan, ns, 
 		c.unread(err, "cronjobs", ns)
 		return nil, nil, fmt.Errorf("get cronjob %s/%s: %w", ns, name, err)
 	}
+	c.noteOwner("cronjob", ns, name, cj.ObjectMeta)
 	refs := []model.SourceRef{{System: "k8s", Query: fmt.Sprintf("GET /apis/batch/v1/namespaces/%s/cronjobs/%s", ns, name)}}
 	obs, err := c.eventsFor(ctx, ns, "CronJob", name, scope.Window)
 	if err != nil {
 		refs = append(refs, model.SourceRef{System: "k8s", Query: "list events", RawRef: err.Error()})
 	}
-	if cj.Spec.Suspend != nil && *cj.Spec.Suspend {
-		obs = append(obs, collect.NewObservation("cronjob.state", refs[0], cj.CreationTimestamp.Time,
-			model.ResourceRef{Kind: "cronjob", Namespace: ns, Name: name}, map[string]any{"suspended": true}, 1.0))
-	}
 	list, err := c.client.BatchV1().Jobs(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		c.unread(err, "jobs", ns)
+		obs = append(obs, c.cronState(ctx, cj, nil, refs[0])...)
 		return obs, refs, fmt.Errorf("list jobs in namespace %s: %w", ns, err)
 	}
 	var runs []*batchv1.Job
@@ -153,6 +154,7 @@ func (c *run) collectCronJob(ctx context.Context, scope *collect.ScopePlan, ns, 
 		}
 	}
 	sort.Slice(runs, func(i, j int) bool { return runs[j].CreationTimestamp.Before(&runs[i].CreationTimestamp) })
+	obs = append(obs, c.cronState(ctx, cj, runs, refs[0])...)
 	// A run copies the pod template of the CronJob. When two runs differ, the
 	// CronJob was changed in between. Nothing on the CronJob itself says when:
 	// its generation has no time, and managedFields also move for a label.
@@ -293,7 +295,9 @@ func discoveryFailure(ns *corev1.Namespace) *corev1.NamespaceCondition {
 func (c *run) replicaSetsOf(ctx context.Context, dep *appsv1.Deployment) ([]*appsv1.ReplicaSet, error) {
 	items, ok := c.sets[dep.Namespace]
 	if !ok {
-		list, err := c.client.AppsV1().ReplicaSets(dep.Namespace).List(ctx, metav1.ListOptions{})
+		list, err := collect.List(ctx, "replicasets/"+dep.Namespace, func() (*appsv1.ReplicaSetList, error) {
+			return c.client.AppsV1().ReplicaSets(dep.Namespace).List(ctx, metav1.ListOptions{})
+		})
 		if err != nil {
 			c.unread(err, "replicasets", dep.Namespace)
 			return nil, err

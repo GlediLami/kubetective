@@ -11,6 +11,7 @@ ground_truth:
   min_score: 0.85
   expected_finding_analyzers: [netpolicy]
   expected_status: NETPOLICY
+  who: cluster-setup
 mutations:
   - name: without-the-policy
     reason: >-

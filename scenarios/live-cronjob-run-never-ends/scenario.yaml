@@ -1,0 +1,22 @@
+name: live-cronjob-run-never-ends
+description: >-
+  RECORDED LIVE. A CronJob with concurrencyPolicy Forbid. One run waits for a lock and never
+  ends, so no other run starts. Every pod is healthy. The fact cronjob.state was added by
+  hand from the events and the Job in the same record, because the version that recorded it
+  did not read it.
+
+ground_truth:
+  root_cause: >-
+    The running Job waits for the lock of batch 88, and Forbid skips each run after it.
+  who: unclear
+  top_hypothesis_category: job-failure
+  min_score: 0.80
+  expected_finding_analyzers: [stuckrun]
+  expected_status: JOBSTUCK
+  names: job/workload-1-a still runs
+
+mutations:
+  - name: without-the-skipped-runs
+    reason: >-
+      Without the skipped runs, this is a Job that runs, and nothing says that it is late.
+    remove_kinds: [cronjob.state]

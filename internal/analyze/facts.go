@@ -3,6 +3,7 @@ package analyze
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -18,6 +19,9 @@ import (
 // symptom. Every healthy rollout passes through these states.
 const StartupGrace = 60
 
+// RunStuckAfter is how long, in seconds, a run has to go on before it counts as stuck.
+const RunStuckAfter = 180
+
 // str reads a string payload field.
 func str(p map[string]any, key string) string {
 	s, _ := p[key].(string)
@@ -28,6 +32,8 @@ func str(p map[string]any, key string) string {
 type Symptom struct {
 	Resource model.ResourceRef
 	Text     string
+
+	fact string // the id of the observation
 }
 
 // ClosedGates returns the readiness gates that keep a pod from being ready. A
@@ -54,6 +60,10 @@ func BrokenPods(obs []model.Observation) bool {
 // from "broken, and no analyzer knows why". Order follows the observations.
 func Symptoms(obs []model.Observation) []Symptom {
 	young := map[string]bool{}
+	starting := Startups(obs)
+	for key := range starting {
+		young[key] = true
+	}
 	pods := false
 	for _, o := range obs {
 		if o.Kind == "pod.state" {
@@ -65,9 +75,9 @@ func Symptoms(obs []model.Observation) []Symptom {
 	}
 	var out []Symptom
 	seen := map[string]bool{}
-	add := func(r model.ResourceRef, format string, args ...any) {
-		s := Symptom{Resource: r, Text: fmt.Sprintf(format, args...)}
-		if k := r.String() + "|" + s.Text; !seen[k] {
+	add := func(o model.Observation, format string, args ...any) {
+		s := Symptom{Resource: o.Resource, Text: fmt.Sprintf(format, args...), fact: o.ID}
+		if k := o.Resource.String() + "|" + s.Text; !seen[k] {
 			seen[k] = true
 			out = append(out, s)
 		}
@@ -76,14 +86,14 @@ func Symptoms(obs []model.Observation) []Symptom {
 		switch o.Kind {
 		case "pod.state":
 			if gates := ClosedGates(o); len(gates) > 0 {
-				add(o.Resource, "%s waits for the readiness gate %s", o.Resource, strings.Join(gates, ", "))
+				add(o, "%s waits for the readiness gate %s", o.Resource, strings.Join(gates, ", "))
 			}
 			switch str(o.Payload, "phase") {
 			case "Failed":
-				add(o.Resource, "%s failed %s", o.Resource, paren(str(o.Payload, "reason")))
+				add(o, "%s failed %s", o.Resource, paren(str(o.Payload, "reason")))
 			case "Pending":
 				if !young[o.Resource.String()] {
-					add(o.Resource, "%s is stuck in Pending", o.Resource)
+					add(o, "%s is stuck in Pending", o.Resource)
 				}
 			}
 		case "container.waiting":
@@ -92,17 +102,17 @@ func Symptoms(obs []model.Observation) []Symptom {
 				// Normal on the way up. A pod that stays here is Pending,
 				// which the case above reports.
 			default:
-				add(o.Resource, "%s: container %s is waiting (%s)", o.Resource, str(o.Payload, "container"), r)
+				add(o, "%s: container %s is waiting (%s)", o.Resource, str(o.Payload, "container"), r)
 			}
 		case "container.terminated":
 			if r := str(o.Payload, "reason"); r != "Completed" {
 				code, _ := PayloadInt64(o.Payload, "exit_code")
-				add(o.Resource, "%s: container %s stopped (%s, exit code %d)", o.Resource, str(o.Payload, "container"), r, code)
+				add(o, "%s: container %s stopped (%s, exit code %d)", o.Resource, str(o.Payload, "container"), r, code)
 			}
 		case "container.running":
 			up, timed := PayloadInt64(o.Payload, "running_seconds")
 			if ready, ok := o.Payload["ready"].(bool); ok && !ready && !(timed && up < StartupGrace) && o.Payload["init"] != true && !young[o.Resource.String()] {
-				add(o.Resource, "%s: container %s runs but is not ready", o.Resource, str(o.Payload, "container"))
+				add(o, "%s: container %s runs but is not ready", o.Resource, str(o.Payload, "container"))
 			}
 		case "deployment.state", "workload.state":
 			if o.Payload["context"] == true {
@@ -112,30 +122,30 @@ func Symptoms(obs []model.Observation) []Symptom {
 			have, counted := PayloadInt64(o.Payload, "replicas")
 			age, _ := PayloadInt64(o.Payload, "age_seconds")
 			if ReplicaFailure(o) != nil {
-				add(o.Resource, "%s cannot create its pods", o.Resource)
+				add(o, "%s cannot create its pods", o.Resource)
 			} else if counted && !pods && desired > 0 && have == 0 && age >= StartupGrace {
-				add(o.Resource, "%s has no pods and wants %d", o.Resource, desired)
+				add(o, "%s has no pods and wants %d", o.Resource, desired)
 			}
 		case "node.condition":
 			if NodeDown(o) {
-				add(o.Resource, "%s is not ready %s", o.Resource, paren(str(o.Payload, "reason")))
+				add(o, "%s is not ready %s", o.Resource, paren(str(o.Payload, "reason")))
 			}
 		case "loadbalancer.state":
 			if LoadBalancerPending(o) {
-				add(o.Resource, "%s has no external address", o.Resource)
+				add(o, "%s has no external address", o.Resource)
 			}
 		case "job.state":
 			if o.Payload["failed_condition"] == true {
-				add(o.Resource, "%s failed %s", o.Resource, paren(str(o.Payload, "reason")))
+				add(o, "%s failed %s", o.Resource, paren(str(o.Payload, "reason")))
 			}
 		case "resource.terminating":
-			add(o.Resource, "%s is stuck in Terminating", o.Resource)
+			add(o, "%s is stuck in Terminating", o.Resource)
 		case "service.state":
 			for _, p := range PayloadStrings(o.Payload, "missing_port_names") {
-				add(o.Resource, "%s sends traffic to port %q, which no container has", o.Resource, p)
+				add(o, "%s sends traffic to port %q, which no container has", o.Resource, p)
 			}
-			if ready, ok := PayloadInt64(o.Payload, "ready_endpoints"); ok && ready == 0 {
-				add(o.Resource, "%s has no ready endpoints", o.Resource)
+			if ready, ok := PayloadInt64(o.Payload, "ready_endpoints"); ok && ready == 0 && !onlyStarting(o, starting) {
+				add(o, "%s has no ready endpoints", o.Resource)
 			}
 		}
 	}
@@ -277,8 +287,9 @@ func OOMKilled(obs []model.Observation) map[string]bool {
 
 // Dependency is a Service a pod calls, as found by the Kubernetes collector.
 type Dependency struct {
-	Pod     model.ResourceRef
-	Service string
+	Pod       model.ResourceRef
+	Service   string
+	Namespace string
 	// ViaKind says where the reference was found: probe, init, env, config or args.
 	ViaKind string
 	Via     string
@@ -290,14 +301,30 @@ type Dependency struct {
 	FailingReason string
 	// RootService is set when the pods behind Service are themselves waiting
 	// for another service that is down.
-	RootService string
+	RootService   string
+	RootNamespace string
+	RootMissing   bool // it does not exist
 	// ScaledToZero is the workload behind the service, when it has no replicas.
 	ScaledToZero string
 	// OnPurpose says which controller did that, or "".
 	OnPurpose string
 	// Idle is set when it did so because there is no work.
-	Idle        bool
-	Observation model.Observation
+	Idle bool
+	// Pull is why the image of the failing pod cannot be pulled, and RootReason
+	// and RootPull say what is wrong with the pod behind RootService.
+	Pull       *Pull
+	RootPod    string
+	RootReason string
+	RootPull   *Pull
+	// FailingMessage and RootMessage are what the runtime says about a container
+	// that it cannot start.
+	FailingMessage string
+	RootMessage    string
+	// Setting holds the name of a service that does not exist, in ConfigMap when that is
+	// set. Similar are the services with almost that name.
+	Setting, ConfigMap string
+	Similar            []string
+	Observation        model.Observation
 }
 
 // OnPurpose says which controller scaled a workload to 0 and when that ends, or
@@ -378,8 +405,13 @@ type Blocked struct {
 // endpoint.
 func DeadDependencies(obs []model.Observation) map[string][]Dependency {
 	out := map[string][]Dependency{}
+	noDNS, dnsDown := DNSBlocked(obs), DNSState(obs).Down
 	for _, o := range obs {
 		if o.Kind != "dependency.state" {
+			continue
+		}
+		// Without a DNS no name can be resolved, so the log says nothing about this one.
+		if o.Payload["looked_up"] == true && (dnsDown || noDNS[o.Resource.String()] != "") {
 			continue
 		}
 		ready, _ := PayloadInt64(o.Payload, "ready_endpoints")
@@ -389,9 +421,22 @@ func DeadDependencies(obs []model.Observation) map[string][]Dependency {
 		total, _ := PayloadInt64(o.Payload, "total_endpoints")
 		exists, _ := o.Payload["exists"].(bool)
 		key := o.Resource.String()
+		ns, rootNS := str(o.Payload, "in_namespace"), str(o.Payload, "root_namespace")
+		if ns == "" {
+			ns = o.Resource.Namespace
+		}
+		if rootNS == "" {
+			rootNS = o.Resource.Namespace
+		}
 		out[key] = append(out[key], Dependency{
 			Pod:           o.Resource,
 			Service:       str(o.Payload, "service"),
+			Namespace:     ns,
+			RootNamespace: rootNS,
+			RootMissing:   o.Payload["root_missing"] == true,
+			Setting:       str(o.Payload, "setting"),
+			ConfigMap:     str(o.Payload, "configmap"),
+			Similar:       PayloadStrings(o.Payload, "similar_services"),
 			ViaKind:       str(o.Payload, "via_kind"),
 			Via:           str(o.Payload, "via"),
 			Exists:        exists,
@@ -403,7 +448,14 @@ func DeadDependencies(obs []model.Observation) map[string][]Dependency {
 			ScaledToZero:  str(o.Payload, "scaled_to_zero"),
 			OnPurpose:     OnPurpose(o),
 			Idle:          Idle(o),
+			Pull:          pullOf(o, "failing_", str(o.Payload, "failing_reason")),
+			RootPod:       str(o.Payload, "root_failing_pod"),
+			RootReason:    str(o.Payload, "root_failing_reason"),
+			RootPull:      pullOf(o, "root_failing_", str(o.Payload, "root_failing_reason")),
 			Observation:   o,
+
+			FailingMessage: str(o.Payload, "failing_message"),
+			RootMessage:    str(o.Payload, "root_failing_message"),
 		})
 	}
 	return out
@@ -453,7 +505,7 @@ func CPUStarved(obs []model.Observation) map[string]Starvation {
 		key := o.Resource.String()
 		switch o.Kind {
 		case "event.recorded":
-			if str(o.Payload, "reason") == "Unhealthy" && timedOut(str(o.Payload, "message")) {
+			if str(o.Payload, "reason") == "Unhealthy" && TimedOut(str(o.Payload, "message")) {
 				p := get(key)
 				n, ok := PayloadInt64(o.Payload, "count")
 				if !ok || n < 1 {
@@ -509,7 +561,77 @@ func CPUStarved(obs []model.Observation) map[string]Starvation {
 	return out
 }
 
-func timedOut(msg string) bool {
+// TimedOut reports a message about an answer that did not come in time.
+func TimedOut(msg string) bool {
 	m := strings.ToLower(msg)
 	return strings.Contains(m, "timed out") || strings.Contains(m, "timeout") || strings.Contains(m, "deadline exceeded")
+}
+
+// OwnerChain walks from a pod up to its workload and returns the highest first.
+func OwnerChain(obs []model.Observation, at model.ResourceRef) []model.ResourceRef {
+	var out []model.ResourceRef
+	for range 3 {
+		i := slices.IndexFunc(obs, func(o model.Observation) bool {
+			return o.Kind == "resource.owner" && o.Resource.Name == at.Name && o.Resource.Namespace == at.Namespace && strings.EqualFold(o.Resource.Kind, at.Kind)
+		})
+		if i < 0 {
+			break
+		}
+		at = model.ResourceRef{Kind: strings.ToLower(str(obs[i].Payload, "owner_kind")), Namespace: at.Namespace, Name: str(obs[i].Payload, "owner_name")}
+		out = append([]model.ResourceRef{at}, out...)
+	}
+	return out
+}
+
+// PullProblem sorts the message of a failed image pull: "never", "signature",
+// "registry", "name", "refused", "missing", or "" when it gives no reason.
+func PullProblem(msg string) string {
+	switch {
+	case strings.Contains(msg, "ErrImageNeverPull"):
+		return "never"
+	case strings.Contains(msg, "SignatureValidationFailed"):
+		return "signature"
+	case registryRE.MatchString(msg): // first: "lookup x: no such host" also says that something was not found
+		return "registry"
+	case strings.Contains(msg, "InvalidImageName"):
+		return "name"
+	case pullAuthRE.MatchString(msg):
+		return "refused"
+	case noImageRE.MatchString(msg):
+		return "missing"
+	}
+	return ""
+}
+
+var (
+	registryRE = regexp.MustCompile(`(?i)no such host|i/o timeout|deadline exceeded|connection (?:refused|reset)|tls handshake|x509|\b50\d |service unavailable|too ?many ?requests|rate limit|unreachable|no route to host|server misbehaving|unexpected EOF|no space left|RegistryUnavailable`)
+	pullAuthRE = regexp.MustCompile(`(?i)unauthorized|authentication required|denied|forbidden|no basic auth|may require`)
+	noImageRE  = regexp.MustCompile(`(?i)not ?found|manifest unknown|does not exist|no matching manifest|no match for platform|invalid reference format|couldn't parse image`)
+)
+
+// Pull is a failed image pull.
+type Pull struct {
+	Problem string // see PullProblem
+	// Secrets are the pull secrets of the pod. Known is false in a record from
+	// before v1.7.0, which does not have them.
+	Secrets []string
+	Known   bool
+}
+
+func pullOf(o model.Observation, prefix, reason string) *Pull {
+	if !strings.Contains(reason, "Image") && reason != "SignatureValidationFailed" && reason != "RegistryUnavailable" {
+		return nil
+	}
+	_, known := o.Payload[prefix+"pull_secrets"]
+	return &Pull{PullProblem(reason + " " + str(o.Payload, prefix+"message")), PayloadStrings(o.Payload, prefix+"pull_secrets"), known}
+}
+
+// PullSecrets returns the pull secrets of a pod, and whether they were recorded.
+func PullSecrets(obs []model.Observation, pod model.ResourceRef) ([]string, bool) {
+	for _, o := range obs {
+		if _, known := o.Payload["pull_secrets"]; known && o.Kind == "pod.state" && o.Resource == pod {
+			return PayloadStrings(o.Payload, "pull_secrets"), true
+		}
+	}
+	return nil, false
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/GlediLami/kubetective/internal/llm"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -24,14 +25,24 @@ func checkFormat(format string) error {
 	return fmt.Errorf("unknown format %q (want text, json or markdown)", format)
 }
 
-func render(w io.Writer, format string, res *api.InvestigationResult) error {
+const detailsHelp = "text output with everything: all evidence with its points, timeline, changes, relationships and gaps"
+
+func render(w io.Writer, format string, details bool, res *api.InvestigationResult) error {
 	switch format {
 	case "json":
 		return renderJSON(w, res)
 	case "markdown":
 		return report.Markdown(w, res)
 	}
-	return renderText(w, res, nil)
+	return renderReport(w, details, res, nil)
+}
+
+// renderReport writes the short text report, or the long one.
+func renderReport(w io.Writer, details bool, res *api.InvestigationResult, explanation *llm.Explanation) error {
+	if details {
+		return renderText(w, res, explanation)
+	}
+	return renderShort(w, res, explanation)
 }
 
 // Exit codes of --exit-code. 1 stays what it is without the flag: wrong usage.

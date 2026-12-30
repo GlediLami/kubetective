@@ -13,6 +13,7 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/pager"
 
@@ -31,11 +32,18 @@ func jobOwner(j *batchv1.Job) model.ResourceRef {
 	return model.ResourceRef{Kind: "job", Namespace: j.Namespace, Name: j.Name}
 }
 
+// objectMeta says who made a workload.
+type objectMeta struct {
+	labels, annotations map[string]string
+	owner               objectID
+}
+
 // withoutPods finds broken things that no pod shows: workloads that cannot
 // create pods, load balancers without an address, failed Jobs whose pods are
-// gone, Jobs that their queue never admits, and namespaces that do not finish deleting. A kind that cannot be
-// listed is named in the second result.
-func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, have []Item) ([]Item, []string, error) {
+// gone, Jobs that their queue never admits, and namespaces that do not finish deleting.
+// young are those that may still come up. A kind that cannot be listed is named in
+// unchecked.
+func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, have []Item) (found, young []Item, unchecked []string, made map[string]objectMeta, err error) {
 	known := map[string]bool{}
 	for _, it := range have {
 		known[it.Target.String()] = true
@@ -46,7 +54,23 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 			return
 		}
 		known[target.String()] = true
-		out = append(out, Item{Target: target, Symptom: symptom, pod: probe})
+		out = append(out, Item{Type: TypeWorkload, Target: target, Symptom: symptom, pod: probe})
+	}
+	wait := func(target model.ResourceRef, since metav1.Time, what string) {
+		young = append(young, early(TypeWorkload, target, since.Time, began("began to start", since.Time, opt.Now)+". "+what))
+	}
+	meta := map[string]objectMeta{}
+	// note keeps what says who manages a broken workload.
+	note := func(ref model.ResourceRef, o metav1.Object) {
+		if !known[ref.String()] {
+			return
+		}
+		m := objectMeta{labels: o.GetLabels(), annotations: o.GetAnnotations()}
+		if own := metav1.GetControllerOf(o); own != nil {
+			gv, _ := schema.ParseGroupVersion(own.APIVersion)
+			m.owner = objectID{gv.Group, own.Kind, o.GetNamespace(), own.Name}
+		}
+		meta[ref.String()] = m
 	}
 	old := func(t metav1.Time) bool { return opt.Now.Sub(t.Time) > analyze.StartupGrace*time.Second }
 
@@ -66,35 +90,52 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 			ref := model.ResourceRef{Kind: "deployment", Namespace: d.Namespace, Name: d.Name}
 			if k8scollect.PodsBlocked(d) {
 				add(ref, "pods cannot be created", ref)
-			} else if (d.Spec.Replicas == nil || *d.Spec.Replicas > 0) && d.Status.Replicas == 0 && old(d.CreationTimestamp) {
-				add(ref, "no pods", ref)
+			} else if (d.Spec.Replicas == nil || *d.Spec.Replicas > 0) && d.Status.Replicas == 0 {
+				if old(d.CreationTimestamp) {
+					add(ref, "no pods", ref)
+				} else {
+					wait(ref, d.CreationTimestamp, "It has no pods yet")
+				}
 			}
+			note(ref, d)
 		}},
 		{"statefulsets", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			return client.AppsV1().StatefulSets(ns).List(ctx, o)
 		}, func(obj runtime.Object) {
 			s := obj.(*appsv1.StatefulSet)
-			if (s.Spec.Replicas == nil || *s.Spec.Replicas > 0) && s.Status.Replicas == 0 && old(s.CreationTimestamp) {
-				ref := model.ResourceRef{Kind: "statefulset", Namespace: s.Namespace, Name: s.Name}
-				add(ref, "no pods", ref)
+			ref := model.ResourceRef{Kind: "statefulset", Namespace: s.Namespace, Name: s.Name}
+			if (s.Spec.Replicas == nil || *s.Spec.Replicas > 0) && s.Status.Replicas == 0 {
+				if old(s.CreationTimestamp) {
+					add(ref, "no pods", ref)
+				} else {
+					wait(ref, s.CreationTimestamp, "It has no pods yet")
+				}
 			}
+			note(ref, s)
 		}},
 		{"daemonsets", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			return client.AppsV1().DaemonSets(ns).List(ctx, o)
 		}, func(obj runtime.Object) {
 			d := obj.(*appsv1.DaemonSet)
-			if d.Status.DesiredNumberScheduled > 0 && d.Status.CurrentNumberScheduled == 0 && old(d.CreationTimestamp) {
-				ref := model.ResourceRef{Kind: "daemonset", Namespace: d.Namespace, Name: d.Name}
-				add(ref, "no pods", ref)
+			ref := model.ResourceRef{Kind: "daemonset", Namespace: d.Namespace, Name: d.Name}
+			if d.Status.DesiredNumberScheduled > 0 && d.Status.CurrentNumberScheduled == 0 {
+				if old(d.CreationTimestamp) {
+					add(ref, "no pods", ref)
+				} else {
+					wait(ref, d.CreationTimestamp, "It has no pods yet")
+				}
 			}
+			note(ref, d)
 		}},
 		{"services", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			return client.CoreV1().Services(ns).List(ctx, o)
 		}, func(obj runtime.Object) {
 			s := obj.(*corev1.Service)
+			ref := model.ResourceRef{Kind: "service", Namespace: s.Namespace, Name: s.Name}
 			if k8scollect.LoadBalancerPending(s, opt.Now) {
-				ref := model.ResourceRef{Kind: "service", Namespace: s.Namespace, Name: s.Name}
 				add(ref, "no external address", ref)
+			} else if k8scollect.LoadBalancerPending(s, opt.Now.Add(k8scollect.StuckAfter)) {
+				wait(ref, s.CreationTimestamp, "It has no external address yet")
 			}
 		}},
 		{"horizontalpodautoscalers", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
@@ -106,6 +147,11 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 			case "deployment", "statefulset":
 				if k8scollect.HPAProblem(h, opt.Now) != nil {
 					add(ref, "autoscaling does not work", ref)
+				} else if c := k8scollect.HPAProblem(h, opt.Now.Add(k8scollect.HPAGrace)); c != nil {
+					hpa := model.ResourceRef{Kind: "horizontalpodautoscaler", Namespace: h.Namespace, Name: h.Name}
+					it := early(TypeWorkload, hpa, c.LastTransitionTime.Time, began("began to fail", c.LastTransitionTime.Time, opt.Now)+". It cannot scale "+ref.String()+" ("+c.Reason+")")
+					it.pod = ref
+					young = append(young, it)
 				}
 			}
 		}},
@@ -120,6 +166,7 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 			return client.BatchV1().Jobs(ns).List(ctx, o)
 		}, func(obj runtime.Object) {
 			j := obj.(*batchv1.Job)
+			note(model.ResourceRef{Kind: "job", Namespace: j.Namespace, Name: j.Name}, j)
 			if k8scollect.InQueue(j) && old(j.CreationTimestamp) {
 				queued = append(queued, j)
 			}
@@ -131,7 +178,7 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 		}},
 		{"namespaces", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			if ns == "" {
-				return client.CoreV1().Namespaces().List(ctx, o)
+				return k8scollect.AllNamespaces(ctx, client)
 			}
 			one, err := client.CoreV1().Namespaces().Get(ctx, ns, metav1.GetOptions{})
 			if err != nil {
@@ -146,13 +193,12 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 			}
 		}},
 	}
-	var unchecked []string
 	for _, c := range checks {
 		p := pager.New(c.list)
 		p.PageSize = pageSize
 		err := p.EachListItem(ctx, metav1.ListOptions{}, func(obj runtime.Object) error { c.see(obj); return nil })
 		if ctx.Err() != nil {
-			return nil, nil, ctx.Err()
+			return nil, nil, nil, nil, ctx.Err()
 		}
 		if err != nil {
 			unchecked = append(unchecked, c.kind)
@@ -170,11 +216,11 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 		unchecked = append(unchecked, "nodes")
 	}
 	for _, p := range drains {
-		add(workload(p), "blocks the drain of node "+p.Spec.NodeName, model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name})
+		add(k8scollect.WorkloadOf(p), "blocks the drain of node "+p.Spec.NodeName, model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name})
 	}
 	routes, missed := k8scollect.Routes(ctx, client, opt.Dynamic, ns, opt.Now)
 	if ctx.Err() != nil {
-		return nil, nil, ctx.Err()
+		return nil, nil, nil, nil, ctx.Err()
 	}
 	unchecked = append(unchecked, missed...)
 	for _, o := range routes {
@@ -203,5 +249,5 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 		add(jobOwner(last), "Job failed: "+cond.Reason, model.ResourceRef{Kind: "job", Namespace: last.Namespace, Name: last.Name})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Target.String() < out[j].Target.String() })
-	return out, unchecked, nil
+	return out, young, unchecked, meta, nil
 }

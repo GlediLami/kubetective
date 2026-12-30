@@ -1,0 +1,135 @@
+# KubeTective: read access to ONE namespace, for an account that may not read the
+# whole cluster. Use it instead of rbac.yaml.
+#
+# 1. Replace the namespace prod with yours, everywhere in this file:
+#      sed 's/namespace: prod$/namespace: shop/' deploy/rbac-namespace.yaml | kubectl apply -f -
+# 2. Look at the result:
+#      kubetective doctor -n shop
+#      kubetective scan -n shop
+#
+# It binds the ServiceAccount kubetective in the same namespace. To give the rights
+# to a person or a group, change `subjects` at the end of the file.
+#
+# It only reads, and it never reads Secrets. For `kubetective action --apply` add
+# rbac-actions.yaml.
+#
+# What a Role cannot give, because it has no namespace or is in another one:
+#   nodes                 - node causes, and nodes that have no room
+#   ingress classes       - classes that do not exist
+#   API services          - an API that blocks a deletion
+#   custom resource definitions - databases and other resources a pod waits for
+#   webhook configurations - webhooks that can block every new pod
+#   cluster issuers       - a ClusterIssuer of cert-manager that does not exist or does not work
+#   Argo CD applications  - they usually live in the namespace of Argo CD
+#   Flux objects in flux-system - a scan reads them there too, for updates of this namespace
+#   the scheduler         - it runs in kube-system
+#   the cluster DNS       - it runs in kube-system
+# A report names what it could not read. Whoever runs the cluster can add single
+# reads with a ClusterRole, for example only `nodes`.
+#
+# A group that your cluster does not have, such as keda.sh, does no harm.
+#
+# The same list is in internal/collect/kubernetes/access.go, and a test compares
+# the two.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubetective
+  namespace: prod
+  labels:
+    app.kubernetes.io/name: kubetective
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubetective
+  namespace: prod
+  labels:
+    app.kubernetes.io/name: kubetective
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["namespaces"] # only this one: its labels, and whether it is being deleted
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events", "persistentvolumeclaims", "services", "endpoints"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["configmaps"] # the services that a workload names in them. Remove it if they hold secrets
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["limitranges"] # which one set a limit that the workload does not have
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["controllerrevisions"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies"]
+    verbs: ["get", "list"]
+  # Custom resources, such as a database or an external secret, that a broken pod
+  # waits for. They also need the right to list custom resource definitions, which
+  # only a ClusterRole can give.
+  # - apiGroups: ["external-secrets.io"]
+  #   resources: ["externalsecrets"]
+  #   verbs: ["list"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["gateways", "httproutes"]
+    verbs: ["get", "list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates"]
+    verbs: ["get", "list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificaterequests"] # why a certificate is not issued. It holds no private key
+    verbs: ["list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["issuers"] # an issuer that is gone or does not work
+    verbs: ["get"]
+  - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+    resources: ["kustomizations"]
+    verbs: ["get", "list"]
+  - apiGroups: ["helm.toolkit.fluxcd.io"]
+    resources: ["helmreleases"]
+    verbs: ["get", "list"]
+  - apiGroups: ["source.toolkit.fluxcd.io"] # why Flux cannot fetch an update
+    resources:
+      ["gitrepositories", "ocirepositories", "helmrepositories", "helmcharts", "buckets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["kueue.x-k8s.io"]
+    resources: ["workloads"]
+    verbs: ["list"]
+  - apiGroups: ["keda.sh"]
+    resources: ["scaledobjects"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubetective
+  namespace: prod
+  labels:
+    app.kubernetes.io/name: kubetective
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubetective
+subjects:
+  - kind: ServiceAccount
+    name: kubetective
+    namespace: prod
+  # - kind: User
+  #   name: jane
+  #   apiGroup: rbac.authorization.k8s.io

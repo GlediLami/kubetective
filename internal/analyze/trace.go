@@ -50,7 +50,7 @@ func anyOf(fs ...func(model.Observation, string) bool) func(model.Observation, s
 }
 
 // quoted matches facts whose message appears in the label. Labels cut long
-// messages and end them with an ellipsis.
+// messages, at the end or in the middle, and put an ellipsis there.
 func quoted(f func(model.Observation, string) bool) func(model.Observation, string) bool {
 	return func(o model.Observation, label string) bool {
 		msg := str(o.Payload, "message")
@@ -60,6 +60,11 @@ func quoted(f func(model.Observation, string) bool) func(model.Observation, stri
 		if cut, ok := strings.CutSuffix(label, "…"); ok {
 			_, cut, _ = strings.Cut(cut, ": ")
 			return cut != "" && strings.HasPrefix(msg, cut)
+		}
+		if front, back, ok := strings.Cut(label, " … "); ok {
+			_, front, _ = strings.Cut(front, ": ")
+			msg = strings.TrimSpace(msg)
+			return front != "" && strings.HasPrefix(msg, front) && strings.HasSuffix(msg, back)
 		}
 		return strings.Contains(label, msg)
 	}
@@ -161,6 +166,22 @@ var traceRules = map[string]traceRule{
 	"crashloop.probekill": {onSelf, func(o model.Observation, _ string) bool { return probeKill(o) }},
 	"probe.kill":          {onSelf, func(o model.Observation, _ string) bool { return probeKill(o) }},
 
+	"crashloop.killed":      {onSelf, anyOf(crash, kind("container.spec"))},
+	"crashloop.dnsdown":     {anywhere, coreDNS},
+	"crashloop.configfile":  {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"crashloop.missingfile": {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"crashloop.readonly":    {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"crashloop.denied":      {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"job.configfile":        {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"job.missingfile":       {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"job.readonly":          {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"job.denied":            {onWorkload, anyOf(kind("log.snippet"), kind("container.spec"))},
+	"unreached.call":        {onSelf, kind("log.snippet")},
+	"unreached.probe":       {onSelf, event("Unhealthy")},
+	"unreached.young":       {onSelf, kind("pod.state")},
+	"unreached.broken":      {onSelf, kind("container.running", "pod.state")},
+	"probe.unreached":       {onSelf, kind("log.snippet")},
+
 	"probe.event":    {onSelf, event("Unhealthy")},
 	"probe.message":  {onSelf, quoted(event("Unhealthy"))},
 	"probe.restart":  {onSelf, hasRestarts},
@@ -212,9 +233,11 @@ var traceRules = map[string]traceRule{
 	"scheduling.requests": {onSelf, kind("container.spec")},
 	"scheduling.pvc":      {anywhere, kind("pvc.state")},
 
-	"pvc.pending": {onSelf, kind("pvc.state")},
-	"pvc.request": {onSelf, kind("pvc.state")},
-	"pvc.event":   {onSelf, quoted(kind("event.recorded"))},
+	"pvc.pending":         {onSelf, kind("pvc.state")},
+	"pvc.request":         {onSelf, kind("pvc.state")},
+	"pvc.provisioner":     {onSelf, kind("pvc.state")},
+	"pvc.provisionerdown": {onSelf, kind("pvc.state")},
+	"pvc.event":           {onSelf, quoted(kind("event.recorded"))},
 
 	"service.noendpoints": {onSelf, kind("service.state")},
 	"service.selector":    {onSelf, kind("service.state")},
@@ -230,6 +253,16 @@ var traceRules = map[string]traceRule{
 
 	"nodenotready.condition": {onSelf, nodeDown},
 	"nodenotready.message":   {onSelf, nodeDown},
+	"nodenotready.waiting":   {anywhere, kind("scheduling.nodes")},
+	"scheduling.nodedown":    {anywhere, nodeDown},
+	"stuckrun.active":        {onSelf, kind("cronjob.state")},
+	"stuckrun.skipped":       {onSelf, kind("cronjob.state")},
+	"stuckrun.usual":         {onSelf, kind("cronjob.state")},
+	"stuckrun.replaced":      {onSelf, kind("cronjob.state")},
+	"stuckrun.policy":        {onSelf, kind("cronjob.state")},
+	"stuckrun.log":           {onWorkload, kind("log.snippet")},
+	"stuckrun.ended":         {onWorkload, kind("container.terminated")},
+	"stuckrun.sidecar":       {onWorkload, kind("container.running")},
 	"nodenotready.pods":      {anywhere, kind("pod.state")},
 
 	"loadbalancer.pending": {onSelf, kind("loadbalancer.state")},
@@ -299,6 +332,17 @@ var traceRules = map[string]traceRule{
 	"missingref.custom":       {onSelf, kind("customresource.state")},
 	"probe.custom":            {onSelf, kind("customresource.state")},
 
+	"failedupdate.state": {anywhere, updateNamed},
+	"failedupdate.message": {anywhere, func(o model.Observation, _ string) bool {
+		return brokenUpdate(o) && str(o.Payload, "message") != "" && o.Kind == "gitops.update"
+	}},
+	"failedupdate.source": {anywhere, func(o model.Observation, _ string) bool {
+		return brokenUpdate(o) && o.Payload["context"] == true && o.Kind == "gitops.update"
+	}},
+	"failedupdate.applied": {onSelf, func(o model.Observation, _ string) bool {
+		return o.Kind == "gitops.update" && o.Payload["context"] != true
+	}},
+
 	"logcause.line": {onSelf, kind("log.snippet")},
 	"logcause.exit": {onSelf, crash},
 
@@ -311,6 +355,7 @@ var traceRules = map[string]traceRule{
 	"upstream.scaled":   {onSelf, dependencyNamed},
 	"probe.budget":      {onSelf, anyOf(kind("container.spec"), kind("log.snippet"))},
 
+	"scheduling.unseen":  {onSelf, kind("scheduling.none")},
 	"scheduling.nodes":   {onSelf, kind("scheduling.nodes")},
 	"scheduling.scaleup": {onSelf, event("NotTriggerScaleUp")},
 
@@ -318,17 +363,26 @@ var traceRules = map[string]traceRule{
 	"hpa.replicas": {onSelf, kind("hpa.state")},
 	"hpa.pods":     {anywhere, anyOf(failing, kind("container.running"))},
 
-	"service.scaled":     {onSelf, kind("service.state")},
-	"service.onpurpose":  {onSelf, kind("service.state")},
-	"service.idle":       {onSelf, kind("service.state")},
-	"upstream.idle":      {onSelf, kind("dependency.state")},
-	"upstream.onpurpose": {onSelf, kind("dependency.state")},
-	"service.port":       {onSelf, kind("service.state")},
+	"service.scaled":       {onSelf, kind("service.state")},
+	"service.onpurpose":    {onSelf, kind("service.state")},
+	"service.idle":         {onSelf, kind("service.state")},
+	"upstream.idle":        {onSelf, kind("dependency.state")},
+	"upstream.onpurpose":   {onSelf, kind("dependency.state")},
+	"serviceport.refused":  {onSelf, kind("service.state")},
+	"serviceport.declared": {onSelf, kind("service.state")},
+	"serviceport.probed":   {onSelf, kind("service.state")},
+	"service.port":         {onSelf, kind("service.state")},
 
 	"dns.events":  {anywhere, dnsEvent},
 	"dns.coredns": {anywhere, coreDNS},
-	"dns.symptom": {onSelf, anyOf(crash, waiting)},
+	"dns.lookup":  {onSelf, kind("log.snippet")},
+	"dns.symptom": {onSelf, anyOf(crash, waiting, event("Unhealthy"), kind("log.snippet"))},
 	"dns.oom":     {onSelf, oomKill},
+}
+
+// updateNamed matches the update that the label names.
+func updateNamed(o model.Observation, label string) bool {
+	return o.Kind == "gitops.update" && strings.Contains(label+",", " "+o.Resource.String()+",")
 }
 
 func evicted(o model.Observation, _ string) bool {
@@ -342,7 +396,7 @@ func createRefused(o model.Observation, _ string) bool {
 func nodeDown(o model.Observation, _ string) bool { return NodeDown(o) }
 
 func coreDNS(o model.Observation, _ string) bool {
-	return o.Kind == "deployment.state" && (strings.Contains(o.Resource.Name, "coredns") || strings.Contains(o.Resource.Name, "kube-dns"))
+	return o.Kind == "dns.state" || o.Kind == "deployment.state" && (strings.Contains(o.Resource.Name, "coredns") || strings.Contains(o.Resource.Name, "kube-dns"))
 }
 
 func dnsEvent(o model.Observation, _ string) bool {

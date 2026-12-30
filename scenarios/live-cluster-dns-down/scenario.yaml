@@ -1,0 +1,22 @@
+name: live-cluster-dns-down
+description: >-
+  RECORDED LIVE. A pod is not ready and its probe prints nothing. Its log cannot resolve a name. The
+  Service behind the name is healthy. The cluster DNS has no ready pods, because its
+  configuration has a typing error.
+
+ground_truth:
+  root_cause: >-
+    CoreDNS does not start, so no name can be resolved.
+  who: platform
+  top_hypothesis_category: dns
+  min_score: 0.85
+  expected_finding_analyzers: [dns, probe]
+  expected_status: UNHEALTHY
+  names: deployment/coredns
+
+mutations:
+  - name: without-the-dns
+    reason: >-
+      Without the state of the cluster DNS, the log only names a host that cannot be resolved.
+    remove_kinds: [deployment.state]
+    expect_category: upstream-dependency

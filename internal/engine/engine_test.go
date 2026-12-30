@@ -144,6 +144,12 @@ func answerLogs(c *fake.Clientset) *fake.Clientset {
 // evidence, timeline, graph edges, and ranked changes.
 func TestInvestigatePodTarget(t *testing.T) {
 	client, podName := oomFixture(t)
+	// The clock of Windows is coarse, and the fake client answers within one tick.
+	const slow = 50 * time.Millisecond
+	client.PrependReactor("get", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		time.Sleep(slow)
+		return false, nil, nil
+	})
 	eng := testEngine(client)
 
 	req := &api.InvestigationRequest{
@@ -264,8 +270,8 @@ func TestInvestigatePodTarget(t *testing.T) {
 			t.Errorf("observation %s missing source ref", o.ID)
 		}
 	}
-	if res.Meta.Duration <= 0 {
-		t.Error("meta duration missing")
+	if res.Meta.Duration < slow/2 {
+		t.Errorf("meta duration = %s, the pod alone took %s", res.Meta.Duration, slow)
 	}
 }
 

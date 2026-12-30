@@ -27,7 +27,7 @@ A longer comparison with k8sgpt is on the
 
 ## What the others do better
 
-- **k8sgpt** covers more resource kinds, for example webhooks and Operator Lifecycle
+- **k8sgpt** covers more resource kinds, for example those of the Operator Lifecycle
   Manager. It has external analyzers that can run any code, and an operator that can repair some image errors
   (alpha, off by default).
 - **HolmesGPT** reads many more systems than Kubernetes.
@@ -42,5 +42,5 @@ filtered for secrets and addresses first, and log lines are left out. A cause th
 log goes out without the quote.
 
 `scan --slack` leaves the quote out too, unless you add `--slack-logs`. Replies to alerts and
-the comment on a pull request can quote a log line. An agent that uses the MCP server gets the
-full result, with log lines, and so does the model behind it.
+the comment on a pull request can quote a log line. An agent that uses the MCP server gets
+log lines too, in the short answer as well, and so does the model behind it.

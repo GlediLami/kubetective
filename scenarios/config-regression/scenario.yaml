@@ -11,6 +11,7 @@ ground_truth:
     - configregression
     - oom
   expected_status: OOMKILLED
+  who: workload
 mutations:
   - name: without-the-commit
     reason: >-

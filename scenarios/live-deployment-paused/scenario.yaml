@@ -8,6 +8,7 @@ ground_truth:
   min_score: 0.85
   expected_finding_analyzers: [rollout]
   expected_status: ROLLOUTHELD
+  who: workload
 mutations:
   - name: without-the-deployment
     reason: >-

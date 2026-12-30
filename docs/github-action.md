@@ -61,7 +61,8 @@ the report is only in the job summary.
 | `pull-requests: write` | write the comment |
 
 In the cluster, the action only reads. The ClusterRole in
-[deploy/rbac.yaml](../deploy/rbac.yaml) is enough for it. Your own deploy step
+[deploy/rbac.yaml](../deploy/rbac.yaml) is enough for it, and [deploy/rbac-namespace.yaml](../deploy/rbac-namespace.yaml) when it checks
+one namespace. Your own deploy step
 needs more than that.
 
 ## Inputs
@@ -107,14 +108,26 @@ A shortened example:
 >
 > **Configuration regression: commit 9f2c1a7d (checkout: bump CACHE_SIZE 5000 -> 50000) preceded the failure**
 >
+> **WHO ACTS: workload owner.** The container went over its own memory limit of 1Gi. It came after commit 9f2c1a7d. The node looks healthy.
+>
 > ### EVIDENCE
 >
 > - ✓ commit 9f2c1a7d: checkout: bump CACHE_SIZE 5000 -> 50000 (+30)
 > - ✓ commit 6 min before onset (+25)
 > - ✓ workload observed changed in window (+10)
 > - ✓ mechanism: failure follows the change (+30)
+>
+> ### RECOMMENDATION
+>
+> - **read the diff of commit 9f2c1a7d, and revert it if it explains the failure** (risk: medium). configuration regression: the change is temporally correlated with the incident onset
+>
+> How to check: `kubectl rollout status deployment/checkout -n prod`
 
 `kubetective demo --format=markdown` prints the full version of this report.
+[Who acts](guide.md#who-acts) tells the author whether to change this pull request or to ask
+somebody else. It needs v1.7.0 or later. The comment shows the
+[name of an owner](guide.md#the-name-of-the-owner) only when you set `KUBETECTIVE_OWNER_KEYS`,
+because a pull request can be public.
 
 There is one comment per workflow, job, context, namespace and set of targets.
 Matrix jobs that differ only in their kubeconfig need a `context`, or they share

@@ -107,7 +107,9 @@ func TestConsoleRows(t *testing.T) {
 	replays := 0
 	s.Replay = func(context.Context, *model.Incident) (*api.InvestigationResult, error) {
 		replays++
-		return testResult(), nil
+		res := testResult()
+		res.Who = &model.Who{Side: model.SideWorkload, Reason: "It passed its limit."}
+		return res, nil
 	}
 	var out struct {
 		Incidents []string
@@ -123,7 +125,7 @@ func TestConsoleRows(t *testing.T) {
 	if out.Total != 3 || len(out.Items) != 3 || out.Items[0].ID != "incident-1800000000-b" || out.Items[2].ID != "incident-1700000000-a" {
 		t.Fatalf("want three rows, newest first, got %+v", out)
 	}
-	if r := out.Items[0]; r.Status != "OOMKILLED" || r.Severity != model.SevHigh || r.Target != "deployment/prod/checkout" || r.Created == nil {
+	if r := out.Items[0]; r.Status != "OOMKILLED" || r.Severity != model.SevHigh || r.Target != "deployment/prod/checkout" || r.Created == nil || r.Who == nil || r.Who.Side != model.SideWorkload {
 		t.Errorf("row = %+v", r)
 	}
 	if replays != 3 {

@@ -173,7 +173,15 @@ func TestWhatIsBroken(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := summary(run(t, &verdicts{}, Options{}, c.pods...)); got != c.want {
+			// A failed pod of a Job counts while its Job is there and failed too.
+			objs := []runtime.Object{}
+			for _, p := range c.pods {
+				objs = append(objs, p)
+				if p.Status.Phase == corev1.PodFailed && len(p.OwnerReferences) > 0 && p.OwnerReferences[0].Kind == "Job" {
+					objs = append(objs, job(p.OwnerReferences[0].Name, "", 25*time.Hour, true))
+				}
+			}
+			if got := summary(scanObjects(t, Options{}, objs...)); got != c.want {
 				t.Errorf("got  %s\nwant %s", got, c.want)
 			}
 		})

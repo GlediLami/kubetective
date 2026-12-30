@@ -24,11 +24,15 @@ kubectl investigate deployment/checkout
    A read that fails is a fact too (`read.failed`), so the report and a replay both show
    it as an evidence gap. Everything the collectors read is on one list, `Reads` in
    `internal/collect/kubernetes/access.go`. `doctor` checks that list, and a test compares
-   it with `deploy/rbac.yaml`.
+   it with `deploy/rbac.yaml` and `deploy/rbac-namespace.yaml`.
+   A scan also reads webhook configurations and Certificates. What it finds there is a risk
+   (`internal/scan/risks.go`), not a broken workload.
    The GitOps collector runs after the Kubernetes collector and uses its owner chain. It
    keeps a Flux or Argo CD object only with evidence that the object manages the target.
    The record says which evidence (`match`) and which workloads. The rules are in
    `internal/collect/gitops/match.go` and in the [guide](guide.md#flux-and-argo-cd).
+   When the target is an update itself, such as a HelmRelease, the same collector reads its
+   state into one fact (`gitops.update`), and the Kubernetes collector stays quiet.
 2. **Build.** The timeline anchors every observation in time. The evidence graph
    links resources (owns, runs-on, changed-before). The change detector answers
    "what changed?".
@@ -57,7 +61,22 @@ kubectl investigate deployment/checkout
    it at its own output closes a loop — the first adopted fit rescaled every
    score and failed 14 of 25 scenarios against thresholds written at the old
    scale.
-5. **Record.** The full investigation is appended to the incident store.
+5. **Who acts and what next.** `internal/who` reads the finished result: the top cause, the facts
+   it cites, the causes close behind it and the refused reads. One table holds a side for every
+   category, with the reason, and a test fails when a category has no entry. The default is
+   unclear. `internal/recommend` then names the next step and a read-only command to check it.
+   The owner text leaves the machine only when the user named the keys. `Who.Shared` does that for
+   chats, markdown and MCP. Nothing of this is recorded, so a replay of an older record has it too.
+6. **Record.** The full investigation is appended to the incident store.
+
+A scan sits on top. `internal/scan` lists pods, objects without pods, updates
+(`internal/collect/gitops/updates.go`) and custom resources (`custom.go`), and folds together
+what has one cause. Then it runs steps 1 to 5 for each workload and update that is left. Custom
+resources are only listed. The kinds come from the discovery of the API server, which is two
+calls. One question for the rights of the account saves a request for every kind that would be
+refused. The investigations of one scan share the lists that several parts need, such as events,
+namespaces and applications (`collect.ShareLists`). Which condition is a problem is in `conditions.go`, with the project each type comes
+from.
 
 The adoption gate and the causality discipline (no `CAUSED_BY` claims without
 mechanism, direction, and exclusivity) keep the output honest by construction.
@@ -92,7 +111,7 @@ kubetective evaluate           # full markdown report, CI-friendly
   dedicated suites.
 - **Container smoke:** `hack/smoke-container.sh` builds the distroless image and
   runs `doctor`, a live investigation, and the remediation E2E in a throwaway
-  kind cluster under `deploy/rbac.yaml`. Needs docker, kind and kubectl on
+  kind cluster under `deploy/rbac.yaml` and `deploy/rbac-actions.yaml`. Needs docker, kind and kubectl on
   `PATH`. CI runs it on every push.
 - Adding an analyzer: implement `analyze.Analyzer` (see `internal/analyze/` for
   worked examples), register it in `internal/cli/root.go`, and ship a scenario

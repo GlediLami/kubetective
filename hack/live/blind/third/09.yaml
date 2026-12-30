@@ -1,0 +1,61 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: settlement}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: settle, namespace: settlement}
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 1
+          containers:
+          - name: app
+            image: busybox:1.36.1
+            command: [sh, -c, "echo settling batch 88; echo waiting for lock batch-88; sleep 36000"]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: fx-import, namespace: settlement}
+spec:
+  schedule: "*/2 * * * *"
+  concurrencyPolicy: Allow
+  successfulJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 1
+          containers:
+          - name: app
+            image: busybox:1.36.1
+            command: [sh, -c, "echo imported 31 rates"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: settlement-api, namespace: settlement}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: settlement-api}}
+  template:
+    metadata: {labels: {app: settlement-api}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}

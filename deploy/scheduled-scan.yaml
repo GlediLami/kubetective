@@ -5,6 +5,8 @@
 #     --from-literal=token=xoxb-... --from-literal=channel=C0123456789
 #   kubectl apply -f deploy/scheduled-scan.yaml
 #
+# Risks are posted too: webhooks that can block new pods, and certificates that are
+# not renewed.
 # The volume remembers which problems were reported, so each one is posted once.
 # The scan only reads the cluster. The Slack token needs the scope chat:write.
 apiVersion: v1

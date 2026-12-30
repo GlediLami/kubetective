@@ -11,9 +11,6 @@ import (
 	"github.com/GlediLami/kubetective/internal/score"
 )
 
-// maxMessage bounds what a queue says in the claim.
-const maxMessage = 240
-
 type Analyzer struct{}
 
 func New() *Analyzer { return &Analyzer{} }
@@ -106,7 +103,7 @@ func suspendedBy(o model.Observation, c *analyze.Case) (title, claim string) {
 			}
 			title, claim = "Waits in a queue", fmt.Sprintf("%s waits in the Kueue queue %s", o.Resource, queue)
 		}
-		why := analyze.Short(text("queue_message"), maxMessage)
+		why := analyze.Message(text("queue_message"))
 		if why == "" {
 			why = text("queue_reason")
 		}

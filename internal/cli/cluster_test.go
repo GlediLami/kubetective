@@ -114,7 +114,7 @@ func useSettings(t *testing.T, yaml string) {
 
 const brokenPod = "pod/prod/checkout-abc12-x1"
 
-var recordRE = regexp.MustCompile(`record: \S*?(incident-[^ /\\]+)\.jsonl`)
+var recordRE = regexp.MustCompile(`(?m)^RECORD: (incident-\S+)$`)
 
 // recordIncident investigates the broken pod and returns the incident and the
 // action that restarts it.

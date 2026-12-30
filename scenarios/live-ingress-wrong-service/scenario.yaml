@@ -11,3 +11,4 @@ ground_truth:
   min_score: 0.85
   expected_finding_analyzers: [route]
   expected_status: ROUTEBROKEN
+  who: workload

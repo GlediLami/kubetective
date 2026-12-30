@@ -25,6 +25,18 @@ A context that is not in the kubeconfig is an error:
 context "nope" is not in the kubeconfig (it has prod, staging)
 ```
 
+The report in the terminal prints commands for you to run. If you chose another context or
+kubeconfig than the current one, every command has it:
+
+```
+CHECK: kubectl --context staging rollout status deployment/checkout -n prod
+```
+
+The commands in Slack, PagerDuty, Markdown, JSON and MCP do not have it, because a context is
+a name on your machine. Slack, PagerDuty, Markdown and MCP name the cluster instead, if its
+name holds no address or account. A record does not keep the context either.
+`replay` names the cluster only when you set a `cluster_id`.
+
 KubeTective never uses another cluster instead. Inside a pod it uses the cluster of the
 pod only if nobody named a context and there is no kubeconfig.
 
@@ -59,6 +71,9 @@ prometheus_url: http://localhost:9090
 loki_url: http://localhost:3100
 git_repo: ~/code/payments-manifests
 rules: ~/code/kubetective-rules # your own rules, a file or a directory, see rules.md
+# owner_keys: [owner, team, contact] # labels and annotations that name an owner, this is the default. [none] switches it off.
+#                                    Setting it also shows the text in chats, pull requests and MCP
+# certificate_percent: 10 # for the risks of a scan: a certificate that is not renewed is urgent when less than this part of its life is left (1 to 90)
 # cluster_id: prod-eu # optional: a name for the only cluster you use, shown in answers to alerts. With several, set it below
 # webhook_url: https://ops.example.com/kubetective-hook   # opt-in completion notification
 # webhook_secret: s3cret                                # HMAC key for the notification signature
@@ -68,6 +83,8 @@ rules: ~/code/kubetective-rules # your own rules, a file or a directory, see rul
 #   base_url: https://kubetective.example.com # web console, for links in answers
 #   # token, slack_signing_secret, slack_token and pagerduty_token work here
 #   # too. Prefer the environment variables for them.
+# scan:                            # custom resources in a scan, see below
+#   grace: 10m
 llm:
   provider: openai      # or ollama, vllm, llama.cpp
   model: gpt-4o-mini
@@ -88,6 +105,34 @@ clusters:
     cluster_id: drone-eu
 ```
 
+### Custom resources in a scan
+
+A scan reports [custom resources](guide.md#custom-resources) whose conditions say that they are
+not ready. This is how to change what counts:
+
+```yaml
+scan:
+  grace: 15m # how long an object may be not ready or report an error, 10m and 3m by default
+  conditions:
+    ContinuousArchiving: "False" # one more type, for every kind
+    Synced: ignore               # never look at this type
+    Bucket/Ready: ignore         # only for the kind Bucket
+  ignore_kinds: # these are not read at all
+    - backups.velero.io
+    - "*.example.com"
+```
+
+- `conditions` adds to the default list. The value is the status that is a problem: `"True"`,
+  `"False"` or `ignore`. An entry for one kind wins over one for every kind.
+- For an operator that writes only a phase, use the name of the field: `phase: ignore`, or
+  `Broker/phase: ignore` for one kind. `state`, `status`, `health` and `PostgresClusterStatus` work too.
+- `ignore_kinds` has names as `kubectl api-resources` shows them, plural and group. `*` stands for
+  any part.
+- A profile under `clusters` can have its own `scan`. Its `conditions` are added to the ones at
+  the top. Its `ignore_kinds` replace them.
+- `scan`, `serve` and `mcp` use these settings. A value that means nothing stops them with an
+  error.
+
 Precedence is CLI flag > environment variable > per-context profile
 > top-level `kubetective.yaml` > default.
 
@@ -97,6 +142,8 @@ Precedence is CLI flag > environment variable > per-context profile
 | `KUBETECTIVE_LOKI_URL` | Grafana Loki base URL for log evidence (same as `--loki-url`) |
 | `KUBETECTIVE_GIT_REPO` | Path to the manifests git checkout (same as `--git-repo`) |
 | `KUBETECTIVE_RULES` | File or directory with [your own rules](rules.md) (same as `--rules`) |
+| `KUBETECTIVE_OWNER_KEYS` | Labels and annotations that [name an owner](guide.md#the-name-of-the-owner), separated by commas (default `owner,team,contact`, `none` switches it off). Setting it also shows the text in [chats, pull requests and MCP answers](guide.md#the-name-of-the-owner) |
+| `KUBETECTIVE_CERTIFICATE_PERCENT` | A [certificate that is not renewed](guide.md#risks) is urgent when less than this part of its life is left (default 10, from 1 to 90) |
 | `KUBETECTIVE_CONTEXT` | kubeconfig context to target (same as `--context`, see [which cluster is used](#which-cluster-is-used)) |
 | `KUBETECTIVE_CLUSTER_ID` | Override the incident-memory cluster id (default: sha256 of the API server host). Answers to alerts [show it](alerts.md#what-the-answer-says) as you wrote it |
 | `KUBETECTIVE_LLM_MODEL` | LLM model name for the explainer |

@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -19,6 +20,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -26,6 +28,9 @@ import (
 
 // DefaultMaxLogLines caps log tail per container (Stage B, on demand only).
 const DefaultMaxLogLines = 50
+
+// logTimeout is for one log. It is a variable for the tests.
+var logTimeout = 15 * time.Second
 
 // namespacePodCap bounds namespace-wide investigations (large-cluster guard).
 const namespacePodCap = 500
@@ -35,14 +40,20 @@ const maxServicePods = 20
 
 // Collector normalizes Kubernetes API state into Observations.
 type Collector struct {
-	crds   crdCache
-	client kubernetes.Interface
-	dyn    dynamic.Interface // optional, for the Gateway API and cert-manager
+	crds      crdCache
+	client    kubernetes.Interface
+	dyn       dynamic.Interface // optional, for the Gateway API and cert-manager
+	ownerKeys []string
+	// ownerChosen says that the user set them.
+	ownerChosen bool
+	certPercent int
 }
 
 var _ collect.Collector = (*Collector)(nil)
 
-func New(client kubernetes.Interface) *Collector { return &Collector{client: client} }
+func New(client kubernetes.Interface) *Collector {
+	return &Collector{client: client, ownerKeys: DefaultOwnerKeys}
+}
 
 // run is the state of one Collect call. Lists are cached here and not on the
 // Collector: the server keeps one Collector for its whole life and serves
@@ -74,13 +85,24 @@ type run struct {
 	unready         map[string][]customObject
 	unreadCRDs      map[string][]string // kinds that this account may not list
 	operatorsRead   bool
+	deploymentsRead bool
+	deployments     []appsv1.Deployment
+	deploymentsErr  error
 	downDeployments []*appsv1.Deployment
 	nodePods        map[string][]corev1.Pod // pods by node
 	sizes           map[string][]workloadSize
 	revisions       map[string][]appsv1.ControllerRevision
-	keda            *bool     // whether the cluster has KEDA, nil until asked
-	blind           Unread    // reads that failed
+	keda            *bool  // whether the cluster has KEDA, nil until asked
+	blind           Unread // reads that failed
+	templates       map[string]*corev1.PodTemplateSpec
+	limitRanges     map[string][]corev1.LimitRange
 	crds            *crdCache // the only cache that outlives a run
+
+	ownerKeys   []string
+	ownerChosen bool
+	certPercent int
+	owners      map[model.ResourceRef]bool // objects whose labels were looked at
+	ownerNotes  []model.Observation
 }
 
 type podList struct {
@@ -124,6 +146,8 @@ func (c *Collector) newRun(now time.Time) *run {
 		owned:   map[string]ownedWorkload{},
 		unready: map[string][]customObject{}, unreadCRDs: map[string][]string{}, nodePods: map[string][]corev1.Pod{},
 		sizes: map[string][]workloadSize{}, revisions: map[string][]appsv1.ControllerRevision{}, crds: &c.crds,
+		templates: map[string]*corev1.PodTemplateSpec{}, limitRanges: map[string][]corev1.LimitRange{},
+		ownerKeys: c.ownerKeys, ownerChosen: c.ownerChosen, certPercent: c.certPercent, owners: map[model.ResourceRef]bool{},
 	}
 	if r.now.IsZero() {
 		r.now = time.Now()
@@ -132,6 +156,9 @@ func (c *Collector) newRun(now time.Time) *run {
 }
 
 func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Observation, []model.SourceRef, error) {
+	if len(scope.Targets) > 0 && model.IsUpdateKind(scope.Targets[0].Kind) {
+		return nil, nil, nil // the collector for Flux and Argo CD reads these
+	}
 	var obs []model.Observation
 	var refs []model.SourceRef
 
@@ -156,6 +183,8 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 			o, r, err = c.collectCronJob(ctx, scope, t.Namespace, t.Name)
 		case "ingress", "ing", "httproute", "gateway", "gtw":
 			o, r, err = c.collectRoute(ctx, scope, model.CanonicalKind(t.Kind), t.Namespace, t.Name)
+		case "certificate", "cert", "certs", "certificates":
+			o, r, err = c.collectCertificate(ctx, scope, t.Namespace, t.Name)
 		case "namespace", "ns":
 			// "namespace/prod" parses to Name=prod with no Namespace; the
 			// name is the namespace. Using t.Namespace alone listed pods in
@@ -168,7 +197,7 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		case "":
 			o, r, err = c.collectNamespace(ctx, scope, t.Namespace)
 		default:
-			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway or namespace)", t.Kind)
+			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate, namespace, kustomization, helmrelease or application)", t.Kind)
 		}
 		obs = append(obs, o...)
 		refs = append(refs, r...)
@@ -183,7 +212,14 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 			return obs, refs, err
 		}
 		obs = append(obs, c.blastRadius(ctx, t, o)...)
+		ns := t.Namespace
+		if ns == "" && model.CanonicalKind(t.Kind) == "namespace" {
+			ns = t.Name
+		}
+		c.namespaceOwner(ctx, ns)
 	}
+	obs = append(obs, c.blamedWebhooks(ctx, obs)...)
+	obs = append(obs, c.ownerNotes...)
 	// coreDNS availability (DNS-failure evidence): cheap and always fetched
 	// when RBAC allows; skipped silently otherwise (like the GitOps CRDs).
 	for _, name := range []string{"coredns", "kube-dns"} {
@@ -200,6 +236,10 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		o.Payload["context"] = true
 		obs = append(obs, collect.NewObservation(o.Kind, ref, o.Timestamp, res, o.Payload, 1.0))
 	}
+	if logs := scope.Logs || scope.WantsHint("logs"); logs && len(scope.Targets) > 0 {
+		c.refusedCallers(ctx, obs, scope.Targets[0])
+	}
+	obs = append(obs, c.clusterDNS(ctx, obs, scope.Logs || scope.WantsHint("logs"))...)
 	if len(scope.Targets) > 0 {
 		obs = append(obs, c.blind.Observations("k8s", scope.Targets[0])...)
 	}
@@ -237,8 +277,14 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 		System: "k8s",
 		Query:  fmt.Sprintf("GET /api/v1/namespaces/%s/pods/%s", ns, name),
 	}}
+	c.noteOwner("pod", ns, name, pod.ObjectMeta)
 	res := model.ResourceRef{Kind: "pod", Namespace: ns, Name: name}
-	obs := []model.Observation{podStateObservation(pod, res, refs[0], c.now)}
+	state := podStateObservation(pod, res, refs[0], c.now)
+	if l := c.injectedRefs(ctx, pod); len(l) > 0 {
+		state.Payload["injected_refs"] = l
+		state = collect.NewObservation(state.Kind, state.Source, state.Timestamp, res, state.Payload, 1.0)
+	}
+	obs := []model.Observation{state}
 	// Owner chain: emit one resource.owner observation per hop so the graph
 	// builder can link Pod ← ReplicaSet ← Deployment (or Pod ← Deployment).
 	obs = append(obs, c.ownerChainObservations(ctx, pod, res, refs[0])...)
@@ -254,6 +300,7 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 	obs = append(obs, c.dependencyObservations(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.dnsBlocked(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.placementObservation(ctx, pod, res)...)
+	obs = append(obs, c.unseenByScheduler(ctx, pod, res)...)
 	obs = append(obs, c.budgetObservations(ctx, pod)...)
 	obs = append(obs, c.customObservations(ctx, pod, res, scope.Logs)...)
 
@@ -264,13 +311,13 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 	// Container specs + states.
 	for i := range pod.Spec.Containers {
 		ctr := &pod.Spec.Containers[i]
-		obs = append(obs, containerSpecObservation(pod, ctr, res, refs[0], false))
+		obs = append(obs, c.containerSpec(ctx, pod, ctr, res, refs[0], false))
 		obs = append(obs, containerStateObservation(pod, ctr, res, refs[0], false, c.now))
 		obs = append(obs, previousTermination(pod, ctr.Name, res, refs[0], scope.Window)...)
 	}
 	for i := range pod.Spec.InitContainers {
 		ctr := &pod.Spec.InitContainers[i]
-		obs = append(obs, containerSpecObservation(pod, ctr, res, refs[0], true))
+		obs = append(obs, c.containerSpec(ctx, pod, ctr, res, refs[0], true))
 		obs = append(obs, containerStateObservation(pod, ctr, res, refs[0], true, c.now))
 	}
 
@@ -293,7 +340,9 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 
 	// Logs: Stage B, on demand, capped.
 	if scope.Logs || scope.WantsHint("logs") {
-		obs = append(obs, c.logSnippets(ctx, scope, pod, res, refs[0])...)
+		logs := c.logSnippets(ctx, scope, pod, res, refs[0])
+		obs = append(obs, logs...)
+		obs = append(obs, c.absentName(ctx, pod, res, refs[0], logs, obs)...)
 	}
 	return obs, refs, nil
 }
@@ -304,6 +353,7 @@ func (c *run) collectDeployment(ctx context.Context, scope *collect.ScopePlan, n
 		c.unread(err, "deployments", ns)
 		return nil, nil, fmt.Errorf("get deployment %s/%s: %w", ns, name, err)
 	}
+	c.noteOwner("deployment", ns, name, dep.ObjectMeta)
 	refs := []model.SourceRef{{
 		System: "k8s",
 		Query:  fmt.Sprintf("GET /apis/apps/v1/namespaces/%s/deployments/%s", ns, name),
@@ -394,6 +444,7 @@ func (c *run) collectService(ctx context.Context, scope *collect.ScopePlan, ns, 
 		c.unread(err, "services", ns)
 		return nil, nil, fmt.Errorf("get service %s/%s: %w", ns, name, err)
 	}
+	c.noteOwner("service", ns, name, svc.ObjectMeta)
 	refs := []model.SourceRef{{System: "k8s", Query: fmt.Sprintf("GET /api/v1/namespaces/%s/services/%s", ns, name)}}
 	pods := c.podsSelectedBy(ctx, svc)
 	sort.SliceStable(pods, func(i, j int) bool { return PodProblem(pods[i]) != "" && PodProblem(pods[j]) == "" })
@@ -528,22 +579,28 @@ func (c *run) pvcObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 			continue
 		}
 		pvcRes := model.ResourceRef{Kind: "pvc", Namespace: pod.Namespace, Name: name}
+		evs, everr := c.eventsFor(ctx, pod.Namespace, "PersistentVolumeClaim", name, api.Window{})
+		payload := map[string]any{
+			"phase":       string(pvc.Status.Phase),
+			"requested":   pvc.Spec.Resources.Requests.Storage().String(),
+			"capacity":    pvc.Status.Capacity.Storage().String(),
+			"volume_name": pvc.Spec.VolumeName,
+			"pod":         pod.Name,
+		}
+		if pvc.Status.Phase == corev1.ClaimPending {
+			payload["age_seconds"] = secondsSince(pvc.CreationTimestamp.Time, c.now)
+			c.recordProvisioner(ctx, provisionerOf(pvc, evs), payload)
+		}
 		obs = append(obs, collect.NewObservation(
 			"pvc.state",
 			ref,
 			pvc.CreationTimestamp.Time,
 			pvcRes,
-			map[string]any{
-				"phase":       string(pvc.Status.Phase),
-				"requested":   pvc.Spec.Resources.Requests.Storage().String(),
-				"capacity":    pvc.Status.Capacity.Storage().String(),
-				"volume_name": pvc.Spec.VolumeName,
-				"pod":         pod.Name,
-			},
+			payload,
 			1.0,
 		))
 		// Binding failures arrive as events on the PVC itself.
-		if evs, err := c.eventsFor(ctx, pod.Namespace, "PersistentVolumeClaim", name, api.Window{}); err == nil {
+		if everr == nil {
 			obs = append(obs, evs...)
 		}
 	}
@@ -591,6 +648,7 @@ func (c *run) serviceState(ctx context.Context, svc *corev1.Service, ref model.S
 	if named, numbers := unmatchedPorts(svc, pods); len(named)+len(numbers) > 0 {
 		payload["missing_port_names"], payload["undeclared_ports"] = named, numbers
 	}
+	portFacts(svc, pods, payload)
 	if unlisted != nil {
 		delete(payload, "matching_pods")
 	} else if len(pods) == 0 {
@@ -613,7 +671,9 @@ func (c *run) hpaObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 	if controller == "" {
 		return nil
 	}
-	hpas, err := c.client.AutoscalingV2().HorizontalPodAutoscalers(pod.Namespace).List(ctx, metav1.ListOptions{})
+	hpas, err := collect.List(ctx, "horizontalpodautoscalers/"+pod.Namespace, func() (*autoscalingv2.HorizontalPodAutoscalerList, error) {
+		return c.client.AutoscalingV2().HorizontalPodAutoscalers(pod.Namespace).List(ctx, metav1.ListOptions{})
+	})
 	if err != nil {
 		c.unread(err, "horizontalpodautoscalers", pod.Namespace)
 		return nil
@@ -648,18 +708,19 @@ func (c *run) hpaObservations(ctx context.Context, pod *corev1.Pod, res model.Re
 	return obs
 }
 
+// HPAGrace is how long an autoscaler may be without a reading.
+const HPAGrace = 3 * time.Minute
+
 // HPAProblem returns the condition that keeps an autoscaler from working, or nil.
 // A new one has no metrics for the first minute, and one that is switched off by
 // zero replicas is not broken.
-const hpaGrace = 3 * time.Minute
-
 func HPAProblem(hpa *autoscalingv2.HorizontalPodAutoscaler, now time.Time) *autoscalingv2.HorizontalPodAutoscalerCondition {
 	if now.Sub(hpa.CreationTimestamp.Time) < time.Minute {
 		return nil
 	}
 	for i := range hpa.Status.Conditions {
 		cond := &hpa.Status.Conditions[i]
-		if now.Sub(cond.LastTransitionTime.Time) < hpaGrace {
+		if now.Sub(cond.LastTransitionTime.Time) < HPAGrace {
 			continue // one missed reading is normal
 		}
 		if cond.Status == corev1.ConditionFalse && cond.Reason != "ScalingDisabled" &&
@@ -675,7 +736,9 @@ func (c *run) servicesInNamespace(ctx context.Context, ns string) ([]corev1.Serv
 	if cached, ok := c.services[ns]; ok {
 		return cached, nil
 	}
-	list, err := c.client.CoreV1().Services(ns).List(ctx, metav1.ListOptions{})
+	list, err := collect.List(ctx, "services/"+ns, func() (*corev1.ServiceList, error) {
+		return c.client.CoreV1().Services(ns).List(ctx, metav1.ListOptions{})
+	})
 	if err != nil {
 		c.unread(err, "services", ns)
 		return nil, err
@@ -690,7 +753,9 @@ func (c *run) servicesInNamespace(ctx context.Context, ns string) ([]corev1.Serv
 func (c *run) endpointsCount(ctx context.Context, svc *corev1.Service) (ready, total int, known bool) {
 	ep, err := c.client.CoreV1().Endpoints(svc.Namespace).Get(ctx, svc.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return 0, 0, true
+		// Kubernetes writes Endpoints only for a Service with a selector. Without
+		// one, an EndpointSlice can hold the addresses, and nobody read that.
+		return 0, 0, len(svc.Spec.Selector) > 0
 	}
 	if err != nil {
 		c.unread(err, "endpoints", svc.Namespace)
@@ -782,6 +847,7 @@ func (c *run) controllerStateObservation(ctx context.Context, pod *corev1.Pod, r
 				c.unread(err, "deployments", ns)
 				return nil
 			}
+			c.noteOwner("deployment", ns, owner.Name, dep.ObjectMeta)
 			depRes := model.ResourceRef{Kind: "deployment", Namespace: ns, Name: owner.Name}
 			out := []model.Observation{c.deploymentState(ctx, dep, depRes, ref)}
 			return append(out, c.rolloutObservations(ctx, dep, depRes, ref, window)...)
@@ -802,7 +868,9 @@ func (c *run) controllerStateObservation(ctx context.Context, pod *corev1.Pod, r
 func (c *run) eventsFor(ctx context.Context, ns, kind, name string, w api.Window) ([]model.Observation, error) {
 	events, ok := c.events[ns]
 	if !ok {
-		list, lerr := c.client.CoreV1().Events(ns).List(ctx, metav1.ListOptions{})
+		list, lerr := collect.List(ctx, "events/"+ns, func() (*corev1.EventList, error) {
+			return c.client.CoreV1().Events(ns).List(ctx, metav1.ListOptions{})
+		})
 		events.err = lerr
 		c.unread(lerr, "events", ns)
 		if lerr == nil {
@@ -868,20 +936,19 @@ func (c *run) logSnippets(ctx context.Context, scope *collect.ScopePlan, pod *co
 		// A container that is up again after a crash logs its new start. What
 		// it said before the crash is in the log of the previous one.
 		previous := restartedAfterCrash(pod, name, scope.Window)
-		lines, err := c.client.CoreV1().Pods(pod.Namespace).
-			GetLogs(pod.Name, &corev1.PodLogOptions{Container: name, TailLines: int64Ptr(int64(tail)), Previous: previous}).
-			Do(ctx).Raw()
-		if err != nil && previous {
+		lines, err := c.readLog(ctx, pod, name, tail, previous)
+		if err != nil && previous && !errors.Is(err, context.DeadlineExceeded) {
 			// The old log can be gone already. The current one is still useful.
 			previous = false
-			lines, err = c.client.CoreV1().Pods(pod.Namespace).
-				GetLogs(pod.Name, &corev1.PodLogOptions{Container: name, TailLines: int64Ptr(int64(tail))}).
-				Do(ctx).Raw()
+			lines, err = c.readLog(ctx, pod, name, tail, false)
 		}
 		if err != nil {
 			// A container that has not started has no log. That is no gap.
 			if !apierrors.IsBadRequest(err) {
 				c.unreadFor(err, "pods/log", pod.Namespace, lost("pods/log"), needTrouble)
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				break // the node does not answer, for no container
 			}
 			continue
 		}
@@ -910,6 +977,16 @@ func (c *run) logSnippets(ctx context.Context, scope *collect.ScopePlan, pod *co
 	return obs
 }
 
+// readLog asks the node of the pod, through the API server. A node that is gone does
+// not answer, and a few hundred lines never take long.
+func (c *run) readLog(ctx context.Context, pod *corev1.Pod, container string, tail int, previous bool) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, logTimeout)
+	defer cancel()
+	return c.client.CoreV1().Pods(pod.Namespace).
+		GetLogs(pod.Name, &corev1.PodLogOptions{Container: container, TailLines: int64Ptr(int64(tail)), Previous: previous}).
+		Do(ctx).Raw()
+}
+
 func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.SourceRef, now time.Time) model.Observation {
 	ts := pod.CreationTimestamp.Time
 	if pod.Status.StartTime != nil {
@@ -935,6 +1012,9 @@ func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.Sourc
 		// How old the pod was when it was looked at. Without it, a pod
 		// that is still starting cannot be told from one that is stuck.
 		"age_seconds": secondsSince(ts, now),
+	}
+	if waitsForImage(pod) != nil {
+		payload["pull_secrets"] = pullSecrets(pod)
 	}
 	if gates, why := closedGates(pod); len(gates) > 0 {
 		payload["closed_gates"] = gates
@@ -979,7 +1059,7 @@ func closedGates(pod *corev1.Pod) (out []string, why string) {
 	return out, why
 }
 
-func containerSpecObservation(pod *corev1.Pod, ctr *corev1.Container, res model.ResourceRef, ref model.SourceRef, init bool) model.Observation {
+func (c *run) containerSpec(ctx context.Context, pod *corev1.Pod, ctr *corev1.Container, res model.ResourceRef, ref model.SourceRef, init bool) model.Observation {
 	ts := pod.CreationTimestamp.Time
 	if pod.Status.StartTime != nil {
 		ts = pod.Status.StartTime.Time
@@ -995,6 +1075,21 @@ func containerSpecObservation(pod *corev1.Pod, ctr *corev1.Container, res model.
 	}
 	if p := probeFacts(ctr); len(p) > 0 {
 		payload["probes"] = p
+	}
+	if l := c.injections(ctx, pod, ctr); len(l) > 0 {
+		payload["injected"] = l
+	}
+	if l := secretRefs(pod, ctr); len(l) > 0 {
+		payload["secret_refs"] = l
+	}
+	if l := c.configMounts(ctx, pod, ctr); len(l) > 0 {
+		payload["config_mounts"] = l
+	}
+	if readOnlyRoot(ctr) {
+		payload["read_only_root"] = true
+		if l := volumePaths(pod, ctr); len(l) > 0 {
+			payload["volume_paths"] = l
+		}
 	}
 	return collect.NewObservation("container.spec", ref, ts, res, payload, 1.0)
 }
@@ -1018,6 +1113,10 @@ func probeFacts(ctr *corev1.Container) []map[string]any {
 			failures = 3
 		}
 		out = append(out, map[string]any{"type": p.kind, "budget_seconds": p.probe.InitialDelaySeconds + period*failures})
+	}
+	// Of the readiness probe only the delay counts, because it never kills a container.
+	if r := ctr.ReadinessProbe; r != nil && r.InitialDelaySeconds > 0 {
+		out = append(out, map[string]any{"type": "readiness", "delay_seconds": r.InitialDelaySeconds})
 	}
 	return out
 }
@@ -1046,6 +1145,9 @@ func containerStateObservation(pod *corev1.Pod, ctr *corev1.Container, res model
 			ts := t.FinishedAt.Time
 			if ts.IsZero() {
 				ts = pod.CreationTimestamp.Time
+			}
+			if t.Reason == "Completed" {
+				base["finished_seconds"] = secondsSince(ts, now)
 			}
 			kind := "container.terminated"
 			if init && t.ExitCode == 0 {
@@ -1091,11 +1193,16 @@ func containerStateObservation(pod *corev1.Pod, ctr *corev1.Container, res model
 // previousTermination records how the container ended before its last restart.
 // A container is in the terminated state only for a moment. After that it waits
 // or runs again, and the kill that matters is in lastState alone. Only a
-// termination inside the window counts, or an old one would be reported forever.
+// termination inside the window counts, or an old one would be reported forever. A
+// container that crashes regularly gets more time, see analyze.StillCounts.
 func previousTermination(pod *corev1.Pod, container string, res model.ResourceRef, ref model.SourceRef, window api.Window) []model.Observation {
 	for _, st := range pod.Status.ContainerStatuses {
 		t := st.LastTerminationState.Terminated
-		if st.Name != container || t == nil || st.State.Terminated != nil || t.FinishedAt.IsZero() || !window.Contains(t.FinishedAt.Time) {
+		if st.Name != container || t == nil || st.State.Terminated != nil || t.FinishedAt.IsZero() {
+			continue
+		}
+		age := window.End.Sub(pod.CreationTimestamp.Time)
+		if !window.Contains(t.FinishedAt.Time) && !analyze.StillCounts(int64(st.RestartCount), window.End.Sub(t.FinishedAt.Time), age, 0) {
 			continue
 		}
 		if t.ExitCode == 0 && t.Reason != "OOMKilled" {
@@ -1108,6 +1215,8 @@ func previousTermination(pod *corev1.Pod, container string, res model.ResourceRe
 			"message":   t.Message,
 			"restarts":  st.RestartCount,
 			"previous":  true,
+
+			"pod_age_seconds": int64(max(age, 0).Seconds()),
 		}, 1.0)}
 	}
 	return nil
@@ -1118,14 +1227,76 @@ func deploymentStateObservation(dep *appsv1.Deployment, res model.ResourceRef, r
 	if dep.Spec.Replicas != nil {
 		desired = *dep.Spec.Replicas
 	}
-	return collect.NewObservation("deployment.state", ref, dep.CreationTimestamp.Time, res, map[string]any{
+	payload := map[string]any{
 		"desired_replicas":   desired,
 		"age_seconds":        secondsSince(dep.CreationTimestamp.Time, now),
 		"replicas":           dep.Status.Replicas,
 		"updated_replicas":   dep.Status.UpdatedReplicas,
 		"available_replicas": dep.Status.AvailableReplicas,
 		"conditions":         deploymentConditions(dep),
-	}, 1.0)
+	}
+	if limit, left := progressLeft(dep, now); left > 0 {
+		payload["progress_deadline_seconds"], payload["progress_left_seconds"] = limit, left
+	}
+	if DeploymentReady(dep) {
+		payload["all_ready"] = true
+	}
+	return collect.NewObservation("deployment.state", ref, dep.CreationTimestamp.Time, res, payload, 1.0)
+}
+
+// progressLeft is how long a rollout that still moves may go on. The controller counts
+// from the last step forward.
+func progressLeft(dep *appsv1.Deployment, now time.Time) (limit, left int64) {
+	limit = 600
+	if dep.Spec.ProgressDeadlineSeconds != nil {
+		limit = int64(*dep.Spec.ProgressDeadlineSeconds)
+	}
+	for _, c := range dep.Status.Conditions {
+		if c.Type == appsv1.DeploymentProgressing && c.Status == corev1.ConditionTrue && c.Reason != "NewReplicaSetAvailable" && !c.LastUpdateTime.IsZero() {
+			return limit, limit - secondsSince(c.LastUpdateTime.Time, now)
+		}
+	}
+	return limit, 0
+}
+
+// StillStarting reports a pod whose own spec gives it more time: nothing in it failed, and
+// each container that is not ready is inside of its startup probe or before its first
+// readiness probe.
+func StillStarting(p *corev1.Pod, now time.Time) bool {
+	waits := false
+	for _, st := range p.Status.ContainerStatuses {
+		if st.RestartCount > 0 || st.State.Running == nil {
+			return false
+		}
+		if st.Ready {
+			continue
+		}
+		allowed := int64(0)
+		for i := range p.Spec.Containers {
+			if ctr := &p.Spec.Containers[i]; ctr.Name == st.Name {
+				allowed = startAllowance(ctr)
+			}
+		}
+		if secondsSince(st.State.Running.StartedAt.Time, now) >= allowed {
+			return false
+		}
+		waits = true
+	}
+	return waits
+}
+
+func startAllowance(ctr *corev1.Container) (n int64) {
+	for _, p := range probeFacts(ctr) {
+		budget, _ := p["budget_seconds"].(int32)
+		delay, _ := p["delay_seconds"].(int32)
+		switch p["type"] {
+		case "startup":
+			return int64(budget)
+		case "readiness":
+			n = int64(delay)
+		}
+	}
+	return n
 }
 
 func deploymentConditions(dep *appsv1.Deployment) []map[string]any {

@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
-	"github.com/GlediLami/kubetective/internal/analyze/configregression"
 	"github.com/GlediLami/kubetective/internal/change"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/graph"
@@ -25,6 +24,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/recommend"
 	"github.com/GlediLami/kubetective/internal/score"
 	"github.com/GlediLami/kubetective/internal/timeline"
+	"github.com/GlediLami/kubetective/internal/who"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -82,7 +82,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 
 	// Stage 2 - initial collection.
 	observations, gaps, sources := e.collectAll(ctx, scopePlan)
-	observations = dedup(observations)
+	observations, leftover := analyze.WithoutLeftovers(req.Target, dedup(observations))
 
 	// Stage 3–5 - build + analyze + score.
 	events, changes, g := e.buildStage(observations, req)
@@ -100,7 +100,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		scopePlan.EvidenceRequests = requests
 		newObs, ngaps, _ := e.collectAll(ctx, scopePlan)
 		gaps = append(gaps, ngaps...)
-		merged := dedup(append(observations, newObs...))
+		merged, _ := analyze.WithoutLeftovers(req.Target, dedup(append(observations, newObs...)))
 		if len(merged) == len(observations) {
 			break // nothing new arrived; re-requesting would spin
 		}
@@ -141,10 +141,22 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 	}
 	// Declaring a container port is optional, so an undeclared one is a hint and
 	// not a fault.
+	doubts := map[string]analyze.PortDoubt{}
+	for _, d := range analyze.ListensElsewhere(observations) {
+		doubts[d.Service.String()] = d
+	}
 	for _, o := range observations {
+		if o.Kind == "service.state" && req.Target.Kind == "service" && o.Resource.Name == req.Target.Name && o.Payload["unproven_ports"] != nil {
+			d, ok := doubts[o.Resource.String()]
+			if !ok || d.Facts() != 1 || len(d.Probed) > 0 && o.Payload["declared_ports"] != nil {
+				continue
+			}
+			res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{Category: analyze.GapPort, Expected: "whether the application listens on port " + strings.Join(d.Ports, ", "), Description: d.Hint()})
+			continue
+		}
 		if ports := analyze.PayloadStrings(o.Payload, "undeclared_ports"); o.Kind == "service.state" && req.Target.Kind == "service" && o.Resource.Name == req.Target.Name && len(ports) > 0 {
 			res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{
-				Category:    "unverified-port",
+				Category:    analyze.GapPort,
 				Expected:    fmt.Sprintf("whether the application listens on port %s", strings.Join(ports, ", ")),
 				Description: fmt.Sprintf("service %s sends traffic to port %s, which no container declares. That can still work, so check that the application listens there", o.Resource.Name, strings.Join(ports, ", ")),
 			})
@@ -169,7 +181,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		// Nothing matched. If something is visibly broken, say that the cause
 		// is unknown. Naming a cause the evidence does not support is worse
 		// than naming none.
-		for _, s := range analyze.Symptoms(observations) {
+		for _, s := range analyze.BrokenNow(observations) {
 			summary.Unexplained = append(summary.Unexplained, s.Text)
 		}
 		if len(summary.Unexplained) > 0 {
@@ -182,18 +194,26 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			// or a missing permission reads as "nothing found".
 			summary.Status = model.StatusNoData
 		} else {
-			summary.Note = analyze.AtZero(req.Target, observations)
+			if summary.Note = analyze.AtZero(req.Target, observations); summary.Note == "" {
+				if summary.Note = analyze.StartNote(observations); summary.Note != "" {
+					summary.Status, summary.Severity = analyze.StatusStarting, model.SevInfo
+				}
+			}
+			if summary.Note == "" {
+				var warn bool
+				if summary.Note, warn = analyze.RestartNote(observations, true); warn {
+					summary.Severity = model.SevWarning
+				}
+				if summary.Note == "" {
+					summary.Note = leftover
+				}
+			}
 		}
 	} else {
 		summary.Confidence = top.Score.Score
-		// Deterministic, risk-leveled recommendations (Phase 2, read-only).
-		subject := analyze.Subject(top, req.Target, evidence, observations)
-		res.Recommendations = recommend.ForTop(top, subject)
-		if m := configregression.ManagerOf(observations, about(top, req.Target)...); m != nil {
-			recommend.InGit(res.Recommendations, top, subject, m.Name, m.Revision)
-		}
-		if req.Target.Kind == "namespace" {
-			res.Recommendations = recommend.Named(res.Recommendations, top, subject)
+		if analyze.OnlyPast(top, evidence, observations) {
+			summary.Severity = model.SevWarning
+			summary.Note, _ = analyze.RestartNote(observations, false)
 		}
 	}
 	home := req.Target.Namespace
@@ -204,23 +224,10 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 	if g := missingTarget(observations); g != nil {
 		res.EvidenceGaps = append([]model.EvidenceGap{*g}, res.EvidenceGaps...)
 	}
+	res.Who = who.Decide(res)
+	// Deterministic, risk-leveled recommendations (Phase 2, read-only).
+	res.Recommendations, res.Check = recommend.For(res), recommend.Check(res)
 	return res, nil
-}
-
-// about lists the names that a hypothesis is about: the target, unless that is a
-// namespace, and the ones in its evidence IDs, such as crashloop.<pod>.waiting.
-func about(h *model.Hypothesis, target model.ResourceRef) []string {
-	var names []string
-	if target.Kind != "namespace" {
-		names = append(names, target.Name)
-	}
-	for _, id := range h.Evidence {
-		first, last := strings.Index(id, "."), strings.LastIndex(id, ".")
-		if first >= 0 && first < last {
-			names = append(names, id[first+1:last])
-		}
-	}
-	return names
 }
 
 func (e *Engine) sourceIDs() []string {
@@ -338,6 +345,7 @@ func (e *Engine) analyzeAll(ctx context.Context, observations []model.Observatio
 		evidence = append(evidence, evs...)
 	}
 	analyze.Trace(evidence, hypotheses, observations)
+	analyze.TidyAll(hypotheses)
 	return findings, hypotheses, evidence, gaps
 }
 

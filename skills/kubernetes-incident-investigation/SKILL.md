@@ -59,13 +59,18 @@ that is broken:
 kubetective scan --format=json          # add -n <namespace> to narrow it
 ```
 
-An empty list is not proof that all is well. Tell the user what `notice`, `unchecked` and
-`not_covered` say.
+An empty list is not proof that all is well. Tell the user what `too_early`, `notice`,
+`unchecked` and `not_covered` say. `too_early` lists what began to fail a moment ago. Scan again after
+some minutes.
 
 Supported targets are `pod/<name>`, `deployment/<name>`, `statefulset/<name>`,
 `daemonset/<name>`, `job/<name>`, `cronjob/<name>`, `service/<name>`,
 `ingress/<name>`, `httproute/<name>`, `gateway/<name>` and `namespace/<name>`. Prefer a
 deployment or a service. Job and CronJob need version 1.3.0, the three route kinds 1.4.0.
+
+From version 1.7.0 on, `kustomization/<name>`, `helmrelease/<name>` and `application/<name>` say
+why an update of Flux or Argo CD did not go in. A scan item with the `type` `custom-resource`
+cannot be investigated. Look at it with `kubectl describe`.
 
 ```sh
 kubetective investigate deployment/<name> -n <namespace> --since=30m --format=json
@@ -85,14 +90,20 @@ Without a cluster you can show how it works: `kubetective demo`.
 
 If the user has the MCP server configured (`kubetective mcp`), you can call
 the `investigate`, `scan`, `replay`, `list_incidents`, `read_incident` and
-`action_preview` tools instead of the CLI. All of them are read-only.
+`action_preview` tools instead of the CLI. All of them are read-only. Since v1.7.0
+`investigate` returns a short answer. Set `detail` to `full` when you need the other causes,
+the timeline or the points.
 
 ## 4. Read the result
 
-From the JSON (or the text report) take:
+From the JSON (or the text report, which needs `--details` for the full evidence) take:
 
 - the top hypothesis: its claim, category and confidence,
 - every evidence term and the points it added,
+- `who` (v1.7.0 or later): who has to act, with the reason and what was not visible,
+- `hint` in the short MCP answer, `HINT` in the text: a deploy shortly before the failure. Say that
+  it is not proven,
+- `check`: a read-only command that shows whether the fix worked,
 - the EVIDENCE GAPS (sources that were not available),
 - SEEN BEFORE (`seen_before`): an earlier incident with the same cause, and what
   fixed it,
@@ -112,6 +123,9 @@ From the JSON (or the text report) take:
 - If the status is `NODATA`, the target could not be read. That is not a healthy
   result. The first evidence gap says if the name does not exist. Check the name, the
   namespace and the permissions.
+- Say who has to act only as `who` says it, together with its reason. `unclear` stays
+  unclear. Never name a team or a person as the one at fault. A line about the owner is a
+  label from the cluster, not a finding.
 - "Upstream dependency" means the fault is in another service. Investigate that
   one next.
 - Mention the evidence gaps. A missing source can hide the real cause.

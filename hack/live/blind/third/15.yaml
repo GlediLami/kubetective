@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: analytics}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: dashboards, namespace: analytics}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: dashboards}}
+  template:
+    metadata: {labels: {app: dashboards}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: data.acme.example/v1
+kind: PostgresCluster
+metadata: {name: main, namespace: analytics}
+spec: {instances: 2}
+---
+apiVersion: data.acme.example/v1
+kind: PostgresCluster
+metadata: {name: reporting, namespace: analytics}
+spec: {instances: 2, paused: true}
+---
+apiVersion: data.acme.example/v1
+kind: Backup
+metadata: {name: main-20261229, namespace: analytics}
+spec: {cluster: main}

@@ -240,21 +240,65 @@ paths:
                 namespace: { type: string, description: Empty means all namespaces. Without the right to read them all the namespace of the kubeconfig context is scanned and `notice` is set. }
       responses:
         '200':
-          description: Broken workloads, worst first.
+          description: What is broken, worst first.
           content:
             application/json:
               schema:
                 type: object
-                required: [items, pods_scanned, not_covered]
+                required: [items, risks, pods_scanned, not_covered]
                 properties:
                   items:
                     type: array
                     items:
                       type: object
                       additionalProperties: true
-                      description: One broken workload. `pods_total` is 0 when it has no pods.
+                      required: [type, target]
+                      properties:
+                        type: { type: string, enum: [workload, update, custom-resource], description: 'A broken workload, a failed update of Flux or Argo CD, or custom resources that are not ready.' }
+                        target: { type: object, properties: { kind: { type: string }, namespace: { type: string }, name: { type: string } }, description: What to investigate. For custom resources the one that broke first. }
+                        who: { $ref: '#/components/schemas/Who' }
+                        next: { type: string, description: What to do now. The first step of the investigation. }
+                        hook_of: { type: string, description: 'The update that failed because this workload is its hook, such as `PreSync hook of application/argocd/billing`.' }
+                        since: { type: string, format: date-time, description: When an update or a custom resource began to fail. Missing when nothing says so. }
+                        affects:
+                          type: array
+                          items: { type: string }
+                          description: Updates or workloads that wait for this update, as kind/namespace/name.
+                        also_failing:
+                          type: array
+                          items: { type: string }
+                          description: Updates and custom resources that fail because of this item. They have no item of their own.
+                        objects:
+                          type: object
+                          description: Only for custom resources. One item stands for all objects of a kind with the same reason.
+                          properties:
+                            kind: { type: string, description: As plural.group. }
+                            condition: { type: string, description: 'The type and the status, such as Ready=False.' }
+                            reason: { type: string }
+                            count: { type: integer }
+                            examples: { type: array, items: { type: string }, description: Up to 5. The one that broke first comes first. }
+                      description: One problem. `pods_total` is 0 when it has no pods.
+                  risks:
+                    type: array
+                    description: What can break soon or can stop other things. It is not counted as broken.
+                    items: { $ref: '#/components/schemas/ScanRisk' }
                   pods_scanned: { type: integer }
-                  skipped: { type: integer, description: Broken workloads over the limit. They were not investigated. }
+                  skipped: { type: integer, description: Problems over the limit. They are not in the list. }
+                  too_early:
+                    type: array
+                    description: What began to fail or to start a moment ago, so nobody can say yet whether it is broken. Missing when there is nothing. An empty `items` does not mean that nothing is broken while this is there.
+                    items:
+                      type: object
+                      additionalProperties: true
+                      required: [target, cause]
+                  restarted:
+                    type: array
+                    description: 'Workloads that restarted and are ready since then. They are not broken. The status is RESTARTED, RECOVERED or RECURRING, and the last two can fail again. At most five.'
+                    items:
+                      type: object
+                      additionalProperties: true
+                      required: [target, cause]
+                  restarted_skipped: { type: integer, description: Workloads over the limit of `restarted`. }
                   unchecked:
                     type: array
                     items: { type: string }
@@ -265,6 +309,18 @@ paths:
                     type: array
                     items: { type: string }
                     description: Areas that no scan looks at. An empty `items` says nothing about them.
+                  notes:
+                    type: array
+                    items: { type: string }
+                    description: Sentences for people about what is no problem, such as suspended updates.
+                  custom_resources:
+                    type: object
+                    description: How far the look at custom resources went. Missing when the cluster has none that count.
+                    properties:
+                      kinds: { type: integer, description: Kinds that were read. }
+                      objects: { type: integer }
+                      not_allowed: { type: array, items: { type: string }, description: Kinds that this account may not list. }
+                      limits: { type: array, items: { type: string }, description: What stopped the reading early. Missing when nothing did. }
         '415':
           description: The content type is not `application/json`.
           content:
@@ -426,6 +482,7 @@ components:
         category: { type: string }
         cause: { type: string }
         resolved: { type: boolean }
+        who: { $ref: '#/components/schemas/Who' }
         error: { type: string, description: Set when the record cannot be read. }
 
 
@@ -560,9 +617,60 @@ components:
         contradictions: { type: array, items: { type: string } }
         missing: { type: array, items: { type: string }, description: Expected but absent evidence. }
         action: { type: string, description: What to do, set by a rule of your own. }
+        side: { $ref: '#/components/schemas/Side' }
         ai_generated:
           type: boolean
           description: Always labeled, and never permitted to assert causality.
+
+    Side:
+      type: string
+      description: |
+        Who has to act. `workload` is the owner of the application,
+        `cluster-setup` is whoever set rules in the cluster, `platform` is
+        whoever runs the cluster. On a hypothesis it is set only by a rule of
+        your own.
+      enum: [workload, cluster-setup, platform, unclear]
+
+    ScanRisk:
+      type: object
+      required: [kind, urgency, target, text, next]
+      properties:
+        kind: { type: string, enum: [webhook, certificate] }
+        urgency: { type: string, enum: [high, low, note] }
+        target: { type: object, additionalProperties: true, description: The webhook configuration or the Certificate. }
+        webhook: { type: string, description: Name of the webhook inside of its configuration. }
+        text: { type: string }
+        detail: { type: string }
+        blocks: { type: integer, description: Items of this scan that the webhook already stops. }
+        same_as: { type: string, description: 'The item of this scan that is broken behind the webhook, as kind/namespace/name.' }
+        who: { $ref: '#/components/schemas/Who' }
+        next: { type: string }
+        check: { type: string, description: A command that only reads. }
+    Who:
+      type: object
+      description: |
+        Who has to act on the top cause. Missing when nothing is wrong.
+        `unclear` is an answer: do not guess a team from it.
+      required: [side, reason]
+      properties:
+        side: { $ref: '#/components/schemas/Side' }
+        reason: { type: string, description: 'One or two short sentences with the fact behind the side.' }
+        resource: { type: string, description: 'Set when the owner of another service has to act, for example `service/prod/db`.' }
+        not_visible: { type: array, items: { type: string }, description: 'What the answer could not take into account. The control plane is always in it. The text report names it only where it matters.' }
+        owner:
+          type: array
+          description: |
+            Owner notes from labels or annotations of the workload or its
+            namespace. Information only. Free text from the cluster, which can
+            be personal. Missing in a sanitized record. MCP answers, chats
+            and markdown leave it out unless `owner_keys` is set.
+          items:
+            type: object
+            required: [key, value, from]
+            properties:
+              key: { type: string, examples: [team] }
+              value: { type: string, maxLength: 80 }
+              from: { type: string, examples: [deployment/prod/checkout] }
 
     HypothesisCategory:
       type: string
@@ -716,7 +824,9 @@ components:
           description: Ranked by score, descending.
           items: { $ref: '#/components/schemas/Hypothesis' }
         findings: { type: array, items: { $ref: '#/components/schemas/Finding' } }
+        who: { $ref: '#/components/schemas/Who' }
         recommendations: { type: array, items: { $ref: '#/components/schemas/Recommendation' } }
+        check: { type: string, description: A read-only command that shows whether a fix worked., examples: [kubectl rollout status deployment/checkout -n prod] }
         evidence_gaps: { type: array, items: { $ref: '#/components/schemas/EvidenceGap' } }
         alert: { $ref: '#/components/schemas/FiringAlert' }
         dependents:

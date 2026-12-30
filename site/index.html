@@ -218,28 +218,26 @@
       timeline, ranks the possible causes and prints the evidence for each one.</p>
 
 <pre><code>$ kubectl investigate deployment/checkout -n prod
-╭──────────────────────────────────────────────────╮
-│ INCIDENT: deployment/prod/checkout               │
-│ Status: OOMKILLED                                │
-│ Severity: HIGH                                   │
-│ Confidence: 97%                                  │
-╰──────────────────────────────────────────────────╯
+deployment/prod/checkout: OOMKILLED, high, 97%
 
-ROOT CAUSE
-  Configuration regression: commit 9f2c1a7d (checkout: bump CACHE_SIZE
-  5000 -> 50000) preceded the failure
-
-EVIDENCE
-  ✓ commit 9f2c1a7d: checkout: bump CACHE_SIZE 5000 -> 50000 (+30)
-  ✓ commit 6 min before onset (+25)
-  ✓ workload observed changed in window (+10)
-  ✓ mechanism: failure follows the change (+30)
-
-RECOMMENDATION
-  roll back deployment/prod/checkout to the last known-good revision [MEDIUM]</code></pre>
+CAUSE: Configuration regression: commit 9f2c1a7d (checkout: bump CACHE_SIZE 5000
+  -&gt; 50000) preceded the failure
+WHO ACTS: workload owner. The container went over its own memory limit of 1Gi.
+  It came after commit 9f2c1a7d. The node looks healthy.
+FACTS:
+  + commit 9f2c1a7d: checkout: bump CACHE_SIZE 5000 -&gt; 50000
+  + mechanism: failure follows the change
+  + commit 6 min before onset
+  + workload observed changed in window
+NEXT: read the diff of commit 9f2c1a7d, and revert it if it explains the failure
+CHECK: kubectl rollout status deployment/checkout -n prod</code></pre>
 
       <p>The verdict comes from rules, not from a language model. The same recording always
-      gives the same answer, and every point of the score is printed.</p>
+      gives the same answer, and <code>--details</code> prints every point of the score.</p>
+
+      <p><strong>Is it my code or the platform?</strong> The report names one side: the owner of
+      the workload, the setup of the cluster, or the platform. If the facts do not settle it, it
+      says <em>unclear</em>, because a wrong name gets forwarded.</p>
 
       <div class="strip">
         <div><h3>Read-only by default</h3><p>Investigating never changes the
@@ -313,7 +311,8 @@ bin/kubetective replay scenarios/imagepull/record.jsonl</code></pre>
       <code>deployment</code>, <code>statefulset</code>, <code>daemonset</code>, <code>pod</code>,
       <code>job</code>, <code>cronjob</code>,
       <code>service</code>, <code>ingress</code>, <code>httproute</code>, <code>gateway</code> or
-      <code>namespace</code>. Without
+      <code>namespace</code>, and for updates that did not go in <code>kustomization</code>,
+      <code>helmrelease</code> or <code>application</code>. Without
       <code>-n</code>, the namespace of your current context is used.</p>
 
       <h3>Investigate something that is broken</h3>
@@ -339,7 +338,8 @@ kubectl investigate deployment/checkout -n prod --context=staging</code></pre>
       <pre><code>kubetective scan             # all namespaces
 kubetective scan -n prod</code></pre>
       <p>It investigates one pod per broken workload and ranks the results. A workload that fails
-      because of another one is ranked below it.</p>
+      because of another one is ranked below it. It also lists updates of Flux and Argo CD that did not
+      go in, and custom resources that are not ready.</p>
       <p>To hear only about new problems, let it remember what it reported. This also posts them to
       Slack:</p>
       <pre><code>kubetective scan --state ~/.kubetective/prod-scan.json --slack</code></pre>
@@ -431,8 +431,24 @@ kubectl investigate deployment/checkout -n prod --llm \
         <dt>Status, Severity, Confidence</dt>
         <dd>What state the workload is in, how bad it is, and how sure the engine is about the
         top cause.</dd>
-        <dt>ROOT CAUSE</dt>
+        <dt>CAUSE</dt>
         <dd>The cause with the highest score.</dd>
+        <dt>WHO ACTS</dt>
+        <dd>Workload owner, cluster setup, platform or unclear, with the reason. Another
+        service is named when it is the one that is down.</dd>
+        <dt>FACTS</dt>
+        <dd>Up to four of the strongest facts. <code>+</code> supports the cause,
+        <code>-</code> argues against it.</dd>
+        <dt>NEXT and CHECK</dt>
+        <dd>What to do, and a command that only reads and shows whether it worked. Nothing is
+        applied automatically.</dd>
+        <dt>HINT</dt>
+        <dd>A deploy shortly before the failure that nothing proves to be the cause.</dd>
+        <dt>NOT CHECKED</dt>
+        <dd>What could not be read. The cause can be there.</dd>
+      </dl>
+      <p><code>--details</code> prints more:</p>
+      <dl class="terms">
         <dt>EVIDENCE</dt>
         <dd>The facts behind that score. <code>✓ ... (+25)</code> supports it,
         <code>! ... (-6)</code> argues against it or marks something missing.</dd>
@@ -444,10 +460,8 @@ kubectl investigate deployment/checkout -n prod --llm \
         (<code>t+0m</code>).</dd>
         <dt>WHAT CHANGED</dt>
         <dd>Changes in the window, ranked by how relevant they are.</dd>
-        <dt>RECOMMENDATION</dt>
-        <dd>What to do next, with a risk level. Nothing is applied automatically.</dd>
       </dl>
-      <p>The last line prints the record id. Use it with <code>replay</code>,
+      <p>The report ends with the record id. Use it with <code>replay</code>,
       <code>action</code> or <code>sanitize</code>.</p>
 
       <h3>What it detects</h3>
@@ -470,6 +484,8 @@ kubectl investigate deployment/checkout -n prod --llm \
         <li>Network policies that block a call or DNS</li>
         <li>HPA at its maximum</li>
         <li>DNS failures</li>
+        <li>Updates of Flux and Argo CD that did not go in</li>
+        <li>Custom resources that are not ready</li>
         <li>Changes linked to a Git or GitOps commit</li>
       </ul>
       <p>If nothing matches, the verdict is <strong>Unknown</strong>, with a list of what is
@@ -582,9 +598,10 @@ claude mcp add kubetective -- kubetective mcp</code></pre>
 
     <section id="cluster">
       <h2>Run it inside a cluster</h2>
-      <p><code>deploy/rbac.yaml</code> gives read access to what KubeTective needs. Write
-      access (rollback, restart) is limited to the namespaces you choose. Edit the
-      <code>prod</code> namespace in the file first.</p>
+      <p><code>deploy/rbac.yaml</code> gives read access to what KubeTective needs, and
+      nothing else. For one namespace use <code>deploy/rbac-namespace.yaml</code>. Write access
+      (rollback, restart) is in <code>deploy/rbac-actions.yaml</code>. Apply it only when you
+      want it, in the namespaces you choose.</p>
       <pre><code>kubectl create namespace kubetective
 kubectl apply -f https://raw.githubusercontent.com/GlediLami/kubetective/main/deploy/rbac.yaml
 
@@ -661,11 +678,13 @@ kubectl -n kubetective port-forward deployment/kubetective 8080:8080</code></pre
         <li>Without Prometheus, CPU throttling is a guess from a very small CPU limit and probe
         timeouts. The score stays below 80% then.</li>
       </ul>
-      <p>The engine is tested on 102 incidents on every commit. 67 were recorded on a real cluster
+      <p>The engine is tested on 116 incidents on every commit. 75 were recorded on a real cluster
       with faults put there on purpose. The others are written by hand or recorded from a fake one.
       All pass, but the rules were written with them in view, so this number does not predict how
       it does on your cluster. On 21 incidents it had never seen, version 1.6 named the cause of
-      15, was partly right in 4 and found nothing in 2. See the
+      15, was partly right in 4 and found nothing in 2. On 24 new ones, mostly in what is new in
+      1.7, version 1.7 named 13, was partly right in 4 and wrong in 7. In a second test with 14
+      others it named 6, was partly right in 3 and wrong in 5. See the
       <a href="https://github.com/GlediLami/kubetective/blob/main/reports/evaluation/latest.md">evaluation
       report</a>.</p>
     </section>

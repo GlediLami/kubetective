@@ -48,6 +48,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	// authoritative history.
 	type crash struct {
 		obs        []model.Observation
+		container  string // the one that was killed
 		limit      string
 		hasLimit   bool
 		restarts   int64
@@ -69,6 +70,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if isEvent {
 			groups[key].fromEvents = true
 		}
+		if name, _ := o.Payload["container"].(string); name != "" {
+			groups[key].container = name
+		}
 		groups[key].obs = append(groups[key].obs, o)
 	}
 	// Attach spec/state context per resource.
@@ -77,7 +81,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if g == nil {
 			continue
 		}
-		if o.Kind == "container.spec" {
+		if name, _ := o.Payload["container"].(string); o.Kind == "container.spec" && (g.container == "" || name == g.container) {
 			if l, ok := analyze.PayloadStringMap(o.Payload, "limits"); ok {
 				if v, ok := l["memory"]; ok {
 					g.limit, g.hasLimit = v, true
@@ -124,7 +128,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 
 		claim := fmt.Sprintf("Memory exhaustion: container terminated with OOMKilled %d time(s)", n)
 		if g.hasLimit {
-			claim += fmt.Sprintf(" (memory limit %s)", g.limit)
+			claim += fmt.Sprintf(" (memory limit %s%s)", g.limit, analyze.InjectedNote(in.Observations, res, g.container, "memory limit"))
 		}
 		if restarts > 1 {
 			claim += fmt.Sprintf(" - %d restart(s)", restarts)

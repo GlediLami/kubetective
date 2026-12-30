@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ type Rule struct {
 	Title    string      `yaml:"title"`
 	Cause    string      `yaml:"cause"`
 	Action   string      `yaml:"action"`
+	Who      string      `yaml:"who"` // a model.Side, or ""
 	Severity string      `yaml:"severity"`
 	When     []Condition `yaml:"when"`
 	Unless   []Condition `yaml:"unless"`
@@ -75,9 +77,9 @@ var severities = map[string]model.Severity{
 // Kinds are the facts a rule can ask for.
 var Kinds = []string{
 	"certificate.state", "container.running", "container.spec", "container.terminated", "container.waiting", "dependency.dependent", "dependency.state",
-	"deployment.state", "event.recorded", "gateway.state", "git.commit", "gitops.state", "hpa.state", "job.state", "loadbalancer.state", "log.snippet",
+	"deployment.state", "event.recorded", "gateway.state", "git.commit", "gitops.state", "gitops.update", "hpa.state", "job.state", "loadbalancer.state", "log.snippet",
 	"metric.series", "network.dns", "node.capacity", "node.condition", "pod.state", "pvc.state", "resource.owner", "resource.terminating",
-	"rollout.changed", "route.state", "service.state", "workload.state",
+	"rollout.changed", "route.state", "service.state", "webhook.state", "workload.state",
 }
 
 var idRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,48}[a-z0-9])?$`)
@@ -174,6 +176,9 @@ func (r *Rule) check() error {
 	}
 	if _, ok := severities[r.Severity]; !ok {
 		return fmt.Errorf("unknown severity %q (critical, high, warning, info)", r.Severity)
+	}
+	if r.Who != "" && !slices.Contains(model.Sides, model.Side(r.Who)) {
+		return fmt.Errorf("unknown who %q (workload, cluster-setup, platform, unclear)", r.Who)
 	}
 	if r.Title == "" {
 		r.Title = r.RuleID
@@ -337,7 +342,7 @@ func (r *Rule) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Fi
 		}
 		cause := strings.NewReplacer("{kind}", o.Resource.Kind, "{name}", o.Resource.Name, "{namespace}", o.Resource.Namespace).Replace(r.Cause)
 		h := c.Hypothesis(cause, model.CatCustom)
-		h.Action = r.Action
+		h.Action, h.Side = r.Action, model.Side(r.Who)
 		hypotheses = append(hypotheses, h)
 		evidence = append(evidence, c.Evidence()...)
 		findings = append(findings, model.Finding{ID: r.ID() + "." + o.Resource.Name, Analyzer: r.ID(), Severity: severities[r.Severity], Title: r.Title, Description: cause, Timestamp: o.Timestamp})

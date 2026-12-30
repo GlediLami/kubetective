@@ -313,7 +313,7 @@ func TestEveryReadIsOnTheList(t *testing.T) {
 		{Group: "helm.toolkit.fluxcd.io", Version: "v2", Resource: "helmreleases"}:            "HelmReleaseList",
 	}, labelled)
 	eng := newEngine(k8scollect.New(c).WithDynamic(ext), gitopscollect.New(ext))
-	for _, kind := range []string{"pod", "deployment", "statefulset", "daemonset", "service", "job", "cronjob", "ingress", "httproute", "gateway", "namespace"} {
+	for _, kind := range []string{"pod", "deployment", "statefulset", "daemonset", "service", "job", "cronjob", "ingress", "httproute", "gateway", "namespace", "kustomization", "helmrelease", "application"} {
 		for _, name := range []string{"web", "prod", "train-1", "train", "zero"} {
 			if _, err := eng.Investigate(context.Background(), &api.InvestigationRequest{Target: model.ResourceRef{Kind: kind, Namespace: "prod", Name: name}, Window: api.Since(time.Hour), Scope: api.ScopeOptions{Logs: true}}); err != nil {
 				t.Fatal(err)
@@ -330,13 +330,15 @@ func TestEveryReadIsOnTheList(t *testing.T) {
 			r += "/" + a.GetSubresource()
 		}
 		seen[r], seen[a.GetVerb()+" "+r] = true, true
-		if r != "resource" && !slices.ContainsFunc(k8scollect.Reads, func(x k8scollect.Read) bool {
+		// Discovery, and the question what this account may do, are open to everybody.
+		open := r == "resource" || r == "group" || r == "selfsubjectrulesreviews"
+		if !open && !slices.ContainsFunc(k8scollect.Reads, func(x k8scollect.Read) bool {
 			return x.Resource == r && x.Group == a.GetResource().Group && slices.Contains(x.Verbs, a.GetVerb())
 		}) {
 			t.Errorf("%s %s is read and not on the list", a.GetVerb(), r)
 		}
 	}
-	for _, r := range []string{"list workloads", "list scaledobjects", "list applications", "list kustomizations", "get kustomizations", "list helmreleases", "get helmreleases"} {
+	for _, r := range []string{"list workloads", "list scaledobjects", "list applications", "list kustomizations", "get kustomizations", "list helmreleases", "get helmreleases", "get applications"} {
 		if !seen[r] {
 			t.Errorf("nothing did %s, so this test does not cover it", r)
 		}

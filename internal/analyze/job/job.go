@@ -29,7 +29,8 @@ func (a *Analyzer) Explain(f model.Finding) string { return f.Title + ": " + f.D
 func (a *Analyzer) Supports(o model.Observation) bool {
 	failed, _ := analyze.PayloadInt64(o.Payload, "failed")
 	succeeded, _ := analyze.PayloadInt64(o.Payload, "succeeded")
-	return o.Kind == "job.state" && (o.Payload["failed_condition"] == true || failed > 0 && succeeded == 0)
+	// A Job that can still finish its work is not broken yet.
+	return o.Kind == "job.state" && (o.Payload["failed_condition"] == true || failed > 0 && succeeded == 0 && o.Payload["trying"] != true)
 }
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
@@ -37,6 +38,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	var hypotheses []model.Hypothesis
 	var evidence []model.Evidence
 	oom := analyze.OOMKilled(in.Observations)
+	faults := analyze.SpecFaults(in.Observations)
 	seen := map[string]bool{}
 	for _, o := range in.Observations {
 		if !a.Supports(o) || seen[o.Resource.String()] {
@@ -50,6 +52,12 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			if p.Kind == "pod.state" && p.Resource.Namespace == o.Resource.Namespace && p.Payload["owner_kind"] == "Job" && p.Payload["owner_name"] == name {
 				pods[p.Resource.String()] = true
 				killed = killed || oom[p.Resource.String()]
+			}
+		}
+		var fault *analyze.SpecFault
+		for p := range pods {
+			if f, ok := faults[p]; ok {
+				fault = &f
 			}
 		}
 		code, exited, line := int64(0), false, ""
@@ -96,6 +104,10 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if line != "" {
 			c.For("log", fmt.Sprintf("log: %q", line), score.WeightContextual)
 			c.HasLog()
+		}
+		if fault != nil && !killed {
+			c.For(fault.Key, fault.Label(), score.WeightSupporting)
+			claim += ". " + fault.Claim
 		}
 		if killed {
 			c.Against("oom", "OOMKilled present (more specific explanation)", score.WeightDecisive)

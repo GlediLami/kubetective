@@ -140,7 +140,7 @@ kubectl -n prod get pods
 <p>Since version 1.1.0, <a href="../../">KubeTective</a> reads init containers and follows the service they wait for.</p>
 <pre><code>kubetective investigate deployment/api -n prod
 </code></pre>
-<p>This is the output for a sample incident in the repository. The init container of <code>api</code> waits for <code>db</code>, and <code>db</code> cannot pull its image:</p>
+<p>This is the detailed output (<code>--details</code> since version 1.7.0) for a sample incident in the repository. The init container of <code>api</code> waits for <code>db</code>, and <code>db</code> cannot pull its image:</p>
 <pre><code>╭──────────────────────────────────────────────────╮
 │ INCIDENT: deployment/prod/api                    │
 │ Status: UPSTREAMDOWN                             │

@@ -49,8 +49,29 @@ The `scan` tool of the MCP server returns the same.
 |---|---|
 | `namespace` | The namespace that was scanned. Missing when all were |
 | `notice` | Set when all namespaces were asked for and only one could be read. A sentence for people |
-| `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error. Kinds behind `not_covered` are left out |
+| `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error. Each kind is there once |
 | `not_covered` | Areas that no scan looks at. Always there |
+| `too_early` | What began to fail or to start [a moment ago](guide.md#too-early-to-say). It has the fields of an item. Missing when there is nothing. While it is there, an empty `items` does not mean that nothing is broken |
+| `restarted` | Workloads that [restarted](guide.md#restarted-once) and are ready since then. They have the fields of an item, and they are not broken. `status` is `RESTARTED`, `RECOVERED` for one that is ready for less than 10 minutes after several restarts, or `RECURRING` for one that restarts again and again. The last two have the severity `WARNING`. Missing when there are none. `restarted_skipped` counts the ones over the limit of five |
+| `risks` | [Risks](guide.md#risks), apart from `items`. Always there, and empty when there are none |
+| `notes` | Sentences for people about what is no problem, such as suspended updates |
+| `custom_resources` | How many kinds and objects of [custom resources](guide.md#custom-resources) were read. `not_allowed` lists the kinds that the account may not read, `limits` what stopped the reading early |
+
+Each item has a `type`:
+
+| `type` | What it is |
+|---|---|
+| `workload` | A broken workload |
+| `update` | A [failed update](guide.md#failed-updates) of Flux or Argo CD. `affects` lists what waits for it |
+| `custom-resource` | Custom resources of one kind with the same reason. `objects` has the kind, the condition, the reason, the count and up to five examples. `target` is the one that broke first |
+
+`since` is when an update or a custom resource began to fail. `also_failing` lists updates and
+custom resources that fail because of the item. They have no item of their own.
+
+A risk has a `kind` (`webhook` or `certificate`), an `urgency` (`high`, `low` or `note`), the
+`target`, a `text`, a `detail`, [who acts](#who-acts) in `who`, the `next` step and a `check` command. `webhook` is the name
+inside of the webhook configuration. `blocks` counts the items of the same scan that the webhook
+already stops. `same_as` is the item of the scan that is broken behind the webhook.
 
 If not even one namespace can be read, the scan is an error that says what to do.
 
@@ -140,6 +161,30 @@ curl -sS localhost:8080/v1/investigate \
 Negative `delta` values are contradicting evidence — the engine records what
 argues *against* its own conclusion, not only what supports it.
 
+`who` and `check` answer the next two questions:
+
+```sh
+kubetective demo config --format=json | jq '{who, next: .recommendations[0].action, check}'
+```
+
+```json
+{
+  "who": {
+    "side": "workload",
+    "reason": "The ConfigMap key LOG_LEVEL is missing in pay-config.",
+    "not_visible": [
+      "nodes",
+      "control plane"
+    ]
+  },
+  "next": "add LOG_LEVEL to ConfigMap pay-config",
+  "check": "kubectl rollout status deployment/pay -n prod"
+}
+```
+
+The same `who` is on every item of `/v1/scan` and on every row of `/v1/incidents`. `unclear` is an
+answer. Do not send it to a team.
+
 ### Things worth knowing
 
 - **The login is optional.** Without a [token](#login-and-limits), keep the server on localhost or
@@ -159,6 +204,24 @@ kubetective mcp   # JSON-RPC 2.0 over stdio
 
 Tools: `investigate`, `scan`, `replay`, `list_incidents`, `read_incident`,
 `action_preview`. All read-only.
+
+`investigate` returns a short answer since v1.7.0: `target`, `status`, `severity`, `cause`,
+`confidence`, up to 5 `facts`, `hint`, `who`, `next`, `check`, `cluster` and `not_checked`. The
+commands do not name the cluster, so `cluster` does. `hint` names a deploy shortly before the
+failure that nothing proves to be the cause. It can also be a change that Flux or Argo CD could
+not apply. `note` says why there is no cause, for example that the workload has 0 replicas.
+`record_id` is there when the result was recorded. Up to v1.6 it returned the
+[whole result](#the-result-shape). Ask for that with `detail`:
+
+```json
+{ "target": "deployment/checkout", "namespace": "prod", "detail": "full" }
+```
+
+`replay` always returns the whole result.
+
+The answers go to a model provider. So no tool returns the
+[name of an owner](guide.md#the-name-of-the-owner) unless you set `owner_keys` or
+`KUBETECTIVE_OWNER_KEYS`.
 
 A rollback in `action_preview` names its revision in `args`. It has a `warning` when that
 revision is not known to work, or when Flux or Argo CD can undo the rollback. `check` is the
@@ -193,6 +256,8 @@ API return all of it:
 | `timeline` | Observations anchored to incident onset |
 | `graph` | Resource relationships (owns, runs-on, selects) |
 | `changes` | The "what changed?" ranking |
+| `who` | [Who has to act](guide.md#who-acts): `side` (`workload`, `cluster-setup`, `platform`, `unclear`), `reason`, `not_visible`, and if known `resource` (another service) and `owner`. Missing when nothing is wrong |
+| `check` | A read-only command that shows whether a fix worked |
 | `recommendations` | Typed actions from a rule table, with risk |
 | `dependents` | The blast radius: workloads that call the target |
 | `seen_before` | Earlier incidents with the same cause, and what fixed them |

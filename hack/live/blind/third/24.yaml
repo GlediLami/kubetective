@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: tickets}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tickets, namespace: tickets}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: tickets}}
+  template:
+    metadata: {labels: {app: tickets}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tickets, namespace: tickets}
+spec: {selector: {app: tickets}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ticket-mailer, namespace: tickets}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: ticket-mailer}}
+  template:
+    metadata: {labels: {app: ticket-mailer}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          while true; do echo queue empty; sleep 20; done

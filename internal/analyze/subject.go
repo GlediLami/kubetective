@@ -10,7 +10,7 @@ import (
 
 var workloadKinds = []string{"pod", "deployment", "statefulset", "daemonset", "job", "cronjob"}
 
-// Subject is the workload that a hypothesis is about. That is the target, unless
+// Subject is the workload or the update that a hypothesis is about. That is the target, unless
 // the target is a whole namespace. Then it is the workload that the ID names, or
 // else the one of the first fact behind the hypothesis. It is the namespace when
 // no fact is about a workload.
@@ -20,7 +20,11 @@ func Subject(h *model.Hypothesis, target model.ResourceRef, evidence []model.Evi
 	}
 	facts := map[string]model.ResourceRef{}
 	for _, o := range obs {
-		facts[o.ID] = o.Resource
+		// An update is the subject when it was asked about itself. In a gitops.state
+		// it is only what brought a change.
+		if o.Kind != "gitops.state" {
+			facts[o.ID] = o.Resource
+		}
 	}
 	owner := ownerWorkload(obs)
 	_, named := hypothesis.SplitID(h.ID)
@@ -31,6 +35,9 @@ func Subject(h *model.Hypothesis, target model.ResourceRef, evidence []model.Evi
 		}
 		for _, id := range e.Facts {
 			ref := facts[id]
+			if model.IsUpdateKind(strings.ToLower(ref.Kind)) && ref.Name == named {
+				return ref
+			}
 			if !slices.Contains(workloadKinds, strings.ToLower(ref.Kind)) {
 				continue
 			}

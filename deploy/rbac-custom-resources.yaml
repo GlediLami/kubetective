@@ -1,0 +1,52 @@
+# An example: let KubeTective read the custom resources of your operators.
+#
+# `kubetective scan` lists custom resources and reports the ones that their
+# operator calls not ready. deploy/rbac.yaml grants none of them, because it
+# cannot know which operators you run. A scan reads what it may read. It names
+# the rest in one line.
+#
+# Keep only the groups you use. `kubectl api-resources` shows them. Do not write
+# "*" as a group: that grants Secrets and everything else too.
+#
+# The rules say "list" and nothing more. A custom resource can hold a password in
+# its spec, so look at a kind before you add it. KubeTective keeps the status
+# conditions, the name and the owner. It does not keep the spec.
+#
+# kubectl apply -f deploy/rbac-custom-resources.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubetective-custom-resources
+  labels:
+    app.kubernetes.io/name: kubetective
+rules:
+  - apiGroups: ["external-secrets.io"]
+    resources: ["externalsecrets", "secretstores", "clustersecretstores"]
+    verbs: ["list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["issuers", "clusterissuers"]
+    verbs: ["list"]
+  - apiGroups: ["postgresql.cnpg.io"]
+    resources: ["clusters", "poolers"]
+    verbs: ["list"]
+  - apiGroups: ["kafka.strimzi.io"]
+    resources: ["kafkas", "kafkatopics", "kafkaconnects"]
+    verbs: ["list"]
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: ["prometheuses", "alertmanagers"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubetective-custom-resources
+  labels:
+    app.kubernetes.io/name: kubetective
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubetective-custom-resources
+subjects:
+  - kind: ServiceAccount
+    name: kubetective
+    namespace: kubetective

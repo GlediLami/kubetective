@@ -202,3 +202,64 @@ func TestCheckedBaseURL(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerKeys(t *testing.T) {
+	s := Settings{OwnerKeys: []string{"team", " squad "}, Clusters: map[string]Settings{"prod": {OwnerKeys: []string{"none"}}}}
+	if got := strings.Join(s.OwnerKeysWithEnv(), ","); got != "team,squad" {
+		t.Errorf("file: %q", got)
+	}
+	if got := strings.Join(s.ForContext("prod").OwnerKeysWithEnv(), ","); got != "none" {
+		t.Errorf("profile: %q", got)
+	}
+	t.Setenv("KUBETECTIVE_OWNER_KEYS", "example.com/owner, contact,")
+	if got := strings.Join(s.OwnerKeysWithEnv(), ","); got != "example.com/owner,contact" {
+		t.Errorf("environment: %q", got)
+	}
+}
+
+func TestCertPercent(t *testing.T) {
+	s := Settings{CertPercent: 20, Clusters: map[string]Settings{"prod": {CertPercent: 5}}}
+	if n, err := s.ForContext("prod").CertPercentWithEnv(); n != 5 || err != nil {
+		t.Errorf("profile: %d, %v", n, err)
+	}
+	if n, err := (Settings{}).CertPercentWithEnv(); n != 0 || err != nil {
+		t.Errorf("default: %d, %v", n, err)
+	}
+	for value, want := range map[string]int{"30": 30, "15%": 15, "0": 0, "91": 0, "soon": 0} {
+		t.Setenv("KUBETECTIVE_CERTIFICATE_PERCENT", value)
+		if n, err := s.CertPercentWithEnv(); n != want || (err == nil) != (want > 0) {
+			t.Errorf("%s: %d, %v", value, n, err)
+		}
+	}
+}
+
+func TestScanSettings(t *testing.T) {
+	t.Setenv("KUBETECTIVE_HOME", t.TempDir())
+	text := `
+scan:
+  grace: 15m
+  conditions: {ContinuousArchiving: false, Etcd/BackupReady: ignore}
+  ignore_kinds: ["*.velero.io"]
+clusters:
+  prod:
+    scan:
+      conditions: {ContinuousArchiving: ignore}
+`
+	if err := os.WriteFile(SettingsPath(), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := LoadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Scan.Conditions["ContinuousArchiving"] != "false" || s.Scan.Grace != "15m" {
+		t.Errorf("settings = %+v", s.Scan)
+	}
+	prod := s.ForContext("prod").Scan
+	if prod.Conditions["ContinuousArchiving"] != "ignore" || prod.Conditions["Etcd/BackupReady"] != "ignore" || len(prod.IgnoreKinds) != 1 {
+		t.Errorf("prod = %+v", prod)
+	}
+	if s.Scan.Conditions["ContinuousArchiving"] != "false" {
+		t.Error("the profile changed the defaults")
+	}
+}

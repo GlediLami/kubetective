@@ -7,9 +7,11 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/analyze/webhook"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/score"
 )
@@ -69,6 +71,27 @@ func why(msg string) string {
 	return "the API server refuses them"
 }
 
+var askedRE = regexp.MustCompile(`(limits|requests)\.(memory|cpu|ephemeral-storage)=|(?:maximum|minimum) (cpu|memory|ephemeral-storage) usage per (?:Container|Pod) is [^,.]+(?:, but (limit|request))?`)
+
+// defaulted names the limit or request in a refusal that the workload does not set
+// itself. A LimitRange or a webhook put it into the pod.
+func defaulted(o model.Observation, msg string) string {
+	unset := analyze.PayloadStrings(o.Payload, "unset_resources")
+	if g := quotaRE.FindStringSubmatch(msg); g != nil {
+		msg = g[2] + "=" // only what the pod asked for
+	}
+	for _, m := range askedRE.FindAllStringSubmatch(msg, -1) {
+		field := m[2] + " " + strings.TrimSuffix(m[1], "s")
+		if m[3] != "" {
+			field = m[3] + " " + m[4]
+		}
+		if slices.Contains(unset, field) {
+			return field
+		}
+	}
+	return ""
+}
+
 func (a *Analyzer) Supports(o model.Observation) bool {
 	return o.Payload["reason"] == "FailedCreate" && o.Kind == "event.recorded" || o.Kind == "deployment.state" && analyze.ReplicaFailure(o) != nil
 }
@@ -111,14 +134,33 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if seen(findings, id) {
 			continue
 		}
-		claim := fmt.Sprintf("Pods of %s cannot be created: %s", o.Resource, why(msg))
+		reason, hook, factID := why(msg), webhook.Problem{}, ""
+		if g := callingRE.FindStringSubmatch(msg); g != nil {
+			if hook, factID = blamed(in.Observations, g[1]); factID != "" {
+				reason += ": " + hook.Why
+			} else if s := fromMessage(msg); s != "" {
+				reason += ": " + s
+			}
+		}
+		if unset := defaulted(o, msg); unset != "" {
+			reason += ", and the workload sets no " + unset + ", so the number comes from a default"
+		}
+		claim := fmt.Sprintf("Pods of %s cannot be created: %s", o.Resource, reason)
 		c := analyze.NewCase("createblocked", o.Resource.Name)
 		c.For("refused", "the API server refuses to create the pods", score.WeightDecisive)
 		if msg != "" {
-			c.For("message", "message: "+analyze.Short(strings.TrimSpace(msg), 200), score.WeightCorroborating)
+			c.For("message", "message: "+analyze.Message(msg), score.WeightCorroborating)
 		}
 		if want > 0 && have < want {
 			c.For("replicas", fmt.Sprintf("%d of %d pods exist", have, want), score.WeightContextual)
+		}
+		if factID != "" {
+			c.From(factID)
+			c.For("webhook", fmt.Sprintf("webhook %s is in %s/%s, and %s", hook.Name, hook.Config.Kind, hook.Config.Name, hook.Why), score.WeightCorroborating)
+			c.For("matches", "it matches "+hook.Blocks, score.WeightContextual)
+			if hook.OwnPods {
+				c.For("ownpods", "it also blocks the pods of its own Service", score.WeightContextual)
+			}
 		}
 		hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatCreateBlocked))
 		evidence = append(evidence, c.Evidence()...)
@@ -134,4 +176,40 @@ func seen(fs []model.Finding, id string) bool {
 		}
 	}
 	return false
+}
+
+// blamed finds the facts about the webhook that a message names.
+func blamed(obs []model.Observation, name string) (webhook.Problem, string) {
+	for _, o := range obs {
+		if p, ok := webhook.Read(o); ok && p.Name == name && p.Fails {
+			return p, o.ID
+		}
+	}
+	return webhook.Problem{}, ""
+}
+
+var hookURLRE = regexp.MustCompile(`https://([a-z0-9-]+)\.([a-z0-9-]+)\.svc[:/]`)
+
+// fromMessage is what the message of the API server says about the webhook. It is
+// used when the configuration could not be read, or shows nothing wrong now.
+func fromMessage(msg string) string {
+	at := "its Service"
+	if g := hookURLRE.FindStringSubmatch(msg); g != nil {
+		at += " " + g[2] + "/" + g[1]
+	}
+	switch {
+	case strings.Contains(msg, "no endpoints available"):
+		return at + " had no ready endpoints"
+	case strings.Contains(msg, "certificate has expired"):
+		return "the certificate of " + at + " expired"
+	case strings.Contains(msg, "x509:"), strings.Contains(msg, "tls:"):
+		return "the API server does not trust the certificate of " + at
+	case strings.Contains(msg, "connection refused"):
+		return at + " refused the connection"
+	case strings.Contains(msg, "deadline exceeded"), strings.Contains(msg, "timeout"):
+		return at + " did not answer in time"
+	case strings.Contains(msg, "service") && strings.Contains(msg, "not found"):
+		return at + " does not exist"
+	}
+	return ""
 }

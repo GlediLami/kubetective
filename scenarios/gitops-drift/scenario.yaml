@@ -11,6 +11,7 @@ ground_truth:
     - configregression
     - crashloop
   expected_status: CRASHLOOPBACKOFF
+  who: workload
 mutations:
   - name: without-argocd-state
     reason: >-

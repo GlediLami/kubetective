@@ -55,6 +55,7 @@ func newAlertCmd() *cobra.Command {
 		file          string
 		since         time.Duration
 		format        string
+		details       bool
 		noLogs        bool
 		namespace     string
 		kubeconfig    string
@@ -97,7 +98,7 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 			}
 			p, err := parseAlertPayload(alertType, file)
 			if errors.Is(err, alert.ErrNotFiring) {
-				fmt.Fprintln(cmd.ErrOrStderr(), "note: nothing to do,", err)
+				fmt.Fprintln(textErr(cmd), "note: nothing to do,", err)
 				return nil
 			}
 			if err != nil {
@@ -151,17 +152,22 @@ without a Kubernetes target fail with a readable error instead of guessing.`,
 				// The verdict is printed even when nobody could be told.
 				where, rerr := reply.New(replyConfig(st)).SendWithLink(cmd.Context(), p, report.Plain(res), report.Link(baseURL, res))
 				if rerr != nil {
-					fmt.Fprintln(cmd.ErrOrStderr(), "note: reply not sent:", rerr)
+					fmt.Fprintln(textErr(cmd), "note: reply not sent:", rerr)
 				} else {
-					fmt.Fprintln(cmd.ErrOrStderr(), "note: replied to", where)
+					fmt.Fprintln(textErr(cmd), "note: replied to", where)
 				}
 			}
-			return gate.finish(render(cmd.OutOrStdout(), format, res), res)
+			shown := res
+			if format == "text" {
+				shown = choice.forTerminal(res)
+			}
+			return gate.finish(render(textOut(cmd), format, details, shown), res)
 		}),
 	}
 	cmd.Flags().StringVar(&file, "file", "", "payload file (default: read stdin; use - for stdin)")
 	cmd.Flags().DurationVar(&since, "since", 0, "investigation window (overrides the payload window)")
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
+	cmd.Flags().BoolVar(&details, "details", false, detailsHelp)
 	cmd.Flags().BoolVar(&answer, "reply", false, "post the verdict where the alert came from (needs tokens, see docs/alerts.md)")
 	gate.register(cmd)
 	cmd.Flags().BoolVar(&noLogs, "no-logs", false, "skip container log collection")

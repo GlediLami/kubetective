@@ -142,7 +142,7 @@ kubectl -n prod get replicasets --sort-by=.metadata.creationTimestamp
 <p><a href="../../">KubeTective</a> reads the exit codes, the events, the previous logs and the last rollout in one step.</p>
 <pre><code>kubetective investigate deployment/api -n prod
 </code></pre>
-<p>This is the output for a sample incident in the repository. The command in the pod does not exist in the image:</p>
+<p>This is the detailed output (<code>--details</code> since version 1.7.0) for a sample incident in the repository. The command in the pod does not exist in the image:</p>
 <pre><code>╭──────────────────────────────────────────────────╮
 │ INCIDENT: deployment/prod/api                    │
 │ Status: STARTERROR                               │

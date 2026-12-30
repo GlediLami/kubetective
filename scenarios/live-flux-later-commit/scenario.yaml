@@ -14,6 +14,7 @@ ground_truth:
   never_names: ["0000000", "deployed revision"]
   expected_finding_analyzers: [crashloop]
   expected_status: CRASHLOOPBACKOFF
+  who: workload
 mutations:
   - name: without-the-log
     reason: >-

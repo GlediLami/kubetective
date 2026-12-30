@@ -22,6 +22,15 @@ Four gates, each answering a different question.
 | **Noise** | Does the verdict survive cluster scale? | the engine is distractible |
 | **False positive** | Does the engine stay quiet when nothing is wrong? | it invents incidents |
 
+Every scenario also says who has to act, with `who` under `ground_truth`: `workload`,
+`cluster-setup`, `platform`, `unclear`, or `none` when nothing is wrong. The benchmark counts
+how many answers were right, unclear and wrong. An answer that is `unclear` where you know the
+side is allowed. A wrong side fails the gate, also in an advisory scenario:
+
+```
+who acts:      92 right, 24 unclear, 0 wrong (only wrong ones fail the gate)
+```
+
 The mutation gate is the one worth explaining. A suite where every scenario
 passes cannot distinguish an engine that reasons from one that keys on which
 analyzer happened to fire — both score a clean sweep. So each scenario also
@@ -69,9 +78,9 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (102)
+## Current suite (116)
 
-**From a live cluster (67).** Recorded on real kind clusters with real kubelet
+**From a live cluster (75).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
 
 | Scenario | What it is | Engine 1.0 | Engine 1.1 |
@@ -168,6 +177,25 @@ of the first run.
 | `live-job-suspended` | spec.suspend is true. | wrong (1.6) |
 | `live-unrelated-custom-resource` | The variable DATABASE_URL is not set. | right (1.6) |
 
+One is from the test of version 1.6.1 on a kind cluster: `live-restarted-once`. The container ended
+once with an error, and the pod is ready since then. The verdict was wrong at first, "something is
+broken".
+
+Seven are from the third [blind test](../hack/live/blind/third/results.md), for version 1.7. Four of
+them carry facts that were added by hand, because the version that recorded them did not read
+these. So they show that the rule works on such facts. They do not show that the facts are
+collected. Tests with a fake cluster do that.
+
+| Scenario | What is wrong | First run | Added by hand |
+|---|---|---|---|
+| `live-cronjob-run-never-ends` | A run waits for a lock, and `Forbid` skips the runs after it. | wrong | `cronjob.state` |
+| `live-volume-provisioner-down` | The provisioner of the volume is scaled to 0. | wrong | the provisioner and its Deployment |
+| `live-partner-times-out` | The connection to a partner times out, and the probe says nothing. | partly | |
+| `live-oom-at-a-default-limit` | The memory limit is the default of a LimitRange. | partly, with the wrong side | who set the limit |
+| `live-config-file-broken` | A value in the ConfigMap has the wrong type. | right, with the wrong next step | the mount of the ConfigMap |
+| `live-cluster-dns-down` | The cluster DNS does not start, and the probe says nothing. | wrong | |
+| `live-pending-on-dead-node` | The only node does not report, and the scheduler only names the taint. | partly | |
+
 Two are from a kind cluster with Kueue, made for version 1.6.1: `live-kueue-queue-missing` (the
 LocalQueue does not exist) and `live-kueue-exceeds-max-quota` (the Job asks for more than the whole
 queue can give). The cause was right at first, and the advice to wait for the queue was wrong.
@@ -190,7 +218,7 @@ The repeat of that test found more:
 | `live-liveness-port-closed` | The probe asks a port that the application never opens. | said that the application starts slowly |
 | `live-argocd-same-second` | A commit set an image that does not exist, and was synced twice within a second. | named the good commit before it |
 
-**From the fake cluster (14).** `upstream-dependency`, `upstream-two-hops`,
+**From the fake cluster (22).** `upstream-dependency`, `upstream-two-hops`,
 `init-waits-for-dead-service`, `missing-configmap-key`,
 `service-selects-nothing` and `unexplained-not-ready` are recorded from
 `internal/cli/diagnose_test.go`. The collector and the engine are the real ones.
@@ -208,6 +236,15 @@ Two come from `TestPausedScenarios` in `internal/cli/diagnose_paused_test.go`.
 `scaled-to-zero-on-purpose` is a Deployment that the dependency-watchdog of Gardener
 scaled to 0. `live-job-suspended` and `live-service-scaled-down` are the same cases
 without a queue and without a mark. There the advice to start them is right.
+
+Two come from `internal/cli/diagnose_risks_test.go`. `webhook-without-endpoints` is a
+Deployment whose pods are refused, because the policy engine behind a webhook crashes.
+`certificate-renewal-late` is a certificate that still works and is not renewed.
+
+Four come from `TestScanWithFluxAndOperators` in `internal/cli/scan_updates_test.go`.
+`flux-chart-version-missing`, `flux-webhook-denies`, `flux-health-check` and
+`flux-dependency-waits` are updates that Flux could not bring in. The messages are written
+after those in the source of the Flux controllers.
 
 `unexplained-not-ready` checks that the engine says `UNKNOWN` when nothing in the
 record names a cause.
@@ -239,7 +276,8 @@ Step 3 is the part only you can do. **The draft carries the engine's own
 answer, which is not ground truth.** Committing it unedited produces a
 scenario that can only ever confirm what the engine already thinks. Decide
 what actually happened; if the engine got it wrong, keep the true answer and
-mark it `advisory: true`.
+mark it `advisory: true`. Fill in `who` from what happened, not from what
+the report says. The draft leaves it open for that reason.
 
 A scenario the engine fails is worth more than one it passes — see the hard
 set above for why.

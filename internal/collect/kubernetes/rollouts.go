@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/collect/manifest"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -49,7 +50,14 @@ func (c *run) ownedState(ctx context.Context, kind, ns, name string, w api.Windo
 				desired = *o.Spec.Replicas
 			}
 			out.uid, created = o.UID, o.CreationTimestamp
+			c.noteOwner(lower, ns, name, o.ObjectMeta)
 			payload["desired_replicas"], payload["replicas"] = desired, o.Status.Replicas
+			if o.Spec.UpdateStrategy.Type == appsv1.OnDeleteStatefulSetStrategyType {
+				payload["on_delete"] = true
+			}
+			if StatefulSetReady(o) {
+				payload["all_ready"] = true
+			}
 			if desired == 0 {
 				c.onPurpose(ctx, lower, ns, name, o.Annotations).record(payload)
 			}
@@ -66,7 +74,14 @@ func (c *run) ownedState(ctx context.Context, kind, ns, name string, w api.Windo
 		o, err := c.client.AppsV1().DaemonSets(ns).Get(ctx, name, metav1.GetOptions{})
 		if out.err = err; err == nil {
 			out.uid, created = o.UID, o.CreationTimestamp
+			c.noteOwner(lower, ns, name, o.ObjectMeta)
 			payload["desired_replicas"], payload["replicas"] = o.Status.DesiredNumberScheduled, o.Status.CurrentNumberScheduled
+			if DaemonSetReady(o) {
+				payload["all_ready"] = true
+			}
+			if o.Spec.UpdateStrategy.Type == appsv1.OnDeleteDaemonSetStrategyType {
+				payload["on_delete"] = true
+			}
 			if o.Status.UpdatedNumberScheduled < o.Status.DesiredNumberScheduled && o.Status.ObservedGeneration >= o.Generation {
 				payload["rollout_pending"], payload["updated_replicas"] = true, o.Status.UpdatedNumberScheduled
 				payload["strategy"] = string(o.Spec.UpdateStrategy.Type)
@@ -215,6 +230,11 @@ func (c *run) pausedChanges(ctx context.Context, dep *appsv1.Deployment) []map[s
 // a pause holds back, and who scaled it to 0.
 func (c *run) deploymentState(ctx context.Context, dep *appsv1.Deployment, res model.ResourceRef, ref model.SourceRef) model.Observation {
 	o := deploymentStateObservation(dep, res, ref, c.now)
+	if analyze.ReplicaFailure(o) != nil {
+		if l := unsetResources(&dep.Spec.Template); len(l) > 0 {
+			o.Payload["unset_resources"] = l
+		}
+	}
 	zero := dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0
 	if rs := c.newestSet(ctx, dep); rs != nil {
 		recordVersion(o.Payload, rs.CreationTimestamp, strings.TrimPrefix(rs.Name, dep.Name+"-"))

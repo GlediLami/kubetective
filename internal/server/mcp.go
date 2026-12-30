@@ -11,6 +11,8 @@ import (
 	"github.com/GlediLami/kubetective/internal/memory"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/record"
+	"github.com/GlediLami/kubetective/internal/redact"
+	"github.com/GlediLami/kubetective/internal/scan"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -143,19 +145,24 @@ func (m *MCPServer) tools() []toolSpec {
 
 	return []toolSpec{
 		{Name: "investigate", Annotations: readOnly("Investigate one workload", true),
-			Description: "Find out why one Kubernetes resource is failing. Returns the possible causes ranked by confidence, the evidence behind each score, a timeline, recent changes, recommendations and evidence gaps as JSON. " +
+			Description: "Find out why one Kubernetes resource is failing. Returns a short answer as JSON: the cause, its confidence, up to 5 facts, who has to act (workload, cluster-setup, platform or unclear), the next step, a command to check it and what was not checked. " +
+				"Set detail to full for all causes ranked, every piece of evidence, timeline, changes and gaps. " +
+				"If who is unclear, say so and do not blame a team. " +
 				"Use it when you know which resource to look at. Use scan first when you do not, and replay for an incident that is already recorded. " +
 				"Reads pods, events, logs and owners from the live cluster, changes nothing and does not save the result.",
 			InputSchema: object(map[string]any{
-				"target":    str("Resource as kind/name or kind/namespace/name, e.g. deployment/checkout. Kinds: pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, namespace. Prefer the deployment or service over a single pod."),
+				"target":    str("Resource as kind/name or kind/namespace/name, e.g. deployment/checkout. Kinds: pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate, namespace, and for failed updates kustomization, helmrelease and application. Prefer the deployment or service over a single pod."),
 				"namespace": str("Namespace of the target, e.g. prod. Leave out if the target already contains it."),
 				"since":     str("How far back to look, as a duration such as 30m or 2h. Default 30m. Use a longer one if the failure started earlier."),
+				"detail":    map[string]any{"type": "string", "enum": []string{"compact", "full"}, "default": "compact", "description": "compact (default since v1.7.0) is the short answer. full is the complete result, as it was the default before."},
 			}, "target")},
 		{Name: "scan", Annotations: readOnly("Scan for broken workloads", true),
-			Description: "List the workloads that are broken right now, ranked, each with its symptom, severity, confidence and most likely cause. " +
-				"Start here when no workload is named, then call investigate on an item for the full evidence. " +
-				"Analyzes up to 20 workloads over the last 30 minutes and reports how many it skipped, which kinds it was not allowed to read (unchecked) and what no scan looks at (not_covered). Reads the live cluster, also the log of one pod per workload, and changes nothing. A cause can quote a log line. " +
-				"An empty list means nothing broken was found in what was checked. If notice is set, only one namespace was scanned: tell the user.",
+			Description: "List what is broken right now, ranked, each with its severity, confidence, most likely cause and who has to act. " +
+				"type is workload, update (Flux or Argo CD could not apply it) or custom-resource (not ready). " +
+				"Start here when no workload is named, then call investigate on an item. " +
+				"skipped, unchecked (may not read) and not_covered say what was not checked. Reads the live cluster and one log per workload, and changes nothing. A cause can quote a log line. " +
+				"risks are not broken yet: webhooks that can stop new pods, certificates that are not renewed. " +
+				"No items means nothing broken was found in what was checked. If notice is set, only one namespace was scanned: tell the user.",
 			InputSchema: object(map[string]any{
 				"namespace": str("Only scan this namespace, e.g. prod. Default: all namespaces, which takes longer on a large cluster. Without cluster-wide read access, only the namespace of the kubeconfig context is scanned."),
 			})},
@@ -170,7 +177,7 @@ func (m *MCPServer) tools() []toolSpec {
 				"Reads a local file and contacts no cluster. The output can be long.",
 			InputSchema: object(incidentID, "incident_id")},
 		{Name: "replay", Annotations: readOnly("Analyze a recorded incident again", false),
-			Description: "Analyze a recorded incident again with the rules of this version. Returns the same JSON as investigate, built only from the saved observations. " +
+			Description: "Analyze a recorded incident again with the rules of this version. Returns the complete result, like investigate with detail full, built only from the saved observations. " +
 				"Use it to explain a past incident, or one whose pods are gone. Use investigate for the state of the cluster now. " +
 				"Contacts no cluster and leaves the record as it is.",
 			InputSchema: object(incidentID, "incident_id")},
@@ -209,6 +216,10 @@ func (m *MCPServer) handleToolCall(id json.RawMessage, params json.RawMessage) (
 		if err != nil {
 			return textResult(map[string]string{"error": err.Error()}, true)
 		}
+		detail := strArg(call.Arguments, "detail")
+		if detail != "" && detail != "compact" && detail != "full" {
+			return textResult(map[string]string{"error": fmt.Sprintf("invalid detail %q, use compact or full", detail)}, true)
+		}
 		req := &api.InvestigationRequest{Target: ref, Window: api.Since(defaultWindow)}
 		if since := strArg(call.Arguments, "since"); since != "" {
 			d, derr := time.ParseDuration(since)
@@ -224,7 +235,11 @@ func (m *MCPServer) handleToolCall(id json.RawMessage, params json.RawMessage) (
 		if m.Store != nil {
 			res.SeenBefore = memory.SeenBefore(m.Store, record.BuildIncident(engine.Version, req, res, m.ClusterID), time.Now())
 		}
-		return textResult(res, false)
+		res = shared(res)
+		if detail == "full" {
+			return textResult(res, false)
+		}
+		return textResult(compactResult(res), false)
 	case "scan":
 		if m.Scan == nil {
 			return textResult(map[string]string{"error": "scan needs a live cluster"}, true)
@@ -232,6 +247,9 @@ func (m *MCPServer) handleToolCall(id json.RawMessage, params json.RawMessage) (
 		res, err := m.Scan(ctx, strArg(call.Arguments, "namespace"))
 		if err != nil {
 			return textResult(map[string]string{"error": err.Error()}, true)
+		}
+		if r, ok := res.(*scan.Result); ok {
+			res = r.Shared()
 		}
 		return textResult(res, false)
 	case "replay", "read_incident", "action_preview":
@@ -241,7 +259,9 @@ func (m *MCPServer) handleToolCall(id json.RawMessage, params json.RawMessage) (
 		}
 		switch call.Name {
 		case "read_incident":
-			return textResult(inc, false)
+			out := *inc
+			out.Observations = redact.WithoutOwners(inc.Observations)
+			return textResult(&out, false)
 		case "action_preview":
 			target, terr := parseRef(inc.Meta.Target, "")
 			if terr != nil {
@@ -271,7 +291,7 @@ func (m *MCPServer) handleToolCall(id json.RawMessage, params json.RawMessage) (
 			if ierr != nil {
 				return textResult(map[string]string{"error": ierr.Error()}, true)
 			}
-			return textResult(res, false)
+			return textResult(shared(res), false)
 		}
 	case "list_incidents":
 		if m.Store == nil {

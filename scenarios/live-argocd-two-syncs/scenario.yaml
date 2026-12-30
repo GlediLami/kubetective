@@ -12,6 +12,7 @@ ground_truth:
   never_names: ["0000000"] # the commit that changed only the ConfigMap
   expected_finding_analyzers: [imagepull, configregression]
   expected_status: IMAGEPULLBACKOFF
+  who: workload
 mutations:
   - name: without-the-age-of-the-version
     reason: >-

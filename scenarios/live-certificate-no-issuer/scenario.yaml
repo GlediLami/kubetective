@@ -9,3 +9,4 @@ ground_truth:
   min_score: 0.80
   expected_finding_analyzers: [certificate]
   expected_status: CERTIFICATE
+  who: unclear

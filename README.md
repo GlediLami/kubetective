@@ -30,19 +30,20 @@ kubetective investigate deployment/checkout -n prod --git-repo ~/code/manifests
 ```
 
 ```
-ROOT CAUSE
-  Configuration regression: commit f1e2457d (checkout: smaller footprint) preceded
-  the failure. It changed memory limit of checkout: 256Mi to 32Mi
+$ kubetective demo config
+deployment/prod/pay: MISSINGCONFIG, high, 87%
 
-EVIDENCE
-  ✓ commit f1e2457d: checkout: smaller footprint (+30)
-  ✓ commit 0 min before onset (+25)
-  ✓ the diff explains the failure: memory limit of checkout: 256Mi to 32Mi (+15)
-  ✓ the last rollout made the same change (+10)
-  ✓ mechanism: failure follows the change (+30)
+CAUSE: Missing key "LOG_LEVEL" in ConfigMap "pay-config": the pod references it
+  and cannot start without it
+WHO ACTS: workload owner. The ConfigMap key LOG_LEVEL is missing in pay-config.
+FACTS:
+  + kubelet: key "LOG_LEVEL" in ConfigMap "pay-config" not found
+  + container has not started
+NEXT: add LOG_LEVEL to ConfigMap pay-config
+CHECK: kubectl rollout status deployment/pay -n prod
 ```
 
-<sub>Shortened. `kubetective demo` prints the whole report.</sub>
+`--details` adds all the evidence with its points, the timeline and what changed.
 
 It only reads. A fix is a preview until you confirm it.
 
@@ -51,11 +52,19 @@ Access to one namespace is enough. `scan` then covers that namespace and says so
 
 ## What it does
 
-- **Finds the cause.** 33 analyzers for crashes, memory, images, probes, scheduling, GPUs,
+- **Finds the cause.** 37 analyzers for crashes, memory, images, probes, scheduling, GPUs,
   storage, nodes, rollouts, autoscalers, services, certificates, network policies and the
   custom resources of operators.
 - **Finds the change.** It reads commits from Git, Flux and Argo CD, and what the last rollout
   changed.
+- **Finds what failed silently.** `scan` also lists [updates](docs/guide.md#failed-updates) of
+  Flux and Argo CD that did not go in while the old pods still run, and
+  [custom resources](docs/guide.md#custom-resources) that are not ready.
+- **Says who acts.** The owner of the workload, whoever set the rules of the cluster, or the
+  team that runs it. If the facts do not settle it, the answer is
+  [unclear](docs/guide.md#who-acts).
+- **Shows risks.** A scan also lists webhooks that can stop every new pod, and certificates that
+  are not renewed, [apart from what is broken](docs/guide.md#risks).
 - **Follows dependencies.** If a database is down, it blames the database, not the application
   that needs it.
 - **Remembers.** Every investigation is a file. Replay it, share it without names, or see what
@@ -78,10 +87,23 @@ or a binary (Linux, macOS, and Windows from 1.6.0 on), package or container imag
 
 ## How good is it
 
-On 21 incidents it had never seen, version 1.6 named the cause of 15. In 4 it was partly right
-and in 2 it found nothing. That is the number to go by. The answers were
-[written down first](hack/live/blind/second/answers.md), and the misses are fixed since then.
-102 recorded incidents, 67 of them from a real cluster, also run on every commit. All pass, but
+Three tests used incidents that it had never seen. The answers were written down first: once for
+[1.6](hack/live/blind/second/answers.md), and for 1.7 [once](hack/live/blind/third/answers.md) and
+[once more](hack/live/blind/fourth/answers.md) after the misses of the first test were worked on.
+
+| Version | New incidents | Right | Partly | Wrong |
+|---|---|---|---|---|
+| 1.6 | 21 | 15 | 4 | 2 |
+| 1.7 | 24, mostly in what is new in 1.7 | 13 | 4 | 7 |
+| 1.7, second test | 14 others | 6 | 3 | 5 |
+| 1.6.1, for comparison | the same 14 | 3 | 4 | 7 |
+
+So 1.7 named the cause in 13 of 24, and then in 6 of 14. About half is the number to go by for hard
+incidents. It named the wrong side under WHO ACTS once in the first test and never in the second.
+What was missed in the [first](hack/live/blind/third/results.md) and the
+[second](hack/live/blind/fourth/results.md) test was worked on afterwards, so these incidents cannot
+show whether it is better now.
+116 recorded incidents, 75 of them from a real cluster, also run on every commit. All pass, but
 the rules were written with them in view, so they only show that known bugs stay fixed. The
 [scenario notes](scenarios/README.md) list each one, and the [guide](docs/guide.md#known-limits)
 lists the limits.

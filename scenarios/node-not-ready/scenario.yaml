@@ -12,6 +12,7 @@ ground_truth:
   min_score: 0.8
   expected_finding_analyzers: [nodenotready]
   expected_status: NODENOTREADY
+  who: platform
 mutations:
   - name: without-the-node
     reason: >-

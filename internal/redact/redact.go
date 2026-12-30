@@ -103,6 +103,24 @@ var scrubbers = []struct {
 	{"opaque", regexp.MustCompile(`\b[A-Za-z0-9+/]{40,}={0,2}\b`), "<opaque>"},
 }
 
+var quotedImageRE = regexp.MustCompile(`"[^"\s]+[/:][^"\s]+"`)
+
+func builtinGroup(g string) bool {
+	return !strings.Contains(g, ".") || strings.HasSuffix(g, ".k8s.io")
+}
+
+// WithoutOwners drops the notes about owners, except those that the user asked
+// for by name. Use it for facts that leave the machine.
+func WithoutOwners(obs []model.Observation) []model.Observation {
+	out := make([]model.Observation, 0, len(obs))
+	for _, o := range obs {
+		if o.Kind != "resource.contact" || o.Payload["chosen"] == true {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 // Scrub removes anything that looks like a secret, an address or an email from
 // free text. It keeps names. Use it for text that leaves the terminal.
 func Scrub(s string) string {
@@ -262,6 +280,13 @@ func (r *Redactor) prepareWorkloads(inc *model.Incident) {
 		if !strings.EqualFold(o.Resource.Kind, "node") {
 			add(o.Resource.Name)
 		}
+		namespaces, named := updateNames(o)
+		for _, ns := range namespaces {
+			r.namespaces.get(ns)
+		}
+		for _, n := range named {
+			add(n)
+		}
 		for key, alias := range identityKeys {
 			if alias != "workload" {
 				continue
@@ -337,6 +362,10 @@ func (r *Redactor) Incident(inc *model.Incident) (*model.Incident, Report) {
 
 	out.Observations = make([]model.Observation, 0, len(inc.Observations))
 	for _, o := range inc.Observations {
+		// It names people or teams, and no verdict needs it.
+		if o.Kind == "resource.contact" {
+			continue
+		}
 		out.Observations = append(out.Observations, r.observation(o))
 	}
 	r.report.Observations = len(out.Observations)
@@ -387,30 +416,42 @@ func (r *Redactor) resourceString(s string) string {
 // identityKeys are payload fields that name a thing rather than describe one.
 // They are pseudonymised, never scrubbed, so correlation survives.
 var identityKeys = map[string]string{
-	"container":        "container",
-	"node":             "node",
-	"owner_name":       "workload",
-	"workload":         "workload",
-	"pod":              "workload",
-	"volume_name":      "workload",
-	"service":          "workload",
-	"root_service":     "workload",
-	"failing_pod":      "workload",
-	"dependent":        "workload",
-	"blocked_by":       "workload",
-	"configmap":        "workload",
-	"missing_gateways": "workload",
-	"cordoned_nodes":   "node",
-	"holders":          "workload",
-	"port_holders":     "workload",
-	"scaled_to_zero":   "workload",
-	"queue":            "workload",
-	"managed_by":       "workload",
-	"held_by":          "workload",
-	"operator":         "workload",
-	"link":             "workload",
-	"cr_name":          "workload",
-	"workloads":        "workload",
+	"container":                 "container",
+	"node":                      "node",
+	"owner_name":                "workload",
+	"workload":                  "workload",
+	"pod":                       "workload",
+	"volume_name":               "workload",
+	"service":                   "workload",
+	"root_service":              "workload",
+	"failing_pod":               "workload",
+	"root_failing_pod":          "workload",
+	"dependent":                 "workload",
+	"blocked_by":                "workload",
+	"webhook":                   "workload",
+	"certificate":               "workload",
+	"configmap":                 "workload",
+	"missing_gateways":          "workload",
+	"cordoned_nodes":            "node",
+	"down_nodes":                "node",
+	"active_job":                "workload",
+	"holders":                   "workload",
+	"refused_callers":           "workload",
+	"similar_services":          "workload",
+	"backend":                   "workload",
+	"port_holders":              "workload",
+	"queue":                     "workload",
+	"managed_by":                "workload",
+	"held_by":                   "workload",
+	"operator":                  "workload",
+	"link":                      "workload",
+	"cr_name":                   "workload",
+	"by_name":                   "workload",
+	"object_name":               "workload",
+	"workloads":                 "workload",
+	"pull_secrets":              "workload",
+	"failing_pull_secrets":      "workload",
+	"root_failing_pull_secrets": "workload",
 }
 
 // structuralKeys carry engine semantics ("OOMKilled", "Running", "MemoryPressure").
@@ -419,9 +460,34 @@ var structuralKeys = map[string]bool{
 	"reason": true, "phase": true, "status": true, "type": true,
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
 	"health": true, "sync": true, "controller": true, "workload_health": true, "workload_sync": true,
-	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "field": true, "blocked_direction": true,
-	"queue_state": true, "queue_reason": true, "held_by_kind": true, "scaled_down_by": true, "scaled_down_until": true,
-	"resource": true, "lost": true, "need": true,
+	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "root_failing_reason": true, "field": true, "blocked_direction": true,
+	"queue_state": true, "queue_reason": true, "held_by_kind": true, "held_by_group": true, "object_group": true, "by_kind": true, "object_kind": true, "backend_kind": true, "workload_kind": true, "unset_resources": true, "scaled_down_by": true, "scaled_down_until": true,
+	"resource": true, "lost": true, "need": true, "state": true, "issuer_state": true,
+}
+
+// refInText is how messages of Flux name an object: Deployment/prod/api,
+// 'prod/shop', release prod/shop.
+var refInText = regexp.MustCompile(`(?:\b[A-Z][A-Za-z]+/|'|release )([a-z0-9][a-z0-9-]*)/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)`)
+
+// updateNames are the names in a fact about an update that stand nowhere else.
+func updateNames(o model.Observation) (namespaces, names []string) {
+	p := o.Payload
+	if o.Kind == "gitops.state" {
+		p, _ = p["update"].(map[string]any)
+	} else if o.Kind != "gitops.update" {
+		return nil, nil
+	}
+	for _, k := range []string{"source_object", "waits_for"} {
+		ref, _ := p[k].(string)
+		if parts := strings.Split(ref, "/"); len(parts) == 3 {
+			namespaces, names = append(namespaces, parts[1]), append(names, parts[2])
+		}
+	}
+	message, _ := p["message"].(string)
+	for _, m := range refInText.FindAllStringSubmatch(message, -1) {
+		namespaces, names = append(namespaces, m[1]), append(names, m[2])
+	}
+	return namespaces, names
 }
 
 func (r *Redactor) payload(p map[string]any) map[string]any {
@@ -527,9 +593,26 @@ func (r *Redactor) payloadString(key, val string) string {
 		return val
 	}
 	switch key {
-	case "in_namespace", "app_namespace":
+	case "scheduler":
+		if val == "default-scheduler" {
+			return val
+		}
+		return r.workloads.get(val)
+	case "in_namespace", "root_namespace", "app_namespace", "service_namespace":
 		return r.namespaces.get(val)
-	case "similar":
+	case "matches": // the API group of a custom resource names whose it is
+		if g := strings.SplitN(val, ".", 2); len(g) == 2 && g[1] != "*" && !builtinGroup(g[1]) {
+			return g[0] + ".<redacted>"
+		}
+		return val
+	case "namespace_selector", "object_selector", "match_conditions":
+		return "<redacted>"
+	case "similar", "used_by", "backed_by", "provisioner_workload", "scaled_down", "source_object", "waits_for", "issuer":
+		return r.resourceString(val)
+	case "scaled_to_zero": // records of v1.6 and older hold only a name
+		if !strings.Contains(val, "/") {
+			return r.workloads.get(val)
+		}
 		return r.resourceString(val)
 	case "queue_message": // names ClusterQueues, flavors and checks, which nothing else holds
 		if val == "" || r.opts.KeepMessages {
@@ -539,12 +622,18 @@ func (r *Redactor) payloadString(key, val string) string {
 		return "<redacted>"
 	}
 	switch key {
+	case "failing_message", "root_failing_message":
+		// The image of another service stands nowhere else in the record.
+		if !r.opts.KeepImages {
+			val = quotedImageRE.ReplaceAllStringFunc(val, func(q string) string { return `"` + r.images.get(strings.Trim(q, `"`)) + `"` })
+		}
+		return r.text(val)
 	case "image", "image_from", "image_to":
 		if r.opts.KeepImages {
 			return val
 		}
 		return r.images.get(val)
-	case "sha", "revision", "latest_revision":
+	case "sha", "revision", "applied_revision", "latest_revision":
 		// A commit SHA identifies a repository as surely as its URL.
 		// The changes of one record still have to be told apart.
 		return r.revision(val)
@@ -609,8 +698,14 @@ func (r *Redactor) replaceKnownNames(s string) string {
 		}
 		return pairs[i].from < pairs[j].from // stable across map walks
 	})
-	for _, p := range pairs {
-		s = strings.ReplaceAll(s, p.from, p.to)
+	// Many services are called "webhook", and the verdict needs this phrase.
+	parts := strings.Split(s, refusedCall)
+	for i := range parts {
+		for _, p := range pairs {
+			parts[i] = strings.ReplaceAll(parts[i], p.from, p.to)
+		}
 	}
-	return s
+	return strings.Join(parts, refusedCall)
 }
+
+const refusedCall = `failed calling webhook "`

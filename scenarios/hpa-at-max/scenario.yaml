@@ -11,3 +11,4 @@ ground_truth:
     - crashloop
     - hpa
   expected_status: CRASHLOOPBACKOFF
+  who: workload

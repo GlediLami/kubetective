@@ -134,7 +134,7 @@ func (c *run) unreadyCustom(ctx context.Context, ns string) []customObject {
 func (c *run) definitions(ctx context.Context) ([]unstructured.Unstructured, error) {
 	c.crds.mu.Lock()
 	defer c.crds.mu.Unlock()
-	if c.crds.list == nil || time.Since(c.crds.at) > time.Minute {
+	if c.crds.at.IsZero() || time.Since(c.crds.at) > time.Minute {
 		l, err := c.dyn.Resource(crdGVR).List(ctx, metav1.ListOptions{Limit: 1000})
 		if err != nil {
 			return nil, err
@@ -400,9 +400,9 @@ func podCalls(pod *corev1.Pod, name string) bool {
 func (c *run) brokenOperator(ctx context.Context, o customObject) (name, problem string) {
 	if !c.operatorsRead {
 		c.operatorsRead = true
-		if list, err := c.client.AppsV1().Deployments("").List(ctx, metav1.ListOptions{Limit: podListCap}); err == nil {
-			for i := range list.Items {
-				if d := &list.Items[i]; d.Status.AvailableReplicas == 0 {
+		if list, err := c.allDeployments(ctx); err == nil {
+			for i := range list {
+				if d := &list[i]; d.Status.AvailableReplicas == 0 {
 					c.downDeployments = append(c.downDeployments, d)
 				}
 			}

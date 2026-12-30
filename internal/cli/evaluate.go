@@ -51,9 +51,9 @@ Exit code 1 on any failure - CI gate.`,
 				if werr := os.WriteFile(outFile, []byte(report), 0o644); werr != nil {
 					return werr
 				}
-				fmt.Printf("evaluation report written to %s\n", outFile)
+				fmt.Fprintf(textOut(cmd), "evaluation report written to %s\n", outFile)
 			} else {
-				fmt.Print(report)
+				fmt.Fprint(textOut(cmd), report)
 			}
 			failures := 0
 			for i := range suite.Results {
@@ -131,6 +131,9 @@ func evaluateMarkdown(suite *benchmark.SuiteResult) string {
 		p("| %s | %s | %s | %s | %s | %s | %s |\n", r.Scenario, status, want, cat, score, r.Duration.Round(time.Millisecond), fails)
 	}
 	p("\n**Gate: %d/%d scenarios passed**\n\n", passed, total)
+	if who := suite.Who(); who.Right+who.Unclear+who.Wrong > 0 {
+		p("**Who acts: %d right, %d unclear, %d wrong.** Unclear is allowed, wrong fails the gate.\n\n", who.Right, who.Unclear, who.Wrong)
+	}
 
 	// Per-category accuracy.
 	p("## Per-category accuracy (top-1)\n\n")

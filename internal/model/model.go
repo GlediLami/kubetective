@@ -6,6 +6,7 @@
 package model
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -157,6 +158,8 @@ const (
 	CatGPU            HypothesisCategory = "gpu"
 	CatSuspended      HypothesisCategory = "suspended"
 	CatReadinessGate  HypothesisCategory = "readiness-gate"
+	CatFailedUpdate   HypothesisCategory = "failed-update"
+	CatUpdateWaiting  HypothesisCategory = "update-waiting"
 )
 
 type HypothesisStatus string
@@ -180,6 +183,7 @@ type Hypothesis struct {
 	Contradictions []string           `json:"contradictions,omitempty"` // Evidence.IDs contradicting
 	Missing        []string           `json:"missing,omitempty"`        // Evidence.IDs expected but absent
 	Action         string             `json:"action,omitempty"`         // what to do, when the rule that made it says so
+	Side           Side               `json:"side,omitempty"`           // who has to act, when the rule that made it says so
 	AIGenerated    bool               `json:"ai_generated,omitempty"`   // labeled, never CAUSED_BY-capable
 }
 
@@ -404,7 +408,22 @@ var kindAliases = map[string]string{
 	"cj":   "cronjob", "cronjobs": "cronjob",
 	"ing": "ingress", "ingresses": "ingress",
 	"httproutes": "httproute", "gtw": "gateway", "gateways": "gateway",
+	"cert": "certificate", "certs": "certificate", "certificates": "certificate",
+	"ks": "kustomization", "kustomizations": "kustomization",
+	"hr": "helmrelease", "helmreleases": "helmrelease",
+	"app": "application", "applications": "application",
+	"gitrepo": "gitrepository", "gitrepositories": "gitrepository",
+	"ocirepo": "ocirepository", "ocirepositories": "ocirepository",
+	"helmrepo": "helmrepository", "helmrepositories": "helmrepository",
+	"hc": "helmchart", "helmcharts": "helmchart",
+	"buckets": "bucket",
 }
+
+// updateKinds are the objects of Flux and Argo CD that can be investigated.
+var updateKinds = []string{"kustomization", "helmrelease", "application", "gitrepository", "ocirepository", "helmrepository", "helmchart", "bucket"}
+
+// IsUpdateKind reports an object of Flux or Argo CD. It has no pods of its own.
+func IsUpdateKind(kind string) bool { return slices.Contains(updateKinds, CanonicalKind(kind)) }
 
 // CanonicalKind turns a kind as typed into the form records use, so
 // "deploy/web" and "deployment/web" are the same workload everywhere.
@@ -414,4 +433,83 @@ func CanonicalKind(kind string) string {
 		return full
 	}
 	return k
+}
+
+// Side is who has to act on a verdict.
+type Side string
+
+const (
+	SideWorkload Side = "workload"      // the owner of the application
+	SideSetup    Side = "cluster-setup" // whoever set a rule in the cluster
+	SidePlatform Side = "platform"      // whoever runs the cluster
+	SideUnclear  Side = "unclear"       // the facts do not settle it
+)
+
+// Sides are all of them.
+var Sides = []Side{SideWorkload, SideSetup, SidePlatform, SideUnclear}
+
+// Who says who has to act. It is nil when nothing is wrong.
+type Who struct {
+	Side Side `json:"side"`
+	// Reason is one short text with the fact behind the side.
+	Reason string `json:"reason"`
+	// Resource is set when its owner has to act and not the one of the target.
+	Resource string `json:"resource,omitempty"`
+	// NotVisible lists what nobody could look at.
+	NotVisible []string `json:"not_visible,omitempty"`
+	// Owner is what labels and annotations say. It is information and did not
+	// decide the side.
+	Owner []OwnerNote `json:"owner,omitempty"`
+}
+
+// OwnerNote is one label or annotation that names an owner. Its text comes from
+// the cluster and can name a person.
+type OwnerNote struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	From  string `json:"from"` // the object that carries it
+	// Chosen says that the user named the keys to look for. Only then the text
+	// may leave the machine.
+	Chosen bool `json:"-"`
+}
+
+// Shared is the answer for a place that others can read: a chat, a pull request
+// or a model provider. A label named contact often holds an e-mail address.
+func (w *Who) Shared() *Who {
+	if w == nil {
+		return nil
+	}
+	out := *w
+	out.Owner = nil
+	for _, o := range w.Owner {
+		if o.Chosen {
+			out.Owner = append(out.Owner, o)
+		}
+	}
+	return &out
+}
+
+// Label is the side in words, with the upstream when it is about that.
+func (w *Who) Label() string {
+	switch {
+	case w.Side == SideWorkload && w.Resource != "":
+		return "owner of " + w.Resource
+	case w.Side == SideWorkload:
+		return "workload owner"
+	case w.Side == SideSetup:
+		return "cluster setup"
+	}
+	return string(w.Side)
+}
+
+// OwnerText is the owner information in one line, or "".
+func (w *Who) OwnerText() string {
+	var parts []string
+	for _, o := range w.Owner {
+		parts = append(parts, o.Key+" "+o.Value)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ", ") + " (" + w.Owner[0].From + ")"
 }

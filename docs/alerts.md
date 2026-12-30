@@ -79,7 +79,7 @@ checked:
 HighLatency is firing. No Kubernetes fault found on deployment/prod/checkout.
 Not checked: Prometheus (access denied), application metrics
 Cluster: prod-eu
-Record: incident-1798636139-checkout
+Record: incident-1798638787-checkout
 ```
 
 KubeTective reads the memory and CPU of containers. It does not read latency, error
@@ -94,10 +94,12 @@ Cause (89%): Image pull failure: ImagePullBackOff (Back-off pulling image)
   + image pull failure (ImagePullBackOff)
   + error: Back-off pulling image
   + image: registry.invalid/checkout:v9
+Who acts: unclear. The image cannot be pulled, and the reason was not recorded.
 Not checked: Prometheus (access denied)
-Next: verify the image tag exists and registry credentials are valid
+Next: find out why image registry.invalid/checkout:v9 cannot be pulled: kubectl describe pod checkout-abc12-x1 -n prod
+Check: kubectl rollout status deployment/checkout -n prod
 Cluster: prod-eu
-Record: incident-1798636139-checkout
+Record: incident-1798638787-checkout
 ```
 
 If the problem is of another kind than the alert, the answer says so:
@@ -109,9 +111,11 @@ Found on the same workload and may not be why the alert fires (89%): Image pull 
   + image pull failure (ImagePullBackOff)
   + error: Back-off pulling image
   + image: registry.invalid/checkout:v9
-Next: verify the image tag exists and registry credentials are valid
+Who acts: unclear. The image cannot be pulled, and the reason was not recorded.
+Next: find out why image registry.invalid/checkout:v9 cannot be pulled: kubectl describe pod checkout-abc12-x1 -n prod
+Check: kubectl rollout status deployment/checkout -n prod
 Cluster: prod-eu
-Record: incident-1798636139-checkout
+Record: incident-1798638787-checkout
 ```
 
 This works for the common workload alerts of kube-prometheus, such as
@@ -125,9 +129,11 @@ Found on the same workload (89%): Image pull failure: ImagePullBackOff (Back-off
   + image pull failure (ImagePullBackOff)
   + error: Back-off pulling image
   + image: registry.invalid/checkout:v9
-Next: verify the image tag exists and registry credentials are valid
+Who acts: unclear. The image cannot be pulled, and the reason was not recorded.
+Next: find out why image registry.invalid/checkout:v9 cannot be pulled: kubectl describe pod checkout-abc12-x1 -n prod
+Check: kubectl rollout status deployment/checkout -n prod
 Cluster: prod-eu
-Record: incident-1798636139-checkout
+Record: incident-1798638787-checkout
 ```
 
 An alert that names only a namespace gets "Found in the same namespace". If the
@@ -150,6 +156,12 @@ Cluster: prod-eu
 Record: incident-1798636968-checkout
 ```
 
+- **Who acts** says whether the owner of the workload, the setup of the cluster or the platform
+  has to do something. It is `unclear` when the facts do not settle it, as above. See the
+  [guide](guide.md#who-acts) before you forward it. If you set
+  [`owner_keys`](guide.md#the-name-of-the-owner) and the workload names an owner, there is a line
+  `Owner`.
+- **Check** is a command that only reads. Run it after the fix.
 - **Not checked** is a short list of sources that failed or gave nothing, and of what
   [your account may not read](guide.md#with-access-to-one-namespace), such as
   `Argo CD (access denied)`. The full list is under `EVIDENCE GAPS` in the report.
@@ -174,7 +186,7 @@ export KUBETECTIVE_BASE_URL=https://kubetective.example.com
 ```
 
 In Slack the link is below the text. In PagerDuty it is the last line, for example
-`Report: https://kubetective.example.com/incidents/incident-1798636139-checkout`.
+`Report: https://kubetective.example.com/incidents/incident-1798638787-checkout`.
 The URL must start with `http://` or `https://`. It must not hold a password, a query
 or a fragment. With a wrong URL, `serve` does not start and `alert --reply` stops.
 
@@ -186,6 +198,10 @@ answers from `serve`. For `alert --reply` on another machine, leave the setting 
 Secrets, tokens, URLs and IP addresses are removed from the answer. Names of
 workloads, images and services are not. The cause can quote a line of the application log,
 after the same filter. Post only to channels that may see them.
+
+The [name of an owner](guide.md#the-name-of-the-owner) can be a person or an address. It is
+in the answer only when you set `owner_keys` in the [settings](configuration.md#settings-file) or
+`KUBETECTIVE_OWNER_KEYS`.
 
 ## How the target is found
 
@@ -204,7 +220,9 @@ the target would be searched in the wrong place.
 
 [deploy/scheduled-scan.yaml](../deploy/scheduled-scan.yaml) scans the cluster every
 ten minutes and posts new problems to a Slack channel. Each problem is posted once.
-If it was gone for an hour and comes back, it is posted again. The scan runs with `-A`, so
+If it was gone for an hour and comes back, it is posted again. New [risks](guide.md#risks) are
+posted too, in a list of their own. A failure that began [a moment ago](guide.md#too-early-to-say) is
+posted when it is old enough and still there. The scan runs with `-A`, so
 the Job fails when it may not read all namespaces. Without `-A` it would scan one namespace
 and stay silent about the others.
 

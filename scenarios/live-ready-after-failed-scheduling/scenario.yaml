@@ -7,6 +7,7 @@ ground_truth:
     Nothing is broken. The FailedScheduling events are from before the pod started.
   expect_no_findings: true
   expected_status: INVESTIGATED
+  who: none
 mutations:
   - name: without-the-state
     reason: >-

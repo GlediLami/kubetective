@@ -1,0 +1,80 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: policy-tools}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: wallet, labels: {checks: strict}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: image-rules, namespace: policy-tools}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: image-rules}}
+  template:
+    metadata: {labels: {app: image-rules}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+---
+apiVersion: v1
+kind: Service
+metadata: {name: image-rules, namespace: policy-tools}
+spec: {selector: {app: image-rules}, ports: [{port: 443, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: usage-notes, namespace: policy-tools}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: usage-notes}}
+  template:
+    metadata: {labels: {app: usage-notes}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+---
+apiVersion: v1
+kind: Service
+metadata: {name: usage-notes, namespace: policy-tools}
+spec: {selector: {app: usage-notes}, ports: [{port: 443, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: wallet, namespace: wallet}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: wallet}}
+  template:
+    metadata: {labels: {app: wallet}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: wallet, namespace: wallet}
+spec: {selector: {app: wallet}, ports: [{port: 80, targetPort: 8080}]}

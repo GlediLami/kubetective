@@ -12,7 +12,7 @@ import (
 
 var historyPod = model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "orders-0"}
 
-func fact(kind string, ago time.Duration, payload map[string]any) model.Observation {
+func factAt(kind string, ago time.Duration, payload map[string]any) model.Observation {
 	return model.Observation{ID: kind + ago.String() + payloadID(payload), Kind: kind, Resource: historyPod, Timestamp: testNow.Add(-ago), Payload: payload}
 }
 
@@ -30,10 +30,10 @@ func judge(t *testing.T, obs ...model.Observation) *api.InvestigationResult {
 // upSince is a pod that started then and is ready.
 func upSince(d time.Duration, restarts int) []model.Observation {
 	return []model.Observation{
-		fact("pod.state", d, map[string]any{"phase": "Running", "node": "node-1", "age_seconds": int(d.Seconds()) + 60}),
-		fact("container.spec", d, map[string]any{"container": "app", "image": "orders:1", "limits": map[string]any{"cpu": "20m"}, "probes": []map[string]any{{"type": "liveness", "budget_seconds": 30}}}),
-		fact("container.running", d, map[string]any{"container": "app", "ready": true, "restarts": restarts, "running_seconds": int(d.Seconds())}),
-		fact("log.snippet", d, map[string]any{"container": "app", "lines": []string{"starting"}}),
+		factAt("pod.state", d, map[string]any{"phase": "Running", "node": "node-1", "age_seconds": int(d.Seconds()) + 60}),
+		factAt("container.spec", d, map[string]any{"container": "app", "image": "orders:1", "limits": map[string]any{"cpu": "20m"}, "probes": []map[string]any{{"type": "liveness", "budget_seconds": 30}}}),
+		factAt("container.running", d, map[string]any{"container": "app", "ready": true, "restarts": restarts, "running_seconds": int(d.Seconds())}),
+		factAt("log.snippet", d, map[string]any{"container": "app", "lines": []string{"starting"}}),
 	}
 }
 
@@ -67,7 +67,7 @@ func TestAnOldEventOfAHealthyPodIsNoFault(t *testing.T) {
 			for k, v := range p {
 				ev[k] = v
 			}
-			res := judge(t, append(upSince(20*time.Minute, restarts), fact("event.recorded", 21*time.Minute, ev))...)
+			res := judge(t, append(upSince(20*time.Minute, restarts), factAt("event.recorded", 21*time.Minute, ev))...)
 			if len(res.Hypotheses) > 0 || len(res.Findings) > 0 || len(res.Incident.Unexplained) > 0 || len(res.Recommendations) > 0 {
 				t.Errorf("%s: a healthy pod is reported as %s (%v)", name, res.Incident.Status, res.Hypotheses)
 			}
@@ -78,7 +78,7 @@ func TestAnOldEventOfAHealthyPodIsNoFault(t *testing.T) {
 // A record of events alone has no state that could disprove them.
 func TestAnEventWithoutAStateStillCounts(t *testing.T) {
 	for _, name := range []string{"scheduling", "missingref mount", "missingref env", "probe readiness", "probe liveness", "oom", "eviction", "dns"} {
-		res := judge(t, fact("event.recorded", 5*time.Minute, oldEvents[name]))
+		res := judge(t, factAt("event.recorded", 5*time.Minute, oldEvents[name]))
 		if len(res.Hypotheses) == 0 {
 			t.Errorf("%s: nothing found", name)
 			continue
@@ -92,12 +92,12 @@ func TestAnEventWithoutAStateStillCounts(t *testing.T) {
 // The other side: the state still shows the problem.
 func TestAnEventCountsWhileTheProblemLasts(t *testing.T) {
 	event := func(name string, ago time.Duration) model.Observation {
-		return fact("event.recorded", ago, oldEvents[name])
+		return factAt("event.recorded", ago, oldEvents[name])
 	}
 	pending := func(node string) model.Observation {
-		return fact("pod.state", 10*time.Minute, map[string]any{"phase": "Pending", "node": node, "age_seconds": 600})
+		return factAt("pod.state", 10*time.Minute, map[string]any{"phase": "Pending", "node": node, "age_seconds": 600})
 	}
-	creating := fact("container.waiting", 10*time.Minute, map[string]any{"container": "app", "reason": "ContainerCreating"})
+	creating := factAt("container.waiting", 10*time.Minute, map[string]any{"container": "app", "reason": "ContainerCreating"})
 	notReady := upSince(5*time.Minute, 0)
 	notReady[2].Payload["ready"] = false
 	for _, c := range []struct {
@@ -123,23 +123,23 @@ func TestAnEventCountsWhileTheProblemLasts(t *testing.T) {
 // A StatefulSet gives the new pod the name of the old one.
 func TestEventsOfAnEarlierPodWithTheSameName(t *testing.T) {
 	fresh := []model.Observation{
-		fact("resource.owner", 5*time.Minute, map[string]any{"owner_kind": "StatefulSet", "owner_name": "orders"}),
-		fact("pod.state", 5*time.Minute, map[string]any{"phase": "Pending", "node": "node-1", "age_seconds": 300}),
-		fact("container.waiting", 5*time.Minute, map[string]any{"container": "app", "reason": "ContainerCreating"}),
+		factAt("resource.owner", 5*time.Minute, map[string]any{"owner_kind": "StatefulSet", "owner_name": "orders"}),
+		factAt("pod.state", 5*time.Minute, map[string]any{"phase": "Pending", "node": "node-1", "age_seconds": 300}),
+		factAt("container.waiting", 5*time.Minute, map[string]any{"container": "app", "reason": "ContainerCreating"}),
 	}
-	res := judge(t, append(fresh, fact("event.recorded", 15*time.Minute, oldEvents["missingref mount"]))...)
+	res := judge(t, append(fresh, factAt("event.recorded", 15*time.Minute, oldEvents["missingref mount"]))...)
 	if len(res.Hypotheses) > 0 {
 		t.Errorf("the old pod's event explains the new one: %v", res.Hypotheses)
 	}
-	if res = judge(t, append(fresh, fact("event.recorded", time.Minute, oldEvents["missingref mount"]))...); len(res.Hypotheses) == 0 {
+	if res = judge(t, append(fresh, factAt("event.recorded", time.Minute, oldEvents["missingref mount"]))...); len(res.Hypotheses) == 0 {
 		t.Error("its own event is lost")
 	}
 }
 
 func TestCoreDNSThatStartsIsNoDNSFailure(t *testing.T) {
-	ev := fact("event.recorded", 20*time.Minute, map[string]any{"type": "Normal", "reason": "Pulled", "message": `Container image "registry.k8s.io/coredns/coredns:v1.14.2" already present on machine`})
+	ev := factAt("event.recorded", 20*time.Minute, map[string]any{"type": "Normal", "reason": "Pulled", "message": `Container image "registry.k8s.io/coredns/coredns:v1.14.2" already present on machine`})
 	quiet(t, judge(t, append(upSince(20*time.Minute, 0), ev)...))
-	if res := judge(t, fact("event.recorded", time.Minute, map[string]any{"type": "Warning", "reason": "Failed", "message": "lookup db on kube-dns: no such host"})); len(res.Hypotheses) == 0 {
+	if res := judge(t, factAt("event.recorded", time.Minute, map[string]any{"type": "Warning", "reason": "Failed", "message": "lookup db on kube-dns: no such host"})); len(res.Hypotheses) == 0 {
 		t.Error("a real lookup failure is lost")
 	}
 }

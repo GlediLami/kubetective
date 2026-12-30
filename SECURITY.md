@@ -32,6 +32,11 @@ KubeTective is designed to be safe to run in production clusters. The invariants
   workload under investigation, and of failing pods next to it, are read to find service names in them. The report keeps the name of the
   ConfigMap, the key and the service, never the value. The rule can be removed from
   [rbac.yaml](deploy/rbac.yaml). Nothing else needs it.
+- **Webhook configurations.** Only the rules, the Service and the expiry of the CA
+  certificate are used. The certificate is public. It is never printed or recorded.
+- **Write access is a separate file.** [rbac.yaml](deploy/rbac.yaml) and
+  [rbac-namespace.yaml](deploy/rbac-namespace.yaml) only read. The verbs for `--apply` are in
+  [rbac-actions.yaml](deploy/rbac-actions.yaml). Up to v1.6 they were in `rbac.yaml`.
 - **Your own rules** are data. They cannot run commands or make requests.
 - **The LLM boundary.** The optional LLM receives only a short digest:
   causes, score lines and changes. It gets no log lines and no kubeconfig. A cause
@@ -48,6 +53,13 @@ KubeTective is designed to be safe to run in production clusters. The invariants
   predictions, the fit must sit inside its search grid, and it must beat the
   default out-of-sample. It currently does not, and the engine says so in
   every report rather than showing a number it cannot support.
+- **No credentials in facts.** Passwords in URLs, tokens, keys and private keys
+  in messages, events and log lines are taken out when a fact is made. So they
+  are in no record, no API or MCP answer and no report. This goes by patterns,
+  so an unusual format can get through.
+- **Text from the cluster is shown and not run.** Escape sequences and marks
+  that turn text around are taken out of everything that a command prints as
+  text. JSON keeps them in the escaped form.
 - **Redaction before sharing.** A recording captures a real cluster.
   `kubetective sanitize` pseudonymises identifiers and scrubs free text
   before a record leaves the machine, and a gate asserts the verdict survives

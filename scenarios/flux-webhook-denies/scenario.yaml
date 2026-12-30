@@ -1,0 +1,18 @@
+name: flux-webhook-denies
+description: >-
+  Flux built and fetched the update, and an admission webhook of the cluster refuses the Deployment in it.
+ground_truth:
+  root_cause: "the policy webhook validate.kyverno.svc-fail refuses the Deployment of the update"
+  top_hypothesis_category: failed-update
+  min_score: 0.75
+  expected_finding_analyzers:
+    - failedupdate
+  expected_status: UPDATEFAILED
+  who: cluster-setup
+mutations:
+  - name: without-the-state-of-the-update
+    reason: >-
+      The controller is the only one that knows about the failure. Without its answer
+      nothing is wrong that anybody can see.
+    remove_kinds: [gitops.update]
+    expect_category: "-"

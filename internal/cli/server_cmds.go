@@ -97,7 +97,7 @@ debugging - only enable when you need a profile).`,
 				if !cmd.Flags().Changed("listen") {
 					listen = "127.0.0.1:8080"
 				}
-				fmt.Printf("Sample incidents, no cluster. Open http://%s\n", listen)
+				fmt.Fprintf(textOut(cmd), "Sample incidents, no cluster. Open http://%s\n", listen)
 			} else {
 				// Decided once: somebody who switches the current context while
 				// the server runs must not move the alerts to another cluster.
@@ -106,6 +106,10 @@ debugging - only enable when you need a profile).`,
 					return fmt.Errorf("connect to cluster: %w", err)
 				}
 				kubeconfig, kubeCtx = choice.kubeconfig, choice.context
+				custom, err := scanConditions(choice.settings.Scan)
+				if err != nil {
+					return err
+				}
 				collectors, client, clusterID, err := buildLiveCollectors(kubeconfig, kubeCtx, "", "", "")
 				if err != nil {
 					return err
@@ -114,7 +118,7 @@ debugging - only enable when you need a profile).`,
 				rest = &server.REST{Inv: choice.investigator(live), Store: record.NewDefaultStore(), ClusterID: clusterID, Replay: replay}
 				rest.ClusterUID = func(ctx contextPkg.Context) string { return k8scollect.ClusterUID(ctx, client) }
 				rest.Scan = func(ctx contextPkg.Context, namespace string) (any, error) {
-					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: choice.homeNamespace(), Since: 30 * time.Minute})
+					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), CertPercent: certPercentOf(collectors), Namespace: namespace, Fallback: choice.homeNamespace(), Since: 30 * time.Minute, Custom: custom})
 				}
 				if rest.Alerts, err = alertEndpoint(ctx, kubeconfig, kubeCtx); err != nil {
 					return err
@@ -133,7 +137,7 @@ debugging - only enable when you need a profile).`,
 			}
 
 			if guard.Token == "" && !noAuth && !loopback(listen) {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: no login, and %s can be reached from other machines. Set KUBETECTIVE_SERVER_TOKEN, listen on 127.0.0.1:8080, or say --no-auth\n", listen)
+				fmt.Fprintf(textErr(cmd), "warning: no login, and %s can be reached from other machines. Set KUBETECTIVE_SERVER_TOKEN, listen on 127.0.0.1:8080, or say --no-auth\n", listen)
 			}
 			srv := &http.Server{Addr: listen, Handler: guard.Wrap(handler), ReadHeaderTimeout: 10 * time.Second}
 			errCh := make(chan error, 1)
@@ -148,7 +152,7 @@ debugging - only enable when you need a profile).`,
 			case <-ctx.Done():
 			}
 			slog.Info("shutting down (SIGINT/SIGTERM)")
-			fmt.Println("shutting down gracefully (SIGINT/SIGTERM) ...")
+			fmt.Fprintln(textOut(cmd), "shutting down gracefully (SIGINT/SIGTERM) ...")
 			shutCtx, cancel := contextPkg.WithTimeout(contextPkg.Background(), 10*time.Second)
 			defer cancel()
 			if err := srv.Shutdown(shutCtx); err != nil {
@@ -332,6 +336,7 @@ func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
 		client     kubernetes.Interface
 		collectors []collect.Collector
 		fallback   string // the namespace of a scan that may not read all
+		custom     scan.Conditions
 	)
 	connect := func() error {
 		if live != nil {
@@ -344,6 +349,9 @@ func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
 		cs, c, clusterID, err := buildLiveCollectors(choice.kubeconfig, choice.context, "", "", "")
 		if err != nil {
 			return fmt.Errorf("no cluster connection: set KUBECONFIG or start the server with --kubeconfig (recorded incidents work without one): %w", err)
+		}
+		if custom, err = scanConditions(choice.settings.Scan); err != nil {
+			return err
 		}
 		collectors, client, mcp.ClusterID = cs, c, clusterID
 		live, fallback = choice.investigator(newEngine(cs...)), choice.homeNamespace()
@@ -359,7 +367,7 @@ func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
 		if err := connect(); err != nil {
 			return nil, err
 		}
-		return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: fallback, Since: 30 * time.Minute})
+		return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: fallback, Since: 30 * time.Minute, Custom: custom})
 	}
 	return mcp
 }
@@ -381,18 +389,18 @@ func newIncidentsCmd() *cobra.Command {
 				return err
 			}
 			if len(ids) == 0 {
-				fmt.Println("no incidents recorded yet")
+				fmt.Fprintln(textOut(cmd), "no incidents recorded yet")
 				return nil
 			}
 			if ids, err = only.apply(cmd.Context(), store, ids); err != nil {
 				return err
 			}
 			if len(ids) == 0 {
-				fmt.Fprintln(cmd.ErrOrStderr(), "no incidents match the filters")
+				fmt.Fprintln(textErr(cmd), "no incidents match the filters")
 				return nil
 			}
 			for _, id := range ids {
-				fmt.Println(id)
+				fmt.Fprintln(textOut(cmd), id)
 			}
 			return nil
 		},
@@ -412,11 +420,11 @@ cluster (multi-cluster memory v0.9).`,
 				return err
 			}
 			if len(matches) == 0 {
-				fmt.Printf("no similar past incidents for %s\n", args[0])
+				fmt.Fprintf(textOut(cmd), "no similar past incidents for %s\n", args[0])
 				return nil
 			}
 			for _, m := range matches {
-				fmt.Printf("%-40s overlap %.0f%% (%s) target=%s cluster=%s\n", m.IncidentID, m.Overlap*100, memory.Describe(m.Overlap), m.Target, m.Cluster)
+				fmt.Fprintf(textOut(cmd), "%-40s overlap %.0f%% (%s) target=%s cluster=%s\n", m.IncidentID, m.Overlap*100, memory.Describe(m.Overlap), m.Target, m.Cluster)
 			}
 			return nil
 		},
@@ -467,11 +475,11 @@ severity, and time window. Memory-before-AI: the same store that powers
 				return err
 			}
 			if len(hits) == 0 {
-				fmt.Println("no incidents match the filters")
+				fmt.Fprintln(textOut(cmd), "no incidents match the filters")
 				return nil
 			}
 			for _, h := range hits {
-				fmt.Println(h)
+				fmt.Fprintln(textOut(cmd), h)
 			}
 			return nil
 		},
@@ -510,7 +518,7 @@ cause on the same workload shows it under SEEN BEFORE. A fix applied with
 			if err := record.NewDefaultStore().Resolve(args[0], model.Resolution{Note: note, By: resolvedBy, At: time.Now().UTC()}); err != nil {
 				return fmt.Errorf("resolve %q: %w", args[0], err)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "noted for %s\n", args[0])
+			fmt.Fprintf(textOut(cmd), "noted for %s\n", args[0])
 			return nil
 		},
 	}
@@ -572,7 +580,7 @@ Apply:  --apply <action-id> --yes
 			}
 
 			if applyID == "" {
-				return renderActionPreview(cmd.OutOrStdout(), acts, action.NoRollback(res), choice, inc.Meta)
+				return renderActionPreview(textOut(cmd), acts, action.NoRollback(res), choice, inc.Meta)
 			}
 
 			// Apply path: approval required.
@@ -600,7 +608,7 @@ Apply:  --apply <action-id> --yes
 				return fmt.Errorf("nothing was changed: %w", err)
 			}
 			if note != "" {
-				fmt.Fprintf(cmd.ErrOrStderr(), "note: %s. Changing %s\n", note, choice.describe(derivedID))
+				fmt.Fprintf(textErr(cmd), "note: %s. Changing %s\n", note, choice.describe(derivedID))
 			}
 			if userName == "" {
 				if u, uerr := user.Current(); uerr == nil {
@@ -622,15 +630,15 @@ Apply:  --apply <action-id> --yes
 				"error", errStr(aerr),
 			)
 			if serr := (action.FileAuditSink{Dir: record.DefaultDir()}).AppendAudit(inc.ID, audit); serr != nil {
-				fmt.Fprintf(os.Stderr, "note: audit record not written: %v\n", serr)
+				fmt.Fprintf(textErr(cmd), "note: audit record not written: %v\n", serr)
 			}
 			if aerr != nil {
 				return fmt.Errorf("apply %s on %s: %w", chosen.ID, choice.describe(derivedID), aerr)
 			}
 			chosen.Check += choice.kubectlFlags()
-			renderApplied(cmd.OutOrStdout(), *chosen, result)
-			fmt.Fprintf(cmd.OutOrStdout(), "cluster: %s\n", choice.describe(derivedID))
-			fmt.Fprintf(cmd.OutOrStdout(), "audit appended to incident %s\n", inc.ID)
+			renderApplied(textOut(cmd), *chosen, result)
+			fmt.Fprintf(textOut(cmd), "cluster: %s\n", choice.describe(derivedID))
+			fmt.Fprintf(textOut(cmd), "audit appended to incident %s\n", inc.ID)
 			return nil
 		},
 	}
@@ -693,7 +701,7 @@ func renderActionPreview(w io.Writer, acts []action.Action, none string, choice 
 		}
 		fmt.Fprintln(w)
 	}
-	fmt.Fprintln(w, "apply with: kubetective action <incident-id> --apply <id> --yes")
+	fmt.Fprintln(w, choice.inCommands("apply with: kubetective action <incident-id> --apply <id> --yes"))
 	return nil
 }
 

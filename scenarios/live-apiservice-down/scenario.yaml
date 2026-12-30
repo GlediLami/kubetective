@@ -8,6 +8,7 @@ ground_truth:
   min_score: 0.90
   expected_finding_analyzers: [terminating]
   expected_status: TERMINATING
+  who: unclear
 mutations:
   - name: without-the-namespace
     reason: >-

@@ -64,6 +64,15 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 	}
 	if top := score.Top(res.Hypotheses); top != nil {
 		p("\n### ROOT CAUSE\n\n**%s**\n", esc(top.Claim))
+		if who := res.Who; who != nil {
+			p("\n**WHO ACTS: %s.** %s\n", esc(who.Label()), esc(who.Reason))
+			if text := who.Shared().OwnerText(); text != "" {
+				p("\nOwner information: %s\n", esc(text))
+			}
+			if list := NotVisible(res); len(list) > 0 {
+				p("\nNot visible: %s\n", esc(strings.Join(list, ", ")))
+			}
+		}
 		p("\n### EVIDENCE\n\n")
 		for _, l := range top.Score.Lines {
 			mark := "✓"
@@ -114,6 +123,12 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 		p("\n### RECOMMENDATION\n\n")
 		for _, r := range res.Recommendations {
 			p("- **%s** (risk: %s). %s\n", esc(r.Action), esc(strings.ToLower(string(r.Risk))), esc(r.Reason))
+		}
+		if res.Check != "" {
+			p("\nHow to check: %s\n", code(res.Check))
+		}
+		if name := ClusterName(res.Meta); name != "" {
+			p("\nCluster: %s\n", esc(name))
 		}
 	}
 	if len(res.EvidenceGaps) > 0 {
@@ -184,6 +199,12 @@ func Plain(res *api.InvestigationResult) string {
 			}
 			line("  %s %s", mark, l.Label)
 		}
+		if who := res.Who; who != nil {
+			line("Who acts: %s. %s", who.Label(), who.Reason)
+			if text := who.Shared().OwnerText(); text != "" {
+				line("Owner: %s", text)
+			}
+		}
 	case len(inc.Unexplained) > 0:
 		line("%s: broken, cause unknown", inc.Target)
 		for i, u := range inc.Unexplained {
@@ -216,7 +237,10 @@ func Plain(res *api.InvestigationResult) string {
 	if len(res.Recommendations) > 0 {
 		line("Next: %s", res.Recommendations[0].Action)
 	}
-	if name := clusterName(res.Meta); name != "" {
+	if res.Check != "" {
+		line("Check: %s", res.Check)
+	}
+	if name := ClusterName(res.Meta); name != "" {
 		line("Cluster: %s", name)
 	}
 	if id := recordName(res.Meta.RecordID); id != "" {
@@ -288,10 +312,10 @@ var (
 	cloudName = regexp.MustCompile(`^(?:arn:[^:]+:eks:[^:]*:[^:]*:cluster/|gke_[^_]+_[^_]+_)([A-Za-z0-9][A-Za-z0-9.-]*)$`)
 )
 
-// clusterName is the name for a text that leaves the machine, or empty. An id
+// ClusterName is the name for a text that leaves the machine, or empty. An id
 // that the user set is what they want to show. A context name can hold a user, an
 // account, a project or an address, so only a plain word is taken from it.
-func clusterName(meta model.ResultMeta) string {
+func ClusterName(meta model.ResultMeta) string {
 	if !meta.ClusterByContext {
 		return meta.Cluster
 	}

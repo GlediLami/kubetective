@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/GlediLami/kubetective/internal/config"
 	"github.com/GlediLami/kubetective/internal/reply"
 	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/internal/scan"
@@ -34,6 +35,15 @@ create pods, load balancers without an address, failed Jobs and deletions that d
 not finish. A workload that fails because of another one is ranked below it.
 Read-only, and no incident records are written.
 
+It also finds updates of Flux and Argo CD that did not go in, and custom resources
+that their operator calls not ready. When a broken workload is the reason, they are
+listed with it. scan.conditions and scan.ignore_kinds in kubetective.yaml change
+which custom resources count.
+
+Below that it lists risks: admission webhooks that cannot answer and so can stop
+new pods, and cert-manager certificates that are not renewed in time. A risk is
+not counted as broken, and it does not change the exit code.
+
 Without -n it scans all namespaces. If this account may not do that, it scans the
 namespace of the current context and says so. With -A it fails instead, which is
 what a scheduled scan of a whole cluster should do.
@@ -52,6 +62,10 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			choice, err := chooseCluster(kubeconfig, kubeCtx)
 			if err != nil {
 				return fmt.Errorf("connect to cluster: %w", err)
+			}
+			custom, err := scanConditions(choice.settings.Scan)
+			if err != nil {
+				return err
 			}
 			poster := reply.New(replyConfig(choice.settings))
 			if slack && (poster.SlackToken == "" || poster.SlackChannel == "") {
@@ -72,11 +86,11 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			if err != nil {
 				return err
 			}
-			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: fallback, Since: since, Max: max, NoLogs: noLogs, State: state})
+			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Dynamic: dynamicOf(collectors), CertPercent: certPercentOf(collectors), Namespace: namespace, Fallback: fallback, Since: since, Max: max, NoLogs: noLogs, State: state, Custom: custom})
 			if err != nil {
-				return err
+				return choice.inError(err)
 			}
-			w := cmd.OutOrStdout()
+			w := textOut(cmd)
 			switch format {
 			case "json":
 				if err := renderJSON(w, res); err != nil {
@@ -85,10 +99,12 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			case "markdown":
 				res.Markdown(w, report.Escape)
 			default:
-				res.Text(w)
+				var text bytes.Buffer
+				res.Text(&text)
+				fmt.Fprint(w, choice.inCommands(text.String()))
 			}
-			if slack && len(res.Items) > 0 {
-				if err := poster.Post(cmd.Context(), slackText(res, slackLogs)); err != nil {
+			if slack && res.WorthPosting() {
+				if err := poster.Post(cmd.Context(), choice.headline()+slackText(res, slackLogs)); err != nil {
 					return err // the state is not saved, so the next scan reports them again
 				}
 			}
@@ -105,7 +121,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 	cmd.Flags().IntVar(&max, "max", 20, "most workloads to investigate")
 	cmd.Flags().BoolVar(&noLogs, "no-logs", false, "do not read the logs of the investigated pods. The causes are less exact then")
 	cmd.Flags().StringVar(&statePath, "state", "", "report only problems that are not in this file yet, and update it")
-	cmd.Flags().BoolVar(&slack, "slack", false, "also post the result to Slack when something is broken (needs a token and a channel, see docs/alerts.md)")
+	cmd.Flags().BoolVar(&slack, "slack", false, "also post the result to Slack when something is broken or at risk (needs a token and a channel, see docs/alerts.md)")
 	cmd.Flags().BoolVar(&slackLogs, "slack-logs", false, "with --slack, let a cause in the channel quote a line of the application log")
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "path to kubeconfig (default: KUBECONFIG or ~/.kube/config)")
@@ -123,6 +139,19 @@ func slackText(res *scan.Result, logs bool) string {
 		res = res.WithoutLogs()
 	}
 	var text bytes.Buffer
-	res.Text(&text)
+	res.Shared().Text(&text)
 	return text.String()
+}
+
+// scanConditions reads the part of the settings about custom resources.
+func scanConditions(s config.ScanSettings) (scan.Conditions, error) {
+	c := scan.Conditions{Bad: s.Conditions, Ignore: s.IgnoreKinds}
+	if s.Grace != "" {
+		d, err := time.ParseDuration(s.Grace)
+		if err != nil || d <= 0 {
+			return c, fmt.Errorf("scan.grace: %q is no duration such as 10m", s.Grace)
+		}
+		c.Grace = d
+	}
+	return c, c.Check()
 }

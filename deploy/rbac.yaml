@@ -1,17 +1,30 @@
 # KubeTective: least-privilege RBAC (roadmap v0.9)
 #
-# Separation of concerns:
-#   ClusterRole  - read-only investigation (everything the collector reads)
-#   Namespace Role - the ONLY write verbs, scoped to the namespaces you
-#                    actually run remediation in (human-gated actions).
+# This file only reads. It has no write verb, so an account that has nothing else
+# cannot change the cluster. Two other files belong to it:
+#   rbac-actions.yaml   - the write verbs for `kubetective action --apply`, for one
+#                         namespace. Apply it only when you want that.
+#   rbac-namespace.yaml - instead of this file, when the account may read one
+#                         namespace and not the whole cluster.
 #
-# Read path (investigate):
+# Up to v1.6 this file also held the write role kubetective-actions in the
+# namespace prod. `kubectl apply` does not delete it. If you do not want it:
+#   kubectl -n prod delete rolebinding,role kubetective-actions
+# Tools that delete what is no longer in a file (Argo CD and Flux with prune,
+# kubectl apply --prune) do delete it. If you use the actions, add
+# rbac-actions.yaml before you update.
+#
+# Create the namespace first: kubectl create namespace kubetective
+#
+# What it reads:
 #   pods + logs, nodes, events, pvcs, services, endpoints, hpas,
-#   ingresses, ingress classes and network policies, ConfigMaps,
+#   ingresses, ingress classes and network policies, ConfigMaps, limit ranges,
 #   disruption budgets, API services, custom resource definitions,
+#   validating and mutating webhook configurations,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
-#   plus CRDs: Flux Kustomization/HelmRelease, ArgoCD Application, Gateway API
-#   Gateway/HTTPRoute, cert-manager Certificate, Kueue Workload, KEDA
+#   plus CRDs: Flux Kustomization/HelmRelease and the Flux sources, ArgoCD
+#   Application, Gateway API Gateway/HTTPRoute, cert-manager Certificate,
+#   CertificateRequest, Issuer and ClusterIssuer, Kueue Workload, KEDA
 #   ScaledObject.
 #
 # The namespace kube-system is read for its UID, which tells two clusters apart.
@@ -25,11 +38,11 @@
 # them. The values are not recorded. Remove that rule if your ConfigMaps hold
 # secrets. The rest works without it.
 #
-# Write path (human-gated actions only, per namespace):
-#   deployments/update (rollback), pods/delete (restart).
-#
 # The same list is in internal/collect/kubernetes/access.go, and a test compares
 # the two. `kubetective doctor` checks an account against it.
+#
+# Of a webhook configuration only the rules, the Service and the expiry of the CA
+# certificate are used. That certificate is public, and it is not recorded.
 #
 # If something returns 403, fix the collector to skip it and produce an
 # evidence gap - never widen the role "just in case".
@@ -50,6 +63,9 @@ rules:
     resources:
       ["events", "persistentvolumeclaims", "services", "endpoints"]
     verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["limitranges"] # which one set a limit that the workload does not have
+    verbs: ["list"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
     verbs: ["get", "list"]
@@ -71,9 +87,14 @@ rules:
   - apiGroups: ["apiextensions.k8s.io"]
     resources: ["customresourcedefinitions"]
     verbs: ["list"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingwebhookconfigurations", "mutatingwebhookconfigurations"] # webhooks that can block every new pod
+    verbs: ["list"]
   # Custom resources, such as a database or an external secret, that a broken
   # pod waits for. Add the API groups of your operators here. Without them the
-  # pod is still diagnosed, only not the resource behind it.
+  # pod is still diagnosed, only not the resource behind it. A scan also looks for
+  # custom resources that are not ready. rbac-custom-resources.yaml is an example
+  # with common operators.
   # - apiGroups: ["external-secrets.io"]
   #   resources: ["externalsecrets"]
   #   verbs: ["list"]
@@ -89,11 +110,21 @@ rules:
   - apiGroups: ["cert-manager.io"]
     resources: ["certificates"]
     verbs: ["get", "list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificaterequests"] # why a certificate is not issued. It holds no private key
+    verbs: ["list"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["issuers", "clusterissuers"] # an issuer that is gone or does not work
+    verbs: ["get"]
   - apiGroups: ["kustomize.toolkit.fluxcd.io"]
     resources: ["kustomizations"]
     verbs: ["get", "list"]
   - apiGroups: ["helm.toolkit.fluxcd.io"]
     resources: ["helmreleases"]
+    verbs: ["get", "list"]
+  - apiGroups: ["source.toolkit.fluxcd.io"] # why Flux cannot fetch an update
+    resources:
+      ["gitrepositories", "ocirepositories", "helmrepositories", "helmcharts", "buckets"]
     verbs: ["get", "list"]
   - apiGroups: ["argoproj.io"]
     resources: ["applications"]
@@ -104,24 +135,6 @@ rules:
   - apiGroups: ["keda.sh"]
     resources: ["scaledobjects"] # whether KEDA was told to keep a workload at 0, or has no work for it
     verbs: ["list"]
----
-# Remediation verbs are namespaced: bind the Role in each namespace where
-# kubetective is allowed to roll back or restart workloads (example below
-# is the "prod" namespace).
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: kubetective-actions
-  namespace: prod
-  labels:
-    app.kubernetes.io/name: kubetective
-rules:
-  - apiGroups: ["apps"]
-    resources: ["deployments"]
-    verbs: ["update"] # rollback action
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["delete"] # restart action
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -141,22 +154,6 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: kubetective
-subjects:
-  - kind: ServiceAccount
-    name: kubetective
-    namespace: kubetective
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: kubetective-actions
-  namespace: prod
-  labels:
-    app.kubernetes.io/name: kubetective
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: kubetective-actions
 subjects:
   - kind: ServiceAccount
     name: kubetective

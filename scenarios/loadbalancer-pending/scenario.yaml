@@ -11,6 +11,7 @@ ground_truth:
   min_score: 0.8
   expected_finding_analyzers: [loadbalancer]
   expected_status: LBPENDING
+  who: platform
 mutations:
   - name: without-the-service
     reason: >-

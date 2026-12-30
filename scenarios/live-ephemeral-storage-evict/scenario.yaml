@@ -30,6 +30,7 @@ ground_truth:
   min_score: 0.8
   expected_finding_analyzers: [eviction]
   expected_status: EVICTED
+  who: workload
 mutations:
   - name: without-the-evictions
     reason: >-

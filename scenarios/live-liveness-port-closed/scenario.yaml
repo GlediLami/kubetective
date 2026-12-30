@@ -10,6 +10,7 @@ ground_truth:
   min_score: 0.90
   expected_finding_analyzers: [probe]
   expected_status: CRASHLOOPBACKOFF
+  who: workload
   names: or it never opens that port
 mutations:
   - name: without-the-events

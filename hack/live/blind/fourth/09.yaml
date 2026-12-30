@@ -1,0 +1,66 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: archive}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: archive, namespace: archive}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: archive}}
+  template:
+    metadata: {labels: {app: archive}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: archive, namespace: archive}
+spec: {selector: {app: archive}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: work, namespace: archive}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 100Mi}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: exports-2027, namespace: archive}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: yearly-close, namespace: archive}
+spec:
+  schedule: "0 3 1 1 *"
+  suspend: true
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers: [{name: app, image: "busybox:1.36.1", command: [sh, -c, "echo closed"]}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: reindex, namespace: archive}
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      volumes: [{name: work, persistentVolumeClaim: {claimName: work}}]
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command: [sh, -c, "if [ -f /work/part-1 ]; then echo reindexed 90211 documents; exit 0; fi; touch /work/part-1; echo connection reset by peer; exit 1"]
+        volumeMounts: [{name: work, mountPath: /work}]

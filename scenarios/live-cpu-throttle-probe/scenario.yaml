@@ -27,6 +27,7 @@ ground_truth:
   max_score: 0.80
   expected_finding_analyzers: [cputhrottle]
   expected_status: CPUTHROTTLED
+  who: workload
 
 mutations:
   - name: without-the-probe-events

@@ -1,0 +1,23 @@
+name: live-oom-at-a-default-limit
+description: >-
+  RECORDED LIVE. A container is killed at a memory limit of 32Mi. The workload sets no limit. It
+  comes from the default of a LimitRange. Who set it was added by hand, because the version
+  that recorded it did not compare the pod with its template.
+
+ground_truth:
+  root_cause: >-
+    The default of the LimitRange is too small for the workload, and the workload sets no own limit.
+  who: cluster-setup
+  top_hypothesis_category: memory
+  min_score: 0.85
+  expected_finding_analyzers: [oom]
+  expected_status: OOMKILLED
+  names: set by LimitRange
+  never_names: [RELEASE]
+
+mutations:
+  - name: without-the-kill
+    reason: >-
+      Without the end of the container, nothing says that memory was the reason.
+    remove_kinds: [container.terminated]
+    expect_category: crashloop

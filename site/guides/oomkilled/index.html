@@ -148,7 +148,7 @@ git log --format='%h  %cI  %an  %s' -10 -- path/to/&lt;name&gt;/
   --prometheus-url http://localhost:9090 \
   --git-repo ~/code/manifests
 </code></pre>
-<p>This is the output for one of the sample incidents in the repository. No commit is involved there, so the cause is the memory itself:</p>
+<p>This is the detailed output (<code>--details</code> since version 1.7.0) for one of the sample incidents in the repository. No commit is involved there, so the cause is the memory itself:</p>
 <pre><code>╭──────────────────────────────────────────────────╮
 │ INCIDENT: deployment/prod/checkout               │
 │ Status: OOMKILLED                                │

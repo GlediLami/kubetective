@@ -11,3 +11,4 @@ ground_truth:
   never_names: ["came with the last rollout"]
   expected_finding_analyzers: [crashloop]
   expected_status: CRASHLOOPBACKOFF
+  who: workload

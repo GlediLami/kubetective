@@ -39,6 +39,7 @@ type IncidentRow struct {
 	Confidence float64                  `json:"confidence"`
 	Category   model.HypothesisCategory `json:"category,omitempty"`
 	Cause      string                   `json:"cause"`
+	Who        *model.Who               `json:"who,omitempty"`
 	Resolved   bool                     `json:"resolved"`
 	Error      string                   `json:"error,omitempty"`
 }
@@ -89,6 +90,7 @@ func (s *REST) row(r *http.Request, id string) IncidentRow {
 		var res *api.InvestigationResult
 		if res, err = s.Replay(r.Context(), inc); err == nil {
 			row.Status, row.Severity, row.Confidence = res.Incident.Status, res.Incident.Severity, res.Incident.Confidence
+			row.Who = res.Who
 			if top := score.Top(res.Hypotheses); top != nil {
 				row.Cause, row.Category = top.Claim, top.Category
 			} else if len(res.Incident.Unexplained) > 0 {

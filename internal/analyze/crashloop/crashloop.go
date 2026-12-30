@@ -21,6 +21,7 @@ const (
 	weightRollout  = score.WeightContextual    // the pod is of the version rolled out last
 	weightLogs     = score.WeightContextual    // container logs captured (adaptive collection)
 	weightOOM      = score.WeightCorroborating // contradiction: OOMKilled is the more specific explanation
+	weightFault    = score.WeightSupporting    // the log names a setting of the pod
 	weightUpstream = score.WeightCorroborating // contradiction: the app exits because something it needs is down
 )
 
@@ -104,6 +105,10 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	kills := analyze.ProbeKills(in.Observations)
 	noDNS := analyze.DNSBlocked(in.Observations)
 	version := analyze.NewVersion(in.Observations)
+	faults := analyze.SpecFaults(in.Observations)
+	outside := analyze.KilledFromOutside(in.Observations)
+	calls := analyze.UnreachedCalls(in.Observations)
+	noNames := analyze.DNSState(in.Observations).Down
 	ports := analyze.WrongPorts(in.Observations)
 	blocked := analyze.BlockedDependencies(in.Observations)
 	// Log snippets (adaptive collection): captured logs corroborate the crash
@@ -237,6 +242,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, eDNS)
 			terms = append(terms, score.EvidenceTerm{ID: eDNS.ID, Label: "contradicting: NetworkPolicy " + p + " keeps this pod from DNS, and a lookup failed", Weight: weightUpstream, Strength: 1.0, Polarity: -1})
 		}
+		if u, ok := calls[key]; ok && u.Lookup && noNames {
+			e := model.Evidence{ID: fmt.Sprintf("crashloop.%s.dnsdown", res.Name), Claim: "a lookup failed, and the cluster DNS is down", Weight: weightUpstream, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "contradicting: a lookup failed, and the cluster DNS has no ready pods", Weight: weightUpstream, Strength: 1.0, Polarity: -1})
+		}
 		if b := blocked[key]; len(b) > 0 {
 			eNet := model.Evidence{
 				ID:     fmt.Sprintf("crashloop.%s.netpolicy", res.Name),
@@ -271,13 +281,35 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		} else if l := lastLine[key]; l != "" && kills[key] == 0 && !oomOnResource[key] {
 			quote = fmt.Sprintf(". The last line of its log: %q", l)
 		}
-		if v, ok := version[key]; ok {
-			note = v.Note()
+		// Addresses are taken out of log lines, and this one is what the reader needs.
+		if u, ok := calls[key]; ok && quote != "" && u.Target != "" && !strings.Contains(quote, u.Host()) {
+			quote += ". The call was to " + u.Target
+		}
+		fault, faulty := faults[key]
+		faulty = faulty && kills[key] == 0 && !oomOnResource[key]
+		if faulty {
+			e := model.Evidence{ID: fmt.Sprintf("crashloop.%s.%s", res.Name, fault.Key), Claim: "the log names a setting of the pod", Weight: weightFault, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: fault.Label(), Weight: weightFault, Strength: 1.0, Polarity: +1})
+			note = ". " + fault.Claim
+		}
+		// A change that has nothing to do with the reason would only lead away from it.
+		if v, ok := version[key]; ok && v.Explains(errorLine[key], false) && !(faulty && fault.OfAFile()) {
+			note += v.Note()
 			eNew := model.Evidence{ID: fmt.Sprintf("crashloop.%s.rollout", res.Name), Claim: "the pod came with the last rollout", Weight: weightRollout, Strength: 1.0}
 			evs = append(evs, eNew)
 			terms = append(terms, score.EvidenceTerm{ID: eNew.ID, Label: "this pod came with the last rollout, which changed " + analyze.Short(v.Text, 120), Weight: weightRollout, Strength: 1.0, Polarity: +1})
 		}
 
+		if k, ok := outside[key]; ok {
+			claim, note = k.Claim(), ""
+			e := model.Evidence{ID: fmt.Sprintf("crashloop.%s.killed", res.Name), Claim: "SIGKILL, and Kubernetes did not send it", Weight: weightFault, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "exit code 137 without OOMKilled, without a memory limit and without a failed probe", Weight: weightFault, Strength: 1.0, Polarity: +1})
+			if v, ok := version[key]; ok && v.Explains("", false) {
+				note = v.Note()
+			}
+		}
 		h := model.Hypothesis{
 			ID:       fmt.Sprintf("crashloop.%s", res.Name),
 			Claim:    claim + quote + note,

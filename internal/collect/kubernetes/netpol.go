@@ -28,7 +28,9 @@ func (c *run) policiesIn(ctx context.Context, ns string) []netv1.NetworkPolicy {
 		return l
 	}
 	var items []netv1.NetworkPolicy
-	if list, err := c.client.NetworkingV1().NetworkPolicies(ns).List(ctx, metav1.ListOptions{}); err == nil {
+	if list, err := collect.List(ctx, "networkpolicies/"+ns, func() (*netv1.NetworkPolicyList, error) {
+		return c.client.NetworkingV1().NetworkPolicies(ns).List(ctx, metav1.ListOptions{})
+	}); err == nil {
 		items = list.Items
 	} else {
 		c.unreadFor(err, "networkpolicies", ns, lost("networkpolicies"), needTrouble)

@@ -10,6 +10,7 @@ ground_truth:
   min_score: 0.95
   expected_finding_analyzers: [suspended]
   expected_status: SUSPENDED
+  who: workload
 mutations:
   - name: without-the-job
     reason: >-

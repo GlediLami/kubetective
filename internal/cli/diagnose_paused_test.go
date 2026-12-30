@@ -117,7 +117,7 @@ func cond(typ, status, reason, message string) any {
 const (
 	noQuota  = "couldn't assign flavors to pod set main: insufficient unused quota for cpu in flavor default-flavor, 4 more needed"
 	byHand   = "set spec.suspend to false"
-	scaleUp  = "scale the workload up, if it is meant to run"
+	scaleUp  = "scale deployment/prices up, if it is meant to run"
 	resumes  = "until somebody resumes it"
 	leaveJob = "Do not change spec.suspend"
 )
@@ -177,7 +177,7 @@ func TestDiagnoseQueueThatNeverAdmits(t *testing.T) {
 	const (
 		create  = "create the queue that the cause names"
 		correct = "correct what the cause names"
-		lower   = "lower the request of the Job, or raise the quota"
+		lower   = "lower the request of job/train, or raise the quota"
 		wait    = "wait for the queue"
 		tooBig  = "couldn't assign flavors to pod set main: insufficient quota for cpu in flavor default, previously considered podsets requests (0) + current podset request (500m) > maximum capacity (100m)"
 	)
@@ -292,7 +292,7 @@ func TestDiagnoseSuspendedWithAController(t *testing.T) {
 	}
 	res := owned("jobset.x-k8s.io/v1alpha2", "JobSet")
 	wantTop(t, res, model.CatSuspended, "its controller JobSet nightly decides when it runs")
-	if do := advice(t, res); strings.Contains(do, byHand) || !strings.Contains(do, leaveJob) || !strings.Contains(do, "controller named in the cause") {
+	if do := advice(t, res); strings.Contains(do, byHand) || !strings.Contains(do, leaveJob) || !strings.Contains(do, "kubectl describe jobset.jobset.x-k8s.io nightly -n prod") {
 		t.Errorf("advice %q", do)
 	}
 	res = owned("batch/v1", "CronJob")

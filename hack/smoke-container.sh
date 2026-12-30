@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Container smoke test (roadmap v0.9 + v1.0 exit criteria): build the
 # distroless image, run it in a fresh kind cluster under the least-privilege
-# RBAC from deploy/rbac.yaml, and assert:
+# RBAC from deploy/rbac.yaml and rbac-actions.yaml, and assert:
 #   - doctor passes and a real investigation completes with findings
 #     (no permission gaps in the role)
 #   - the remediation actions E2E: preview plans a restart-pod, apply is
@@ -42,7 +42,7 @@ kubectl() { command kubectl --context "kind-$KIND_NAME" "$@"; }
 echo "== least-privilege RBAC"
 kubectl create namespace "$NS" >/dev/null 2>&1 || true
 kubectl create namespace "$WORK_NS" >/dev/null 2>&1 || true
-kubectl apply -f deploy/rbac.yaml >/dev/null
+kubectl apply -f deploy/rbac.yaml -f deploy/rbac-actions.yaml >/dev/null
 
 kubectl get storageclass standard >/dev/null 2>&1 \
   || { echo "SMOKE FAIL: kind needs a default storageclass (standard) for the records PVC" >&2; exit 1; }
@@ -304,7 +304,7 @@ if grep -q 'could not be read' /tmp/kt-scan.out; then
 fi
 
 echo "== job: a failed Job shows the line it died with"
-run_job kt-investigate-job investigate job/migrate --namespace broken
+run_job kt-investigate-job investigate job/migrate --namespace broken --details
 kubectl wait --for=condition=complete job/kt-investigate-job --namespace "$NS" --timeout=180s
 kubectl logs job/kt-investigate-job --namespace "$NS" > /tmp/kt-investigate-job.out
 grep -qF 'fatal: no database' /tmp/kt-investigate-job.out \

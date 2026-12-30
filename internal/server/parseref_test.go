@@ -21,6 +21,10 @@ func TestParseRefForms(t *testing.T) {
 		{"prod/Pod/a", "", model.ResourceRef{Kind: "Pod", Namespace: "prod", Name: "a"}},
 		// A namespace may be called like a kind. The kind comes first.
 		{"pod/service/a", "", model.ResourceRef{Kind: "pod", Namespace: "service", Name: "a"}},
+		{"kustomization/flux-system/apps", "", model.ResourceRef{Kind: "kustomization", Namespace: "flux-system", Name: "apps"}},
+		{"flux-system/kustomization/apps", "", model.ResourceRef{Kind: "kustomization", Namespace: "flux-system", Name: "apps"}},
+		{"app/deployment/web", "", model.ResourceRef{Kind: "deployment", Namespace: "app", Name: "web"}},
+		{"app/argocd/web", "", model.ResourceRef{Kind: "app", Namespace: "argocd", Name: "web"}},
 		{"deployment//checkout", "prod", model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "checkout"}},
 	}
 	for _, c := range cases {

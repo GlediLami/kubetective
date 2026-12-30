@@ -16,6 +16,7 @@ import (
 const (
 	weightPending = score.WeightPrimary
 	weightEvent   = score.WeightCorroborating // FailedBinding / FailedMount event
+	weightDown    = score.WeightStrong        // what has to make the volume does not run
 	weightRequest = score.WeightContextual    // requested storage
 )
 
@@ -123,7 +124,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, eEvent)
 			label := "binding failure event"
 			if msg != "" {
-				label = fmt.Sprintf("binding: %s", truncate(msg, 80))
+				label = fmt.Sprintf("binding: %s", analyze.ShortMessage(msg, 120))
 			}
 			terms = append(terms, score.EvidenceTerm{ID: eEvent.ID, Label: label, Weight: weightEvent, Strength: 1.0, Polarity: +1})
 		}
@@ -140,6 +141,19 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		claimText := fmt.Sprintf("PersistentVolumeClaim %s cannot bind", res.Name)
 		if msg != "" {
 			claimText += ": " + msg
+		}
+		if p, ok := analyze.ProvisionerOf(c.state); ok && (p.Problem != "" || msg == "" && p.Age >= analyze.StartupGrace) {
+			key, weight := "provisioner", weightEvent
+			if p.Problem != "" {
+				key, weight = "provisionerdown", weightDown
+			}
+			if msg == "" {
+				claimText = fmt.Sprintf("PersistentVolumeClaim %s has no volume", res.Name)
+			}
+			claimText += ". " + p.Text()
+			e := model.Evidence{ID: fmt.Sprintf("pvc.%s.%s", res.Name, key), Claim: "who has to make the volume", Weight: weight, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: p.Text(), Weight: weight, Strength: 1.0, Polarity: +1})
 		}
 		h := model.Hypothesis{
 			ID:       fmt.Sprintf("pvc.%s", res.Name),
@@ -160,13 +174,6 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 func breakdown(terms []score.EvidenceTerm) *model.ScoreBreakdown {
 	bd := score.Breakdown(model.Hypothesis{}, terms, 0)
 	return &bd
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n-1] + "…"
 }
 
 func (a *Analyzer) NeedsEvidence(_ model.Hypothesis) []analyze.EvidenceRequest { return nil }

@@ -139,7 +139,7 @@ func (a *Analyzer) inactive(o model.Observation, cond map[string]any, unhealthy 
 	}
 	claim := fmt.Sprintf("The autoscaler %s cannot scale %s: %s", o.Resource.Name, workload, why)
 	c := analyze.NewCase("hpa", o.Resource.Name)
-	c.For("inactive", fmt.Sprintf("autoscaler condition %s: %s", reason, analyze.Short(msg, 200)), score.WeightDecisive)
+	c.For("inactive", fmt.Sprintf("autoscaler condition %s: %s", reason, analyze.Message(msg)), score.WeightDecisive)
 	c.For("replicas", fmt.Sprintf("%s stays at the size it has", workload), score.WeightSupporting)
 	if unhealthy {
 		c.Against("pods", "pods of the workload are broken, and a broken pod has no metrics", score.WeightStrong)

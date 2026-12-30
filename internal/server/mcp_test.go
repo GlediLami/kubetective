@@ -6,8 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/record"
+	"github.com/GlediLami/kubetective/internal/scan"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -63,7 +65,7 @@ func TestMCPToolsList(t *testing.T) {
 }
 
 func TestMCPToolCallInvestigate(t *testing.T) {
-	r := call(t, mcpTestServer(t), `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"investigate","arguments":{"target":"deployment/checkout","namespace":"prod"}}}`)
+	r := call(t, mcpTestServer(t), `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"investigate","arguments":{"target":"deployment/checkout","namespace":"prod","detail":"full"}}}`)
 	content := r["result"].(map[string]any)["content"].([]any)
 	text := content[0].(map[string]any)["text"].(string)
 	var res struct {
@@ -188,5 +190,100 @@ func TestMCPToolDefinitions(t *testing.T) {
 	text := r["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"]
 	if text != `{"incidents":[]}` {
 		t.Errorf("empty store = %v", text)
+	}
+}
+
+// The default answer is short. A gap and an unclear owner are still in it.
+func TestMCPInvestigateIsCompact(t *testing.T) {
+	res := testResult()
+	res.Hypotheses = []model.Hypothesis{{ID: "memory.checkout", Category: model.CatMemory, Claim: "Container memory limit exceeded",
+		Score: &model.ScoreBreakdown{Score: 0.9, Margin: 60, Lines: []model.ScoreLine{
+			{Label: "one", Delta: 10}, {Label: "two", Delta: 20}, {Label: "three", Delta: 5}, {Label: "four", Delta: 5},
+			{Label: "five", Delta: 5}, {Label: "six", Delta: 5}, {Label: "node is fine", Delta: -2}}}}}
+	res.Who = &model.Who{Side: model.SideUnclear, Reason: "No limit was seen.", NotVisible: []string{"nodes"}}
+	res.Recommendations = []model.Recommendation{{Action: "raise the memory limit above 1Gi"}}
+	res.Check = "kubectl rollout status deployment/checkout -n prod"
+	m := mcpTestServer(t)
+	m.Inv = &scriptedInvestigator{res: res}
+
+	ask := func(detail string) (string, bool) {
+		r := call(t, m, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"investigate","arguments":{"target":"deployment/checkout","namespace":"prod"`+detail+`}}}`)["result"].(map[string]any)
+		return r["content"].([]any)[0].(map[string]any)["text"].(string), r["isError"].(bool)
+	}
+	text, _ := ask("")
+	var got compact
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Cause == "" || got.Next == "" || got.Check == "" || got.Who == nil || got.Who.Side != model.SideUnclear || !strings.Contains(got.NotChecked, "nodes") {
+		t.Errorf("compact = %s", text)
+	}
+	if len(got.Facts) != 5 || got.Facts[0] != "two" || got.Facts[4] != "against it: node is fine" {
+		t.Errorf("facts = %q", got.Facts)
+	}
+	if strings.Contains(text, `"hypotheses"`) || !strings.Contains(got.More, "full") {
+		t.Errorf("compact = %s", text)
+	}
+	if text, _ = ask(`,"detail":"full"`); !strings.Contains(text, `"hypotheses"`) {
+		t.Errorf("full = %s", text)
+	}
+	if text, bad := ask(`,"detail":"long"`); !bad || !strings.Contains(text, "long") {
+		t.Errorf("a wrong detail: %s", text)
+	}
+}
+
+// What an MCP client gets goes to a model provider. The owner is in it only when
+// the user named the keys.
+func TestMCPKeepsTheOwner(t *testing.T) {
+	for _, chosen := range []bool{false, true} {
+		note := model.Observation{ID: "c", Kind: "resource.contact", Resource: model.ResourceRef{Kind: "namespace", Name: "prod"},
+			Payload: map[string]any{"contacts": []any{map[string]any{"key": "contact", "contact": "jane.doe"}}, "chosen": chosen}}
+		res := testResult()
+		res.Observations = append(res.Observations, note)
+		res.Who = &model.Who{Side: model.SideWorkload, Owner: []model.OwnerNote{{Key: "contact", Value: "jane.doe", From: "namespace/prod", Chosen: chosen}}}
+		m := mcpTestServer(t)
+		m.Inv = &scriptedInvestigator{res: res}
+		m.Replay = func(context.Context, string, model.ResourceRef) (*api.InvestigationResult, error) { return res, nil }
+		m.Scan = func(context.Context, string) (any, error) {
+			return &scan.Result{Items: []scan.Item{{Who: res.Who}}}, nil
+		}
+		if _, err := m.Store.Save(&model.Incident{ID: "inc-7", Meta: model.IncidentMeta{Target: "deployment/prod/checkout"}, Observations: res.Observations}); err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range []string{
+			`"investigate","arguments":{"target":"deployment/checkout"}`, `"investigate","arguments":{"target":"deployment/checkout","detail":"full"}`,
+			`"scan","arguments":{}`, `"replay","arguments":{"incident_id":"inc-7"}`, `"read_incident","arguments":{"incident_id":"inc-7"}`,
+		} {
+			out, err := m.HandleMessage([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":` + tool + `}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(out), "jane.doe") != chosen {
+				t.Errorf("%s: owner shown = %v, want %v:\n%s", tool, !chosen, chosen, out)
+			}
+		}
+		if len(res.Who.Owner) != 1 {
+			t.Error("the result itself was changed")
+		}
+	}
+}
+
+func TestCompactResultHasTheHint(t *testing.T) {
+	res := testResult()
+	text := func() string {
+		b, err := json.Marshal(compactResult(res))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if got := text(); strings.Contains(got, `"hint"`) {
+		t.Errorf("a hint without a deploy: %s", got)
+	}
+	res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{Category: analyze.GapHint, Expected: "whether app shop changed api",
+		Description: analyze.HintPrefix + "app shop deployed 9f2c1a7d 2 minutes before the failure. Nothing shows that it changed api"})
+	got := text()
+	if !strings.Contains(got, `"hint":"app shop deployed 9f2c1a7d 2 minutes before the failure. Nothing shows that it changed api."`) || strings.Contains(got, "whether app shop") {
+		t.Errorf("no hint, or twice: %s", got)
 	}
 }

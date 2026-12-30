@@ -29,29 +29,11 @@ func (a *Analyzer) NeedsEvidence(_ model.Hypothesis) []analyze.EvidenceRequest {
 
 func (a *Analyzer) Explain(f model.Finding) string { return f.Title + ": " + f.Description }
 
-var (
-	notFoundRE = regexp.MustCompile(`exec: "([^"]+)": (?:executable file not found|stat .*no such file)|stat (\S+): no such file or directory`)
-	deniedRE   = regexp.MustCompile(`exec: "([^"]+)": permission denied`)
-	formatRE   = regexp.MustCompile(`exec format error`)
-	mountRE    = regexp.MustCompile(`error mounting|not a directory: unknown|Are you trying to mount a directory onto a file`)
-	rootRE     = regexp.MustCompile(`runAsNonRoot and image`)
-)
+var rootRE = regexp.MustCompile(`runAsNonRoot and image`)
 
 func why(msg string) string {
-	if g := deniedRE.FindStringSubmatch(msg); g != nil {
-		return fmt.Sprintf("no permission to run %q", g[1])
-	}
-	if mountRE.MatchString(msg) {
-		return "a volume cannot be mounted at the given path"
-	}
-	if g := notFoundRE.FindStringSubmatch(msg); g != nil {
-		return fmt.Sprintf("the command %q does not exist in the image", g[1]+g[2])
-	}
-	if formatRE.MatchString(msg) {
-		return "the image was built for another CPU architecture"
-	}
-	if rootRE.MatchString(msg) {
-		return "the image runs as root and runAsNonRoot forbids it"
+	if text, _ := analyze.StartProblem(msg); text != "" {
+		return text
 	}
 	return "the container runtime reports an error"
 }
@@ -103,7 +85,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		c := analyze.NewCase("containerstart", o.Resource.Name)
 		c.For("state", "container state: "+reason, score.WeightDecisive)
 		if msg != "" {
-			c.For("message", "runtime: "+analyze.Short(strings.TrimSpace(msg), 200), score.WeightStrong)
+			c.For("message", "runtime: "+analyze.Message(msg), score.WeightStrong)
 		}
 		if n := restarts[key]; n > 1 {
 			c.For("restarts", fmt.Sprintf("the same after %d restarts", n), score.WeightContextual)

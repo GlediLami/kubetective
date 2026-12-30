@@ -49,6 +49,9 @@ func claimFor(why, msg, noScaleUp string) string {
 		why = msg
 	}
 	claim := "Pod cannot be scheduled: " + why
+	if why == "" {
+		claim = "The pod has no node, and no scheduler has said why"
+	}
 	if noScaleUp != "" {
 		claim += ". The cluster autoscaler adds no node: " + analyze.Short(strings.TrimPrefix(noScaleUp, "pod didn't trigger scale-up: "), 160)
 	}

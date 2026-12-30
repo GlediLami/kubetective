@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -18,7 +17,7 @@ import (
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
-// renderText renders the narrow, human-visible slice of the result:
+// renderText renders the long report, for --details:
 // header card → ALERT → ROOT CAUSE → EVIDENCE → TIMELINE → WHAT CHANGED →
 // RELATIONSHIPS → GAPS → RECOMMENDATION → AI SYNTHESIS (optional).
 // "Collect more than you show".
@@ -66,6 +65,16 @@ func writeText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expla
 	if top := topHypothesis(res); top != nil {
 		fmt.Fprintln(w, "\nROOT CAUSE")
 		fmt.Fprintf(w, "  %s\n", top.Claim)
+		if who := res.Who; who != nil {
+			fmt.Fprintln(w, "\nWHO ACTS")
+			fmt.Fprintf(w, "  %s. %s\n", who.Label(), who.Reason)
+			if text := who.OwnerText(); text != "" {
+				fmt.Fprintf(w, "  owner: %s\n", text)
+			}
+			if list := report.NotVisible(res); len(list) > 0 {
+				fmt.Fprintf(w, "  not visible: %s\n", strings.Join(list, ", "))
+			}
+		}
 		fmt.Fprintln(w, "\nEVIDENCE")
 		for _, line := range top.Score.Lines {
 			mark := "✓"
@@ -171,10 +180,28 @@ func writeText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expla
 		for _, r := range res.Recommendations {
 			fmt.Fprintf(w, "  %s [%s] - %s\n", r.Action, r.Risk, r.Reason)
 		}
+		if res.Check != "" {
+			fmt.Fprintf(w, "  check: %s\n", res.Check)
+		}
 	}
 
-	// AI synthesis: clearly separate from the deterministic verdict, and the
-	// model's own confidence is never confused with the engine's.
+	renderExplanation(w, explanation)
+
+	fmt.Fprintf(w, "\n%d observations · %d sources · %s",
+		len(res.Observations), len(res.Meta.SourcesHit), res.Meta.Duration.Round(time.Millisecond))
+	if res.Meta.RecordID != "" {
+		fmt.Fprintf(w, "\nrecord: %s (replay with: kubetective replay <incident-id>)", res.Meta.RecordID)
+		if res.Incident != nil && len(res.Hypotheses) > 0 {
+			fmt.Fprint(w, "\nwrong answer? kubetective report <incident-id>")
+		}
+	}
+	fmt.Fprintln(w)
+	return nil
+}
+
+// renderExplanation keeps the AI synthesis apart from the deterministic verdict.
+// The confidence of the model is never confused with the one of the engine.
+func renderExplanation(w io.Writer, explanation *llm.Explanation) {
 	if explanation != nil {
 		fmt.Fprintln(w, "\nAI SYNTHESIS (non-authoritative)")
 		fmt.Fprintf(w, "  Summary: %s\n", explanation.Summary)
@@ -190,17 +217,6 @@ func writeText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expla
 		}
 		fmt.Fprintf(w, "  Model confidence: %.0f%% (engine confidence above is authoritative)\n", explanation.ConfidenceInOwnAnswer*100)
 	}
-
-	fmt.Fprintf(w, "\n%d observations · %d sources · %s",
-		len(res.Observations), len(res.Meta.SourcesHit), res.Meta.Duration.Round(time.Millisecond))
-	if res.Meta.RecordID != "" {
-		fmt.Fprintf(w, "\nrecord: %s (replay with: kubetective replay <incident-id>)", res.Meta.RecordID)
-		if res.Incident != nil && len(res.Hypotheses) > 0 {
-			fmt.Fprint(w, "\nwrong answer? kubetective report <incident-id>")
-		}
-	}
-	fmt.Fprintln(w)
-	return nil
 }
 
 // card draws the incident header box. Every row is padded to one width taken
@@ -237,7 +253,7 @@ func (c *card) row(label, value string) {
 
 // renderJSON emits the complete InvestigationResult for scripting.
 func renderJSON(w io.Writer, res any) error {
-	enc := json.NewEncoder(w)
+	enc := json.NewEncoder(raw(w))
 	enc.SetIndent("", "  ")
 	return enc.Encode(res)
 }
@@ -248,6 +264,16 @@ func renderJSON(w io.Writer, res any) error {
 func renderEvidence(w io.Writer, suite *benchmark.SuiteResult) {
 	for _, r := range suite.Results {
 		fmt.Fprintf(w, "%s [%s]\n", r.Scenario, r.Status)
+		if r.Output != nil && r.Output.Who != nil {
+			fmt.Fprintf(w, "  who acts: %s. %s", r.Output.Who.Label(), r.Output.Who.Reason)
+			if r.Who != benchmark.WhoRight {
+				fmt.Fprintf(w, " [%s]", r.Who)
+			}
+			fmt.Fprintln(w)
+		}
+		if r.Output != nil && len(r.Output.Recommendations) > 0 {
+			fmt.Fprintf(w, "  next: %s\n  check: %s\n", r.Output.Recommendations[0].Action, r.Output.Check)
+		}
 		if r.Output == nil || len(r.Output.Hypotheses) == 0 {
 			fmt.Fprint(w, "  no hypothesis\n\n")
 			continue
@@ -266,8 +292,7 @@ func renderEvidence(w io.Writer, suite *benchmark.SuiteResult) {
 	}
 }
 
-func renderBenchmark(suite *benchmark.SuiteResult, adopt bool) error {
-	w := os.Stdout
+func renderBenchmark(w io.Writer, suite *benchmark.SuiteResult, adopt bool) error {
 	results := suite.Results
 	fmt.Fprintf(w, "%-28s %-8s %-9s %-7s %s\n", "SCENARIO", "STATUS", "SCORE", "TIME", "FAILURES")
 	total, passed, gateFailures := 0, 0, 0
@@ -280,7 +305,7 @@ func renderBenchmark(suite *benchmark.SuiteResult, adopt bool) error {
 		switch {
 		case r.Passed:
 			passed++
-		case r.Advisory:
+		case !r.GateFailed():
 			status = "MISS*" // hard set: reported, never a gate failure
 		default:
 			status = "FAIL"
@@ -293,6 +318,9 @@ func renderBenchmark(suite *benchmark.SuiteResult, adopt bool) error {
 		fmt.Fprintf(w, " (%d hard-set scenario(s) marked * are advisory: they calibrate, they do not gate)", adv)
 	}
 	fmt.Fprintln(w)
+	if t := suite.Who(); t.Right+t.Unclear+t.Wrong > 0 {
+		fmt.Fprintf(w, "who acts:      %d right, %d unclear, %d wrong (only wrong ones fail the gate)\n", t.Right, t.Unclear, t.Wrong)
+	}
 
 	// Robustness gates: sensitivity to evidence that matters, insensitivity to
 	// evidence that does not.
@@ -393,14 +421,8 @@ func adoptCalibration(w io.Writer, suite *benchmark.SuiteResult, persist bool) {
 	fmt.Fprintf(w, "adopted calibrated temperature T=%.1f (persisted to %s)\n", l.Temperature, config.Path())
 }
 
-// renderDoctor prints the doctor report; exits non-zero only on failures.
-func renderDoctor(rep *diag.Report) error {
-	return renderDoctorReport(os.Stdout, rep)
-}
-
-// renderDoctorReport is the testable core: exit behavior is a returned
-// error, output goes to the given writer.
-func renderDoctorReport(w *os.File, rep *diag.Report) error {
+// renderDoctorReport prints the doctor report. Only a failure is an error.
+func renderDoctorReport(w io.Writer, rep *diag.Report) error {
 	fmt.Fprintf(w, "kubetective %s\n", rep.EngineVersion)
 	n := 0
 	for _, c := range rep.Checks {

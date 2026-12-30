@@ -67,7 +67,7 @@ record() {
   mkdir -p "$out"
   local extra=()
   case "$1" in commit-*) extra=(--git-repo "$REPO") ;; esac
-  KUBETECTIVE_HOME="$out" "$KT" investigate "$3" -n "$2" --since=30m "${extra[@]}" >"$out/report.txt" 2>&1 || true
+  KUBETECTIVE_HOME="$out" "$KT" investigate "$3" -n "$2" --since=30m --details "${extra[@]}" >"$out/report.txt" 2>&1 || true
   printf '%-24s %s\n' "$1" "$(grep -A1 '^ROOT CAUSE' "$out/report.txt" | tail -1 | cut -c1-150)"
 }
 

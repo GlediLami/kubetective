@@ -31,6 +31,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/dns"
 	"github.com/GlediLami/kubetective/internal/analyze/drain"
 	"github.com/GlediLami/kubetective/internal/analyze/eviction"
+	"github.com/GlediLami/kubetective/internal/analyze/failedupdate"
 	"github.com/GlediLami/kubetective/internal/analyze/hpa"
 	"github.com/GlediLami/kubetective/internal/analyze/imagepull"
 	"github.com/GlediLami/kubetective/internal/analyze/initblocked"
@@ -50,8 +51,11 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/sandbox"
 	"github.com/GlediLami/kubetective/internal/analyze/scheduling"
 	"github.com/GlediLami/kubetective/internal/analyze/service"
+	"github.com/GlediLami/kubetective/internal/analyze/serviceport"
+	"github.com/GlediLami/kubetective/internal/analyze/stuckrun"
 	"github.com/GlediLami/kubetective/internal/analyze/suspended"
 	"github.com/GlediLami/kubetective/internal/analyze/terminating"
+	"github.com/GlediLami/kubetective/internal/analyze/unreached"
 	"github.com/GlediLami/kubetective/internal/analyze/upstream"
 	"github.com/GlediLami/kubetective/internal/analyze/volumeattach"
 	"github.com/GlediLami/kubetective/internal/benchmark"
@@ -73,6 +77,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/notify"
 	"github.com/GlediLami/kubetective/internal/record"
+	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -96,7 +101,7 @@ func Execute() {
 	currentSettings, serr = config.LoadSettings()
 	if serr != nil {
 		settingsLoadErr = serr
-		fmt.Fprintln(os.Stderr, "note: kubetective.yaml:", serr)
+		fmt.Fprintln(visible{os.Stderr}, "note: kubetective.yaml:", serr)
 	} else if _, statErr := os.Stat(config.SettingsPath()); os.IsNotExist(statErr) {
 		settingsMissing = true
 	}
@@ -123,11 +128,11 @@ func Execute() {
 		var ex *exitError
 		if errors.As(err, &ex) {
 			if ex.err != nil {
-				fmt.Fprintln(os.Stderr, "error:", ex.err)
+				printError(os.Stderr, ex.err)
 			}
 			os.Exit(ex.code)
 		}
-		fmt.Fprintln(os.Stderr, "error:", err)
+		printError(os.Stderr, err)
 		os.Exit(1)
 	}
 }
@@ -185,7 +190,8 @@ evidence-backed explanation. Deterministic first, AI second.
 Install as a kubectl plugin (binary named kubectl-investigate) and run:
 
   kubectl investigate pod/checkout-7f84c9
-  kubectl investigate deployment/checkout --since=2h`,
+  kubectl investigate deployment/checkout --since=2h
+  kubectl investigate helmrelease/redis -n shop`,
 		SilenceUsage:  true,
 		SilenceErrors: true, // Execute() prints the error exactly once
 	}
@@ -240,6 +246,7 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(dns.New())
 	ar.Register(pvc.New())
 	ar.Register(service.New())
+	ar.Register(serviceport.New())
 	ar.Register(hpa.New())
 	ar.Register(missingref.New())
 	ar.Register(initblocked.New())
@@ -263,7 +270,10 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(customresource.New())
 	ar.Register(logcause.New())
 	ar.Register(readinessgate.New())
+	ar.Register(unreached.New())
+	ar.Register(stuckrun.New())
 	ar.Register(suspended.New())
+	ar.Register(failedupdate.New())
 	for _, r := range customRules {
 		ar.Register(r)
 	}
@@ -295,7 +305,11 @@ func buildLiveCollectors(kubeconfig, context, prometheusURL, gitRepo, lokiURL st
 	}
 
 	dyn, derr := dynamic.NewForConfig(cfg)
-	k8s := k8scollect.New(client)
+	certPercent, err := effective.CertPercentWithEnv()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	k8s := k8scollect.New(client).WithOwnerKeys(effective.OwnerKeysWithEnv()).WithCertPercent(certPercent)
 	if derr == nil {
 		k8s = k8s.WithDynamic(dyn)
 	}
@@ -318,6 +332,16 @@ func buildLiveCollectors(kubeconfig, context, prometheusURL, gitRepo, lokiURL st
 	return collectors, client, clusterID, nil
 }
 
+// certPercentOf returns the setting for certificates that the collectors use.
+func certPercentOf(cs []collect.Collector) int {
+	for _, c := range cs {
+		if k, ok := c.(*k8scollect.Collector); ok {
+			return k.CertPercent()
+		}
+	}
+	return 0
+}
+
 // dynamicOf returns the client for extension APIs that the collectors use.
 func dynamicOf(cs []collect.Collector) dynamic.Interface {
 	for _, c := range cs {
@@ -334,6 +358,7 @@ func newInvestigateCmd() *cobra.Command {
 		since         time.Duration
 		noLogs        bool
 		format        string
+		details       bool
 		kubeconfig    string
 		context       string
 		prometheusURL string
@@ -350,6 +375,7 @@ func newInvestigateCmd() *cobra.Command {
 		Short: "Investigate a resource or incident",
 		Example: `  kubectl investigate pod/checkout-7f84c9
   kubectl investigate deployment/checkout --since=2h
+  kubectl investigate helmrelease/redis -n shop
   kubectl investigate --namespace production --since=30m --prometheus-url=http://localhost:9090`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: gate.wrap(func(cmd *cobra.Command, args []string) error {
@@ -390,7 +416,7 @@ func newInvestigateCmd() *cobra.Command {
 				return err
 			}
 			if format != "text" {
-				return gate.finish(render(cmd.OutOrStdout(), format, res), res)
+				return gate.finish(render(textOut(cmd), format, details, res), res)
 			}
 			// Optional AI synthesis: digest-only, validated, never
 			// authoritative - the engine's verdicts stand alone.
@@ -419,18 +445,19 @@ func newInvestigateCmd() *cobra.Command {
 				if xerr != nil {
 					// Graceful degradation: the deterministic verdict stands
 					// alone; the AI layer is optional.
-					fmt.Fprintln(os.Stderr, "note: AI synthesis unavailable:", xerr)
+					fmt.Fprintln(textErr(cmd), "note: AI synthesis unavailable:", xerr)
 				} else {
 					explanation = exp
 				}
 			}
-			return gate.finish(renderText(cmd.OutOrStdout(), res, explanation), res)
+			return gate.finish(renderReport(textOut(cmd), details, choice.forTerminal(res), explanation), res)
 		}),
 	}
 	cmd.Flags().StringVarP(&namespace, "namespace", "n", "", "kubernetes namespace")
 	cmd.Flags().DurationVar(&since, "since", 30*time.Minute, "investigation window: how far back to look")
 	cmd.Flags().BoolVar(&noLogs, "no-logs", false, "skip container log collection")
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
+	cmd.Flags().BoolVar(&details, "details", false, detailsHelp)
 	gate.register(cmd)
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "path to kubeconfig (default: KUBECONFIG or ~/.kube/config)")
 	cmd.Flags().StringVar(&context, "context", "", "kubeconfig context to use")
@@ -518,7 +545,7 @@ func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, sin
 		}
 		secret := config.FirstNonEmpty(os.Getenv("KUBETECTIVE_WEBHOOK_SECRET"), st.WebhookSecret)
 		if werr := notify.Send(ctx, url, secret, n); werr != nil {
-			fmt.Fprintf(os.Stderr, "note: webhook notification failed: %v\n", werr)
+			fmt.Fprintf(visible{os.Stderr}, "note: webhook notification failed: %v\n", werr)
 		}
 	}
 	return res, nil
@@ -526,8 +553,9 @@ func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, sin
 
 func newReplayCmd() *cobra.Command {
 	var (
-		format string
-		gate   exitGate
+		format  string
+		details bool
+		gate    exitGate
 	)
 	cmd := &cobra.Command{
 		Use:   "replay <incident-id>",
@@ -549,11 +577,17 @@ same result.`,
 			if err != nil {
 				return err
 			}
-			res.Meta.RecordID = args[0]
-			return gate.finish(render(cmd.OutOrStdout(), format, res), res)
+			res.Meta.RecordID, res.Meta.Cluster = args[0], namedCluster(inc.Meta.ClusterID)
+			rerr := render(textOut(cmd), format, details, res)
+			if rerr == nil && format == "text" && res.Meta.Cluster != "" {
+				// The record does not hold the context, so the commands cannot name it.
+				fmt.Fprintf(textOut(cmd), "CLUSTER: %s. The commands above use the current context, so check that it is this one.\n", report.Visible(res.Meta.Cluster))
+			}
+			return gate.finish(rerr, res)
 		}),
 	}
 	cmd.Flags().StringVar(&format, "format", "text", formatHelp)
+	cmd.Flags().BoolVar(&details, "details", false, detailsHelp)
 	gate.register(cmd)
 	return cmd
 }
@@ -598,9 +632,9 @@ While you write an analyzer, run only its scenarios and look at the evidence:
 				return err
 			}
 			if verbose {
-				renderEvidence(cmd.OutOrStdout(), suite)
+				renderEvidence(textOut(cmd), suite)
 			}
-			return renderBenchmark(suite, adopt)
+			return renderBenchmark(textOut(cmd), suite, adopt)
 		},
 	}
 	cmd.Flags().StringVar(&scenariosDir, "scenarios", "scenarios", "directory containing benchmark scenarios")
@@ -665,7 +699,8 @@ Exits 1 when anything is broken; warnings never fail the command.
 					return diag.Access(ctx, client, config.FirstNonEmpty(namespace, choice.homeNamespace()))
 				},
 			})
-			return renderDoctor(&rep)
+			choice.inReport(&rep)
+			return renderDoctorReport(textOut(cmd), &rep)
 		},
 	}
 	cmd.Flags().StringVar(&kubeconfig, "kubeconfig", "", "kubeconfig path to check (default: KUBECONFIG or ~/.kube/config)")
@@ -683,7 +718,7 @@ func newVersionCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if short || format == "" {
-				fmt.Fprintln(cmd.OutOrStdout(), engine.Version)
+				fmt.Fprintln(textOut(cmd), engine.Version)
 				return nil
 			}
 			if format != "json" {

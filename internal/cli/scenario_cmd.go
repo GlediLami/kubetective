@@ -78,7 +78,7 @@ gets wrong is worth more to the suite than one it gets right.
   kubetective scenario new ./record.jsonl --name cert-expiry --dir scenarios`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			w := cmd.OutOrStdout()
+			w := textOut(cmd)
 			src := args[0]
 
 			store := record.NewDefaultStore()
@@ -240,6 +240,9 @@ func scenarioDraft(name, description string, res *api.InvestigationResult, s *be
 	p("\n")
 	p("ground_truth:\n")
 	p("  root_cause: \"TODO: the real root cause, in a sentence\"\n")
+	// The answer of the engine is not offered. A copied one tests nothing.
+	p("  # who has to act: workload, cluster-setup, platform, unclear, or none when nothing is wrong\n")
+	p("  # who: TODO\n")
 
 	if s.BaselineCategory == "-" {
 		p("  # The engine reached no hypothesis. If that is correct, this is a\n")

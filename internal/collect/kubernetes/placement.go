@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,10 +41,12 @@ type nodeList struct {
 func (c *run) allNodes(ctx context.Context) ([]corev1.Node, bool) {
 	if c.nodes == nil {
 		l := &nodeList{}
-		list, err := c.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: nodeCap})
+		list, err := collect.List(ctx, "nodes", func() (*corev1.NodeList, error) {
+			return c.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: nodeCap})
+		})
 		c.unread(err, "nodes", "")
 		if err == nil && list.Continue == "" {
-			l.items, l.ok = list.Items, true
+			l.items, l.ok = slices.Clone(list.Items), true // the list can be shared
 			sort.Slice(l.items, func(i, j int) bool { return l.items[i].Name < l.items[j].Name })
 		}
 		c.nodes = l
@@ -114,6 +117,8 @@ func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res mod
 	var cordoned []string
 	var open []*corev1.Node
 	taints := map[string]int{}
+	var gone []string
+	var down []model.Observation
 	for _, n := range candidates {
 		if n.Spec.Unschedulable && !tolerates(pod, &corev1.Taint{Key: corev1.TaintNodeUnschedulable, Effect: corev1.TaintEffectNoSchedule}) {
 			cordoned = append(cordoned, n.Name)
@@ -121,6 +126,11 @@ func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res mod
 		}
 		if t := untolerated(pod, n); t != "" {
 			taints[t]++
+			// The taint only stands for the state of the node. That state is the cause.
+			if notReporting(t) {
+				gone = append(gone, n.Name)
+				down = append(down, nodeObservations(n, ref)...)
+			}
 			continue
 		}
 		open = append(open, n)
@@ -128,6 +138,12 @@ func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res mod
 	payload["open"], payload["cordoned"] = len(open), len(cordoned)
 	if len(cordoned) > 0 {
 		payload["cordoned_nodes"] = firstNames(cordoned)
+	}
+	if len(open) > 0 {
+		down = nil // another node would do
+	}
+	if len(gone) > 0 {
+		payload["down_nodes"] = firstNames(gone)
 	}
 	if len(taints) > 0 {
 		var list []map[string]any
@@ -165,7 +181,11 @@ func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res mod
 			payload["taken_ports"] = names
 		}
 	}
-	return emit(payload)
+	return append(emit(payload), down...)
+}
+
+func notReporting(taint string) bool {
+	return strings.HasPrefix(taint, corev1.TaintNodeUnreachable) || strings.HasPrefix(taint, corev1.TaintNodeNotReady)
 }
 
 // extended reports a device such as nvidia.com/gpu, which a device plugin offers.
@@ -380,7 +400,9 @@ func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.O
 	}
 	budgets, ok := c.budgets[pod.Namespace]
 	if !ok {
-		if list, err := c.client.PolicyV1().PodDisruptionBudgets(pod.Namespace).List(ctx, metav1.ListOptions{}); err == nil {
+		if list, err := collect.List(ctx, "poddisruptionbudgets/"+pod.Namespace, func() (*policyv1.PodDisruptionBudgetList, error) {
+			return c.client.PolicyV1().PodDisruptionBudgets(pod.Namespace).List(ctx, metav1.ListOptions{})
+		}); err == nil {
 			budgets = list.Items
 		} else if c.cordoned(ctx, pod.Spec.NodeName) { // a budget matters for nothing else
 			c.unread(err, "poddisruptionbudgets", pod.Namespace)
