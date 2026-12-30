@@ -186,7 +186,8 @@ evidence-backed explanation. Deterministic first, AI second.
 Install as a kubectl plugin (binary named kubectl-investigate) and run:
 
   kubectl investigate pod/checkout-7f84c9
-  kubectl investigate deployment/checkout --since=2h`,
+  kubectl investigate deployment/checkout --since=2h
+  kubectl investigate helmrelease/redis -n shop`,
 		SilenceUsage:  true,
 		SilenceErrors: true, // Execute() prints the error exactly once
 	}
@@ -353,6 +354,7 @@ func newInvestigateCmd() *cobra.Command {
 		Short: "Investigate a resource or incident",
 		Example: `  kubectl investigate pod/checkout-7f84c9
   kubectl investigate deployment/checkout --since=2h
+  kubectl investigate helmrelease/redis -n shop
   kubectl investigate --namespace production --since=30m --prometheus-url=http://localhost:9090`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: gate.wrap(func(cmd *cobra.Command, args []string) error {

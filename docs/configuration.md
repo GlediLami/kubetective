@@ -69,6 +69,8 @@ rules: ~/code/kubetective-rules # your own rules, a file or a directory, see rul
 #   base_url: https://kubetective.example.com # web console, for links in answers
 #   # token, slack_signing_secret, slack_token and pagerduty_token work here
 #   # too. Prefer the environment variables for them.
+# scan:                            # custom resources in a scan, see below
+#   grace: 10m
 llm:
   provider: openai      # or ollama, vllm, llama.cpp
   model: gpt-4o-mini
@@ -88,6 +90,32 @@ clusters:
     namespace: drone
     cluster_id: drone-eu
 ```
+
+### Custom resources in a scan
+
+A scan reports [custom resources](guide.md#custom-resources) whose conditions say that they are
+not ready. This is how to change what counts:
+
+```yaml
+scan:
+  grace: 15m # how long an object may be not ready, 10m by default
+  conditions:
+    ContinuousArchiving: "False" # one more type, for every kind
+    Synced: ignore               # never look at this type
+    Bucket/Ready: ignore         # only for the kind Bucket
+  ignore_kinds: # these are not read at all
+    - backups.velero.io
+    - "*.example.com"
+```
+
+- `conditions` adds to the default list. The value is the status that is a problem: `"True"`,
+  `"False"` or `ignore`. An entry for one kind wins over one for every kind.
+- `ignore_kinds` has names as `kubectl api-resources` shows them, plural and group. `*` stands for
+  any part.
+- A profile under `clusters` can have its own `scan`. Its `conditions` are added to the ones at
+  the top. Its `ignore_kinds` replace them.
+- `scan`, `serve` and `mcp` use these settings. A value that means nothing stops them with an
+  error.
 
 Precedence is CLI flag > environment variable > per-context profile
 > top-level `kubetective.yaml` > default.

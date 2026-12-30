@@ -67,6 +67,10 @@ Supported targets are `pod/<name>`, `deployment/<name>`, `statefulset/<name>`,
 `ingress/<name>`, `httproute/<name>`, `gateway/<name>` and `namespace/<name>`. Prefer a
 deployment or a service. Job and CronJob need version 1.3.0, the three route kinds 1.4.0.
 
+From version 1.7.0 on, `kustomization/<name>`, `helmrelease/<name>` and `application/<name>` say
+why an update of Flux or Argo CD did not go in. A scan item with the `type` `custom-resource`
+cannot be investigated. Look at it with `kubectl describe`.
+
 ```sh
 kubetective investigate deployment/<name> -n <namespace> --since=30m --format=json
 ```

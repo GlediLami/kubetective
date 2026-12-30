@@ -51,6 +51,19 @@ The `scan` tool of the MCP server returns the same.
 | `notice` | Set when all namespaces were asked for and only one could be read. A sentence for people |
 | `unchecked` | Kinds that could not be read. The account of the server may not read them, or the API server gave an error |
 | `not_covered` | Areas that no scan looks at. Always there |
+| `notes` | Sentences for people about what is no problem, such as suspended updates |
+| `custom_resources` | How many kinds and objects of [custom resources](guide.md#custom-resources) were read. `not_allowed` lists the kinds that the account may not read, `limits` what stopped the reading early |
+
+Each item has a `type`:
+
+| `type` | What it is |
+|---|---|
+| `workload` | A broken workload |
+| `update` | A [failed update](guide.md#failed-updates) of Flux or Argo CD. `affects` lists what waits for it |
+| `custom-resource` | Custom resources of one kind with the same reason. `objects` has the kind, the condition, the reason, the count and up to five examples. `target` is the one that broke first |
+
+`since` is when an update or a custom resource began to fail. `also_failing` lists updates and
+custom resources that fail because of the item. They have no item of their own.
 
 If not even one namespace can be read, the scan is an error that says what to do.
 

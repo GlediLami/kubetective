@@ -250,7 +250,7 @@ paths:
                       additionalProperties: true
                       required: [type, target]
                       properties:
-                        type: { type: string, enum: [workload, update, custom-resource], description: A broken workload, a failed update of Flux or Argo CD, or custom resources that are not ready. }
+                        type: { type: string, enum: [workload, update, custom-resource], description: 'A broken workload, a failed update of Flux or Argo CD, or custom resources that are not ready.' }
                         target: { type: object, properties: { kind: { type: string }, namespace: { type: string }, name: { type: string } }, description: What to investigate. For custom resources the one that broke first. }
                         who: { $ref: '#/components/schemas/Who' }
                         since: { type: string, format: date-time, description: When an update or a custom resource began to fail. Missing when nothing says so. }

@@ -53,11 +53,14 @@ Access to one namespace is enough. `scan` then covers that namespace and says so
 
 ## What it does
 
-- **Finds the cause.** 33 analyzers for crashes, memory, images, probes, scheduling, GPUs,
+- **Finds the cause.** 34 analyzers for crashes, memory, images, probes, scheduling, GPUs,
   storage, nodes, rollouts, autoscalers, services, certificates, network policies and the
   custom resources of operators.
 - **Finds the change.** It reads commits from Git, Flux and Argo CD, and what the last rollout
   changed.
+- **Finds what failed silently.** `scan` also lists [updates](docs/guide.md#failed-updates) of
+  Flux and Argo CD that did not go in while the old pods still run, and
+  [custom resources](docs/guide.md#custom-resources) that are not ready.
 - **Says who acts.** The owner of the workload, whoever set the rules of the cluster, or the
   team that runs it. If the facts do not settle it, the answer is
   [unclear](docs/guide.md#who-acts).

@@ -73,7 +73,9 @@ rules:
     verbs: ["list"]
   # Custom resources, such as a database or an external secret, that a broken
   # pod waits for. Add the API groups of your operators here. Without them the
-  # pod is still diagnosed, only not the resource behind it.
+  # pod is still diagnosed, only not the resource behind it. A scan also looks for
+  # custom resources that are not ready. rbac-custom-resources.yaml is an example
+  # with common operators.
   # - apiGroups: ["external-secrets.io"]
   #   resources: ["externalsecrets"]
   #   verbs: ["list"]
