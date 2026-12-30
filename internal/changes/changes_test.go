@@ -142,6 +142,86 @@ func TestVersionsOfWorkloads(t *testing.T) {
 	}
 }
 
+// revision is a ControllerRevision of a StatefulSet or DaemonSet.
+func revision(kind, owner string, n int64, age time.Duration, image string, edits ...metav1.ManagedFieldsEntry) *appsv1.ControllerRevision {
+	yes := true
+	m := meta(owner+"-"+strings.ReplaceAll(image, ":", "-"), age, edits...)
+	m.OwnerReferences = []metav1.OwnerReference{{Kind: kind, Name: owner, Controller: &yes}}
+	raw, _ := json.Marshal(map[string]any{"spec": map[string]any{"template": template(image)}})
+	return &appsv1.ControllerRevision{ObjectMeta: m, Revision: n, Data: runtime.RawExtension{Raw: raw}}
+}
+
+func undated(r *Result) string {
+	var out []string
+	for _, u := range r.Undated {
+		out = append(out, u.Object+" "+u.says())
+	}
+	return strings.Join(out, "\n")
+}
+
+// A rollback of a StatefulSet or DaemonSet takes an old ControllerRevision again.
+func TestRollbackWithoutAnEvent(t *testing.T) {
+	const controller = "kube-controller-manager"
+	db := func(name string, edits ...metav1.ManagedFieldsEntry) *appsv1.StatefulSet {
+		return &appsv1.StatefulSet{ObjectMeta: meta(name, 48*time.Hour, edits...)}
+	}
+	agent := func(name string) *appsv1.DaemonSet { return &appsv1.DaemonSet{ObjectMeta: meta(name, 48*time.Hour)} }
+	c := fake.NewSimpleClientset(
+		// The controller wrote the new number into the old revision.
+		db("db", edit("kubectl", "", 25*time.Minute)), revision("StatefulSet", "db", 3, 48*time.Hour, "db:1", edit(controller, "", 25*time.Minute)), revision("StatefulSet", "db", 2, 24*time.Hour, "db:2"),
+		// Nothing says when.
+		agent("agent"), revision("DaemonSet", "agent", 7, 48*time.Hour, "agent:1"), revision("DaemonSet", "agent", 6, 24*time.Hour, "agent:2"),
+		// It was before the window.
+		agent("old"), revision("DaemonSet", "old", 3, 48*time.Hour, "old:1", edit(controller, "", 10*time.Hour)), revision("DaemonSet", "old", 2, 24*time.Hour, "old:2"),
+		// This one went forward, and its controller also wrote to it later.
+		db("fine"), revision("StatefulSet", "fine", 1, 48*time.Hour, "fine:1"), revision("StatefulSet", "fine", 2, 24*time.Hour, "fine:2", edit(controller, "", 25*time.Minute)),
+		// The event of a Deployment is gone. A later scaling also writes to its ReplicaSet.
+		deployment("web", 48*time.Hour), withEdit(replicaSet("web", "web-a", 3, 48*time.Hour, template("web:1")), edit(controller, "", 40*time.Minute)), replicaSet("web", "web-b", 2, 24*time.Hour, template("web:2")),
+		deployment("done", 48*time.Hour), withEdit(replicaSet("done", "done-a", 3, 48*time.Hour, template("done:1")), edit(controller, "", 9*time.Hour)), replicaSet("done", "done-b", 2, 24*time.Hour, template("done:2")),
+	)
+	r := list(t, c, Options{})
+	check(t, lines(r), `
+11:35 statefulset/prod/db hint: went back to an older version, now revision 3: image of app: db:2 to db:1. The time is that of the last write to this version, so it was then or before (by kubectl)`)
+	check(t, undated(r), `
+daemonset/prod/agent went back to an older version, now revision 7: image of app: agent:2 to agent:1. When is not known, only that it was after 2026-09-30 12:00 UTC
+deployment/prod/web went back to an older version, now revision 3: image of app: web:2 to web:1. When is not known, only that it was after 2026-09-30 12:00 UTC and not after 2026-10-01 11:20 UTC`)
+	if r.Total != 1 {
+		t.Errorf("total %d", r.Total)
+	}
+	var text, md strings.Builder
+	r.Text(&text)
+	r.Markdown(&md, func(s string) string { return s })
+	for _, out := range []string{text.String(), md.String()} {
+		if i, j := strings.Index(out, "statefulset/prod/db"), strings.Index(out, "daemonset/prod/agent"); i < 0 || j < i || !strings.Contains(out[i:j], "the time is not known") {
+			t.Errorf("the rollback without a time is not apart:\n%s", out)
+		}
+	}
+	// The newest other version was made after this window, and so was the rollback.
+	if r = list(t, c, Options{Around: testNow.Add(-40 * time.Hour)}); len(r.Undated) > 0 || r.Total > 0 {
+		t.Errorf("before the rollbacks: %v %v", r.Undated, r.Changes)
+	}
+	// After this window something wrote to the version, so it was then or in the window.
+	r = list(t, c, Options{Around: testNow.Add(-2 * time.Hour), Since: 30 * time.Minute})
+	if got := undated(r); r.Total > 0 || strings.Count(got, "\n") != 2 || !strings.Contains(got, "statefulset/prod/db") {
+		t.Errorf("in between: %v\n%s", r.Changes, got)
+	}
+}
+
+func withEdit(rs *appsv1.ReplicaSet, e metav1.ManagedFieldsEntry) *appsv1.ReplicaSet {
+	rs.ManagedFields = append(rs.ManagedFields, e)
+	return rs
+}
+
+// A version of the window that is in use again has the number of its second time.
+func TestVersionThatWasUsedAgain(t *testing.T) {
+	c := fake.NewSimpleClientset(&appsv1.StatefulSet{ObjectMeta: meta("db", 48*time.Hour)}, revision("StatefulSet", "db", 1, 48*time.Hour, "db:1"),
+		revision("StatefulSet", "db", 4, 90*time.Minute, "db:2", edit("kube-controller-manager", "", 10*time.Minute)), revision("StatefulSet", "db", 3, 30*time.Minute, "db:3"))
+	check(t, lines(list(t, c, Options{})), `
+11:50 statefulset/prod/db hint: went back to an older version, now revision 4: image of app: db:3 to db:2. The time is that of the last write to this version, so it was then or before
+11:30 statefulset/prod/db new version, revision 3: image of app: db:2 to db:3
+10:30 statefulset/prod/db new version, which was used again later: image of app: db:1 to db:2`)
+}
+
 func TestRollbackAndScaling(t *testing.T) {
 	hpa := &autoscalingv2.HorizontalPodAutoscaler{ObjectMeta: meta("api", 48*time.Hour),
 		Spec:   autoscalingv2.HorizontalPodAutoscalerSpec{MaxReplicas: 9, ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{Kind: "Deployment", Name: "api"}},

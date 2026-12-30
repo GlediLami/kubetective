@@ -56,6 +56,7 @@ const (
 	// maxObjects is how many objects of one kind are read.
 	maxObjects = 20000
 	maxText    = 400
+	maxUndated = 50
 )
 
 // NotVisible are the holes in every list.
@@ -65,6 +66,11 @@ var NotVisible = []string{
 	"an update that leaves no new version, no event and no time is invisible, and so is an earlier one when the same manager changed the object again",
 	"a deletion is only seen when an event names it",
 	"Helm releases without Flux or Argo CD are not named, only the new versions of their workloads",
+	"a workload keeps only its last versions, and Flux and Argo CD keep only their last syncs, so older ones can be missing",
+	"a rollback is only seen while its version is in use, not when a newer version followed",
+	"between two versions, images, CPU and memory, variables, commands, probes, ports, volumes, container security, scheduling rules and the service account are compared. Other fields are not named",
+	"of a node, only joining, leaving and cordons are read, not its labels, its other taints or its version",
+	"other kinds are not read, such as Services, Ingresses, Jobs, CronJobs, PodDisruptionBudgets, RBAC, volumes, limit ranges, admission policies and namespaces",
 }
 
 // Change is one line of the list.
@@ -78,6 +84,16 @@ type Change struct {
 	Source string `json:"source"`
 	// Hint is set when the time or the kind of change is not certain.
 	Hint bool `json:"hint,omitempty"`
+}
+
+// Undated is a change whose time is not known. It is not one of the changes, and
+// it can be older than the window.
+type Undated struct {
+	Object string `json:"object"`
+	Text   string `json:"text"`
+	// After and Before are the limits that are known.
+	After  *time.Time `json:"after,omitempty"`
+	Before *time.Time `json:"before,omitempty"`
 }
 
 // Options configure a list.
@@ -106,6 +122,8 @@ type Result struct {
 	Offset    int        `json:"offset"`
 	// Next is the cursor for the next page, or empty.
 	Next string `json:"next,omitempty"`
+	// Undated is the same on every page.
+	Undated []Undated `json:"undated,omitempty"`
 	// Notice is set when only one namespace was read against the wish.
 	Notice string `json:"notice,omitempty"`
 	// Unchecked are kinds that could not be read, Limits those that were too many.
@@ -151,6 +169,7 @@ func List(ctx context.Context, client kubernetes.Interface, opt Options) (*Resul
 		}
 		return cmp.Or(c, cmp.Compare(a.Object, b.Object), cmp.Compare(a.Text, b.Text))
 	})
+	r.sortUndated()
 	r.res.Total = len(r.list)
 	r.res.Offset = min(cur.Offset, len(r.list))
 	end := min(r.res.Offset+opt.Limit, len(r.list))
@@ -160,6 +179,15 @@ func List(ctx context.Context, client kubernetes.Interface, opt Options) (*Resul
 		r.res.Next = cur.String()
 	}
 	return r.res, nil
+}
+
+func (r *run) sortUndated() {
+	list := r.res.Undated
+	slices.SortFunc(list, func(a, b Undated) int { return cmp.Compare(a.Object, b.Object) })
+	if len(list) > maxUndated {
+		r.res.Limits = append(r.res.Limits, fmt.Sprintf("%d of %d changes without a time are named", maxUndated, len(list)))
+		r.res.Undated = list[:maxUndated]
+	}
 }
 
 func (r *run) collect(ctx context.Context) error {

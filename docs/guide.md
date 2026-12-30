@@ -429,7 +429,7 @@ KubeTective never reads Secrets.
 
 ```
 $ kubetective changes
-6 change(s) in the cluster from 2026-10-01 09:00 to 2026-10-01 12:00 UTC, newest first
+7 change(s) in the cluster from 2026-10-01 09:00 to 2026-10-01 12:00 UTC, newest first
 This is a list and no verdict. A change before a failure is not always its cause.
 
 10-01 11:46  node/node-1
@@ -442,8 +442,14 @@ This is a list and no verdict. A change before a failure is not always its cause
              synced revision 9f2c1a7d
 10-01 11:30  deployment/prod/web
              new version, revision 3: image of app: registry.example.com/web:2 to registry.example.com/web:3, env DB_URL of app (by argocd-controller)
+10-01 11:05  statefulset/prod/db
+             hint: went back to an older version, now revision 3: image of app: db:16.5 to db:16.4. The time is that of the last write to this version, so it was then or before (by kubectl)
 10-01 10:25  validatingwebhookconfiguration/policy
              hint: edited, and what changed is not recorded (by cainjector)
+
+changes that may belong here, but the time is not known:
+  - daemonset/prod/agent
+    went back to an older version, now revision 7: image of app: agent:1.9 to agent:1.8. When is not known, only that it was after 2026-09-30 12:00 UTC
 
 what this list cannot show:
   - events live about one hour, so scaling by hand, cordons and deletions before that can be missing
@@ -451,6 +457,11 @@ what this list cannot show:
   - an update that leaves no new version, no event and no time is invisible, and so is an earlier one when the same manager changed the object again
   - a deletion is only seen when an event names it
   - Helm releases without Flux or Argo CD are not named, only the new versions of their workloads
+  - a workload keeps only its last versions, and Flux and Argo CD keep only their last syncs, so older ones can be missing
+  - a rollback is only seen while its version is in use, not when a newer version followed
+  - between two versions, images, CPU and memory, variables, commands, probes, ports, volumes, container security, scheduling rules and the service account are compared. Other fields are not named
+  - of a node, only joining, leaving and cordons are read, not its labels, its other taints or its version
+  - other kinds are not read, such as Services, Ingresses, Jobs, CronJobs, PodDisruptionBudgets, RBAC, volumes, limit ranges, admission policies and namespaces
 ```
 
 `--since=24h` looks further back, up to 30 days. `-n prod` lists one namespace. `--around=11:36 --since=3m`
@@ -472,6 +483,7 @@ This is a list and no verdict. A change before a failure is not always its cause
 |---|---|
 | New versions of Deployments, StatefulSets and DaemonSets, and what differs | ReplicaSets and ControllerRevisions. A variable is named without its value |
 | A Deployment that went back to an old version | The scale event, because the old ReplicaSet keeps its age |
+| A StatefulSet or DaemonSet that went back to an old version | The ControllerRevision in use is older than the one before it. The time is that of the last write to it |
 | Syncs of Flux and Argo CD | Their status. The revision is there only when it is certain |
 | Scaling | Events, and the last scale time of a HorizontalPodAutoscaler |
 | Nodes that joined, left or were cordoned | Creation time, events and the time of the taint |
@@ -480,6 +492,8 @@ This is a list and no verdict. A change before a failure is not always its cause
 
 - **A hint** is not certain. Kubernetes keeps the last time at which each field manager changed an
   object, and not what changed. `by` is that manager. It is a tool, and seldom a person.
+- **A rollback without a time** is not in the list of changes. It comes below it, with the limits that
+  are known. It can be older than the window. One that is certainly outside of the window is left out.
 - Nodes, webhooks and custom resource definitions belong to the whole cluster. A list of one
   namespace does not have them.
 - All times are UTC. `--around` also takes `"2026-10-01 11:36"` or a time with a zone.

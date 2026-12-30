@@ -178,7 +178,7 @@ func (m *MCPServer) tools() []toolSpec {
 		{Name: "changes", Annotations: readOnly("List recent changes", true),
 			Description: "List what changed in the cluster or a namespace: new versions with what differs, syncs of Flux and Argo CD, scaling, nodes, webhooks, network policies, quotas and CRDs. " +
 				"Use it to answer what changed before a failure. Use investigate for the cause. This is a list and no verdict, so do not call a change the cause because of its time. " +
-				"hint marks what is not certain. not_visible and unchecked say what is missing: tell the user when the list is empty. " +
+				"hint marks what is not certain, undated has rollbacks without a known time. not_visible and unchecked say what is missing: tell the user. " +
 				"Pass next as page for more. Reads the live cluster, changes nothing, and never reads values of ConfigMaps or Secrets.",
 			InputSchema: object(map[string]any{
 				"namespace": str("Only this namespace, e.g. prod. Default: the whole cluster, with nodes, webhooks and CRDs."),

@@ -396,6 +396,17 @@ paths:
                         by: { type: string, description: 'The field manager. It is a tool, and seldom a person.' }
                         source: { type: string, enum: [creation-time, event, status, managed-fields], description: Where the time comes from. }
                         hint: { type: boolean, description: True when the time or the kind of change is not certain. }
+                  undated:
+                    type: array
+                    description: 'Rollbacks that can be in the window, but whose time is not known. They are not in `changes` and not in `total`. Every page has the same ones, 50 at most.'
+                    items:
+                      type: object
+                      required: [object, text]
+                      properties:
+                        object: { type: string, description: As kind/namespace/name. }
+                        text: { type: string }
+                        after: { type: string, format: date-time, description: It was after this time. }
+                        before: { type: string, format: date-time, description: 'It was not after this time. Missing when nothing says it.' }
                   notice: { type: string, description: Set when only one namespace could be read. }
                   unchecked: { type: array, items: { type: string }, description: Kinds that could not be read. }
                   limits: { type: array, items: { type: string }, description: Kinds with more objects than were read. }

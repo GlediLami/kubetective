@@ -33,6 +33,19 @@ func (c Change) says() string {
 	return s
 }
 
+const undatedHead = "changes that may belong here, but the time is not known:"
+
+func (u Undated) says() string {
+	s := u.Text + ". When is not known"
+	if u.After != nil {
+		s += ", only that it was after " + u.After.Format(stamp) + " UTC"
+	}
+	if u.Before != nil {
+		s += " and not after " + u.Before.Format(stamp) + " UTC"
+	}
+	return s
+}
+
 // notes say what the list could not see.
 func (r *Result) notes() []string {
 	var out []string
@@ -76,6 +89,13 @@ func (r *Result) Text(w io.Writer) {
 		mark()
 	}
 	fmt.Fprintln(w)
+	if len(r.Undated) > 0 {
+		fmt.Fprintln(w, undatedHead)
+		for _, u := range r.Undated {
+			fmt.Fprintf(w, "  - %s\n    %s\n", u.Object, u.says())
+		}
+		fmt.Fprintln(w)
+	}
 	for _, n := range r.notes() {
 		fmt.Fprintln(w, n)
 	}
@@ -98,6 +118,13 @@ func (r *Result) Markdown(w io.Writer, esc func(string) string) {
 		fmt.Fprintf(w, "| %s | %s | %s | %s |\n", c.At.Format(time.DateTime), esc(c.Object), esc(c.says()), c.Source)
 	}
 	fmt.Fprintln(w)
+	if len(r.Undated) > 0 {
+		fmt.Fprintf(w, "C%s\n\n", undatedHead[1:])
+		for _, u := range r.Undated {
+			fmt.Fprintf(w, "- %s: %s\n", esc(u.Object), esc(u.says()))
+		}
+		fmt.Fprintln(w)
+	}
 	for _, n := range r.notes() {
 		fmt.Fprintf(w, "%s\n\n", esc(n))
 	}

@@ -87,6 +87,7 @@ The MCP tool `changes` returns the same.
 | `source` | Where the time comes from: `creation-time`, `event`, `status` or `managed-fields` |
 | `hint` | True when the time or the kind of change is not certain |
 | `total`, `offset`, `next` | How many there are, where this page starts, and the value of `page` for the next one |
+| `undated` | Rollbacks that can be in the window, but whose time is not known. Each has `object`, `text`, and maybe the limits `after` and `before`. They are not in `changes` and not in `total` |
 | `not_visible` | What no list can show. Always there |
 | `unchecked`, `limits`, `notice` | Kinds that could not be read, kinds with too many objects, and a sentence when only one namespace was read |
 

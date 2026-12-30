@@ -757,8 +757,10 @@ function drawChangeList() {
         h("tbody", {}, r.changes.map((c) => { const [kind, ...name] = c.object.split("/");
           return h("tr", {}, h("td", {}, day.format(new Date(c.at))), h("td", { class: "what" }, h("strong", {}, name.at(-1)), h("br"), h("span", { class: "row-age" }, name.length > 1 ? `${kind} in ${name[0]}` : kind)),
             h("td", { class: "say" }, upper(c.text), c.hint ? h("div", { class: "row-age" }, "A hint, not certain.") : null), h("td", {}, c.by || "")); }))));
+      const undated = r.undated?.length ? part("Time not known", "They may belong here, or be older", h("ul", {}, r.undated.map((u) => { const limits = [u.after && `after ${day.format(new Date(u.after))}`, u.before && `not after ${day.format(new Date(u.before))}`].filter(Boolean);
+        return h("li", {}, h("strong", {}, u.object), ` ${u.text}.`, limits.length ? h("div", { class: "row-age" }, `It was ${limits.join(" and ")}.`) : null); }))) : null;
       out.replaceChildren(...[r.total ? part(count(r.total, "change"), `${r.offset + 1} to ${r.offset + r.changes.length}, ${r.order === "newest-first" ? "newest first" : "oldest first"}`, table) : note("No change was found", h("p", {}, "That does not mean that nothing changed. The list below says what it cannot show.")),
-        next, ...gaps, h("p", {}, "What this list cannot show:"), h("ul", {}, r.not_visible.map((s) => h("li", {}, `${upper(s)}.`)))].filter(Boolean));
+        next, undated, ...gaps, h("p", {}, "What this list cannot show:"), h("ul", {}, r.not_visible.map((s) => h("li", {}, `${upper(s)}.`)))].filter(Boolean));
     } catch (e) { out.replaceChildren(note("The list did not finish", h("p", {}, e.message))); }
     btn.disabled = false; btn.textContent = "List changes";
   };

@@ -19,6 +19,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect/manifest"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/redact"
 )
 
 const (
@@ -63,6 +64,7 @@ func (r *run) deployments(ctx context.Context) (*workloads, error) {
 type version struct {
 	name     string
 	created  time.Time
+	written  time.Time // the last write to the object, if it says one
 	revision int64
 	template *corev1.PodTemplateSpec
 }
@@ -90,6 +92,22 @@ func (h *history) put(r *run, v version) {
 	}
 }
 
+// again reports a rollback: the version in use is older than one with a lower
+// number. A rollback takes the old object and gives it a new number.
+func (h *history) again() bool {
+	return h.newest != nil && h.second != nil && h.newest.created.Before(h.second.created)
+}
+
+func lastWrite(o metav1.Object) time.Time {
+	var last time.Time
+	for _, f := range o.GetManagedFields() {
+		if f.Time != nil && f.Subresource != "status" && f.Time.After(last) {
+			last = f.Time.Time
+		}
+	}
+	return last
+}
+
 // versions adds the rollouts of a workload, and returns the time of the last one.
 func (r *run) versions(object string, h *history, meta *metav1.ObjectMeta) time.Time {
 	slices.SortFunc(h.fresh, func(a, b version) int { return a.created.Compare(b.created) })
@@ -99,6 +117,9 @@ func (r *run) versions(object string, h *history, meta *metav1.ObjectMeta) time.
 		v := &h.fresh[i]
 		c := Change{At: v.created, Kind: KindRollout, Object: object, Source: FromCreation}
 		c.Text = fmt.Sprintf("new version, revision %d", v.revision)
+		if h.again() && v.name == h.newest.name {
+			c.Text = "new version, which was used again later" // the number is from then
+		}
 		switch {
 		case prev != nil:
 			if s := diffText(prev.template, v.template); s != "" {
@@ -165,7 +186,7 @@ func (r *run) rollouts(ctx context.Context, deps *workloads, ev *events) {
 		if all[k] == nil {
 			all[k] = &history{}
 		}
-		all[k].put(r, version{name: rs.Name, created: rs.CreationTimestamp.Time, revision: n, template: rs.Spec.Template.DeepCopy()})
+		all[k].put(r, version{name: rs.Name, created: rs.CreationTimestamp.Time, written: lastWrite(rs), revision: n, template: rs.Spec.Template.DeepCopy()})
 	})
 	ev.rolled = map[string][]time.Time{}
 	for k, h := range all {
@@ -195,21 +216,61 @@ func (r *run) created(kind string, m *metav1.ObjectMeta) {
 // wentBack finds a rollback. It takes an old ReplicaSet again, which keeps its
 // creation time, so only the scale event tells when.
 func (r *run) wentBack(object string, h *history, scaled []scaling) time.Time {
-	if h.newest == nil || h.second == nil || !h.newest.created.Before(h.second.created) {
+	if !h.again() {
 		return time.Time{}
 	}
 	for _, s := range scaled {
 		if s.set != h.newest.name || !s.up || s.from > 0 || !s.at.After(h.second.created) {
 			continue
 		}
-		text := fmt.Sprintf("went back to an older version, now revision %d", h.newest.revision)
-		if d := diffText(h.second.template, h.newest.template); d != "" {
-			text += ": " + d
-		}
-		r.add(Change{At: s.at, Kind: KindRollout, Object: object, Text: text, Source: FromEvent})
+		r.add(Change{At: s.at, Kind: KindRollout, Object: object, Text: h.wentBack(), Source: FromEvent})
 		return s.at
 	}
+	// The controller writes to the ReplicaSet at every scaling, so its last write
+	// is only the latest time that is possible.
+	r.undated(object, h)
 	return time.Time{}
+}
+
+func (h *history) wentBack() string {
+	text := fmt.Sprintf("went back to an older version, now revision %d", h.newest.revision)
+	if d := diffText(h.second.template, h.newest.template); d != "" {
+		text += ": " + d
+	}
+	return text
+}
+
+// undated names a rollback that can be in the window, and whose time is not known.
+func (r *run) undated(object string, h *history) {
+	after, before := h.second.created.UTC(), h.newest.written.UTC()
+	if after.After(r.to) || before.After(after) && before.Before(r.from) {
+		return
+	}
+	u := Undated{Object: object, Text: short(redact.Scrub(h.wentBack())), After: &after}
+	if before.After(after) {
+		u.Before = &before
+	}
+	r.res.Undated = append(r.res.Undated, u)
+}
+
+// reused is wentBack for a ControllerRevision. Its controller writes to it only to
+// give it the new number, or to adopt it.
+func (r *run) reused(object string, h *history, meta *metav1.ObjectMeta) time.Time {
+	if !h.again() {
+		return time.Time{}
+	}
+	at := h.newest.written
+	if !r.in(at) || !at.After(h.second.created) {
+		r.undated(object, h)
+		return time.Time{}
+	}
+	c := Change{At: at, Kind: KindRollout, Object: object, Source: FromManager, Hint: true,
+		Text: h.wentBack() + ". The time is that of the last write to this version, so it was then or before"}
+	if meta != nil {
+		c.By = editor(meta, at)
+	}
+	r.add(c)
+	return at
 }
 
 // revisions lists the new versions of StatefulSets and DaemonSets.
@@ -234,22 +295,23 @@ func (r *run) revisions(ctx context.Context, ev *events) {
 		if all[k] == nil {
 			all[k] = &history{}
 		}
-		all[k].put(r, version{name: cr.Name, created: cr.CreationTimestamp.Time, revision: cr.Revision, template: templateOf(cr)})
+		all[k].put(r, version{name: cr.Name, created: cr.CreationTimestamp.Time, written: lastWrite(cr), revision: cr.Revision, template: templateOf(cr)})
 	})
 	for kind, w := range sets {
 		for k, m := range w.objects {
-			last := time.Time{}
+			var last, back time.Time
 			if h := all[kind+"/"+k]; h != nil {
-				last = r.versions(kind+"/"+k, h, m)
+				last, back = r.versions(kind+"/"+k, h, m), r.reused(kind+"/"+k, h, m)
 				delete(all, kind+"/"+k)
 			}
 			r.created(kind, m)
-			r.edited(KindWorkload, kind, m, last)
+			r.edited(KindWorkload, kind, m, last, back)
 		}
 		ev.there[kind] = w
 	}
 	for object, h := range all {
 		r.versions(object, h, nil)
+		r.reused(object, h, nil)
 	}
 }
 

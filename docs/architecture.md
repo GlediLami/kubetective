@@ -84,11 +84,12 @@ when enough workloads are broken. A comparison never names a cause.
 The adoption gate and the causality discipline (no `CAUSED_BY` claims without
 mechanism, direction, and exclusivity) keep the output honest by construction.
 
-`internal/changes` lists what changed in a time window. It compares ReplicaSets and
-ControllerRevisions with the same `manifest.TemplateDiff` as an investigation, and reads events,
-creation times and `managedFields`. It keeps no history of its own and reaches no verdict. Events are read
-before the objects, so an object that was made in between is not called deleted. The cursor of a page holds the window, so the
-pages belong together.
+`internal/changes` lists what changed in a time window. It compares ReplicaSets and ControllerRevisions with
+the same `manifest.TemplateDiff` as an investigation, and reads events, creation times and `managedFields`. It
+keeps no history of its own and reaches no verdict. A rollback uses an old version object again, so its
+creation time says nothing. Without an event or a write that dates it, it goes to `undated` and not to the
+timeline. Events are read before the objects, so an object that was made in between is not called deleted. The
+cursor of a page holds the window, so the pages belong together.
 
 An alert notification can name many targets. `internal/alertgroup` investigates up to ten of them,
 one after the other, and compares the verdicts with the same `internal/together` as a scan. Whether an

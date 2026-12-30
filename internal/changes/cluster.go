@@ -46,18 +46,20 @@ func (r *run) events(ctx context.Context) *events {
 	}, func(o runtime.Object) {
 		e := o.(*corev1.Event)
 		at := eventTime(e)
-		if !r.in(at) {
-			return
-		}
 		on := e.InvolvedObject
 		k := key(on.Namespace, on.Name)
-		switch {
-		case on.Kind == "Node" && nodeEvents[e.Reason] != "":
-			ev.nodes = append(ev.nodes, e.DeepCopy())
-		case on.Kind == "Deployment" && e.Reason == "ScalingReplicaSet":
+		if on.Kind == "Deployment" && e.Reason == "ScalingReplicaSet" {
+			// Also outside of the window: it dates a rollback.
 			if s, ok := scalingOf(e); ok {
 				ev.scaled[k] = append(ev.scaled[k], s)
 			}
+		}
+		if !r.in(at) {
+			return
+		}
+		switch {
+		case on.Kind == "Node" && nodeEvents[e.Reason] != "":
+			ev.nodes = append(ev.nodes, e.DeepCopy())
 		case on.Kind == "HorizontalPodAutoscaler" && e.Reason == "SuccessfulRescale":
 			ev.rescaled[k] = append(ev.rescaled[k], e.DeepCopy())
 		}
