@@ -244,6 +244,7 @@ too early to say, scan again in some minutes: 1
 | An update that failed and can pass, such as a timeout or a failed health check | 5 minutes |
 | An update that is going in | Until Flux or Argo CD ends it. A sync of Argo CD that waits for something for 30 minutes is a problem |
 | A custom resource that is not ready | 10 minutes, or one hour while it starts |
+| A custom resource whose operator reports an error, such as `Error`, `Failed` or `ReconcileError` | 3 minutes |
 | A pod that is not ready | 1 minute. A workload with a pod that fails already is a problem |
 | A pod whose startup probe still has time, or whose first readiness check is not due yet | Until that time is over |
 | A workload without pods, a load balancer without an address, an autoscaler without readings | A few minutes |
@@ -331,7 +332,8 @@ and KubeTective never reads Secrets. `helm list -A --failed --pending` shows the
 #### Custom resources
 
 Operators write into `status.conditions` whether an object works. A scan lists the custom
-resources and reports the ones that have been not ready for more than 10 minutes. Younger ones are
+resources and reports the ones that have been not ready for more than 10 minutes, or that report an
+error for more than 3 minutes. Younger ones are
 [too early to say](#too-early-to-say).
 
 | Status | Condition types |
