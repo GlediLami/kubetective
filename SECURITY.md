@@ -65,7 +65,7 @@ you can check independently.
 Set the version you are verifying:
 
 ```sh
-VERSION=v1.6.0
+VERSION=v1.6.1
 REPO=GlediLami/kubetective
 IDENTITY="^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/tags/"
 ISSUER="https://token.actions.githubusercontent.com"
