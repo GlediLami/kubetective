@@ -121,7 +121,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			c.For("noendpoints", "0 ready endpoints", weightPods)
 			if why := analyze.OnPurpose(s.obs); why != "" {
 				claim += ". " + why
-				c.For("onpurpose", why, weightPods)
+				c.For(analyze.ZeroKey(analyze.Idle(s.obs)), why, weightPods)
 			}
 			hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatScaledDown))
 			evidence = append(evidence, c.Evidence()...)

@@ -246,6 +246,16 @@ func onPurpose(h *model.Hypothesis) (rule, bool) {
 			Risk:   model.RiskLow,
 			Reason: "the two differ, and nothing shows that this came right before the failure",
 		}},
+		{"controller", rule{
+			Action: "look at the controller named in the cause: its status and events say what it waits for. Do not change spec.suspend of the Job",
+			Risk:   model.RiskLow,
+			Reason: "that controller decides when the Job runs, and it can undo a change made by hand",
+		}},
+		{"idle", rule{
+			Action: "check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobject). Do not scale the workload up by hand",
+			Risk:   model.RiskLow,
+			Reason: "KEDA owns the number of replicas - it goes back to 0 while no trigger is active",
+		}},
 		{"onpurpose", rule{
 			Action: "find out why the controller named in the cause scaled it to 0, and do not scale it up by hand",
 			Risk:   model.RiskLow,

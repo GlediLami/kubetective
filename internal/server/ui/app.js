@@ -686,7 +686,7 @@ function drawScan() {
     try {
       const r = await ask("/v1/scan", { namespace: ns.value.trim() }), items = r.items || [];
       const gaps = [r.notice && `${r.notice[0].toUpperCase()}${r.notice.slice(1)}.`,
-        r.unchecked?.length && `Not checked, because this server could not list them: ${r.unchecked.join(", ")}.`,
+        r.unchecked?.length && `Not checked, because this server could not read them: ${r.unchecked.join(", ")}.`,
         r.not_covered?.length && `A scan never checks: ${r.not_covered.join(", ")}.`].filter(Boolean).map((s) => h("p", {}, s));
       out.replaceChildren(items.length ? part(count(items.length, "broken workload"), `${r.pods_scanned} pods checked${r.skipped ? `, ${r.skipped} more not analyzed` : ""}`, h("div", { class: "scroll" }, h("table", {},
         h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, "Workload"), h("th", {}, "Cause"), h("th", { class: "num" }, "Pods failing"), h("th", { class: "num" }, "Called by"), h("th", { class: "num" }, "Score"), h("th", {}))),

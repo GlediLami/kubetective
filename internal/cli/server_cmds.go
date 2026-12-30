@@ -24,6 +24,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/action"
 	"github.com/GlediLami/kubetective/internal/alert"
 	"github.com/GlediLami/kubetective/internal/collect"
+	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/config"
 	"github.com/GlediLami/kubetective/internal/memory"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -111,6 +112,7 @@ debugging - only enable when you need a profile).`,
 				}
 				live := newEngine(collectors...)
 				rest = &server.REST{Inv: choice.investigator(live), Store: record.NewDefaultStore(), ClusterID: clusterID, Replay: replay}
+				rest.ClusterUID = func(ctx contextPkg.Context) string { return k8scollect.ClusterUID(ctx, client) }
 				rest.Scan = func(ctx contextPkg.Context, namespace string) (any, error) {
 					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: choice.homeNamespace(), Since: 30 * time.Minute})
 				}
@@ -570,7 +572,7 @@ Apply:  --apply <action-id> --yes
 			}
 
 			if applyID == "" {
-				return renderActionPreview(cmd.OutOrStdout(), acts, choice, inc.Meta.ClusterID)
+				return renderActionPreview(cmd.OutOrStdout(), acts, choice, inc.Meta)
 			}
 
 			// Apply path: approval required.
@@ -588,11 +590,12 @@ Apply:  --apply <action-id> --yes
 				return fmt.Errorf("unknown action %q - preview lists the available action ids", applyID)
 			}
 
-			kc, derivedID, err := choice.connect()
+			conn, err := choice.connect()
 			if err != nil {
 				return err
 			}
-			note, err := choice.sameCluster(inc.Meta.ClusterID, derivedID)
+			kc, derivedID := conn.client, conn.id
+			note, err := choice.checkCluster(cmd.Context(), inc.Meta, conn)
 			if err != nil {
 				return fmt.Errorf("nothing was changed: %w", err)
 			}
@@ -640,20 +643,22 @@ Apply:  --apply <action-id> --yes
 
 // renderActionPreview reads the kubeconfig to name the cluster, and contacts
 // nothing.
-func renderActionPreview(w io.Writer, acts []action.Action, choice clusterChoice, recordedOn string) error {
+func renderActionPreview(w io.Writer, acts []action.Action, choice clusterChoice, recorded model.IncidentMeta) error {
 	if len(acts) == 0 {
 		fmt.Fprintln(w, "no remediation actions - the investigation found nothing actionable")
 		return nil
 	}
 	fmt.Fprintln(w, "ACTION PREVIEW (read-only - nothing has been applied)")
 	flags := ""
-	if _, derivedID, err := choice.connect(); err != nil {
+	if conn, err := choice.connect(); err != nil {
 		fmt.Fprintf(w, "  cluster: none (%v)\n\n", err)
 	} else {
-		fmt.Fprintf(w, "  cluster: %s\n", choice.describe(derivedID))
+		fmt.Fprintf(w, "  cluster: %s\n", choice.describe(conn.id))
 		flags = choice.kubectlFlags()
-		if note, err := choice.sameCluster(recordedOn, derivedID); err != nil {
+		if note, err := choice.sameCluster(recorded.ClusterID, conn); err != nil {
 			fmt.Fprintf(w, "  WARNING: --apply will refuse, %v\n", err)
+		} else if note != "" && recorded.ClusterUID != "" {
+			fmt.Fprintln(w, "  --apply will ask this cluster for its UID, and refuse if the incident is from another one")
 		} else if note != "" {
 			fmt.Fprintf(w, "  note: %s\n", note)
 		}

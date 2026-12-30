@@ -254,7 +254,7 @@ paths:
                   unchecked:
                     type: array
                     items: { type: string }
-                    description: Resource kinds that could not be listed, for example because of missing rights.
+                    description: Resource kinds that could not be read, because of missing rights or an error of the API server.
                   namespace: { type: string, description: The namespace that was scanned. Missing when all were. }
                   notice: { type: string, description: Set when the scan covers less than was asked for. One sentence for people. }
                   not_covered:

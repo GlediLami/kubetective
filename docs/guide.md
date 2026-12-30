@@ -60,8 +60,9 @@ a scan never checks: Flux, Argo CD, Helm releases, volume usage, storage systems
 fails when that is not allowed. Use it for a scheduled scan, so that lost rights do not look
 like a quiet cluster.
 
-The last lines of a scan name what it did not check. A kind that your account may not list is
-on a line of its own. The areas that no scan looks at are always there.
+The last lines of a scan name what it did not check. A kind that could not be read is
+on a line of its own, because your account may not read it or because the API server gave an
+error, such as a timeout. The areas that no scan looks at are always there.
 
 `kubetective doctor` asks the API server what your account may read. This changes nothing.
 
@@ -269,8 +270,16 @@ RECOMMENDATION
 
 It also tells apart a Job that Kueue stopped, one that waits for an admission check, and one
 that Kueue deactivated. A suspended Job with another controller in `spec.managedBy` is
-reported with the name of that controller. A suspended Job without any of these gets the
-advice to resume it, if it is meant to run.
+reported with the name of that controller. The same goes for a Job that another object owns,
+such as the child Job of a JobSet:
+
+```
+ROOT CAUSE
+  job/prod/train is suspended, and its controller JobSet nightly decides when it runs
+```
+
+A CronJob owns its Jobs too, but it never resumes one. A suspended Job without any of these
+gets the advice to resume it, if it is meant to run.
 
 **Workloads at 0 replicas.** These marks say that a tool did it on purpose:
 
@@ -285,7 +294,21 @@ ROOT CAUSE
   Service prices has no pods, because deployment/prices is scaled to 0. dependency-watchdog did that on purpose. It scales it up again when the nodes renew their leases at the API server
 ```
 
-Without a mark, the report says that the workload is scaled to 0, and nothing about the
+KEDA also scales to 0 when there is no work. KubeTective sees that when the ScaledObject may
+go to 0 (`minReplicaCount` or `idleReplicaCount`) and its condition `Active` is `False`. Then
+the advice is to check the trigger:
+
+```
+ROOT CAUSE
+  Service prices has no pods, because deployment/prices is scaled to 0. KEDA did that, because none of its triggers is active. It scales it up again when one is active
+
+RECOMMENDATION
+  check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobject). Do not scale the workload up by hand [LOW] - KEDA owns the number of replicas - it goes back to 0 while no trigger is active
+```
+
+The workload itself is not reported then, because waiting for work is normal.
+
+In all other cases the report says that the workload is scaled to 0, and nothing about the
 reason.
 
 The [cluster role](../deploy/rbac.yaml) lets KubeTective list the Workloads of Kueue and the
@@ -338,8 +361,6 @@ the change. It runs only with `--apply <action-id> --yes`.
   include your custom resources. Add the groups you use.
 - A Job in a queue is recognised by the label of Kueue or by `spec.managedBy`. Other queue
   systems that suspend a Job without a mark look like a person did it.
-- KEDA also scales to 0 when there is no work. That is not marked, so the report only says
-  that the workload is scaled to 0.
 - Causes that only the log names need the log. `kubetective scan` does not read logs, so it says
   "crash loop" where `investigate` says more.
 - A GPU is known by what the node offers. Broken drivers show only as a GPU that is missing,

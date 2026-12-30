@@ -299,7 +299,7 @@ for want in \
   grep -qF "$want" /tmp/kt-scan.out \
     || { cat /tmp/kt-scan.out >&2; echo "SMOKE FAIL: scan misses: $want" >&2; exit 1; }
 done
-if grep -q 'could not be listed' /tmp/kt-scan.out; then
+if grep -q 'could not be read' /tmp/kt-scan.out; then
   cat /tmp/kt-scan.out >&2; echo "SMOKE FAIL: rbac.yaml does not cover the scan" >&2; exit 1
 fi
 

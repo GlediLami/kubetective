@@ -14,6 +14,8 @@
 #   Gateway/HTTPRoute, cert-manager Certificate, Kueue Workload, KEDA
 #   ScaledObject.
 #
+# The namespace kube-system is read for its UID, which tells two clusters apart.
+#
 # Secrets are not on the list. A missing Secret is found in the kubelet's own
 # event, and kubetective never reads one. The expiry of a TLS certificate comes
 # from the status of the cert-manager Certificate.
@@ -100,7 +102,7 @@ rules:
     resources: ["workloads"] # why a queue has not started a Job
     verbs: ["list"]
   - apiGroups: ["keda.sh"]
-    resources: ["scaledobjects"] # whether KEDA was told to keep a workload at 0
+    resources: ["scaledobjects"] # whether KEDA was told to keep a workload at 0, or has no work for it
     verbs: ["list"]
 ---
 # Remediation verbs are namespaced: bind the Role in each namespace where

@@ -41,7 +41,7 @@ func (r *Result) mdNotes(w io.Writer) {
 // notes says what the scan could not see. Silence would read as good health.
 func (r *Result) notes(w io.Writer) {
 	if len(r.Unchecked) > 0 {
-		fmt.Fprintf(w, "not checked, because they could not be listed: %s\n", strings.Join(r.Unchecked, ", "))
+		fmt.Fprintf(w, "not checked, because they could not be read: %s\n", strings.Join(r.Unchecked, ", "))
 	}
 	if len(r.NotCovered) > 0 {
 		fmt.Fprintf(w, "a scan never checks: %s\n", strings.Join(r.NotCovered, ", "))

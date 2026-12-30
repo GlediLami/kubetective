@@ -117,26 +117,26 @@ func TestCleanScanNamesItsLimits(t *testing.T) {
 	}
 	var text bytes.Buffer
 	res.Text(&text)
-	want := "nothing is broken (1 pods checked)\nnot checked, because they could not be listed: jobs\na scan never checks: " + strings.Join(NotCovered, ", ") + "\n"
+	want := "nothing is broken (1 pods checked)\nnot checked, because they could not be read: jobs\na scan never checks: " + strings.Join(NotCovered, ", ") + "\n"
 	if text.String() != want {
 		t.Errorf("got  %q\nwant %q", &text, want)
 	}
 }
 
-// blinkered investigates without the right to read nodes.
+// blinkered investigates without the right to read nodes, and events time out.
 type blinkered struct{ verdicts }
 
 func (b *blinkered) Investigate(ctx context.Context, req *api.InvestigationRequest) (*api.InvestigationResult, error) {
 	res, err := b.verdicts.Investigate(ctx, req)
 	if err == nil {
-		res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{Category: model.GapPermission, Expected: "nodes"}, model.EvidenceGap{Category: "collector-down", Expected: "metrics"})
+		res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{Category: model.GapPermission, Expected: "nodes"}, model.EvidenceGap{Category: model.GapReadFailed, Expected: "events"}, model.EvidenceGap{Category: "collector-down", Expected: "metrics"})
 	}
 	return res, err
 }
 
 func TestScanCollectsTheGapsOfItsInvestigations(t *testing.T) {
 	res, err := Run(context.Background(), fake.NewClientset(pod("a", crashing), pod("b", crashing)), &blinkered{}, Options{Now: now})
-	if err != nil || !slices.Equal(res.Unchecked, []string{"nodes"}) {
+	if err != nil || !slices.Equal(res.Unchecked, []string{"nodes", "events"}) {
 		t.Errorf("unchecked = %v, %v", res.Unchecked, err)
 	}
 }
