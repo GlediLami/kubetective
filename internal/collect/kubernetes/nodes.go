@@ -103,8 +103,11 @@ func (c *run) nodeState(ctx context.Context, n *corev1.Node, pods []*corev1.Pod,
 	if n.Labels["type"] == "virtual-kubelet" {
 		p["virtual"] = true
 	}
-	if young := c.youngPods(pods); len(young) > 0 {
+	if young := c.youngPods(n, pods); len(young) > 0 {
 		p["young_pods"] = young
+		if at, ok := c.justReady(n); ok {
+			p["ready_seconds"] = secondsSince(at, c.now)
+		}
 	}
 	c.recordRestart(n, pods, since, p)
 	if n.Spec.Unschedulable {
@@ -155,13 +158,25 @@ func (c *run) recordRestart(n *corev1.Node, pods []*corev1.Pod, since time.Time,
 }
 
 // youngPods are the ones that failingHere leaves out.
-func (c *run) youngPods(pods []*corev1.Pod) (out []string) {
+func (c *run) youngPods(n *corev1.Node, pods []*corev1.Pod) (out []string) {
+	_, back := c.justReady(n)
 	for _, p := range pods {
-		if PodProblem(p) != "" && c.starting(p) {
+		if PodProblem(p) != "" && (back || c.starting(p)) {
 			out = append(out, p.Namespace+"/"+p.Name)
 		}
 	}
 	return out
+}
+
+// justReady reports a node that became ready so short a time ago that its pods can still
+// be down because of the time before. How old they are says nothing then.
+func (c *run) justReady(n *corev1.Node) (at time.Time, ok bool) {
+	for _, cond := range n.Status.Conditions {
+		if cond.Type == corev1.NodeReady && cond.Status == corev1.ConditionTrue {
+			at = cond.LastTransitionTime.Time
+		}
+	}
+	return at, !at.IsZero() && c.now.Sub(at) < NodeSettles
 }
 
 // starting reports a pod that is no fault yet: it was just made, or its own probes give
@@ -314,6 +329,9 @@ func (c *run) failingHere(ctx context.Context, n *corev1.Node, pods []*corev1.Po
 	var failing []map[string]any
 	namespaces := map[string]bool{}
 	seen := map[model.ResourceRef]bool{}
+	if _, back := c.justReady(n); back {
+		return model.Observation{}, false
+	}
 	for _, p := range pods {
 		reason := PodProblem(p)
 		at := WorkloadOf(p)

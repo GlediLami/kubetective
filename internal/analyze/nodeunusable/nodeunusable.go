@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -60,11 +61,15 @@ func (a *Analyzer) Hints(obs []model.Observation) []model.EvidenceGap {
 // tooEarly names what is not ready yet and is too young to be called a problem. An
 // answer without it would read as if all was well.
 func tooEarly(o model.Observation) (out []model.EvidenceGap) {
-	if names := analyze.PayloadStrings(o.Payload, "young_pods"); len(names) > 0 {
+	names := analyze.PayloadStrings(o.Payload, "young_pods")
+	if ready, back := analyze.PayloadInt64(o.Payload, "ready_seconds"); back && len(names) > 0 {
+		out = append(out, model.EvidenceGap{Category: "too-early", Expected: fmt.Sprintf("%d pod(s) on a node that became ready a moment ago", len(names)),
+			Description: fmt.Sprintf("too early to judge: the pods %s on the node are not ready. The node became ready %s ago, and its pods need some minutes after that. Ask again in 5 minutes", analyze.Short(strings.Join(names, ", "), 200), analyze.Moments(time.Duration(ready)*time.Second))})
+	} else if len(names) > 0 {
 		out = append(out, model.EvidenceGap{Category: "too-early", Expected: fmt.Sprintf("%d pod(s) that are too young to judge", len(names)),
 			Description: fmt.Sprintf("too early to judge: the pods %s on the node are not ready. They were made less than %d seconds ago, or their probes give them more time to start. Ask again in a minute", analyze.Short(strings.Join(names, ", "), 200), analyze.StartupGrace)})
 	}
-	if names := analyze.PayloadStrings(o.Payload, "detaching"); len(names) > 0 {
+	if names = analyze.PayloadStrings(o.Payload, "detaching"); len(names) > 0 {
 		out = append(out, model.EvidenceGap{Category: "too-early", Expected: fmt.Sprintf("%d volume(s) that are still detaching", len(names)),
 			Description: fmt.Sprintf("too early to judge: the volumes %s are still detaching from the node. Kubernetes itself waits 6 minutes", analyze.Short(strings.Join(names, ", "), 200))})
 	}

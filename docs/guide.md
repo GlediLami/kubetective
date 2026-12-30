@@ -1106,6 +1106,8 @@ NOT CHECKED: the log of the kubelet and the host
   does not count, and more pods do not help.
 - Pods that are not ready and younger than 60 seconds, pods within their startup probe or before their first
   readiness check, and volumes that detach for less than 6 minutes, are no fault yet. The report names them under what was not checked, so ask again a moment later.
+- For 5 minutes after a node became ready, no pod on it is a reason to blame the node. Its pods can still
+  be down because of the time before. The report names them under what was not checked.
 - Budgets and failing pods are read in at most 20 namespaces of a node, and at most 5000
   VolumeAttachments of the cluster. The report says so when there are more.
 - A taint that somebody set for a pool of nodes is no fault. It is a note, with who sets it when
