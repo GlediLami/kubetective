@@ -6,11 +6,13 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-12-30
+
 ### Changed
 
 - The MCP tools say what they return, when to use another tool instead and what they touch.
   They are marked read-only, and the server sends short instructions to the client.
-- Building from source needs Go 1.27.
+- Building from source needs Go 1.27. The Kubernetes libraries are now 0.38.
 
 ### Fixed
 

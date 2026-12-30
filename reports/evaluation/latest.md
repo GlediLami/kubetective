@@ -1,7 +1,7 @@
 # KubeTective Evaluation Report
 
-- engine: `v1.5.0`
-- date: 2026-12-29 23:09:41 UTC
+- engine: `v1.5.1`
+- date: 2026-12-30 00:36:38 UTC
 - suite: 65 scenarios
 
 ## Scenario results
@@ -28,9 +28,9 @@
 | live-commit-lowers-memory | PASS | config-regression | config-regression | 99% | 0s | - |
 | live-commit-unrelated | PASS | upstream-dependency | upstream-dependency | 85% | 0s | - |
 | live-configmap-key-missing | PASS | missing-config | missing-config | 91% | 0s | - |
-| live-cpu-throttle-probe | PASS | cpu-throttling | cpu-throttling | 79% | 0s | - |
+| live-cpu-throttle-probe | PASS | cpu-throttling | cpu-throttling | 79% | 1ms | - |
 | live-crash-missing-env | PASS | crashloop | crashloop | 92% | 0s | - |
-| live-cronjob-bad-flag | PASS | job-failure | job-failure | 95% | 0s | - |
+| live-cronjob-bad-flag | PASS | job-failure | job-failure | 95% | 1ms | - |
 | live-db-in-configmap | PASS | upstream-dependency | upstream-dependency | 92% | 0s | - |
 | live-egress-policy-no-dns | PASS | network-policy | network-policy | 89% | 0s | - |
 | live-ephemeral-storage-evict | PASS | storage-exhaustion | storage-exhaustion | 91% | 0s | - |
@@ -41,14 +41,14 @@
 | live-lb-pending | PASS | load-balancer | load-balancer | 72% | 0s | - |
 | live-migration-job-no-db | PASS | job-failure | job-failure | 95% | 0s | - |
 | live-missing-secret-mount | PASS | missing-secret | missing-secret | 91% | 0s | - |
-| live-netpol-blocks-db | PASS | network-policy | network-policy | 92% | 0s | - |
+| live-netpol-blocks-db | PASS | network-policy | network-policy | 92% | 1ms | - |
 | live-no-storage-class | PASS | pvc | pvc | 91% | 0s | - |
 | live-node-selector-nowhere | PASS | scheduling | scheduling | 87% | 0s | - |
 | live-node-stopped | PASS | node-not-ready | node-not-ready | 94% | 0s | - |
 | live-oom-config-regression | PASS | config-regression | config-regression | 97% | 0s | - |
 | live-over-quota | PASS | pod-creation-blocked | pod-creation-blocked | 94% | 0s | - |
 | live-pod-finalizer | PASS | stuck-terminating | stuck-terminating | 94% | 0s | - |
-| live-readiness-wrong-port | PASS | probe | probe | 87% | 2ms | - |
+| live-readiness-wrong-port | PASS | probe | probe | 87% | 0s | - |
 | live-readonly-rootfs | PASS | crashloop | crashloop | 92% | 0s | - |
 | live-root-not-allowed | PASS | container-start | container-start | 92% | 0s | - |
 | live-service-label-typo | PASS | service | service | 91% | 0s | - |
@@ -61,7 +61,7 @@
 | namespace-terminating | PASS | stuck-terminating | stuck-terminating | 94% | 0s | - |
 | node-not-ready | PASS | node-not-ready | node-not-ready | 94% | 0s | - |
 | node-pressure | PASS | node | node | 92% | 0s | - |
-| oom-after-deploy | PASS | memory | memory | 94% | 1ms | - |
+| oom-after-deploy | PASS | memory | memory | 94% | 0s | - |
 | oom-memory-growth | PASS | memory | memory | 98% | 0s | - |
 | pending-unschedulable | PASS | scheduling | scheduling | 91% | 0s | - |
 | pvc-unschedulable | PASS | pvc | pvc | 91% | 0s | - |
