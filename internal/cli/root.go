@@ -27,13 +27,16 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/crashloop"
 	"github.com/GlediLami/kubetective/internal/analyze/createblocked"
 	"github.com/GlediLami/kubetective/internal/analyze/custom"
+	"github.com/GlediLami/kubetective/internal/analyze/customresource"
 	"github.com/GlediLami/kubetective/internal/analyze/dns"
+	"github.com/GlediLami/kubetective/internal/analyze/drain"
 	"github.com/GlediLami/kubetective/internal/analyze/eviction"
 	"github.com/GlediLami/kubetective/internal/analyze/hpa"
 	"github.com/GlediLami/kubetective/internal/analyze/imagepull"
 	"github.com/GlediLami/kubetective/internal/analyze/initblocked"
 	"github.com/GlediLami/kubetective/internal/analyze/job"
 	"github.com/GlediLami/kubetective/internal/analyze/loadbalancer"
+	"github.com/GlediLami/kubetective/internal/analyze/logcause"
 	"github.com/GlediLami/kubetective/internal/analyze/missingref"
 	"github.com/GlediLami/kubetective/internal/analyze/netpolicy"
 	"github.com/GlediLami/kubetective/internal/analyze/nodenotready"
@@ -41,6 +44,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/oom"
 	"github.com/GlediLami/kubetective/internal/analyze/probe"
 	"github.com/GlediLami/kubetective/internal/analyze/pvc"
+	"github.com/GlediLami/kubetective/internal/analyze/rollout"
 	"github.com/GlediLami/kubetective/internal/analyze/route"
 	"github.com/GlediLami/kubetective/internal/analyze/sandbox"
 	"github.com/GlediLami/kubetective/internal/analyze/scheduling"
@@ -252,6 +256,10 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(route.New())
 	ar.Register(certificate.New())
 	ar.Register(configregression.New())
+	ar.Register(rollout.New())
+	ar.Register(drain.New())
+	ar.Register(customresource.New())
+	ar.Register(logcause.New())
 	for _, r := range customRules {
 		ar.Register(r)
 	}

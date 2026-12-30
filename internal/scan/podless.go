@@ -7,8 +7,10 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -41,7 +43,8 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 	old := func(t metav1.Time) bool { return opt.Now.Sub(t.Time) > analyze.StartupGrace*time.Second }
 
 	ns := opt.Namespace
-	jobs := map[string][]*batchv1.Job{} // finished Jobs by the workload that owns them
+	var full []*policyv1.PodDisruptionBudget // budgets that allow no eviction
+	jobs := map[string][]*batchv1.Job{}      // finished Jobs by the workload that owns them
 	checks := []struct {
 		kind string
 		list func(context.Context, metav1.ListOptions) (runtime.Object, error)
@@ -85,6 +88,25 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 				add(ref, "no external address", ref)
 			}
 		}},
+		{"horizontalpodautoscalers", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return client.AutoscalingV2().HorizontalPodAutoscalers(ns).List(ctx, o)
+		}, func(obj runtime.Object) {
+			h := obj.(*autoscalingv2.HorizontalPodAutoscaler)
+			ref := model.ResourceRef{Kind: strings.ToLower(h.Spec.ScaleTargetRef.Kind), Namespace: h.Namespace, Name: h.Spec.ScaleTargetRef.Name}
+			switch ref.Kind {
+			case "deployment", "statefulset":
+				if k8scollect.HPAProblem(h, opt.Now) != nil {
+					add(ref, "autoscaling does not work", ref)
+				}
+			}
+		}},
+		{"poddisruptionbudgets", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return client.PolicyV1().PodDisruptionBudgets(ns).List(ctx, o)
+		}, func(obj runtime.Object) {
+			if b := obj.(*policyv1.PodDisruptionBudget); k8scollect.BudgetFull(b) {
+				full = append(full, b)
+			}
+		}},
 		{"jobs", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			return client.BatchV1().Jobs(ns).List(ctx, o)
 		}, func(obj runtime.Object) {
@@ -109,7 +131,7 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 			return &corev1.NamespaceList{Items: []corev1.Namespace{*one}}, nil
 		}, func(obj runtime.Object) {
 			n := obj.(*corev1.Namespace)
-			if k8scollect.Overdue(n.DeletionTimestamp, opt.Now) {
+			if k8scollect.NamespaceStuck(n, opt.Now) {
 				ref := model.ResourceRef{Kind: "namespace", Name: n.Name}
 				add(ref, "Terminating", ref)
 			}
@@ -126,6 +148,9 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 		if err != nil {
 			unchecked = append(unchecked, c.kind)
 		}
+	}
+	for _, p := range k8scollect.DrainBlocked(ctx, client, full) {
+		add(workload(p), "blocks the drain of node "+p.Spec.NodeName, model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name})
 	}
 	routes, missed := k8scollect.Routes(ctx, client, opt.Dynamic, ns, opt.Now)
 	if ctx.Err() != nil {

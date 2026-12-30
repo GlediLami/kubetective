@@ -217,7 +217,7 @@ func (c *run) namespaceObservations(ctx context.Context, name string) []model.Ob
 		return nil
 	}
 	ns, err := c.client.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
-	if err != nil || !Overdue(ns.DeletionTimestamp, c.now) {
+	if err != nil || !NamespaceStuck(ns, c.now) {
 		return nil
 	}
 	var conditions []map[string]any
@@ -226,13 +226,34 @@ func (c *run) namespaceObservations(ctx context.Context, name string) []model.Ob
 			conditions = append(conditions, map[string]any{"type": string(cond.Type), "reason": cond.Reason, "message": cond.Message})
 		}
 	}
+	payload := map[string]any{
+		"overdue_seconds": secondsSince(ns.DeletionTimestamp.Time, c.now),
+		"finalizers":      append([]string{}, ns.Finalizers...),
+		"conditions":      conditions,
+	}
+	if cond := discoveryFailure(ns); cond != nil {
+		if api, why := c.brokenAPIService(ctx, cond.Message); api != "" {
+			payload["api_service"], payload["api_service_problem"] = api, why
+		}
+	}
 	return []model.Observation{collect.NewObservation("resource.terminating",
 		model.SourceRef{System: "k8s", Query: "GET /api/v1/namespaces/" + name}, ns.DeletionTimestamp.Time,
-		model.ResourceRef{Kind: "namespace", Name: name}, map[string]any{
-			"overdue_seconds": secondsSince(ns.DeletionTimestamp.Time, c.now),
-			"finalizers":      append([]string{}, ns.Finalizers...),
-			"conditions":      conditions,
-		}, 1.0)}
+		model.ResourceRef{Kind: "namespace", Name: name}, payload, 1.0)}
+}
+
+// NamespaceStuck reports a namespace whose deletion does not finish. A broken
+// API stops it at once, so there is nothing to wait for.
+func NamespaceStuck(ns *corev1.Namespace, now time.Time) bool {
+	return Overdue(ns.DeletionTimestamp, now) || (ns.DeletionTimestamp != nil && discoveryFailure(ns) != nil)
+}
+
+func discoveryFailure(ns *corev1.Namespace) *corev1.NamespaceCondition {
+	for i := range ns.Status.Conditions {
+		if cond := &ns.Status.Conditions[i]; cond.Type == corev1.NamespaceDeletionDiscoveryFailure && cond.Status == corev1.ConditionTrue {
+			return cond
+		}
+	}
+	return nil
 }
 
 // replicaSetsOf lists the ReplicaSets of a Deployment. The namespace is listed

@@ -18,6 +18,7 @@ const (
 	weightPending = score.WeightPrimary
 	weightMessage = score.WeightCorroborating
 	weightRequest = score.WeightContextual
+	weightNodes   = score.WeightStrong        // the reason, found by comparing the pod with every node
 	weightPVC     = score.WeightCorroborating // contradiction: an unbound claim is the more specific reason to be Pending
 )
 
@@ -50,6 +51,8 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		failedMsg string
 		hasMsg    bool
 		requests  map[string]string
+		placement map[string]any // the pod compared with every node
+		noScaleUp string         // why the cluster autoscaler adds no node
 	}
 	groups := map[string]*pending{}
 	var order []string
@@ -97,6 +100,18 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if r, ok := analyze.PayloadStringMap(o.Payload, "requests"); ok {
 			g.requests = r
+		}
+	}
+	for _, o := range in.Observations {
+		g := groups[o.Resource.String()]
+		if g == nil {
+			continue
+		}
+		if o.Kind == "scheduling.nodes" {
+			g.placement = o.Payload
+		}
+		if reason, _ := o.Payload["reason"].(string); o.Kind == "event.recorded" && reason == "NotTriggerScaleUp" {
+			g.noScaleUp, _ = o.Payload["message"].(string)
 		}
 	}
 
@@ -150,6 +165,17 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, eMsg)
 			terms = append(terms, score.EvidenceTerm{ID: eMsg.ID, Label: fmt.Sprintf("scheduler: %s", truncate(msg, 90)), Weight: weightMessage, Strength: 1.0, Polarity: +1})
 		}
+		why, label := cause(g.placement, msg)
+		if why != "" {
+			eNodes := model.Evidence{ID: fmt.Sprintf("scheduling.%s.nodes", res.Name), Claim: "the pod compared with every node", Weight: weightNodes, Strength: 1.0}
+			evs = append(evs, eNodes)
+			terms = append(terms, score.EvidenceTerm{ID: eNodes.ID, Label: label, Weight: weightNodes, Strength: 1.0, Polarity: +1})
+		}
+		if g.noScaleUp != "" {
+			eUp := model.Evidence{ID: fmt.Sprintf("scheduling.%s.scaleup", res.Name), Claim: "the cluster autoscaler adds no node", Weight: weightRequest, Strength: 1.0}
+			evs = append(evs, eUp)
+			terms = append(terms, score.EvidenceTerm{ID: eUp.ID, Label: "cluster autoscaler: " + truncate(g.noScaleUp, 120), Weight: weightRequest, Strength: 1.0, Polarity: +1})
+		}
 		if len(g.requests) > 0 {
 			eReq := model.Evidence{
 				ID:     fmt.Sprintf("scheduling.%s.requests", res.Name),
@@ -175,13 +201,13 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 
 		missing := 0
-		if !g.hasMsg {
+		if !g.hasMsg && why == "" {
 			missing = 1 // no scheduler message collected → gap
 		}
 
 		h := model.Hypothesis{
 			ID:       fmt.Sprintf("scheduling.%s", res.Name),
-			Claim:    fmt.Sprintf("Pod cannot be scheduled: %s", msg),
+			Claim:    claimFor(why, msg, g.noScaleUp),
 			Category: model.CatScheduling,
 			Status:   model.StatusLikely,
 			Score:    breakdown(terms, missing),

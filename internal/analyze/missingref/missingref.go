@@ -140,6 +140,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 	}
 
+	custom := analyze.WaitsForCustom(in.Observations)
 	var findings []model.Finding
 	var hypotheses []model.Hypothesis
 	var evidence []model.Evidence
@@ -158,6 +159,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if g.repeats > 2 {
 			c.For("repeats", fmt.Sprintf("still failing after %d attempts", g.repeats), score.WeightContextual)
+		}
+		if r, ok := custom[key]; ok && r.Missing && r.Link == g.what.name {
+			c.Against("custom", fmt.Sprintf("%s should provide it and is not ready", r.Name()), score.WeightStrong)
 		}
 		cat := model.CatMissingSecret
 		if g.what.kind == "ConfigMap" {

@@ -74,6 +74,12 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 				message, _ = cond["message"].(string)
 			}
 		}
+		if api, _ := o.Payload["api_service"].(string); api != "" {
+			cause = fmt.Sprintf("APIService %s does not work, so its objects cannot be listed", api)
+			if why, _ := o.Payload["api_service_problem"].(string); why != "" {
+				cause += " (" + analyze.CleanLine(why) + ")"
+			}
+		}
 		switch {
 		case cause != "":
 			c.For("conditions", "namespace: "+analyze.Short(message, 240), score.WeightDecisive)

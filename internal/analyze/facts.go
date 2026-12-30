@@ -268,7 +268,9 @@ type Dependency struct {
 	// RootService is set when the pods behind Service are themselves waiting
 	// for another service that is down.
 	RootService string
-	Observation model.Observation
+	// ScaledToZero is the workload behind the service, when it has no replicas.
+	ScaledToZero string
+	Observation  model.Observation
 }
 
 // BlockedDependencies returns, per pod, the services it calls that a
@@ -347,6 +349,7 @@ func DeadDependencies(obs []model.Observation) map[string][]Dependency {
 			FailingPod:    str(o.Payload, "failing_pod"),
 			FailingReason: str(o.Payload, "failing_reason"),
 			RootService:   str(o.Payload, "root_service"),
+			ScaledToZero:  str(o.Payload, "scaled_to_zero"),
 			Observation:   o,
 		})
 	}

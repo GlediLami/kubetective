@@ -148,6 +148,13 @@ const (
 	CatContainerStart HypothesisCategory = "container-start"
 	CatJob            HypothesisCategory = "job-failure"
 	CatTerminating    HypothesisCategory = "stuck-terminating"
+	CatRollout        HypothesisCategory = "rollout-held"
+	CatDrain          HypothesisCategory = "drain-blocked"
+	CatAutoscaling    HypothesisCategory = "autoscaling-broken"
+	CatScaledDown     HypothesisCategory = "scaled-to-zero"
+	CatCustomResource HypothesisCategory = "custom-resource"
+	CatPermission     HypothesisCategory = "permission-denied"
+	CatGPU            HypothesisCategory = "gpu"
 )
 
 type HypothesisStatus string

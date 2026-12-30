@@ -5,6 +5,7 @@ package upstream
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -37,6 +38,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	var evidence []model.Evidence
 	done := map[string]bool{}
 	calls := analyze.UnansweredProbeCalls(in.Observations)
+	ports := analyze.WrongPorts(in.Observations)
 	for _, o := range in.Observations {
 		// A probe can ask an address that is no Service in this namespace.
 		// What is behind it is unknown, so the score stays low.
@@ -55,6 +57,23 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			continue
 		}
 		key := o.Resource.String()
+		if w, ok := ports[key]; ok && o.Kind == "dependency.state" && !done[key] && failing[key] && len(dead[key]) == 0 {
+			done[key] = true
+			have := strings.Join(w.Ports, ", ")
+			claim := fmt.Sprintf("Wrong port: this workload calls service %s on port %s, and the service only has port %s", w.Service, w.Port, have)
+			c := analyze.NewCase("upstream", o.Resource.Name)
+			c.For("port", fmt.Sprintf("service %s has port %s and not %s", w.Service, have, w.Port), score.WeightDecisive)
+			weight := score.WeightSupporting
+			if w.ViaKind == "probe" || w.ViaKind == "init" {
+				weight = score.WeightStrong
+			}
+			c.For("portcall", fmt.Sprintf("this pod calls service %s on port %s (%s)", w.Service, w.Port, w.Via), weight)
+			hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatUpstream))
+			evidence = append(evidence, c.Evidence()...)
+			findings = append(findings, model.Finding{ID: "upstream." + o.Resource.Name, Analyzer: a.ID(), Severity: model.SevHigh,
+				Title: "A service is called on a port it does not have", Description: claim, Timestamp: o.Timestamp})
+			continue
+		}
 		if o.Kind != "dependency.state" || done[key] || !failing[key] || len(dead[key]) == 0 {
 			continue
 		}
@@ -75,6 +94,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if d.FailingPod != "" {
 			c.For("behind", fmt.Sprintf("pod %s behind it is failing (%s)", d.FailingPod, d.FailingReason), score.WeightCorroborating)
+		}
+		if d.ScaledToZero != "" {
+			c.For("scaled", fmt.Sprintf("%s behind service %s is scaled to 0", d.ScaledToZero, d.Service), score.WeightCorroborating)
 		}
 		if d.RootService != "" {
 			c.For("root", fmt.Sprintf("%s in turn waits for service %s, which is also down", d.Service, d.RootService), score.WeightContextual)
@@ -104,7 +126,7 @@ func strongest(ds []analyze.Dependency) analyze.Dependency {
 		if d.ViaKind == "probe" || d.ViaKind == "init" {
 			n += 2
 		}
-		if d.FailingPod != "" {
+		if d.FailingPod != "" || d.ScaledToZero != "" {
 			n++
 		}
 		return n
@@ -124,6 +146,9 @@ func Claim(d analyze.Dependency) string {
 		return fmt.Sprintf("Upstream dependency: service %s does not exist, and this workload needs it", d.Service)
 	}
 	s := fmt.Sprintf("Upstream dependency: service %s has no ready endpoints", d.Service)
+	if d.ScaledToZero != "" {
+		return s + fmt.Sprintf(", because %s is scaled to 0", d.ScaledToZero)
+	}
 	if d.RootService != "" {
 		return s + fmt.Sprintf(", because it waits for service %s, which is also down", d.RootService)
 	}

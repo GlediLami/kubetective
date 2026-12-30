@@ -395,6 +395,13 @@ var identityKeys = map[string]string{
 	"blocked_by":       "workload",
 	"configmap":        "workload",
 	"missing_gateways": "workload",
+	"cordoned_nodes":   "node",
+	"holders":          "workload",
+	"port_holders":     "workload",
+	"scaled_to_zero":   "workload",
+	"operator":         "workload",
+	"link":             "workload",
+	"cr_name":          "workload",
 }
 
 // structuralKeys carry engine semantics ("OOMKilled", "Running", "MemoryPressure").

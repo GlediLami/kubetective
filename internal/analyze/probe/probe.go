@@ -19,6 +19,8 @@ const (
 	weightMessage = score.WeightCorroborating
 	weightRestart = score.WeightContextual
 	weightKill    = score.WeightStrong        // the kubelet says that the probe killed the container
+	weightBudget  = score.WeightCorroborating // the application was still starting, without an error
+	weightRollout = score.WeightContextual    // the pod is of the version rolled out last
 	weightOOM     = score.WeightCorroborating // contradiction: an OOMKill outranks a failing probe
 	// contradiction: the probe reports a problem that is explained elsewhere,
 	// by a starved CPU or a dead dependency. The probe did its job.
@@ -83,6 +85,10 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	blocked := analyze.BlockedDependencies(in.Observations)
 	alone := analyze.ExitedAlone(in.Observations)
 	calls := analyze.UnansweredProbeCalls(in.Observations)
+	ports := analyze.WrongPorts(in.Observations)
+	version := analyze.NewVersion(in.Observations)
+	custom := analyze.WaitsForCustom(in.Observations)
+	slowStart := analyze.SlowStarts(in.Observations)
 	for _, o := range in.Observations {
 		g := groups[o.Resource.String()]
 		if g == nil {
@@ -151,6 +157,17 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, eKill)
 			terms = append(terms, score.EvidenceTerm{ID: eKill.ID, Label: fmt.Sprintf("the kubelet killed the container because of it (×%d)", n), Weight: weightKill, Strength: 1.0, Polarity: +1})
 		}
+		if s, ok := slowStart[key]; ok && !slow && len(dead[key]) == 0 && len(blocked[key]) == 0 {
+			claim = fmt.Sprintf("The container needs longer to start than the %s probe allows: the kubelet kills it after about %d s, while it still starts (last log line: %q)", s.Probe, s.Budget, s.Line)
+			e := model.Evidence{ID: fmt.Sprintf("probe.%s.budget", res.Name), Claim: "the application was still starting", Weight: weightBudget, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: fmt.Sprintf("the %s probe allows about %d s, and the log shows no error until then", s.Probe, s.Budget), Weight: weightBudget, Strength: 1.0, Polarity: +1})
+		} else if v, ok := version[key]; ok {
+			claim += v.Note()
+			e := model.Evidence{ID: fmt.Sprintf("probe.%s.rollout", res.Name), Claim: "the pod came with the last rollout", Weight: weightRollout, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "this pod came with the last rollout, which changed " + analyze.Short(v.Text, 120), Weight: weightRollout, Strength: 1.0, Polarity: +1})
+		}
 		if oomOnResource[key] {
 			eOOM := model.Evidence{
 				ID:          fmt.Sprintf("probe.%s.oom", res.Name),
@@ -172,6 +189,12 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if d := dead[key]; len(d) > 0 {
 			against("upstream", fmt.Sprintf("service %s, which this pod calls, is down", d[0].Service), weightExplained)
+		}
+		if w, ok := ports[key]; ok && len(dead[key]) == 0 {
+			against("port", fmt.Sprintf("this pod calls port %s of service %s, which the service does not have", w.Port, w.Service), weightExplained)
+		}
+		if r, ok := custom[key]; ok {
+			against("custom", fmt.Sprintf("this pod waits for %s, which is not ready", r.Name()), weightExplained)
 		}
 		if code, ok := alone[key]; ok {
 			against("exit", fmt.Sprintf("the process ended by itself (exit code %d), the kubelet did not kill it", code), weightExit)

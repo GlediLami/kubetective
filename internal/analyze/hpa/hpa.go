@@ -6,6 +6,7 @@ package hpa
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
@@ -38,8 +39,17 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	var hypotheses []model.Hypothesis
 	var evidence []model.Evidence
 
+	unhealthy := false
+	for _, s := range analyze.Symptoms(in.Observations) {
+		unhealthy = unhealthy || s.Resource.Kind == "pod"
+	}
 	for _, o := range in.Observations {
 		if !a.Supports(o) {
+			continue
+		}
+		if cond, ok := o.Payload["inactive"].(map[string]any); ok {
+			f, h, e := a.inactive(o, cond, unhealthy)
+			findings, hypotheses, evidence = append(findings, f), append(hypotheses, h), append(evidence, e...)
 			continue
 		}
 		atMax, _ := o.Payload["at_max"].(bool)
@@ -95,6 +105,47 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		evidence = append(evidence, evs...)
 	}
 	return findings, hypotheses, evidence, nil
+}
+
+var (
+	noRequestRE = regexp.MustCompile(`missing request for (\S+) in container (\S+)`)
+	metricRE    = regexp.MustCompile(`unable to get (?:external |pods? |object )?metric (?:[^\s/]+/)?([^\s/:]+)`)
+	noAPIRE     = regexp.MustCompile(`could not find the requested resource|unable to handle the request|service unavailable|not found|connection refused`)
+)
+
+// inactive explains an autoscaler that cannot compute a replica count, so the
+// workload stays at the size it has.
+func (a *Analyzer) inactive(o model.Observation, cond map[string]any, unhealthy bool) (model.Finding, model.Hypothesis, []model.Evidence) {
+	msg, _ := cond["message"].(string)
+	reason, _ := cond["reason"].(string)
+	workload, _ := o.Payload["workload"].(string)
+	name := "its metric"
+	if m := metricRE.FindStringSubmatch(msg); m != nil {
+		name = "the metric " + m[1]
+	}
+	why := analyze.CleanLine(msg)
+	switch missing := noAPIRE.MatchString(msg); {
+	case noRequestRE.MatchString(msg):
+		m := noRequestRE.FindStringSubmatch(msg)
+		why = fmt.Sprintf("container %s has no %s request, and the target is a percentage of that request", m[2], m[1])
+	case strings.Contains(msg, "external metrics API") && missing:
+		why = fmt.Sprintf("it cannot read %s, because no metrics adapter serves the external metrics API", name)
+	case strings.Contains(msg, "custom metrics API") && missing:
+		why = fmt.Sprintf("it cannot read %s, because no metrics adapter serves the custom metrics API", name)
+	case strings.Contains(msg, "resource metrics API") && missing:
+		why = "the resource metrics API does not answer. metrics-server is missing or broken"
+	case strings.Contains(msg, "no metrics returned"):
+		why = fmt.Sprintf("the metrics adapter knows no values for %s", name)
+	}
+	claim := fmt.Sprintf("The autoscaler %s cannot scale %s: %s", o.Resource.Name, workload, why)
+	c := analyze.NewCase("hpa", o.Resource.Name)
+	c.For("inactive", fmt.Sprintf("autoscaler condition %s: %s", reason, analyze.Short(msg, 200)), score.WeightDecisive)
+	c.For("replicas", fmt.Sprintf("%s stays at the size it has", workload), score.WeightSupporting)
+	if unhealthy {
+		c.Against("pods", "pods of the workload are broken, and a broken pod has no metrics", score.WeightStrong)
+	}
+	return model.Finding{ID: "hpa." + o.Resource.Name, Analyzer: a.ID(), Severity: model.SevWarning, Title: "Autoscaling does not work", Description: claim, Timestamp: o.Timestamp},
+		c.Hypothesis(claim, model.CatAutoscaling), c.Evidence()
 }
 
 func breakdown(terms []score.EvidenceTerm) *model.ScoreBreakdown {
