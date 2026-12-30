@@ -103,6 +103,20 @@ var scrubbers = []struct {
 	{"opaque", regexp.MustCompile(`\b[A-Za-z0-9+/]{40,}={0,2}\b`), "<opaque>"},
 }
 
+var quotedImageRE = regexp.MustCompile(`"[^"\s]+[/:][^"\s]+"`)
+
+// WithoutOwners drops the notes about owners, except those that the user asked
+// for by name. Use it for facts that leave the machine.
+func WithoutOwners(obs []model.Observation) []model.Observation {
+	out := make([]model.Observation, 0, len(obs))
+	for _, o := range obs {
+		if o.Kind != "resource.contact" || o.Payload["chosen"] == true {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 // Scrub removes anything that looks like a secret, an address or an email from
 // free text. It keeps names. Use it for text that leaves the terminal.
 func Scrub(s string) string {
@@ -389,30 +403,34 @@ func (r *Redactor) resourceString(s string) string {
 // identityKeys are payload fields that name a thing rather than describe one.
 // They are pseudonymised, never scrubbed, so correlation survives.
 var identityKeys = map[string]string{
-	"container":        "container",
-	"node":             "node",
-	"owner_name":       "workload",
-	"workload":         "workload",
-	"pod":              "workload",
-	"volume_name":      "workload",
-	"service":          "workload",
-	"root_service":     "workload",
-	"failing_pod":      "workload",
-	"dependent":        "workload",
-	"blocked_by":       "workload",
-	"configmap":        "workload",
-	"missing_gateways": "workload",
-	"cordoned_nodes":   "node",
-	"holders":          "workload",
-	"port_holders":     "workload",
-	"scaled_to_zero":   "workload",
-	"queue":            "workload",
-	"managed_by":       "workload",
-	"held_by":          "workload",
-	"operator":         "workload",
-	"link":             "workload",
-	"cr_name":          "workload",
-	"workloads":        "workload",
+	"container":                 "container",
+	"node":                      "node",
+	"owner_name":                "workload",
+	"workload":                  "workload",
+	"pod":                       "workload",
+	"volume_name":               "workload",
+	"service":                   "workload",
+	"root_service":              "workload",
+	"failing_pod":               "workload",
+	"root_failing_pod":          "workload",
+	"dependent":                 "workload",
+	"blocked_by":                "workload",
+	"configmap":                 "workload",
+	"missing_gateways":          "workload",
+	"cordoned_nodes":            "node",
+	"holders":                   "workload",
+	"port_holders":              "workload",
+	"scaled_to_zero":            "workload",
+	"queue":                     "workload",
+	"managed_by":                "workload",
+	"held_by":                   "workload",
+	"operator":                  "workload",
+	"link":                      "workload",
+	"cr_name":                   "workload",
+	"workloads":                 "workload",
+	"pull_secrets":              "workload",
+	"failing_pull_secrets":      "workload",
+	"root_failing_pull_secrets": "workload",
 }
 
 // structuralKeys carry engine semantics ("OOMKilled", "Running", "MemoryPressure").
@@ -421,7 +439,7 @@ var structuralKeys = map[string]bool{
 	"reason": true, "phase": true, "status": true, "type": true,
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
 	"health": true, "sync": true, "controller": true, "workload_health": true, "workload_sync": true,
-	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "field": true, "blocked_direction": true,
+	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "root_failing_reason": true, "field": true, "blocked_direction": true,
 	"queue_state": true, "queue_reason": true, "held_by_kind": true, "scaled_down_by": true, "scaled_down_until": true,
 	"resource": true, "lost": true, "need": true,
 }
@@ -524,6 +542,12 @@ func (r *Redactor) payloadString(key, val string) string {
 		return "<redacted>"
 	}
 	switch key {
+	case "failing_message", "root_failing_message":
+		// The image of another service stands nowhere else in the record.
+		if !r.opts.KeepImages {
+			val = quotedImageRE.ReplaceAllStringFunc(val, func(q string) string { return `"` + r.images.get(strings.Trim(q, `"`)) + `"` })
+		}
+		return r.text(val)
 	case "image", "image_from", "image_to":
 		if r.opts.KeepImages {
 			return val

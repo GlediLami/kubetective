@@ -1,7 +1,10 @@
 package server
 
 import (
+	"strings"
+
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/redact"
 	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/internal/score"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -21,6 +24,7 @@ type compact struct {
 	// or the target does not exist.
 	Note       string     `json:"note,omitempty"`
 	Facts      []string   `json:"facts,omitempty"`
+	Hint       string     `json:"hint,omitempty"` // a change that may be the cause, without proof
 	Who        *model.Who `json:"who,omitempty"`
 	Next       string     `json:"next,omitempty"`
 	Check      string     `json:"check,omitempty"`
@@ -29,9 +33,17 @@ type compact struct {
 	More       string     `json:"more"`
 }
 
+// shared is a result without the owner notes that nobody asked for. An MCP client
+// sends what it gets to a model provider.
+func shared(res *api.InvestigationResult) *api.InvestigationResult {
+	out := *res
+	out.Who, out.Observations = res.Who.Shared(), redact.WithoutOwners(res.Observations)
+	return &out
+}
+
 func compactResult(res *api.InvestigationResult) compact {
 	out := compact{
-		Who: res.Who, Check: res.Check, NotChecked: report.NotSeen(res), RecordID: report.RecordName(res),
+		Who: res.Who, Check: res.Check, NotChecked: report.NotSeen(res), RecordID: report.RecordName(res), Hint: strings.Join(report.Hints(res), " "),
 		More: `Call investigate with detail "full" for all evidence, the other causes, the timeline and the changes.`,
 	}
 	inc := res.Incident

@@ -433,6 +433,25 @@ type OwnerNote struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
 	From  string `json:"from"` // the object that carries it
+	// Chosen says that the user named the keys to look for. Only then the text
+	// may leave the machine.
+	Chosen bool `json:"-"`
+}
+
+// Shared is the answer for a place that others can read: a chat, a pull request
+// or a model provider. A label named contact often holds an e-mail address.
+func (w *Who) Shared() *Who {
+	if w == nil {
+		return nil
+	}
+	out := *w
+	out.Owner = nil
+	for _, o := range w.Owner {
+		if o.Chosen {
+			out.Owner = append(out.Owner, o)
+		}
+	}
+	return &out
 }
 
 // Label is the side in words, with the upstream when it is about that.

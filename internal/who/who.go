@@ -170,7 +170,14 @@ func Decide(res *api.InvestigationResult) *model.Who {
 		return nil
 	}
 	w := &model.Who{Side: a.side, Reason: a.reason, Resource: a.resource, NotVisible: hidden(res)}
-	w.Owner = owner(res, at, a.resource)
+	upstream := a.resource
+	if a.side == model.SideUnclear && top != nil {
+		// The owner of the target has nothing to do with a service that is down.
+		if up, ok := Upstream(res, top); ok {
+			upstream = up.String()
+		}
+	}
+	w.Owner = owner(res, at, upstream)
 	return w
 }
 
@@ -244,6 +251,26 @@ func nodeHealthy(v *view) bool {
 	return ready && v.at.Kind == "pod"
 }
 
+// ControlPlane is what no collector reads: the API server, the scheduler and the
+// controllers of Kubernetes.
+const ControlPlane = "control plane"
+
+// ControlPlaneMatters reports that a problem there could be behind the top cause.
+func ControlPlaneMatters(res *api.InvestigationResult) bool {
+	top := score.Top(res.Hypotheses)
+	if top == nil || res.Who == nil {
+		return false
+	}
+	switch res.Who.Side {
+	case model.SidePlatform:
+		// dependency-watchdog acts when nodes do not reach the API server.
+		return rules[top.Category].control || top.Category == model.CatScaledDown
+	case model.SideUnclear:
+		return rules[top.Category].control
+	}
+	return false
+}
+
 // hidden lists what the answer could not take into account.
 func hidden(res *api.InvestigationResult) []string {
 	var out []string
@@ -266,7 +293,7 @@ func hidden(res *api.InvestigationResult) []string {
 	if len(out) == maxHidden {
 		out = out[:maxHidden-1]
 	}
-	add("control plane")
+	add(ControlPlane)
 	return out
 }
 

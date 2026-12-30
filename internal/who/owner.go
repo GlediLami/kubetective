@@ -40,11 +40,12 @@ func notesOn(obs []model.Observation, is func(model.ResourceRef) bool) []model.O
 		if o.Kind != "resource.contact" || !is(o.Resource) {
 			continue
 		}
+		chosen, _ := o.Payload["chosen"].(bool)
 		for _, c := range analyze.PayloadMaps(o.Payload, "contacts") {
 			key, _ := c["key"].(string)
 			value, _ := c["contact"].(string)
 			if key != "" && value != "" {
-				out = append(out, model.OwnerNote{Key: key, Value: value, From: o.Resource.String()})
+				out = append(out, model.OwnerNote{Key: key, Value: value, From: o.Resource.String(), Chosen: chosen})
 			}
 		}
 	}

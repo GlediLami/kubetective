@@ -382,6 +382,16 @@ func rank(items []Item) {
 	})
 }
 
+// Shared is the result for a place that others can read, see model.Who.Shared.
+func (r *Result) Shared() *Result {
+	out := *r
+	out.Items = append([]Item{}, r.Items...)
+	for i := range out.Items {
+		out.Items[i].Who = out.Items[i].Who.Shared()
+	}
+	return &out
+}
+
 // Text writes the ranking for a terminal.
 func (r *Result) Text(w io.Writer) {
 	r.head(w, "%s\n")

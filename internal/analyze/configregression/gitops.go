@@ -227,10 +227,10 @@ func (a *Analyzer) Hints(obs []model.Observation) []model.EvidenceGap {
 		}
 		d, what := near[0], strings.Join(workloads, ", ")
 		out = append(out, model.EvidenceGap{
-			Category: "unverified-deploy",
+			Category: analyze.GapHint,
 			Expected: fmt.Sprintf("whether %s changed %s", appName(g), what),
 			// The doubt comes first, because a model gets this text shortened.
-			Description: fmt.Sprintf("a hint, not a proven cause: %s deployed %s %s before the failure. Nothing shows that it changed %s",
+			Description: fmt.Sprintf(analyze.HintPrefix+"%s deployed %s %s before the failure. Nothing shows that it changed %s",
 				appName(g), d.revision, minutes(onset.Sub(d.started)), what),
 		})
 	}

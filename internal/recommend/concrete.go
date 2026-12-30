@@ -17,13 +17,17 @@ import (
 func For(res *api.InvestigationResult) []model.Recommendation {
 	top := score.Top(res.Hypotheses)
 	recs := ForTop(top, res.Incident.Target)
+	if top != nil && top.Score != nil && top.Category == model.CatDNS && len(recs) == 0 {
+		recs = nameLookup(res, top)
+	}
 	if len(recs) == 0 || top.Action != "" {
 		return recs
 	}
+	name := concrete
 	if _, paused := onPurpose(top); paused {
-		return recs
+		name = held
 	}
-	if a := concrete(res, top); a != "" {
+	if a := name(res, top); a != "" {
 		recs[0].Action = a
 	}
 	return recs
@@ -45,17 +49,25 @@ var (
 	noPortRE  = regexp.MustCompile(`^it sends traffic to port (\S+) of Service (\S+), which`)
 	logLineRE = regexp.MustCompile(`^log: (".*")$`)
 	rolledRE  = regexp.MustCompile(`which changed (.+)$`)
+	shortRE   = regexp.MustCompile(`Insufficient ([\w./-]*\w)`)
+	inUseRE   = regexp.MustCompile(`every (\S+) is in use, by (.+)$`)
 	limitRE   = regexp.MustCompile(`(?:configured: |limit is )(\S+)$`)
 )
 
 func find(re *regexp.Regexp, s string) []string { return re.FindStringSubmatch(s) }
 
+// labelsOf maps the last part of an evidence id to its text.
+func labelsOf(h *model.Hypothesis) map[string]string {
+	out := map[string]string{}
+	for _, l := range h.Score.Lines {
+		out[l.EvidenceID[strings.LastIndex(l.EvidenceID, ".")+1:]] = l.Label
+	}
+	return out
+}
+
 // concrete names what to change, or returns "" when the facts do not.
 func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
-	labels := map[string]string{}
-	for _, l := range h.Score.Lines {
-		labels[l.EvidenceID[strings.LastIndex(l.EvidenceID, ".")+1:]] = l.Label
-	}
+	labels := labelsOf(h)
 	at := who.Subject(res, h)
 	switch h.Category {
 	case model.CatMissingConfig, model.CatMissingSecret:
@@ -78,6 +90,12 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 			return fmt.Sprintf("revert %s, or correct what it changed", commit)
 		} else if commit != "" {
 			return fmt.Sprintf("read the diff of %s, and revert it if it explains the failure", commit)
+		} else if m := who.DeployRE.FindStringSubmatch(labels["gitops"]); m != nil && m[3] != "" {
+			return fmt.Sprintf("roll back revision %s of %s in Git, if what it changed explains the failure", m[3], m[1])
+		} else if m != nil {
+			return fmt.Sprintf("roll back the last deploy of %s in Git, if what it changed explains the failure", m[1])
+		} else if g := labels["gitops"]; g != "" {
+			return fmt.Sprintf("compare %s with Git, and correct the one that is wrong", managed(at))
 		}
 	case model.CatCrashLoop, model.CatJob:
 		again := ""
@@ -91,6 +109,9 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 			if m := find(logLineRE, labels[key]); m != nil && isError(m[1]) {
 				return fmt.Sprintf("fix what the log names: %s%s", m[1], again)
 			}
+		}
+		if at.Kind == "job" {
+			return read("read why it exits", "logs", model.ResourceRef{Namespace: at.Namespace, Name: "job/" + at.Name}) + ". Then fix it" + again
 		}
 		if at.Kind == "pod" && safeRE.MatchString(at.Name) && safeRE.MatchString(at.Namespace) {
 			previous := " --previous"
@@ -113,13 +134,16 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		if labels["budget"] != "" {
 			return "give the startup probe more time, with a higher failureThreshold"
 		}
+		return probe(h)
 	case model.CatScheduling:
-		return place(res, at)
+		return place(res, h, at)
 	case model.CatService:
 		if s, ok := strings.CutPrefix(labels["selector"], "selector: "); ok && labels["nomatch"] != "" {
 			return fmt.Sprintf("fix the selector of Service %s. No pod has the labels %s", at.Name, s)
 		} else if labels["port"] != "" {
 			return fmt.Sprintf("fix the target port of Service %s, or give the container port that name", at.Name)
+		} else if at.Kind == "service" {
+			return fmt.Sprintf("find out why the pods of Service %s are not ready, and compare their labels with its selector", at.Name)
 		}
 	case model.CatScaledDown:
 		if m := find(downRE, h.Claim); m != nil {
@@ -130,8 +154,8 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 			return fmt.Sprintf("call service %s on port %s and not on %s", m[1], m[2], m[3])
 		} else if m := find(absentRE, h.Claim); m != nil {
 			return fmt.Sprintf("deploy service %s, or fix its name in this workload", m[1])
-		} else if res.Who != nil && res.Who.Resource != "" {
-			return fmt.Sprintf("look at %s first, not at this workload", res.Who.Resource)
+		} else if up, ok := who.Upstream(res, h); ok {
+			return fmt.Sprintf("look at %s first, not at this workload", up)
 		}
 	case model.CatNetPolicy:
 		if m := find(dnsPolRE, h.Claim); m != nil {
@@ -145,6 +169,7 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		} else if m := find(accountRE, h.Claim); m != nil {
 			return fmt.Sprintf("create the ServiceAccount %s, or fix its name in the workload", m[1])
 		}
+		return refused(h)
 	case model.CatPermission:
 		if m := find(rightRE, h.Claim); m != nil {
 			return fmt.Sprintf("allow %s to %s, with a Role and a RoleBinding", m[1], m[2])
@@ -155,14 +180,16 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		} else if m := find(noPortRE, labels["port"]); m != nil {
 			return fmt.Sprintf("use a port that Service %s has in %s. %s is not one", m[2], at, m[1])
 		}
+		return route(at, labels)
 	case model.CatAutoscaling:
 		if m := find(requestRE, h.Claim); m != nil {
 			return fmt.Sprintf("add a %s request to container %s", m[2], m[1])
 		}
+		return metric(h, at)
 	case model.CatNodeDown:
 		return fmt.Sprintf("check the machine, the kubelet and the network of node %s", at.Name)
 	}
-	return ""
+	return other(res, h, at, labels)
 }
 
 func pull(res *api.InvestigationResult, at model.ResourceRef, h *model.Hypothesis) string {
@@ -185,21 +212,31 @@ func pull(res *api.InvestigationResult, at model.ResourceRef, h *model.Hypothesi
 	case "missing", "name":
 		return fmt.Sprintf("fix the image name or tag. The registry does not have %s", name)
 	case "refused":
-		return fmt.Sprintf("check the name and the pull secret of image %s", name)
+		if s, _ := analyze.PullSecrets(res.Observations, at); len(s) > 0 {
+			return fmt.Sprintf("check the name of image %s and the pull secret %s", name, strings.Join(s, ", "))
+		}
+		return fmt.Sprintf("check the name of image %s, and whether its registry needs a login: a pull secret, or a role of the node", name)
 	case "registry":
 		return fmt.Sprintf("check whether the node reaches the registry of %s", name)
+	case "never":
+		return fmt.Sprintf("put image %s on the node, or change the pull policy Never", name)
+	case "signature":
+		return fmt.Sprintf("check the signature of image %s, and the policy of the node that refuses it", name)
 	}
-	return ""
+	if at.Kind != "pod" {
+		return ""
+	}
+	return read(fmt.Sprintf("find out why image %s cannot be pulled", name), "describe pod", at)
 }
 
-func place(res *api.InvestigationResult, at model.ResourceRef) string {
+func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
 	for _, o := range res.Observations {
 		if o.Kind != "scheduling.nodes" || o.Resource != at {
 			continue
 		}
 		num := func(k string) int64 { n, _ := analyze.PayloadInt64(o.Payload, k); return n }
-		if len(analyze.PayloadStrings(o.Payload, "gates")) > 0 {
-			return "find the controller that removes the scheduling gate, and read its log"
+		if gates := analyze.PayloadStrings(o.Payload, "gates"); len(gates) > 0 {
+			return fmt.Sprintf("find the controller that removes the scheduling gate %s, and read its log", strings.Join(gates, ", "))
 		}
 		if sel, _ := o.Payload["selector"].(string); num("matching") == 0 && sel != "" {
 			return fmt.Sprintf("fix the node selector of the pod, or give a node the labels %s", sel)
@@ -219,7 +256,18 @@ func place(res *api.InvestigationResult, at model.ResourceRef) string {
 				return fmt.Sprintf("add a toleration for %v if the pod may run there, or add other nodes", t[0]["taint"])
 			}
 		}
+		if m := find(inUseRE, h.Claim); m != nil {
+			return fmt.Sprintf("add a node with %s, or free one of those that %s uses", m[1], m[2])
+		}
 		return "add a node, or ask for less in the pod"
+	}
+	// Without the nodes only the message of the scheduler is left.
+	m := shortRE.FindStringSubmatch(h.Claim)
+	switch {
+	case m != nil:
+		return fmt.Sprintf("add a node with free %s, or ask for less %s in the pod", m[1], m[1])
+	case strings.Contains(h.Claim, "node affinity/selector"):
+		return "compare the node selector of the pod with the labels of the nodes: kubectl get nodes --show-labels"
 	}
 	return ""
 }

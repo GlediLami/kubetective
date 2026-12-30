@@ -76,6 +76,12 @@ func crashed(lines ...any) []model.Observation {
 	return out
 }
 
+func committed(changes []any) model.Observation {
+	o := fact("git.commit", payload{"sha": "9f2c1a7d", "message": "api: tidy up", "changes": changes})
+	o.Timestamp = o.Timestamp.Add(-5 * time.Minute)
+	return o
+}
+
 func killedForMemory(limit string) []model.Observation {
 	out := []model.Observation{fact("container.terminated", payload{"container": "app", "reason": "OOMKilled", "exit_code": 137, "restarts": 4})}
 	if limit != "" {
@@ -104,7 +110,12 @@ func TestWhoSplitsACategory(t *testing.T) {
 		reason string
 	}{
 		"image does not exist":         {[]model.Observation{noPull("manifest unknown")}, model.SideWorkload, "does not have the image"},
-		"pull secret":                  {[]model.Observation{noPull("401 Unauthorized")}, model.SideWorkload, "pull secret"},
+		"pull secret":                  {[]model.Observation{noPull("401 Unauthorized"), fact("pod.state", payload{"phase": "Pending", "pull_secrets": []any{"regcred"}})}, model.SideWorkload, "pull secret regcred"},
+		"the node logs in itself":      {[]model.Observation{noPull("403 Forbidden"), fact("pod.state", payload{"phase": "Pending", "pull_secrets": []any{}})}, model.SideUnclear, "login of the node"},
+		"a record without that fact":   {[]model.Observation{noPull("401 Unauthorized")}, model.SideUnclear, "not recorded"},
+		"a commit, and only time":      {append(crashed(), committed(nil)), model.SideUnclear, "no proof"},
+		"a commit, and its own error":  {append(crashed("panic: SIGNING_KEY is not set"), committed(nil)), model.SideWorkload, "SIGNING_KEY"},
+		"a commit, and a connection":   {append(crashed("error: dial tcp 10.0.0.5:5432: connect: connection refused"), committed(nil)), model.SideUnclear, "no proof"},
 		"registry does not answer":     {[]model.Observation{noPull("dial tcp 1.2.3.4:443: i/o timeout")}, model.SideUnclear, "registry did not give a normal answer"},
 		"registry name not resolved":   {[]model.Observation{noPull("dial tcp: lookup r.example: no such host, not found")}, model.SideUnclear, "registry"},
 		"pull fails without a reason":  {[]model.Observation{fact("container.waiting", payload{"container": "app", "reason": "ImagePullBackOff", "message": "Back-off pulling image"})}, model.SideUnclear, "not recorded"},
@@ -164,7 +175,15 @@ func dbEnv(host string) corev1.EnvVar { return corev1.EnvVar{Name: "DB_HOST", Va
 // The owner of the upstream has to act, and not the one of the target.
 func TestWhoNamesTheOwnerOfTheUpstream(t *testing.T) {
 	waits := []string{"sh", "-c", "nc -z db 5432"}
-	c := cluster(nil, notReady("api", waits, dbEnv("db")), brokenImage("db"), healthy("cache"))
+	gone := func(message string, secrets ...string) workload {
+		w := brokenImage("db")
+		w.status.ContainerStatuses[0].State = waiting("ImagePullBackOff", "Back-off pulling image: "+message)
+		for _, s := range secrets {
+			w.spec.ImagePullSecrets = append(w.spec.ImagePullSecrets, corev1.LocalObjectReference{Name: s})
+		}
+		return w
+	}
+	c := cluster(nil, notReady("api", waits, dbEnv("db")), gone("manifest unknown"), healthy("cache"))
 	label(t, c, "db", map[string]string{"team": "storage"})
 	label(t, c, "api", map[string]string{"team": "shop"})
 	w := diagnose(t, c, "deployment", "api").Who
@@ -174,6 +193,30 @@ func TestWhoNamesTheOwnerOfTheUpstream(t *testing.T) {
 	}
 	if got := w.OwnerText(); got != "team storage (service/prod/db)" {
 		t.Errorf("owner = %q, want the one of the upstream and never the one of the target", got)
+	}
+	// The registry can be the one that is down. The service is still named, and the
+	// owner of the target is not.
+	for message, tc := range map[string]struct {
+		secrets []string
+		side    model.Side
+		reason  string
+	}{
+		"401 Unauthorized":            {nil, model.SideUnclear, "login of the node"},
+		"403 Forbidden":               {[]string{"regcred"}, model.SideWorkload, "pull secret regcred"},
+		"dial tcp: i/o timeout":       {nil, model.SideUnclear, "registry did not give a normal answer"},
+		"the kubelet gives no reason": {nil, model.SideUnclear, "reason was not recorded"},
+	} {
+		c := cluster(nil, notReady("api", waits, dbEnv("db")), gone(message, tc.secrets...))
+		label(t, c, "db", map[string]string{"team": "storage"})
+		label(t, c, "api", map[string]string{"team": "shop"})
+		res := diagnose(t, c, "deployment", "api")
+		wantWho(t, res.Who, tc.side, tc.reason)
+		if got := res.Who.OwnerText(); got != "team storage (service/prod/db)" {
+			t.Errorf("%s: owner = %q", message, got)
+		}
+		if got := res.Recommendations[0].Action + " " + res.Check; !strings.Contains(got, "look at service/prod/db first") || !strings.Contains(got, "service-name=db") {
+			t.Errorf("%s: next = %q", message, got)
+		}
 	}
 	// A pod that waits for a node is not a mistake of its owner.
 	db := brokenImage("db")
@@ -293,45 +336,70 @@ func mustJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
-// Every place that shows a verdict shows who has to act.
+// Every place that shows a verdict shows who has to act. The owner leaves the
+// machine only when the user named the keys.
 func TestWhoIsShown(t *testing.T) {
-	c := cluster(inNamespace(map[string]string{"owner": "@channel <!here> jane@example.com"}), brokenImage("api"))
-	pods, _ := c.CoreV1().Pods("prod").List(context.Background(), metav1.ListOptions{})
-	pods.Items[0].Status.ContainerStatuses[0].State = waiting("ImagePullBackOff", "Back-off pulling image: manifest unknown")
-	_, _ = c.CoreV1().Pods("prod").Update(context.Background(), &pods.Items[0], metav1.UpdateOptions{})
-	res := diagnose(t, c, "deployment", "api")
+	const team, address = "@channel <!here> payments", "jane@example.com"
+	for name, keys := range map[string][]string{"default keys": nil, "keys of the user": {"team"}} {
+		t.Run(name, func(t *testing.T) {
+			c := cluster(inNamespace(map[string]string{"team": team + " " + address}), brokenImage("api"))
+			pods, _ := c.CoreV1().Pods("prod").List(context.Background(), metav1.ListOptions{})
+			pods.Items[0].Status.ContainerStatuses[0].State = waiting("ImagePullBackOff", "Back-off pulling image: manifest unknown")
+			_, _ = c.CoreV1().Pods("prod").Update(context.Background(), &pods.Items[0], metav1.UpdateOptions{})
+			e := newEngine(k8scollect.New(c).WithOwnerKeys(keys))
+			res, err := e.Investigate(context.Background(), &api.InvestigationRequest{Target: model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "api"}, Window: api.Since(time.Hour)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ranked, err := scan.Run(context.Background(), c, e, scan.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var short, long, md, scanned, posted, table bytes.Buffer
+			for _, err := range []error{renderShort(&short, res, nil), renderText(&long, res, nil), report.Markdown(&md, res)} {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			ranked.Text(&scanned)
+			ranked.Shared().Text(&posted)
+			ranked.Markdown(&table, report.Escape)
 
-	var long, md, scanned, table bytes.Buffer
-	if err := renderText(&long, res, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := report.Markdown(&md, res); err != nil {
-		t.Fatal(err)
-	}
-	ranked, err := scan.Run(context.Background(), c, newEngine(k8scollect.New(c)), scan.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ranked.Text(&scanned)
-	ranked.Markdown(&table, report.Escape)
-	for name, tc := range map[string]struct{ text, want string }{
-		"details":       {long.String(), "\nWHO ACTS\n  workload owner. The registry answers, and it does not have the image.\n  owner: owner @channel"},
-		"markdown":      {md.String(), "**WHO ACTS: workload owner.** The registry answers"},
-		"chat":          {report.Plain(res), "\nWho acts: workload owner. The registry answers"},
-		"scan":          {scanned.String(), "\n    who acts: workload owner, owner @channel"},
-		"scan, a table": {table.String(), "| Who acts |"},
-	} {
-		if !strings.Contains(tc.text, tc.want) {
-			t.Errorf("%s has no %q:\n%s", name, tc.want, tc.text)
-		}
-	}
-	// What leaves the machine carries no address and pings nobody.
-	for name, text := range map[string]string{"markdown": md.String(), "chat": report.Plain(res)} {
-		if strings.Contains(text, "jane@example.com") {
-			t.Errorf("%s holds an address:\n%s", name, text)
-		}
-	}
-	if strings.Contains(md.String(), "@channel") || strings.Contains(md.String(), "<!here>") {
-		t.Errorf("the owner text is not escaped:\n%s", md.String())
+			for name, tc := range map[string]struct{ text, want string }{
+				"short":         {short.String(), "\nOWNER: team @channel"},
+				"details":       {long.String(), "\nWHO ACTS\n  workload owner. The registry answers, and it does not have the image.\n  owner: team @channel"},
+				"JSON":          {mustJSON(t, res), `"owner":[{"key":"team"`},
+				"markdown":      {md.String(), "**WHO ACTS: workload owner.** The registry answers"},
+				"chat":          {report.Plain(res), "\nWho acts: workload owner. The registry answers"},
+				"scan":          {scanned.String(), "\n    who acts: workload owner, team @channel"},
+				"scan in Slack": {posted.String(), "\n    who acts: workload owner"},
+				"scan, a table": {table.String(), "| Who acts |"},
+			} {
+				if !strings.Contains(tc.text, tc.want) {
+					t.Errorf("%s has no %q:\n%s", name, tc.want, tc.text)
+				}
+			}
+			for name, text := range map[string]string{"markdown": md.String(), "chat": report.Plain(res), "scan in Slack": posted.String()} {
+				if strings.Contains(text, "payments") != (keys != nil) {
+					t.Errorf("%s: owner shown = %v:\n%s", name, keys == nil, text)
+				}
+			}
+			for name, text := range map[string]string{"markdown": md.String(), "chat": report.Plain(res), "table": table.String()} {
+				if strings.Contains(text, address) {
+					t.Errorf("%s holds an address:\n%s", name, text)
+				}
+			}
+			if strings.Contains(md.String(), "@channel") || strings.Contains(md.String(), "<!here>") {
+				t.Errorf("the owner text is not escaped:\n%s", md.String())
+			}
+			// The choice is in the record, so a replay keeps it.
+			again, err := newEngine(record.NewReplayCollector(res.Observations)).Investigate(context.Background(), &api.InvestigationRequest{Target: res.Incident.Target})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := again.Who.Shared().OwnerText() != ""; got != (keys != nil) {
+				t.Errorf("replay shares the owner: %v", got)
+			}
+		})
 	}
 }

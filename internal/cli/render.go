@@ -72,8 +72,8 @@ func writeText(w io.Writer, res *api.InvestigationResult, explanation *llm.Expla
 			if text := who.OwnerText(); text != "" {
 				fmt.Fprintf(w, "  owner: %s\n", text)
 			}
-			if len(who.NotVisible) > 0 {
-				fmt.Fprintf(w, "  not visible: %s\n", strings.Join(who.NotVisible, ", "))
+			if list := report.NotVisible(res); len(list) > 0 {
+				fmt.Fprintf(w, "  not visible: %s\n", strings.Join(list, ", "))
 			}
 		}
 		fmt.Fprintln(w, "\nEVIDENCE")

@@ -9,8 +9,10 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/score"
+	"github.com/GlediLami/kubetective/internal/who"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -193,18 +195,50 @@ func NotChecked(res *api.InvestigationResult) string {
 	return strings.Join(items, ", ")
 }
 
-// NotSeen is NotChecked plus what the answer to who acts could not see.
-func NotSeen(res *api.InvestigationResult) string {
-	out := NotChecked(res)
+// NotVisible lists what the answer to who acts could not see, as far as it says
+// something to the reader. The JSON has the whole list. Nobody reads a line that
+// stands on every report, so the parts that no account can read are left out
+// when they could not change the answer.
+func NotVisible(res *api.InvestigationResult) []string {
 	if res.Who == nil {
-		return out
+		return nil
 	}
+	open := res.Who.Side == model.SideUnclear || res.Who.Side == model.SidePlatform
+	refused := slices.ContainsFunc(res.EvidenceGaps, func(g model.EvidenceGap) bool { return g.Expected == "nodes" })
+	var out []string
 	for _, s := range res.Who.NotVisible {
-		if name := clean(kindName(s)); !strings.Contains(out, name) {
+		if s == who.ControlPlane && !who.ControlPlaneMatters(res) || s == "nodes" && !open && !refused {
+			continue
+		}
+		out = append(out, clean(kindName(s)))
+	}
+	return out
+}
+
+// NotSeen is NotChecked plus what no read was refused for and who acts did not
+// see. A hint has its own line.
+func NotSeen(res *api.InvestigationResult) string {
+	rest := *res
+	rest.EvidenceGaps = slices.DeleteFunc(slices.Clone(res.EvidenceGaps), func(g model.EvidenceGap) bool { return g.Category == analyze.GapHint })
+	out := NotChecked(&rest)
+	for _, s := range NotVisible(res) {
+		if (s == "nodes" || s == who.ControlPlane) && !strings.Contains(out, s) {
 			if out != "" {
 				out += ", "
 			}
-			out += name
+			out += s
+		}
+	}
+	return out
+}
+
+// Hints names changes that may be the cause and have no proof.
+func Hints(res *api.InvestigationResult) []string {
+	var out []string
+	for _, g := range res.EvidenceGaps {
+		if g.Category == analyze.GapHint {
+			s := strings.TrimPrefix(g.Description, analyze.HintPrefix)
+			out = append(out, clean(strings.TrimSuffix(s, "."))+".")
 		}
 	}
 	return out

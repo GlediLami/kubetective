@@ -341,8 +341,13 @@ func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res m
 				bad, reason := c.failingPodBehind(ctx, svc)
 				if bad != nil {
 					payload["failing_pod"], payload["failing_reason"] = bad.Name, reason
-					if root := c.rootService(ctx, bad, map[string]bool{r.service: true}, maxDependencyDepth-1); root != nil {
+					notePull(payload, "failing_", bad)
+					if root, behind := c.rootService(ctx, bad, map[string]bool{r.service: true}, maxDependencyDepth-1); root != nil {
 						payload["root_service"] = root.service
+						if behind != nil {
+							payload["root_failing_pod"], payload["root_failing_reason"] = behind.Name, PodProblem(behind)
+							notePull(payload, "root_failing_", behind)
+						}
 						if root.namespace != pod.Namespace {
 							payload["root_namespace"] = root.namespace
 						}
@@ -360,10 +365,11 @@ func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res m
 	return obs
 }
 
-// rootService follows a failing pod to the service it waits for itself.
-func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]bool, depth int) *reference {
+// rootService follows a failing pod to the service it waits for itself, and
+// returns the broken pod behind that service too, when there is one.
+func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]bool, depth int) (*reference, *corev1.Pod) {
 	if depth <= 0 {
-		return nil
+		return nil, nil
 	}
 	for _, r := range c.references(ctx, pod, true) {
 		if seen[r.service] {
@@ -371,7 +377,7 @@ func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]
 		}
 		seen[r.service] = true
 		if !r.exists {
-			return &r
+			return &r, nil
 		}
 		svc := c.service(ctx, r.namespace, r.service)
 		if svc == nil {
@@ -380,15 +386,55 @@ func (c *run) rootService(ctx context.Context, pod *corev1.Pod, seen map[string]
 		if ready, _, known := c.endpointsCount(ctx, svc); ready > 0 || !known {
 			continue
 		}
-		if bad, _ := c.failingPodBehind(ctx, svc); bad != nil {
-			if deeper := c.rootService(ctx, bad, seen, depth-1); deeper != nil {
-				return deeper
+		bad, _ := c.failingPodBehind(ctx, svc)
+		if bad != nil {
+			if deeper, behind := c.rootService(ctx, bad, seen, depth-1); deeper != nil {
+				return deeper, behind
 			}
 		}
 		c.noteOwner("service", svc.Namespace, svc.Name, svc.ObjectMeta)
-		return &r
+		return &r, bad
+	}
+	return nil, nil
+}
+
+// notePull records why an image of a pod cannot be pulled. The names of the pull
+// secrets tell whether the login belongs to the workload or to the node.
+func notePull(payload map[string]any, prefix string, pod *corev1.Pod) {
+	if w := waitsForImage(pod); w != nil {
+		payload[prefix+"message"], payload[prefix+"pull_secrets"] = w.Message, pullSecrets(pod)
+	}
+}
+
+func waitsForImage(pod *corev1.Pod) *corev1.ContainerStateWaiting {
+	for _, list := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+		for _, st := range list {
+			if w := st.State.Waiting; w != nil && pullFailed(w.Reason) {
+				return w
+			}
+		}
 	}
 	return nil
+}
+
+func pullFailed(reason string) bool {
+	switch reason {
+	case "ImagePullBackOff", "ErrImagePull", "InvalidImageName", "ErrImageNeverPull", "SignatureValidationFailed", "RegistryUnavailable":
+		return true
+	}
+	return false
+}
+
+// pullSecrets lists the pull secrets of a pod by name. Kubernetes copies the ones
+// of the ServiceAccount into the pod when it is created.
+func pullSecrets(pod *corev1.Pod) []any {
+	out := []any{}
+	for _, s := range pod.Spec.ImagePullSecrets {
+		if s.Name != "" {
+			out = append(out, s.Name)
+		}
+	}
+	return out
 }
 
 // failingPodBehind returns the first broken pod a service selects, by name.

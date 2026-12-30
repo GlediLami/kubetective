@@ -6,8 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/record"
+	"github.com/GlediLami/kubetective/internal/scan"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -227,5 +229,61 @@ func TestMCPInvestigateIsCompact(t *testing.T) {
 	}
 	if text, bad := ask(`,"detail":"long"`); !bad || !strings.Contains(text, "long") {
 		t.Errorf("a wrong detail: %s", text)
+	}
+}
+
+// What an MCP client gets goes to a model provider. The owner is in it only when
+// the user named the keys.
+func TestMCPKeepsTheOwner(t *testing.T) {
+	for _, chosen := range []bool{false, true} {
+		note := model.Observation{ID: "c", Kind: "resource.contact", Resource: model.ResourceRef{Kind: "namespace", Name: "prod"},
+			Payload: map[string]any{"contacts": []any{map[string]any{"key": "contact", "contact": "jane.doe"}}, "chosen": chosen}}
+		res := testResult()
+		res.Observations = append(res.Observations, note)
+		res.Who = &model.Who{Side: model.SideWorkload, Owner: []model.OwnerNote{{Key: "contact", Value: "jane.doe", From: "namespace/prod", Chosen: chosen}}}
+		m := mcpTestServer(t)
+		m.Inv = &scriptedInvestigator{res: res}
+		m.Replay = func(context.Context, string, model.ResourceRef) (*api.InvestigationResult, error) { return res, nil }
+		m.Scan = func(context.Context, string) (any, error) {
+			return &scan.Result{Items: []scan.Item{{Who: res.Who}}}, nil
+		}
+		if _, err := m.Store.Save(&model.Incident{ID: "inc-7", Meta: model.IncidentMeta{Target: "deployment/prod/checkout"}, Observations: res.Observations}); err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range []string{
+			`"investigate","arguments":{"target":"deployment/checkout"}`, `"investigate","arguments":{"target":"deployment/checkout","detail":"full"}`,
+			`"scan","arguments":{}`, `"replay","arguments":{"incident_id":"inc-7"}`, `"read_incident","arguments":{"incident_id":"inc-7"}`,
+		} {
+			out, err := m.HandleMessage([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":` + tool + `}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(out), "jane.doe") != chosen {
+				t.Errorf("%s: owner shown = %v, want %v:\n%s", tool, !chosen, chosen, out)
+			}
+		}
+		if len(res.Who.Owner) != 1 {
+			t.Error("the result itself was changed")
+		}
+	}
+}
+
+func TestCompactResultHasTheHint(t *testing.T) {
+	res := testResult()
+	text := func() string {
+		b, err := json.Marshal(compactResult(res))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if got := text(); strings.Contains(got, `"hint"`) {
+		t.Errorf("a hint without a deploy: %s", got)
+	}
+	res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{Category: analyze.GapHint, Expected: "whether app shop changed api",
+		Description: analyze.HintPrefix + "app shop deployed 9f2c1a7d 2 minutes before the failure. Nothing shows that it changed api"})
+	got := text()
+	if !strings.Contains(got, `"hint":"app shop deployed 9f2c1a7d 2 minutes before the failure. Nothing shows that it changed api."`) || strings.Contains(got, "whether app shop") {
+		t.Errorf("no hint, or twice: %s", got)
 	}
 }

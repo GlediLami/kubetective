@@ -35,7 +35,7 @@ func TestConcreteStep(t *testing.T) {
 			`fix what the log names: "panic: DB_URL is not set"`},
 		"a log line that is no error": {result(model.CatCrashLoop, "CrashLoopBackOff", map[string]string{"logs": `log: "listening on 8080"`}),
 			"read why it exits: kubectl logs api-1 -n prod --previous. Then fix it"},
-		"nothing to name": {result(model.CatPVC, "The claim does not bind", nil), "provision a storage class"},
+		"nothing to name": {result(model.CatStorage, "The pod was evicted", nil), "raise the volume or ephemeral-storage limit"},
 	} {
 		recs := For(tc.res)
 		if len(recs) != 1 || !strings.HasPrefix(recs[0].Action, tc.want) {

@@ -11,6 +11,8 @@ import (
 	"github.com/GlediLami/kubetective/internal/memory"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/record"
+	"github.com/GlediLami/kubetective/internal/redact"
+	"github.com/GlediLami/kubetective/internal/scan"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
 
@@ -231,6 +233,7 @@ func (m *MCPServer) handleToolCall(id json.RawMessage, params json.RawMessage) (
 		if m.Store != nil {
 			res.SeenBefore = memory.SeenBefore(m.Store, record.BuildIncident(engine.Version, req, res, m.ClusterID), time.Now())
 		}
+		res = shared(res)
 		if detail == "full" {
 			return textResult(res, false)
 		}
@@ -243,6 +246,9 @@ func (m *MCPServer) handleToolCall(id json.RawMessage, params json.RawMessage) (
 		if err != nil {
 			return textResult(map[string]string{"error": err.Error()}, true)
 		}
+		if r, ok := res.(*scan.Result); ok {
+			res = r.Shared()
+		}
 		return textResult(res, false)
 	case "replay", "read_incident", "action_preview":
 		inc, err := m.loadIncident(strArg(call.Arguments, "incident_id"))
@@ -251,7 +257,9 @@ func (m *MCPServer) handleToolCall(id json.RawMessage, params json.RawMessage) (
 		}
 		switch call.Name {
 		case "read_incident":
-			return textResult(inc, false)
+			out := *inc
+			out.Observations = redact.WithoutOwners(inc.Observations)
+			return textResult(&out, false)
 		case "action_preview":
 			target, terr := parseRef(inc.Meta.Target, "")
 			if terr != nil {
@@ -277,7 +285,7 @@ func (m *MCPServer) handleToolCall(id json.RawMessage, params json.RawMessage) (
 			if ierr != nil {
 				return textResult(map[string]string{"error": ierr.Error()}, true)
 			}
-			return textResult(res, false)
+			return textResult(shared(res), false)
 		}
 	case "list_incidents":
 		if m.Store == nil {

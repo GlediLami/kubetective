@@ -192,3 +192,24 @@ func toString(v any) string {
 		return ""
 	}
 }
+
+// The reason of a failed pull stays, and the registry and the secret do not.
+func TestRedactPullOfAnUpstream(t *testing.T) {
+	inc := &model.Incident{ID: "i", Observations: []model.Observation{
+		{ID: "a", Kind: "dependency.state", Resource: model.ResourceRef{Kind: "pod", Namespace: "acme", Name: "api-1"}, Payload: map[string]any{
+			"service": "db", "failing_pod": "db-abc12-x1", "failing_reason": "ImagePullBackOff",
+			"failing_message":      `Back-off pulling image "registry.acme.internal/team/db:v9": 401 Unauthorized, failed to resolve reference "registry.acme.internal/team/db:v9"`,
+			"failing_pull_secrets": []any{"acme-regcred"}}},
+	}}
+	out, _ := New(Options{}).Incident(inc)
+	joined := dump(out)
+	for _, leak := range []string{"acme", "regcred", "team/db"} {
+		if strings.Contains(joined, leak) {
+			t.Errorf("still contains %q: %s", leak, joined)
+		}
+	}
+	p := out.Observations[0].Payload
+	if l, _ := p["failing_pull_secrets"].([]any); len(l) != 1 || !strings.Contains(p["failing_message"].(string), "401 Unauthorized") {
+		t.Errorf("the reason is lost: %v", p)
+	}
+}

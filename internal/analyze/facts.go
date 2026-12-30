@@ -300,7 +300,13 @@ type Dependency struct {
 	// OnPurpose says which controller did that, or "".
 	OnPurpose string
 	// Idle is set when it did so because there is no work.
-	Idle        bool
+	Idle bool
+	// Pull is why the image of the failing pod cannot be pulled, and RootReason
+	// and RootPull say what is wrong with the pod behind RootService.
+	Pull        *Pull
+	RootPod     string
+	RootReason  string
+	RootPull    *Pull
 	Observation model.Observation
 }
 
@@ -417,6 +423,10 @@ func DeadDependencies(obs []model.Observation) map[string][]Dependency {
 			ScaledToZero:  str(o.Payload, "scaled_to_zero"),
 			OnPurpose:     OnPurpose(o),
 			Idle:          Idle(o),
+			Pull:          pullOf(o, "failing_", str(o.Payload, "failing_reason")),
+			RootPod:       str(o.Payload, "root_failing_pod"),
+			RootReason:    str(o.Payload, "root_failing_reason"),
+			RootPull:      pullOf(o, "root_failing_", str(o.Payload, "root_failing_reason")),
 			Observation:   o,
 		})
 	}
@@ -569,3 +579,30 @@ var (
 	pullAuthRE = regexp.MustCompile(`(?i)unauthorized|authentication required|denied|forbidden|no basic auth|may require`)
 	noImageRE  = regexp.MustCompile(`(?i)not ?found|manifest unknown|does not exist|no matching manifest|no match for platform|invalid reference format|couldn't parse image`)
 )
+
+// Pull is a failed image pull.
+type Pull struct {
+	Problem string // see PullProblem
+	// Secrets are the pull secrets of the pod. Known is false in a record from
+	// before v1.7.0, which does not have them.
+	Secrets []string
+	Known   bool
+}
+
+func pullOf(o model.Observation, prefix, reason string) *Pull {
+	if !strings.Contains(reason, "Image") && reason != "SignatureValidationFailed" && reason != "RegistryUnavailable" {
+		return nil
+	}
+	_, known := o.Payload[prefix+"pull_secrets"]
+	return &Pull{PullProblem(reason + " " + str(o.Payload, prefix+"message")), PayloadStrings(o.Payload, prefix+"pull_secrets"), known}
+}
+
+// PullSecrets returns the pull secrets of a pod, and whether they were recorded.
+func PullSecrets(obs []model.Observation, pod model.ResourceRef) ([]string, bool) {
+	for _, o := range obs {
+		if _, known := o.Payload["pull_secrets"]; known && o.Kind == "pod.state" && o.Resource == pod {
+			return PayloadStrings(o.Payload, "pull_secrets"), true
+		}
+	}
+	return nil, false
+}

@@ -86,7 +86,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			}
 			if slack && len(res.Items) > 0 {
 				var text bytes.Buffer
-				res.Text(&text)
+				res.Shared().Text(&text)
 				if err := poster.Post(cmd.Context(), text.String()); err != nil {
 					return err // the state is not saved, so the next scan reports them again
 				}

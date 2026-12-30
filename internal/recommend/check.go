@@ -2,7 +2,6 @@ package recommend
 
 import (
 	"regexp"
-	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -26,10 +25,8 @@ func Check(res *api.InvestigationResult) string {
 		if found := who.Subject(res, top); at.Kind != "deployment" && at.Kind != "statefulset" && at.Kind != "daemonset" || about(top.Category) {
 			at = found
 		}
-		if top.Category == model.CatUpstream && res.Who != nil && res.Who.Resource != "" {
-			if p := strings.Split(res.Who.Resource, "/"); len(p) == 3 {
-				at = model.ResourceRef{Kind: p[0], Namespace: p[1], Name: p[2]}
-			}
+		if up, ok := who.Upstream(res, top); ok {
+			at = up
 		}
 	}
 	if at.Kind == "pod" {

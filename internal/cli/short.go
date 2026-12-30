@@ -20,6 +20,15 @@ const (
 // renderShort writes the default report: the cause, who acts, the strongest
 // facts, the next step, how to check it and what was not checked.
 func renderShort(w io.Writer, res *api.InvestigationResult, explanation *llm.Explanation) error {
+	var b strings.Builder
+	if err := writeShort(&b, res, explanation); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, report.Visible(b.String()))
+	return err
+}
+
+func writeShort(w io.Writer, res *api.InvestigationResult, explanation *llm.Explanation) error {
 	inc := res.Incident
 	if text := report.NotFound(res); text != "" || inc == nil {
 		return renderText(w, res, explanation)
@@ -77,6 +86,9 @@ func renderShort(w io.Writer, res *api.InvestigationResult, explanation *llm.Exp
 			say("    ", "  + %s", cut(u, maxFact))
 		}
 	}
+	for _, hint := range report.Hints(res) {
+		say("  ", "HINT: %s", hint)
+	}
 	if len(res.SeenBefore) > 0 {
 		say("  ", "SEEN BEFORE: %s", report.Past(res.SeenBefore[0]))
 	}
@@ -94,11 +106,12 @@ func renderShort(w io.Writer, res *api.InvestigationResult, explanation *llm.Exp
 	}
 	renderExplanation(w, explanation)
 	if id := report.RecordName(res); id != "" {
-		arg := id
-		if !strings.HasPrefix(id, "incident-") { // a file from somewhere else, not one of the store
-			arg = res.Meta.RecordID
+		if strings.HasPrefix(id, "incident-") {
+			fmt.Fprintf(w, "RECORD: %s\n", id)
+		} else { // a file from somewhere else, not one of the store
+			id = res.Meta.RecordID
 		}
-		fmt.Fprintf(w, "RECORD: %s\nAll the evidence: kubetective replay %s --details\n", id, arg)
+		fmt.Fprintf(w, "All the evidence: kubetective replay %s --details\n", id)
 	}
 	return nil
 }

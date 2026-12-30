@@ -39,6 +39,8 @@ type Collector struct {
 	client    kubernetes.Interface
 	dyn       dynamic.Interface // optional, for the Gateway API and cert-manager
 	ownerKeys []string
+	// ownerChosen says that the user set them.
+	ownerChosen bool
 }
 
 var _ collect.Collector = (*Collector)(nil)
@@ -85,9 +87,10 @@ type run struct {
 	blind           Unread    // reads that failed
 	crds            *crdCache // the only cache that outlives a run
 
-	ownerKeys  []string
-	owners     map[model.ResourceRef]bool // objects whose labels were looked at
-	ownerNotes []model.Observation
+	ownerKeys   []string
+	ownerChosen bool
+	owners      map[model.ResourceRef]bool // objects whose labels were looked at
+	ownerNotes  []model.Observation
 }
 
 type podList struct {
@@ -131,7 +134,7 @@ func (c *Collector) newRun(now time.Time) *run {
 		owned:   map[string]ownedWorkload{},
 		unready: map[string][]customObject{}, unreadCRDs: map[string][]string{}, nodePods: map[string][]corev1.Pod{},
 		sizes: map[string][]workloadSize{}, revisions: map[string][]appsv1.ControllerRevision{}, crds: &c.crds,
-		ownerKeys: c.ownerKeys, owners: map[model.ResourceRef]bool{},
+		ownerKeys: c.ownerKeys, ownerChosen: c.ownerChosen, owners: map[model.ResourceRef]bool{},
 	}
 	if r.now.IsZero() {
 		r.now = time.Now()
@@ -953,6 +956,9 @@ func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.Sourc
 		// How old the pod was when it was looked at. Without it, a pod
 		// that is still starting cannot be told from one that is stuck.
 		"age_seconds": secondsSince(ts, now),
+	}
+	if waitsForImage(pod) != nil {
+		payload["pull_secrets"] = pullSecrets(pod)
 	}
 	if gates, why := closedGates(pod); len(gates) > 0 {
 		payload["closed_gates"] = gates

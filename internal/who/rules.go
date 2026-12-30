@@ -6,6 +6,7 @@ import (
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/pkg/api"
 )
 
 // rule is what one category of causes says about who has to act.
@@ -18,6 +19,8 @@ type rule struct {
 	// symptom marks what a deeper cause looks like from outside. It does not
 	// compete with a cause of another category.
 	symptom bool
+	// control says that a problem of the control plane can look like this.
+	control bool
 	// decide looks at the facts, for a category that has several owners.
 	decide func(*view) answer
 }
@@ -29,7 +32,7 @@ var rules = map[model.HypothesisCategory]rule{
 	model.CatMemory:         {side: model.SideWorkload, why: "A container that goes over its own memory limit needs less memory or a higher limit.", decide: memory},
 	model.CatCrashLoop:      {side: model.SideWorkload, why: "The process ends by itself.", symptom: true, decide: crash},
 	model.CatJob:            {side: model.SideWorkload, why: "The process of the Job ends with an error.", symptom: true, decide: job},
-	model.CatConfig:         {side: model.SideWorkload, why: "A change of this workload came before the failure.", decide: regression},
+	model.CatConfig:         {side: model.SideWorkload, why: "A change of this workload came before the failure."},
 	model.CatImage:          {side: model.SideWorkload, why: "The image name and the pull secret belong to the workload. The registry does not.", decide: image},
 	model.CatContainerStart: {side: model.SideWorkload, why: "The command, the user and the CPU architecture come from the image and the pod spec.", decide: start},
 	model.CatProbe:          {side: model.SideWorkload, why: "The probe and the endpoint it asks belong to the workload.", needs: []string{"services", "endpoints", "networkpolicies"}, symptom: true, decide: probe},
@@ -45,32 +48,39 @@ var rules = map[model.HypothesisCategory]rule{
 
 	// Rules that somebody set in the cluster.
 	model.CatNetPolicy:     {side: model.SideSetup, why: "A NetworkPolicy blocks the traffic.", decide: netPolicy},
-	model.CatCreateBlocked: {side: model.SideSetup, why: "A rule of the cluster refuses the pods.", decide: createBlocked},
+	model.CatCreateBlocked: {side: model.SideSetup, why: "A rule of the cluster refuses the pods.", control: true, decide: createBlocked},
 	model.CatDrain:         {side: model.SideSetup, why: "A PodDisruptionBudget allows no eviction, so the drain waits.", decide: drain},
 	model.CatPermission:    {side: model.SideSetup, why: "RBAC does not give the ServiceAccount this right."},
 	model.CatSuspended:     {side: model.SideWorkload, why: "Somebody suspended the Job. A queue belongs to the cluster setup.", decide: suspended},
 	model.CatRouting:       {side: model.SideWorkload, why: "The backend of a route belongs to the application. The class and the controller do not.", decide: routing},
 
 	// What the cluster itself has to provide.
-	model.CatNodeDown:     {side: model.SidePlatform, why: "The node does not answer."},
+	model.CatNodeDown:     {side: model.SidePlatform, why: "The node does not answer.", control: true},
 	model.CatNetwork:      {side: model.SidePlatform, why: "The node cannot give the pod a network.", decide: network},
 	model.CatDNS:          {side: model.SidePlatform, why: "The cluster DNS has no ready pods.", decide: dns},
-	model.CatLoadBalancer: {side: model.SidePlatform, why: "The load balancer controller reports an error.", decide: loadBalancer},
+	model.CatLoadBalancer: {side: model.SidePlatform, why: "The load balancer controller reports an error.", control: true, decide: loadBalancer},
 
 	// Facts that do not name one owner.
 	model.CatScheduling:     {side: model.SideUnclear, why: "The pod can ask for too much, and the cluster can have too little.", symptom: true, decide: scheduling},
 	model.CatNode:           {side: model.SideUnclear, why: "The node runs out of something. It can be too small, or a pod on it can use too much."},
-	model.CatPVC:            {side: model.SideUnclear, why: "The claim can ask for the wrong storage, or the cluster can lack it."},
-	model.CatVolumeAttach:   {side: model.SideUnclear, why: "The volume is not at the node. The storage system, the old node or the update strategy of the workload can cause that."},
+	model.CatPVC:            {side: model.SideUnclear, why: "The claim can ask for the wrong storage, or the cluster can lack it.", control: true},
+	model.CatVolumeAttach:   {side: model.SideUnclear, why: "The volume is not at the node. The storage system, the old node or the update strategy of the workload can cause that.", control: true},
 	model.CatInit:           {side: model.SideUnclear, why: "The init container still runs. What it waits for was not recorded.", symptom: true},
 	model.CatCertificate:    {side: model.SideUnclear, why: "The certificate can name the wrong issuer, or the issuer can be missing or broken."},
-	model.CatCustomResource: {side: model.SideUnclear, why: "The custom resource is not ready. Its own settings or its operator can be the reason."},
-	model.CatReadinessGate:  {side: model.SideUnclear, why: "The controller that sets the readiness gate did not set it. Who runs that controller was not recorded."},
-	model.CatTerminating:    {side: model.SideUnclear, why: "The deletion waits for something. Who runs the controller for it was not recorded.", decide: terminating},
-	model.CatAutoscaling:    {side: model.SideUnclear, why: "The autoscaler gets no metric. The metric can be wrong, or nothing serves it.", decide: autoscaling},
+	model.CatCustomResource: {side: model.SideUnclear, why: "The custom resource is not ready. Its own settings or its operator can be the reason.", control: true},
+	model.CatReadinessGate:  {side: model.SideUnclear, why: "The controller that sets the readiness gate did not set it. Who runs that controller was not recorded.", control: true},
+	model.CatTerminating:    {side: model.SideUnclear, why: "The deletion waits for something. Who runs the controller for it was not recorded.", control: true, decide: terminating},
+	model.CatAutoscaling:    {side: model.SideUnclear, why: "The autoscaler gets no metric. The metric can be wrong, or nothing serves it.", control: true, decide: autoscaling},
 	model.CatGPU:            {side: model.SideUnclear, why: "The program can ask for too much, and the GPU can be shared or have the wrong driver.", decide: gpu},
 	model.CatCustom:         {side: model.SideUnclear, why: "The rule does not say who has to act.", decide: customRule},
 	model.CatUnknown:        {side: model.SideUnclear, why: "The cause is not known."},
+}
+
+// regression looks at the other causes and so reads the table itself.
+func init() {
+	r := rules[model.CatConfig]
+	r.decide = regression
+	rules[model.CatConfig] = r
 }
 
 func memory(v *view) answer {
@@ -147,6 +157,10 @@ func exitCode(v *view) string {
 	return ""
 }
 
+// DeployRE reads the label of a deploy that the workload itself shows: a broken pod
+// runs a version that was made during it.
+var DeployRE = regexp.MustCompile(`^(.+) deployed (a new revision|revision (\S+)) .+ before the failure$`)
+
 func regression(v *view) answer {
 	commit, _, _ := strings.Cut(v.labels["commit"], ":")
 	switch {
@@ -154,6 +168,11 @@ func regression(v *view) answer {
 		return unclear("A change came first, but other facts say that it is not the cause.")
 	case v.has("diff"):
 		return workload("%s changed the setting that failed.", sentenceStart(commit))
+	case DeployRE.MatchString(v.labels["gitops"]):
+		m := DeployRE.FindStringSubmatch(v.labels["gitops"])
+		return workload("%s deployed %s, and the broken pods run a version from that deploy.", m[1], m[2])
+	case v.has("hint"):
+		return unclear("%s. Nothing shows that this came right before the failure.", sentenceStart(v.labels["hint"]))
 	case commit == "":
 		return unclear("A change came before the failure. What it changed was not seen.")
 	case !v.has("symptom"):
@@ -162,11 +181,38 @@ func regression(v *view) answer {
 	if kind := v.unread("services", "endpoints"); kind != "" {
 		return unclear("KubeTective could not read %s, and that can change the answer.", kind)
 	}
-	return workload("The failure follows %s of this workload. Time is the link, which is no proof.", commit)
+	// Time alone is no proof, so the failure itself has to point at the workload.
+	if s := symptomOf(v); s.side == model.SideWorkload && s.resource == "" {
+		return workload("%s It came after %s.", s.reason, commit)
+	}
+	return unclear("The failure came after %s. Time is the only link, and that is no proof.", commit)
+}
+
+// symptomOf decides for the strongest cause that is no change.
+func symptomOf(v *view) answer {
+	var best *model.Hypothesis
+	for i := range v.res.Hypotheses {
+		h := &v.res.Hypotheses[i]
+		if h.Category == model.CatConfig || h.Score == nil || h.Score.Margin <= 0 || contradicted(h) {
+			continue
+		}
+		if best == nil || h.Score.Margin > best.Score.Margin {
+			best = h
+		}
+	}
+	if best == nil {
+		return answer{side: model.SideUnclear}
+	}
+	return decide(look(v.res, best))
 }
 
 func image(v *view) answer {
-	switch analyze.PullProblem(v.messages() + "\n" + v.h.Claim) {
+	secrets, known := analyze.PullSecrets(v.res.Observations, v.at)
+	return pull(&analyze.Pull{Problem: analyze.PullProblem(v.messages() + "\n" + v.h.Claim), Secrets: secrets, Known: known})
+}
+
+func pull(p *analyze.Pull) answer {
+	switch p.Problem {
 	case "never":
 		return workload("The pull policy is Never, and the image is not on the node.")
 	case "signature":
@@ -175,10 +221,16 @@ func image(v *view) answer {
 		return unclear("The registry did not give a normal answer. The image itself can be fine.")
 	case "name":
 		return workload("The name of the image is not valid.")
-	case "refused":
-		return workload("The registry refuses the pull. The image name or the pull secret of the workload is wrong.")
 	case "missing":
 		return workload("The registry answers, and it does not have the image.")
+	case "refused":
+		switch {
+		case len(p.Secrets) > 0:
+			return workload("The registry refuses the pull. The image name or the pull secret %s is wrong.", strings.Join(p.Secrets, ", "))
+		case p.Known:
+			return unclear("The registry refuses the pull, and the pod has no pull secret. The image name can be wrong, or the login of the node.")
+		}
+		return unclear("The registry refuses the pull. Whether the pod has a pull secret was not recorded, so it can be the login of the node.")
 	}
 	return unclear("The image cannot be pulled, and the reason was not recorded.")
 }
@@ -247,6 +299,8 @@ func service(v *view) answer {
 func scaledDown(v *view) answer {
 	why := v.labels["onpurpose"]
 	switch {
+	case v.has("idle"):
+		return unclear("KEDA scaled it to 0, because none of its triggers is active. That is normal when there is no work.")
 	case strings.HasPrefix(why, "dependency-watchdog"):
 		return platform("dependency-watchdog scaled it down, because nodes do not renew their leases at the API server.")
 	case why != "":
@@ -272,6 +326,38 @@ var serviceRE = regexp.MustCompile(`service (\S+?)[,.]? (?:has no ready endpoint
 // laterRE are states of a pod that its owner may not be able to change.
 var laterRE = regexp.MustCompile(`(?i)evicted|pending|nodelost|shutdown|unknown`)
 
+// down finds the service behind an upstream cause and what is known about it.
+func down(v *view) (string, analyze.Dependency) {
+	m := serviceRE.FindStringSubmatch(v.h.Claim)
+	if m == nil {
+		return "", analyze.Dependency{}
+	}
+	for _, d := range analyze.DeadDependencies(v.res.Observations)[v.at.String()] {
+		if d.Service == m[1] {
+			return m[1], d
+		}
+	}
+	return m[1], analyze.Dependency{}
+}
+
+// Upstream is the service to look at first, or false when the hypothesis names
+// none. It says where the problem is, also when its owner does not have to act.
+func Upstream(res *api.InvestigationResult, h *model.Hypothesis) (model.ResourceRef, bool) {
+	v := look(res, h)
+	name, d := down(v)
+	if h.Category != model.CatUpstream || name == "" || strings.Contains(h.Claim, "does not exist") && !d.RootMissing {
+		return model.ResourceRef{}, false
+	}
+	ns := d.Namespace
+	if d.RootService != "" && !d.RootMissing {
+		name, ns = d.RootService, d.RootNamespace
+	}
+	if ns == "" {
+		ns = v.at.Namespace
+	}
+	return model.ResourceRef{Kind: "service", Namespace: ns, Name: name}, true
+}
+
 func upstream(v *view) answer {
 	switch {
 	case v.has("noanswer"):
@@ -279,42 +365,47 @@ func upstream(v *view) answer {
 	case v.has("port"):
 		return workload("This workload calls a port that does not exist: %s.", v.labels["port"])
 	}
-	m := serviceRE.FindStringSubmatch(v.h.Claim)
-	if m == nil {
-		return unclear("A service that this workload calls is down. Which one was not recorded.")
-	}
-	if strings.Contains(v.h.Claim, "does not exist") {
-		return workload("The service %s does not exist. It was never deployed, or this workload has the wrong name.", m[1])
-	}
-	var d analyze.Dependency
-	for _, x := range analyze.DeadDependencies(v.res.Observations)[v.at.String()] {
-		if x.Service == m[1] {
-			d = x
-		}
-	}
-	name, ns := m[1], d.Namespace
-	if ns == "" {
-		ns = v.at.Namespace
-	}
-	fact := "It has no ready endpoints."
+	name, d := down(v)
 	switch {
+	case name == "":
+		return unclear("A service that this workload calls is down. Which one was not recorded.")
+	case strings.Contains(v.h.Claim, "does not exist") && !d.RootMissing:
+		return workload("The service %s does not exist. It was never deployed, or this workload has the wrong name.", name)
+	case d.Idle:
+		return unclear("The service %s is down because KEDA scaled it to 0. None of its triggers is active, and that is normal without work.", name)
 	case d.OnPurpose != "":
 		tool, _, _ := strings.Cut(d.OnPurpose, " ")
 		return unclear("The service %s is down because %s scaled it to 0 on purpose.", name, tool)
+	}
+	fact := "It has no ready endpoints."
+	pod, reason, failed := d.FailingPod, d.FailingReason, d.Pull
+	switch {
 	case d.ScaledToZero != "":
-		fact = d.ScaledToZero + " behind it is scaled to 0."
+		fact, pod = d.ScaledToZero+" behind it is scaled to 0.", ""
 	case d.RootMissing:
-		fact = "It waits for the service " + d.RootService + ", which does not exist."
+		fact, pod = "It waits for the service "+d.RootService+", which does not exist.", ""
 	case d.RootService != "":
-		name, ns = d.RootService, d.RootNamespace
-		fact = "The service " + d.Service + " waits for it."
-	case laterRE.MatchString(d.FailingReason):
-		return unclear("The service %s is down, and its pod %s is %s. The reason for that was not looked at.", name, d.FailingPod, d.FailingReason)
-	case d.FailingPod != "":
-		fact = "Its pod " + d.FailingPod + " fails (" + d.FailingReason + ")."
+		name, fact = d.RootService, "The service "+d.Service+" waits for it."
+		pod, reason, failed = d.RootPod, d.RootReason, d.RootPull
+	case pod != "":
+		fact = "Its pod " + pod + " fails (" + reason + ")."
+	}
+	switch {
+	case pod == "":
+	case laterRE.MatchString(reason):
+		return unclear("The service %s is down, and its pod %s is %s. The reason for that was not looked at.", name, pod, reason)
+	case failed != nil:
+		// The registry can be the one that is down.
+		why := pull(failed)
+		if why.side != model.SideWorkload {
+			return unclear("The service %s is down, because its pod %s gets no image. %s", name, pod, why.reason)
+		}
+		fact = "Its pod " + pod + " gets no image. " + why.reason
 	}
 	a := workload("The service %s is down, and this workload needs it. %s", name, fact)
-	a.resource = model.ResourceRef{Kind: "service", Namespace: ns, Name: name}.String()
+	if at, ok := Upstream(v.res, v.h); ok {
+		a.resource = at.String()
+	}
 	return a
 }
 
@@ -350,6 +441,8 @@ func suspended(v *view) answer {
 	switch {
 	case v.has("queue") && v.has("reason") && !v.has("deactivated") && strings.Contains(v.labels["reason"], "quota"):
 		return setup("The Job waits in a Kueue queue, and the queue has no free quota.")
+	case v.has("controller"):
+		return unclear("%s holds the Job back. Why was not recorded.", after(v.labels["controller"], "its controller is "))
 	case v.has("queue") || v.has("managedby"):
 		return unclear("A controller holds the Job back. Who set that up was not recorded.")
 	}

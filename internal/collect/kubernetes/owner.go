@@ -26,7 +26,7 @@ const (
 // the defaults stay. The one key "none" switches it off.
 func (c *Collector) WithOwnerKeys(keys []string) *Collector {
 	if len(keys) > 0 {
-		c.ownerKeys = keys
+		c.ownerKeys, c.ownerChosen = keys, true
 	}
 	return c
 }
@@ -50,9 +50,13 @@ func (c *run) noteOwner(kind, ns, name string, m metav1.ObjectMeta) {
 	if len(notes) == 0 {
 		return
 	}
+	payload := map[string]any{"contacts": notes}
+	if c.ownerChosen {
+		payload["chosen"] = true
+	}
 	// No time, so it stays out of the timeline.
 	c.ownerNotes = append(c.ownerNotes, collect.NewObservation("resource.contact", model.SourceRef{System: "k8s", Query: "labels and annotations"},
-		time.Time{}, res, map[string]any{"contacts": notes}, 1.0))
+		time.Time{}, res, payload, 1.0))
 }
 
 func matching(set map[string]string, want string) []string {

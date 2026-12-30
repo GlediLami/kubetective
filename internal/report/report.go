@@ -66,11 +66,11 @@ func Markdown(w io.Writer, res *api.InvestigationResult) error {
 		p("\n### ROOT CAUSE\n\n**%s**\n", esc(top.Claim))
 		if who := res.Who; who != nil {
 			p("\n**WHO ACTS: %s.** %s\n", esc(who.Label()), esc(who.Reason))
-			if text := who.OwnerText(); text != "" {
+			if text := who.Shared().OwnerText(); text != "" {
 				p("\nOwner information: %s\n", esc(text))
 			}
-			if len(who.NotVisible) > 0 {
-				p("\nNot visible: %s\n", esc(strings.Join(who.NotVisible, ", ")))
+			if list := NotVisible(res); len(list) > 0 {
+				p("\nNot visible: %s\n", esc(strings.Join(list, ", ")))
 			}
 		}
 		p("\n### EVIDENCE\n\n")
@@ -195,7 +195,7 @@ func Plain(res *api.InvestigationResult) string {
 		}
 		if who := res.Who; who != nil {
 			line("Who acts: %s. %s", who.Label(), who.Reason)
-			if text := who.OwnerText(); text != "" {
+			if text := who.Shared().OwnerText(); text != "" {
 				line("Owner: %s", text)
 			}
 		}

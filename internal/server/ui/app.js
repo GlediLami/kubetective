@@ -64,6 +64,9 @@ const statusText = (t) => STATUS[t] || (t ? t.charAt(0) + t.slice(1).toLowerCase
 const LEVEL = { INFO: 0, WARNING: 1, HIGH: 2, CRITICAL: 3 };
 const levelText = (v) => (v ? v.charAt(0) + v.slice(1).toLowerCase() : "Info");
 const WHO = { workload: "Workload owner", "cluster-setup": "Cluster setup", platform: "Platform", unclear: "Unclear" };
+// Nobody reads a line that is always there, so the control plane counts only when
+// the platform can be the one to act.
+const hiddenText = (w) => (w.not_visible || []).filter((s) => s !== "control plane" || w.side === "platform" || w.side === "unclear").join(", ");
 const whoText = (w) => (w.side === "workload" && w.resource ? `Owner of ${w.resource}` : WHO[w.side] || w.side);
 const ownerText = (w) => (w.owner?.length ? `${w.owner.map((o) => `${o.key} ${o.value}`).join(", ")} (${w.owner[0].from})` : "");
 const pct = (x) => Math.round((x || 0) * 100) + "%";
@@ -324,7 +327,7 @@ function drawCase() {
       live && h("button", { class: "act", type: "button", onclick: (e) => investigate(refText(inc.target), e.currentTarget) }, "Investigate again")),
     h("h1", { class: "verdict" }, verdict),
     r.who && h("p", { class: "because" }, h("b", {}, `Who acts: ${whoText(r.who)}. `), r.who.reason,
-      ownerText(r.who) && ` Owner information: ${ownerText(r.who)}.`, r.who.not_visible?.length > 0 && ` Not visible: ${r.who.not_visible.join(", ")}.`),
+      ownerText(r.who) && ` Owner information: ${ownerText(r.who)}.`, hiddenText(r.who) && ` Not visible: ${hiddenText(r.who)}.`),
     h("p", { class: "because" }, because),
     h("dl", { class: "facts-line" },
       cell("Severity", h("span", { "data-tone": inc.severity }, levelText(inc.severity))),

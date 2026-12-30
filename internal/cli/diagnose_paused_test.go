@@ -231,7 +231,7 @@ func TestDiagnoseSuspendedWithAController(t *testing.T) {
 	}
 	res := owned("jobset.x-k8s.io/v1alpha2", "JobSet")
 	wantTop(t, res, model.CatSuspended, "its controller JobSet nightly decides when it runs")
-	if do := advice(t, res); strings.Contains(do, byHand) || !strings.Contains(do, leaveJob) || !strings.Contains(do, "controller named in the cause") {
+	if do := advice(t, res); strings.Contains(do, byHand) || !strings.Contains(do, leaveJob) || !strings.Contains(do, "kubectl describe jobset nightly -n prod") {
 		t.Errorf("advice %q", do)
 	}
 	res = owned("batch/v1", "CronJob")
