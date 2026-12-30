@@ -338,6 +338,10 @@ var traceRules = map[string]traceRule{
 	"drain.node":      {onSelf, kind("pdb.blocking")},
 	"drain.unhealthy": {onSelf, kind("pdb.blocking")},
 
+	"drainoverlap.several": {onSelf, kind("pdb.overlap")},
+	"drainoverlap.node":    {onSelf, kind("pdb.overlap")},
+	"drainoverlap.pods":    {anywhere, anyOf(failing, kind("container.running", "container.waiting", "pod.state"))},
+
 	"customresource.link":     {onSelf, kind("customresource.state")},
 	"customresource.state":    {onSelf, kind("customresource.state")},
 	"customresource.operator": {onSelf, kind("customresource.state")},

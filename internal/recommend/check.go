@@ -73,6 +73,9 @@ var plural = map[string]string{
 }
 
 func command(res *api.InvestigationResult, at model.ResourceRef, top *model.Hypothesis) string {
+	if top != nil && top.Category == model.CatDrain && at.Kind != "pdb" {
+		return "kubectl get pdb"
+	}
 	switch at.Kind {
 	case "deployment", "statefulset", "daemonset":
 		// rollout status waits forever, or refuses, while a strategy holds the

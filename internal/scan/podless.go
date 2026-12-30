@@ -78,9 +78,9 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 	old := func(t metav1.Time) bool { return opt.Now.Sub(t.Time) > analyze.StartupGrace*time.Second }
 
 	ns := opt.Namespace
-	var full []*policyv1.PodDisruptionBudget // budgets that allow no eviction
-	jobs := map[string][]*batchv1.Job{}      // finished Jobs by the workload that owns them
-	var queued []*batchv1.Job                // suspended Jobs that wait for Kueue
+	var budgets []policyv1.PodDisruptionBudget
+	jobs := map[string][]*batchv1.Job{} // finished Jobs by the workload that owns them
+	var queued []*batchv1.Job           // suspended Jobs that wait for Kueue
 	checks := []struct {
 		kind string
 		list func(context.Context, metav1.ListOptions) (runtime.Object, error)
@@ -161,9 +161,7 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 		{"poddisruptionbudgets", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			return client.PolicyV1().PodDisruptionBudgets(ns).List(ctx, o)
 		}, func(obj runtime.Object) {
-			if b := obj.(*policyv1.PodDisruptionBudget); k8scollect.BudgetFull(b) {
-				full = append(full, b)
-			}
+			budgets = append(budgets, *obj.(*policyv1.PodDisruptionBudget))
 		}},
 		{"jobs", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			return client.BatchV1().Jobs(ns).List(ctx, o)
@@ -214,7 +212,7 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 	for _, j := range never {
 		add(jobOwner(j), "never admitted by its queue", model.ResourceRef{Kind: "job", Namespace: j.Namespace, Name: j.Name})
 	}
-	drains, notRead := k8scollect.DrainBlocked(ctx, client, full)
+	drains, notRead := k8scollect.DrainBlocked(ctx, client, budgets)
 	unchecked = append(unchecked, notRead...)
 	for _, p := range drains {
 		add(k8scollect.WorkloadOf(p), "blocks the drain of node "+p.Spec.NodeName, model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name})

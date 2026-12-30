@@ -1033,7 +1033,8 @@ NOT CHECKED: the log of the kubelet and the host
 | Pods that fail only on this node | At least two workloads fail here, and pods of the same version are ready on other nodes. For a DaemonSet one is enough | unclear |
 
 - When a budget keeps pods on a cordoned node, the report names the budget, because it stops the
-  drain.
+  drain. Two budgets for the same pod stop it too, even when both have room. Kubernetes evicts no pod
+  that has more than one, so keep one of them. A scan and the report of the workload say the same.
 - Pods that are not ready and younger than 60 seconds, and volumes that detach for less than 6 minutes,
   are no fault yet. The report names them under what was not checked, so ask again a moment later.
 - Budgets and failing pods are read in at most 20 namespaces of a node, and at most 5000

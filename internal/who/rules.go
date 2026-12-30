@@ -557,6 +557,11 @@ func createBlocked(v *view) answer {
 }
 
 func drain(v *view) answer {
+	if v.has("several") && strings.HasPrefix(v.at.Namespace, "kube-") {
+		return unclear("The budgets are in a namespace of Kubernetes. The platform or an add-on can own them.")
+	} else if v.has("several") {
+		return workload("The budgets belong to the workload, and only one of them may select its pods.")
+	}
 	if v.has("unhealthy") {
 		return unclear("The budget has no room because some of its pods are not healthy. Look at those pods first.")
 	}

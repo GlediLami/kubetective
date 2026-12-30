@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -406,7 +407,7 @@ func tolerates(pod *corev1.Pod, t *corev1.Taint) bool {
 	return false
 }
 
-// budgetObservations reports a PodDisruptionBudget that keeps the pod on a node
+// budgetObservations reports the PodDisruptionBudgets that keep the pod on a node
 // that was cordoned, so a drain of that node cannot finish. A budget without
 // room is normal for one replica, and only matters then.
 func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.Observation {
@@ -423,15 +424,19 @@ func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.O
 		}
 		c.budgets[pod.Namespace] = l
 	}
-	if l.err != nil && c.cordoned(ctx, pod.Spec.NodeName) { // a budget matters for nothing else
-		c.unread(l.err, "poddisruptionbudgets", pod.Namespace)
+	if !c.cordoned(ctx, pod.Spec.NodeName) {
+		return nil // a budget matters for nothing else
+	}
+	c.unread(l.err, "poddisruptionbudgets", pod.Namespace)
+	ref := model.SourceRef{System: "k8s", Query: "list poddisruptionbudgets"}
+	selecting := Selecting(l.items, pod)
+	full, several := HoldBack(selecting, pod)
+	if several {
+		return []model.Observation{collect.NewObservation("pdb.overlap", ref, time.Time{}, WorkloadOf(pod), map[string]any{
+			"node": pod.Spec.NodeName, "pod": pod.Name, "budgets": BudgetNames(selecting)}, 1.0)}
 	}
 	var out []model.Observation
-	for i := range l.items {
-		b := &l.items[i]
-		if !BudgetFull(b) || !guards(b, pod) || !c.cordoned(ctx, pod.Spec.NodeName) {
-			continue
-		}
+	for _, b := range full {
 		rule := ""
 		if v := b.Spec.MinAvailable; v != nil {
 			rule = "minAvailable " + v.String()
@@ -439,7 +444,7 @@ func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.O
 			rule = "maxUnavailable " + v.String()
 		}
 		state, message := BudgetState(b)
-		out = append(out, collect.NewObservation("pdb.blocking", model.SourceRef{System: "k8s", Query: "list poddisruptionbudgets"}, b.CreationTimestamp.Time,
+		out = append(out, collect.NewObservation("pdb.blocking", ref, b.CreationTimestamp.Time,
 			model.ResourceRef{Kind: "pdb", Namespace: b.Namespace, Name: b.Name}, map[string]any{
 				"node": pod.Spec.NodeName, "pod": pod.Name, "rule": rule,
 				"healthy": b.Status.CurrentHealthy, "desired_healthy": b.Status.DesiredHealthy, "expected": b.Status.ExpectedPods,
@@ -486,10 +491,38 @@ func BudgetState(b *policyv1.PodDisruptionBudget) (state, message string) {
 	return BudgetUsed, ""
 }
 
-// guards reports whether a budget without room keeps a drain from evicting a pod.
-// It follows the eviction API (pkg/registry/core/pod/storage/eviction.go).
-func guards(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
-	return AsksBudgets(pod) && !GoesUnready(b, pod) && budgetSelects(b, pod)
+// HoldBack says which of the budgets that select a pod keep a drain from evicting it.
+// With several nothing else counts: the API refuses such a pod before it looks at the
+// numbers. It follows the eviction API (pkg/registry/core/pod/storage/eviction.go).
+func HoldBack(selecting []*policyv1.PodDisruptionBudget, pod *corev1.Pod) (full []*policyv1.PodDisruptionBudget, several bool) {
+	if !AsksBudgets(pod) {
+		return nil, false
+	}
+	for _, b := range selecting {
+		if BudgetFull(b) && !GoesUnready(b, pod) {
+			full = append(full, b)
+		}
+	}
+	return full, len(selecting) > 1
+}
+
+// Selecting are the budgets of the namespace of a pod that select it.
+func Selecting(budgets []policyv1.PodDisruptionBudget, pod *corev1.Pod) (out []*policyv1.PodDisruptionBudget) {
+	for i := range budgets {
+		if budgetSelects(&budgets[i], pod) {
+			out = append(out, &budgets[i])
+		}
+	}
+	return out
+}
+
+// BudgetNames are sorted, so that every pod of a workload gives the same text.
+func BudgetNames(budgets []*policyv1.PodDisruptionBudget) (out []string) {
+	for _, b := range budgets {
+		out = append(out, b.Name)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // AsksBudgets reports whether a drain evicts the pod and the API looks at its budgets.
@@ -534,38 +567,59 @@ func (c *run) cordoned(ctx context.Context, name string) bool {
 	return c.cordons[name]
 }
 
-// DrainBlocked returns one pod per budget that has no room and guards a pod on a
-// cordoned node. missed names what could not be read, so that nobody takes an empty
-// answer for a free way.
-func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []*policyv1.PodDisruptionBudget) (out []*corev1.Pod, missed []string) {
-	if len(budgets) == 0 {
+// DrainBlocked returns a pod on a cordoned node for each budget that holds one there
+// because it has no room, and for each workload whose pods have several budgets.
+// missed names what could not be read, so that nobody takes an empty answer for a free
+// way.
+func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []policyv1.PodDisruptionBudget) (out []*corev1.Pod, missed []string) {
+	in := map[string][]policyv1.PodDisruptionBudget{}
+	for _, b := range budgets {
+		in[b.Namespace] = append(in[b.Namespace], b)
+	}
+	maps.DeleteFunc(in, func(_ string, l []policyv1.PodDisruptionBudget) bool { return len(l) == 1 && !BudgetFull(&l[0]) })
+	if len(in) == 0 {
 		return nil, nil
 	}
 	c := New(client).newRun(time.Time{})
 	nodes, ok := c.allNodes(ctx)
-	any := false
-	for i := range nodes {
-		any = any || nodes[i].Spec.Unschedulable
-	}
 	if !ok {
 		return nil, []string{"nodes"}
 	}
-	if !any {
+	if !slices.ContainsFunc(nodes, func(n corev1.Node) bool { return n.Spec.Unschedulable }) {
 		return nil, nil
 	}
-	for _, b := range budgets {
-		pods, err := c.allPods(ctx, b.Namespace)
-		if what := "pods in " + b.Namespace; err != nil && !slices.Contains(missed, what) {
-			missed = append(missed, what)
+	for _, ns := range slices.Sorted(maps.Keys(in)) {
+		pods, err := c.allPods(ctx, ns)
+		if err != nil {
+			missed = append(missed, "pods in "+ns)
 		}
+		seen := map[model.ResourceRef]bool{}
 		for i := range pods {
-			if p := &pods[i]; guards(b, p) && c.cordoned(ctx, p.Spec.NodeName) {
-				out = append(out, p)
-				break
+			p := &pods[i]
+			if !c.cordoned(ctx, p.Spec.NodeName) {
+				continue
+			}
+			for _, by := range heldBy(in[ns], p) {
+				if !seen[by] {
+					seen[by] = true
+					out = append(out, p)
+				}
 			}
 		}
 	}
 	return out, missed
+}
+
+// heldBy names the full budgets of a pod, or its workload when it has several budgets.
+func heldBy(budgets []policyv1.PodDisruptionBudget, pod *corev1.Pod) (out []model.ResourceRef) {
+	full, several := HoldBack(Selecting(budgets, pod), pod)
+	if several {
+		return []model.ResourceRef{WorkloadOf(pod)}
+	}
+	for _, b := range full {
+		out = append(out, model.ResourceRef{Kind: "pdb", Namespace: b.Namespace, Name: b.Name})
+	}
+	return out
 }
 
 // allPods is listPods without its limit.

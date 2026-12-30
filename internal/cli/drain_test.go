@@ -11,9 +11,11 @@ import (
 	storagev1 "k8s.io/api/storage/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/pkg/api"
 )
 
 func cordon1(n *corev1.Node) { n.Spec.Unschedulable = true }
@@ -70,4 +72,38 @@ func TestRefusedBudgetsOfASecondPod(t *testing.T) {
 			t.Errorf("cordoned %q: %s", cordoned, gaps)
 		}
 	}
+}
+
+func withRoom(b *policyv1.PodDisruptionBudget) {
+	b.Status = policyv1.PodDisruptionBudgetStatus{ExpectedPods: 2, CurrentHealthy: 2, DesiredHealthy: 1, DisruptionsAllowed: 1}
+}
+
+func TestDrainWithTwoBudgets(t *testing.T) {
+	cluster := func(change func(*corev1.Node), objs ...runtime.Object) *fake.Clientset {
+		return nodeCluster(append(objs, goodNode("node-a", change)), healthy("api"))
+	}
+	// A budget with the name of the workload is the usual case, and one of them can be full.
+	for name, budgets := range map[string][]runtime.Object{
+		"both have room": {fullBudget("api", "api", withRoom), fullBudget("old", "api", withRoom)},
+		"one is full":    {fullBudget("api", "api"), fullBudget("old", "api", withRoom)},
+	} {
+		c := cluster(cordon1, budgets...)
+		for what, res := range map[string]*api.InvestigationResult{"node": diagnoseNodeOn(t, "node-a", c), "deployment": diagnose(t, c, "deployment", "api")} {
+			t.Run(name+"/"+what, func(t *testing.T) {
+				wantTop(t, res, model.CatDrain, "The drain of node node-a cannot finish: the PodDisruptionBudgets api and old select the same pods of deployment/prod/api, and Kubernetes evicts no pod that has more than one")
+				if len(res.Hypotheses) != 1 {
+					t.Errorf("%d causes", len(res.Hypotheses))
+				}
+				wantWho(t, res.Who, model.SideWorkload, "only one of them may select its pods")
+				if a := res.Recommendations[0]; !strings.HasPrefix(a.Action, "keep one of the PodDisruptionBudgets api and old") || !strings.Contains(a.Reason, "more replicas do not help") {
+					t.Errorf("next = %+v", a)
+				}
+				if res.Check != "kubectl get pdb -n prod" {
+					t.Errorf("check = %q", res.Check)
+				}
+			})
+		}
+	}
+	quiet(t, diagnose(t, cluster(nil, fullBudget("api", "api", withRoom), fullBudget("old", "api", withRoom)), "deployment", "api"))
+	quiet(t, diagnose(t, cluster(cordon1, fullBudget("api", "api", withRoom), fullBudget("old", "other", withRoom)), "deployment", "api"))
 }

@@ -224,6 +224,10 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 	if p, paused := onPurpose(h); paused {
 		r, ok = p, true
 	}
+	if h.Category == model.CatDrain && overlapRE.MatchString(h.Claim) {
+		r = rule{Action: "keep one of the PodDisruptionBudgets for these pods. Delete the others, or change their selectors",
+			Risk: model.RiskLow, Reason: "Kubernetes evicts no pod that has more than one budget - more replicas do not help"}
+	}
 	if h.Action != "" { // a custom rule brings its own
 		r, ok = rule{Action: h.Action, Risk: model.RiskMedium, Reason: "from your rule for this cause"}, true
 	}

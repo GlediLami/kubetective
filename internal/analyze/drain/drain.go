@@ -1,10 +1,11 @@
 // Package drain finds a node that cannot be drained, because a
-// PodDisruptionBudget allows no eviction.
+// PodDisruptionBudget allows no eviction or a pod has more than one.
 package drain
 
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -24,7 +25,9 @@ func (a *Analyzer) NeedsEvidence(_ model.Hypothesis) []analyze.EvidenceRequest {
 
 func (a *Analyzer) Explain(f model.Finding) string { return f.Title + ": " + f.Description }
 
-func (a *Analyzer) Supports(o model.Observation) bool { return o.Kind == "pdb.blocking" }
+func (a *Analyzer) Supports(o model.Observation) bool {
+	return o.Kind == "pdb.blocking" || o.Kind == "pdb.overlap"
+}
 
 // uncounted says why the numbers of a budget mean nothing, by the state of the fact.
 var uncounted = map[string]string{
@@ -41,11 +44,24 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	var evidence []model.Evidence
 	done := map[string]bool{}
 	broken := analyze.BrokenPods(in.Observations)
+	add := func(c *analyze.Case, o model.Observation, claim string) {
+		if broken {
+			c.Against("pods", "pods are broken, and a drain does not break them", score.WeightCorroborating)
+		}
+		hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatDrain))
+		evidence = append(evidence, c.Evidence()...)
+		findings = append(findings, model.Finding{ID: "drain." + o.Resource.Name, Analyzer: a.ID(), Severity: model.SevWarning, Title: "Node cannot be drained", Description: claim, Timestamp: o.Timestamp})
+	}
 	for _, o := range in.Observations {
 		if !a.Supports(o) || done[o.Resource.String()] {
 			continue
 		}
 		done[o.Resource.String()] = true
+		if o.Kind == "pdb.overlap" {
+			c, claim := overlap(o)
+			add(c, o, claim)
+			continue
+		}
 		node, _ := o.Payload["node"].(string)
 		rule, _ := o.Payload["rule"].(string)
 		healthy, _ := analyze.PayloadInt64(o.Payload, "healthy")
@@ -72,12 +88,17 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			c.For("node", onNode, score.WeightStrong)
 			claim = fmt.Sprintf("The drain of node %s cannot finish: PodDisruptionBudget %s allows no eviction, because it %s", node, o.Resource.Name, why)
 		}
-		if broken {
-			c.Against("pods", "pods are broken, and a drain does not break them", score.WeightCorroborating)
-		}
-		hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatDrain))
-		evidence = append(evidence, c.Evidence()...)
-		findings = append(findings, model.Finding{ID: "drain." + o.Resource.Name, Analyzer: a.ID(), Severity: model.SevWarning, Title: "Node cannot be drained", Description: claim, Timestamp: o.Timestamp})
+		add(c, o, claim)
 	}
 	return findings, hypotheses, evidence, nil
+}
+
+// overlap explains a pod that more than one budget selects. The numbers of the budgets
+// do not matter then.
+func overlap(o model.Observation) (*analyze.Case, string) {
+	node, names := text(o, "node"), strings.Join(analyze.PayloadStrings(o.Payload, "budgets"), " and ")
+	c := analyze.NewCase("drainoverlap", o.Resource.Name)
+	c.For("several", fmt.Sprintf("the PodDisruptionBudgets %s select the same pods", names), score.WeightDecisive)
+	c.For("node", fmt.Sprintf("node %s is cordoned, and pod %s still runs there", node, text(o, "pod")), score.WeightStrong)
+	return c, fmt.Sprintf("The drain of node %s cannot finish: the PodDisruptionBudgets %s select the same pods of %s, and Kubernetes evicts no pod that has more than one", node, names, o.Resource)
 }

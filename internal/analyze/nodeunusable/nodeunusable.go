@@ -131,7 +131,7 @@ func cordon(f *found, o model.Observation, obs []model.Observation) bool {
 	}
 	// The budget that holds the drain up says more.
 	if slices.ContainsFunc(obs, func(x model.Observation) bool {
-		return x.Kind == "pdb.blocking" && x.Payload["node"] == o.Resource.Name
+		return (x.Kind == "pdb.blocking" || x.Kind == "pdb.overlap") && x.Payload["node"] == o.Resource.Name
 	}) {
 		return true
 	}

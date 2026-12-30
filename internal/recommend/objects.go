@@ -37,6 +37,7 @@ var (
 	crRE        = regexp.MustCompile(`^(\S+) (\S+) (is not ready|has no status)`)
 	operatorRE  = regexp.MustCompile(`^(.+), which looks like its operator, is down`)
 	drainRE     = regexp.MustCompile(`^The drain of node (\S+) cannot finish`)
+	overlapRE   = regexp.MustCompile(`the PodDisruptionBudgets (.+) select the same pods`)
 	partitionRE = regexp.MustCompile(`^partition (\d+)`)
 	gateRE      = regexp.MustCompile(`readiness gate (\S+)`)
 	apiRE       = regexp.MustCompile(`APIService (\S+) does not work`)
@@ -102,7 +103,9 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 	case model.CatRollout:
 		return rollout(at, labels["held"])
 	case model.CatDrain:
-		if m := find(drainRE, h.Claim); m != nil && labels["unhealthy"] != "" {
+		if m := find(overlapRE, h.Claim); m != nil {
+			return fmt.Sprintf("keep one of the PodDisruptionBudgets %s for these pods. Delete the others, or change their selectors", m[1])
+		} else if m := find(drainRE, h.Claim); m != nil && labels["unhealthy"] != "" {
 			return fmt.Sprintf("repair the pods of PodDisruptionBudget %s that are not healthy, then drain node %s again", at.Name, m[1])
 		} else if m != nil {
 			return fmt.Sprintf("run one more pod behind PodDisruptionBudget %s, wait until it is ready, then drain node %s again", at.Name, m[1])

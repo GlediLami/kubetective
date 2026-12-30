@@ -37,6 +37,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 - **The disk that is full:** the report says which one it is. It can be a claim, a volume in memory, the disk of the
   node, a quota, or no disk at all. It says whether the claim can grow.
 - Alerts about a node lead to the node, also those of the node exporter.
+- **Two budgets for one pod:** `scan` and `investigate` say that they stop the drain of a cordoned node, and name
+  them. Kubernetes evicts no such pod, even when both budgets have room.
 - The console has pages for the upgrade check and for the changes. The API has `/v1/upgrade-check` and
   `/v1/changes`. MCP has the tools `upgrade_check` and `changes`.
 

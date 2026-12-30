@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -357,23 +356,13 @@ func (c *check) hostPath(p *corev1.Pod, w model.ResourceRef, node string, v *cor
 func (c *check) checkBudgets() {
 	for _, n := range c.targets {
 		for _, p := range c.moved(n.Name) {
-			if !k8scollect.AsksBudgets(p) {
-				continue
-			}
 			budgets := c.budgetsOf(p)
-			for _, b := range budgets {
-				if k8scollect.BudgetFull(b) && !k8scollect.GoesUnready(b, p) {
-					c.add(full(b), n.Name, p)
-				}
+			noRoom, several := k8scollect.HoldBack(budgets, p)
+			for _, b := range noRoom {
+				c.add(full(b), n.Name, p)
 			}
-			// The API refuses these before it asks whether the pod is ready.
-			if len(budgets) > 1 {
-				var names []string
-				for _, b := range budgets {
-					names = append(names, b.Name)
-				}
-				w := k8scollect.WorkloadOf(p)
-				sort.Strings(names)
+			if several {
+				w, names := k8scollect.WorkloadOf(p), k8scollect.BudgetNames(budgets)
 				c.add(Finding{Kind: "budget-twice", Level: Blocks, Target: w, Who: owner(w, "The budgets belong to the workload."),
 					Text: fmt.Sprintf("%d budgets select the pods of %s (%s). Kubernetes evicts no pod that has more than one", len(names), w, strings.Join(names, ", ")),
 					Next: "keep one of them", Check: kubectl("get pdb -n %s", p.Namespace)}, n.Name, p)

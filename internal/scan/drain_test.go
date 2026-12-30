@@ -92,3 +92,28 @@ func TestDrainReadsAllPods(t *testing.T) {
 		t.Errorf("items = %s", got)
 	}
 }
+
+// The eviction API refuses a pod with two budgets, even when both have room.
+func TestDrainWithTwoBudgets(t *testing.T) {
+	db, node := podOf("db", "db-1"), cordonedNode("n1")
+	const blocked = "deployment/prod/db 0/0 blocks the drain of node n1"
+	elsewhere := budgetFor("old", "db", withRoom)
+	elsewhere.Namespace = "dev"
+	for name, c := range map[string]struct {
+		objs []runtime.Object
+		want string
+	}{
+		"both have room":           {[]runtime.Object{node, db, podOf("db", "db-2"), budgetFor("db", "db", withRoom), budgetFor("old", "db", withRoom)}, blocked},
+		"one is full":              {[]runtime.Object{node, db, budgetFor("db", "db"), budgetFor("old", "db", withRoom)}, blocked},
+		"for different pods":       {[]runtime.Object{node, db, podOf("web", "web-1"), budgetFor("db", "db", withRoom), budgetFor("web", "web", withRoom)}, ""},
+		"in another namespace":     {[]runtime.Object{node, db, budgetFor("db", "db", withRoom), elsewhere}, ""},
+		"the node is not cordoned": {[]runtime.Object{&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1"}}, db, budgetFor("db", "db", withRoom), budgetFor("old", "db", withRoom)}, ""},
+		"a DaemonSet, which stays": {[]runtime.Object{node, pod("a-1", owner("DaemonSet", "a"), func(p *corev1.Pod) { p.Spec.NodeName, p.Labels = "n1", map[string]string{"app": "db"} }), budgetFor("db", "db", withRoom), budgetFor("old", "db", withRoom)}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := summary(scanObjects(t, Options{}, c.objs...)); got != c.want {
+				t.Errorf("got  %s\nwant %s", got, c.want)
+			}
+		})
+	}
+}

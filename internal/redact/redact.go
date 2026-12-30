@@ -448,6 +448,7 @@ var identityKeys = map[string]string{
 	"by_name":                   "workload",
 	"object_name":               "workload",
 	"workloads":                 "workload",
+	"budgets":                   "workload",
 	"pull_secrets":              "workload",
 	"failing_pull_secrets":      "workload",
 	"root_failing_pull_secrets": "workload",
