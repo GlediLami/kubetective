@@ -69,6 +69,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
   counted its pods. For 2 minutes it is now too early to say.
 - The next step for a blocked drain was one more pod for every budget. That does not help when the budget lets no
   pod go, cannot count its pods, or is not counted at all. Now each of these has its own step.
+- After about ten similar events Kubernetes puts words before their message. Rules that read how a message begins
+  missed those.
 - Alerts that waited when `serve` stopped were lost without a word. Now it answers them first, for up to 25 seconds,
   and logs the rest.
 
