@@ -322,6 +322,7 @@ func (g *group) see(rank int, reason, pod string) {
 func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*podScan, error) {
 	res := &podScan{}
 	groups := map[string]*group{}
+	down := downNodes{known: map[string]bool{}}
 	lost := map[string][]k8scollect.LostPod{} // by node
 	stuck := map[string]*Item{}               // deletions that do not finish, by workload
 	dead := map[string][]deadPod{}            // pods in phase Failed, by workload
@@ -358,6 +359,9 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				continue
 			}
 			reason, old := problem(p, opt)
+			if strings.HasPrefix(reason, startingAt) && down.has(ctx, client, p.Spec.NodeName) {
+				reason = strings.TrimPrefix(reason, startingAt) // its node stopped it, and it does not start there
+			}
 			if p.Status.Phase == corev1.PodFailed {
 				dead[w.String()] = append(dead[w.String()], deadPodOf(p, w, reason, old))
 				continue
@@ -425,7 +429,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 		}
 	}
 	var refused bool
-	if res.trouble, refused = stillTroubled(ctx, client, ended); refused {
+	if res.trouble, refused = stillTroubled(ctx, client, ended); refused || down.refused {
 		res.unchecked = append(res.unchecked, "nodes")
 	}
 	restarts, refused := nodeRestarts(ctx, client, lost)

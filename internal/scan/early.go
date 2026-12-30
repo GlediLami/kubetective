@@ -53,7 +53,11 @@ const startingAt = "starting: "
 
 func earlyPod(target model.ResourceRef, p *corev1.Pod, reason string, now time.Time) Item {
 	at := since(p)
-	it := early(TypeWorkload, target, at, fmt.Sprintf("%s. Pod %s is %s", began("began to start", at, now), p.Name, strings.TrimPrefix(reason, startingAt)))
+	verb := "began to start"
+	if s := p.Status.StartTime; s != nil && at.Sub(s.Time) > analyze.StartupGrace*time.Second {
+		verb = "stopped being ready"
+	}
+	it := early(TypeWorkload, target, at, fmt.Sprintf("%s. Pod %s is %s", began(verb, at, now), p.Name, strings.TrimPrefix(reason, startingAt)))
 	it.pod = model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name}
 	return it
 }

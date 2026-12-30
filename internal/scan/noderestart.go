@@ -42,6 +42,26 @@ func nodeRestarts(ctx context.Context, client kubernetes.Interface, lost map[str
 	return out, refused
 }
 
+// downNodes knows which nodes are not ready. It reads a node when a pod asks for it.
+type downNodes struct {
+	known   map[string]bool
+	refused bool
+}
+
+func (d *downNodes) has(ctx context.Context, client kubernetes.Interface, name string) bool {
+	if name == "" {
+		return false
+	}
+	down, ok := d.known[name]
+	if !ok {
+		n, err := client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
+		d.refused = d.refused || apierrors.IsForbidden(err)
+		down = err == nil && !k8scollect.NodeReady(n)
+		d.known[name] = down
+	}
+	return down
+}
+
 // stillTroubled words the nodes that ended pods and are not well yet. The workloads run
 // elsewhere, so nothing else in the scan would name the node.
 func stillTroubled(ctx context.Context, client kubernetes.Interface, ended map[string][]string) (out []string, refused bool) {

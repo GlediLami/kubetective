@@ -73,6 +73,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
   missed those.
 - A workload that runs again elsewhere was still blamed on the node that had ended its old pod. Now `investigate`
   finds no fault, and a note names the old pods and the node.
+- In the first minute after a node died, a scan said that its pods "began to start" and that it was too early to
+  say. Now they are a problem at once.
 - `investigate` took 20 seconds and more for a workload with 80 failed pods, such as evicted ones. It asked the API
   server about each pod again. Now it reads what the pods share once, and only the newest 3 failed pods in full.
 - Alerts that waited when `serve` stopped were lost without a word. Now it answers them first, for up to 25 seconds,
