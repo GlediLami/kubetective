@@ -22,6 +22,7 @@ cluster_id: prod-eu # optional: override the auto-derived cluster identity
 # alerts:                          # answer alerts, see docs/alerts.md
 #   slack_channel: C0123456789
 #   pagerduty_from: oncall@example.com
+#   base_url: https://kubetective.example.com # web console, for links in answers
 #   # token, slack_signing_secret, slack_token and pagerduty_token work here
 #   # too. Prefer the environment variables for them.
 llm:
@@ -54,7 +55,7 @@ Precedence is CLI flag > environment variable > per-context profile
 | `KUBETECTIVE_GIT_REPO` | Path to the manifests git checkout (same as `--git-repo`) |
 | `KUBETECTIVE_RULES` | File or directory with [your own rules](rules.md) (same as `--rules`) |
 | `KUBETECTIVE_CONTEXT` | kubeconfig context to target (same as `--context`) |
-| `KUBETECTIVE_CLUSTER_ID` | Override the incident-memory cluster id (default: sha256 of the API server host) |
+| `KUBETECTIVE_CLUSTER_ID` | Override the incident-memory cluster id (default: sha256 of the API server host). Answers to alerts show it |
 | `KUBETECTIVE_LLM_MODEL` | LLM model name for the explainer |
 | `KUBETECTIVE_LLM_BASE_URL` | OpenAI-compatible API base URL (default `https://api.openai.com/v1`) |
 | `KUBETECTIVE_LLM_API_KEY` | API key (local servers like Ollama don't need one) |
@@ -65,6 +66,7 @@ Precedence is CLI flag > environment variable > per-context profile
 | `KUBETECTIVE_SLACK_SIGNING_SECRET` | Lets Slack slash commands reach that endpoint |
 | `KUBETECTIVE_SLACK_TOKEN`, `KUBETECTIVE_SLACK_CHANNEL` | Bot token and channel id for answers in Slack threads |
 | `KUBETECTIVE_PAGERDUTY_TOKEN`, `KUBETECTIVE_PAGERDUTY_FROM` | API key and user email for notes on PagerDuty incidents |
+| `KUBETECTIVE_BASE_URL` | Address of the web console (`http` or `https`). Answers to alerts then [link to the incident](alerts.md#link-to-the-console) |
 | `KUBETECTIVE_LOG_FORMAT` | Structured logs to stderr: `json` or `text` (off unless set; same as `--log-format`) |
 | `KUBETECTIVE_LOG_LEVEL` | Log level: `debug`, `info`, `warn` (default `info`) |
 | `KUBETECTIVE_HOME` | State directory (default `~/.kubetective`: incidents, config) |

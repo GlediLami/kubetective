@@ -107,7 +107,9 @@ debugging - only enable when you need a profile).`,
 				rest.Scan = func(ctx contextPkg.Context, namespace string) (any, error) {
 					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Since: 30 * time.Minute})
 				}
-				rest.Alerts = alertEndpoint(ctx, kubeconfig, kubeCtx)
+				if rest.Alerts, err = alertEndpoint(ctx, kubeconfig, kubeCtx); err != nil {
+					return err
+				}
 			}
 			var handler http.Handler = rest.Handler()
 			if enablePprof {
@@ -200,9 +202,13 @@ func demoServer(dir string, now time.Time) (*server.REST, error) {
 
 // alertEndpoint wires the alert webhooks to the live pipeline and the reply
 // channels. It returns nil when no secret is configured.
-func alertEndpoint(ctx contextPkg.Context, kubeconfig, kubeCtx string) *server.Alerts {
+func alertEndpoint(ctx contextPkg.Context, kubeconfig, kubeCtx string) (*server.Alerts, error) {
 	st := currentSettings.ForContext(config.FirstNonEmpty(kubeCtx, os.Getenv("KUBETECTIVE_CONTEXT"), currentSettings.Context))
 	secrets := st.Alerts.WithEnv()
+	baseURL, err := secrets.CheckedBaseURL()
+	if err != nil {
+		return nil, err
+	}
 	answers := reply.New(replyConfig(st))
 	a := &server.Alerts{
 		Token:              secrets.Token,
@@ -215,18 +221,18 @@ func alertEndpoint(ctx contextPkg.Context, kubeconfig, kubeCtx string) *server.A
 					window = d
 				}
 			}
-			res, err := runInvestigationPipeline(ctx, p.Target, window, investigateOptions{kubeconfig: kubeconfig, context: kubeCtx})
+			res, err := runInvestigationPipeline(ctx, p.Target, window, investigateOptions{kubeconfig: kubeconfig, context: kubeCtx, alert: p.Firing()})
 			if err != nil {
 				// The person or channel that asked should not wait for nothing.
 				// The investigation may have failed because its time ran out.
 				rctx, cancel := contextPkg.WithTimeout(contextPkg.WithoutCancel(ctx), 30*time.Second)
 				defer cancel()
-				if _, rerr := answers.Send(rctx, p, "could not investigate "+p.Target.String()+", see the server log"); rerr != nil && !errors.Is(rerr, reply.ErrNowhere) {
+				if _, rerr := answers.Send(rctx, p, report.Failed(p.Firing(), p.Target)); rerr != nil && !errors.Is(rerr, reply.ErrNowhere) {
 					slog.Warn("reply not sent", "error", rerr)
 				}
 				return err
 			}
-			where, err := answers.Send(ctx, p, report.Plain(res))
+			where, err := answers.SendWithLink(ctx, p, report.Plain(res), report.Link(baseURL, res))
 			if errors.Is(err, reply.ErrNowhere) {
 				slog.Info("alert investigated, no reply channel configured", "target", p.Target.String())
 				return nil
@@ -238,10 +244,10 @@ func alertEndpoint(ctx contextPkg.Context, kubeconfig, kubeCtx string) *server.A
 		},
 	}
 	if !a.Enabled() {
-		return nil
+		return nil, nil
 	}
 	a.Start(ctx)
-	return a
+	return a, nil
 }
 
 // newMCPCmd runs the Model Context Protocol server over stdio (thin

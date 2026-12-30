@@ -446,6 +446,16 @@ type investigateOptions struct {
 	prometheusURL string
 	lokiURL       string
 	gitRepo       string
+	alert         *model.FiringAlert // nil when a person asked
+}
+
+// clusterName is the name the user gave the cluster: a cluster id, or the
+// context of --context. The derived id is a hash and tells a reader nothing.
+// A context from the environment or the file only selects the settings profile,
+// the connection uses the current context of the kubeconfig. Naming it could
+// send somebody to the wrong cluster.
+func clusterName(st config.Settings, context string) string {
+	return config.FirstNonEmpty(os.Getenv("KUBETECTIVE_CLUSTER_ID"), st.ClusterID, context)
 }
 
 // runInvestigationPipeline is the one live investigation path, shared by
@@ -475,6 +485,7 @@ func runInvestigationPipeline(ctx context.Context, target model.ResourceRef, sin
 	if err != nil {
 		return nil, err
 	}
+	res.Alert, res.Meta.Cluster = opts.alert, clusterName(st, opts.context)
 	// Record every investigation (replay substrate).
 	store := record.NewDefaultStore()
 	inc := record.BuildIncident(engine.Version, req, res, clusterID)

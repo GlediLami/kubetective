@@ -640,7 +640,17 @@ components:
       properties:
         description: { type: string }
         category: { type: string, examples: [permission, collector-down, no-metrics, analyzer-error] }
-        expected: { type: string }
+        expected: { type: string, description: 'What was not checked, in a few words.' }
+
+    FiringAlert:
+      type: object
+      description: >-
+        The alert that started the investigation. `kubetective alert --format=json`
+        sets it. The REST API does not.
+      required: [provider]
+      properties:
+        name: { type: string, maxLength: 80, description: Cleaned for display. Absent when the payload has none. }
+        provider: { type: string, enum: [alertmanager, grafana, pagerduty] }
 
     Recommendation:
       type: object
@@ -672,7 +682,9 @@ components:
         engine_version: { type: string }
         started: { type: string, format: date-time }
         duration: { type: integer, format: int64, description: Nanoseconds. }
+        sources_configured: { type: array, items: { type: string }, description: 'Collectors that took part, also those that failed or found nothing.' }
         sources_hit: { type: array, items: { type: string } }
+        cluster: { type: string, description: 'The name the user gave the cluster. The CLI sets it, the REST API does not.' }
         record_id: { type: string, description: 'Incident record id — replay it with `kubetective replay <id>`.' }
         truncated: { type: boolean }
 
@@ -693,6 +705,7 @@ components:
         findings: { type: array, items: { $ref: '#/components/schemas/Finding' } }
         recommendations: { type: array, items: { $ref: '#/components/schemas/Recommendation' } }
         evidence_gaps: { type: array, items: { $ref: '#/components/schemas/EvidenceGap' } }
+        alert: { $ref: '#/components/schemas/FiringAlert' }
         dependents:
           type: array
           description: Workloads that call the target.

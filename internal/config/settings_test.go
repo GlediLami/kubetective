@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -147,19 +148,19 @@ func TestLoadSettingsWithClusters(t *testing.T) {
 }
 
 func TestAlertSettings(t *testing.T) {
-	for _, k := range []string{"ALERT_TOKEN", "SLACK_SIGNING_SECRET", "SLACK_TOKEN", "SLACK_CHANNEL", "PAGERDUTY_TOKEN", "PAGERDUTY_FROM"} {
+	for _, k := range []string{"ALERT_TOKEN", "SLACK_SIGNING_SECRET", "SLACK_TOKEN", "SLACK_CHANNEL", "PAGERDUTY_TOKEN", "PAGERDUTY_FROM", "BASE_URL"} {
 		t.Setenv("KUBETECTIVE_"+k, "")
 	}
 	if got := (AlertSettings{}).WithEnv(); got != (AlertSettings{}) {
 		t.Fatalf("without settings = %+v, want empty", got)
 	}
 	var s Settings
-	file := "alerts:\n  token: t\n  slack_signing_secret: sig\n  slack_token: st\n  slack_channel: C1\n  pagerduty_token: pt\n  pagerduty_from: a@example.com\n" +
+	file := "alerts:\n  token: t\n  slack_signing_secret: sig\n  slack_token: st\n  slack_channel: C1\n  pagerduty_token: pt\n  pagerduty_from: a@example.com\n  base_url: https://kt.example.com\n" +
 		"clusters:\n  prod:\n    alerts:\n      slack_channel: C2\n"
 	if err := yaml.Unmarshal([]byte(file), &s); err != nil {
 		t.Fatal(err)
 	}
-	want := AlertSettings{Token: "t", SlackSigningSecret: "sig", SlackToken: "st", SlackChannel: "C2", PagerDutyToken: "pt", PagerDutyFrom: "a@example.com"}
+	want := AlertSettings{Token: "t", SlackSigningSecret: "sig", SlackToken: "st", SlackChannel: "C2", PagerDutyToken: "pt", PagerDutyFrom: "a@example.com", BaseURL: "https://kt.example.com"}
 	if got := s.ForContext("prod").Alerts.WithEnv(); got != want {
 		t.Errorf("profile merge = %+v, want %+v", got, want)
 	}
@@ -170,8 +171,34 @@ func TestAlertSettings(t *testing.T) {
 	t.Setenv("KUBETECTIVE_SLACK_CHANNEL", "4")
 	t.Setenv("KUBETECTIVE_PAGERDUTY_TOKEN", "5")
 	t.Setenv("KUBETECTIVE_PAGERDUTY_FROM", "6")
-	want = AlertSettings{Token: "1", SlackSigningSecret: "2", SlackToken: "3", SlackChannel: "4", PagerDutyToken: "5", PagerDutyFrom: "6"}
+	t.Setenv("KUBETECTIVE_BASE_URL", "7")
+	want = AlertSettings{Token: "1", SlackSigningSecret: "2", SlackToken: "3", SlackChannel: "4", PagerDutyToken: "5", PagerDutyFrom: "6", BaseURL: "7"}
 	if got := s.ForContext("prod").Alerts.WithEnv(); got != want {
 		t.Errorf("environment = %+v, want %+v", got, want)
+	}
+}
+
+func TestCheckedBaseURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                             "",
+		"https://kt.example.com":       "https://kt.example.com",
+		"https://kt.example.com/":      "https://kt.example.com",
+		"http://10.0.0.1:8080/kt/":     "http://10.0.0.1:8080/kt",
+		"http://[::1]:8080":            "http://[::1]:8080",
+		"HTTPS://kt.example.com/a%20b": "https://kt.example.com/a%20b",
+	} {
+		if got, err := (AlertSettings{BaseURL: in}).CheckedBaseURL(); err != nil || got != want {
+			t.Errorf("%q = %q, %v, want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"kt.example.com", "javascript:alert(1)", "ftp://kt.example.com", "https://", "https:///x",
+		"https://me:hunter2@kt.example.com", "https://kt.example.com?x=1", "https://kt.example.com/#a", "https://a|b", "https://<!channel>",
+		"https://me:hunter2@kt.example.com:port"} {
+		_, err := (AlertSettings{BaseURL: in}).CheckedBaseURL()
+		if err == nil {
+			t.Errorf("%q accepted", in)
+		} else if strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("the error holds the password: %v", err)
+		}
 	}
 }
