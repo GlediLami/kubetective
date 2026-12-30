@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+
+	"github.com/GlediLami/kubetective/internal/model"
 )
 
 // v1.6 knew only broken workloads. The first scan after an upgrade must not post
@@ -64,5 +67,29 @@ func TestStateFileThatIsNew(t *testing.T) {
 	b, err := json.Marshal(st)
 	if err != nil || !strings.HasPrefix(string(b), `{"version":2,"seen":{`) {
 		t.Errorf("%s, %v", b, err)
+	}
+}
+
+// A line about one restart must not hide the crash loop that comes after it.
+func TestCrashLoopAfterARestartIsNew(t *testing.T) {
+	st := &State{Seen: map[string]time.Time{}}
+	once := func(p *corev1.Pod) {
+		restartedAgo(5*time.Minute, "Error")(p)
+		p.Status.ContainerStatuses[0].RestartCount = 1
+		p.Status.ContainerStatuses[0].State.Running = &corev1.ContainerStateRunning{StartedAt: ago(4 * time.Minute)}
+	}
+	first := run(t, &verdicts{}, Options{State: st}, pod("a", once))
+	if len(first.Items) != 0 || len(first.Restarted) != 1 || first.Restarted[0].Severity != model.SevInfo {
+		t.Errorf("%+v, %+v", first.Items, first.Restarted)
+	}
+	if again := run(t, &verdicts{}, Options{State: st}, pod("a", once)); len(again.Restarted) != 0 || again.KnownRestarted != 1 {
+		t.Errorf("%+v", again.Restarted)
+	}
+	if r := run(t, &verdicts{}, Options{State: st}, pod("a", crashing)); len(r.Items) != 1 {
+		t.Errorf("the crash loop is not reported: %+v", r)
+	}
+	// A pod of the same workload that fails keeps the item, and the count is right.
+	if r := run(t, &verdicts{}, Options{}, pod("a", of("web"), once), pod("b", of("web"), crashing)); summary(r) != "deployment/prod/web 1/2 CrashLoopBackOff" || len(r.Restarted) != 0 {
+		t.Errorf("%s, %+v", summary(r), r.Restarted)
 	}
 }

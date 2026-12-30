@@ -106,6 +106,11 @@ type Result struct {
 	PodsScanned int    `json:"pods_scanned"`
 	// Skipped counts broken workloads beyond Options.Max.
 	Skipped int `json:"skipped,omitempty"`
+	// Restarted are workloads that crashed once and are fine since then. They are not
+	// broken, so they are no items.
+	Restarted        []Item `json:"restarted,omitempty"`
+	RestartedSkipped int    `json:"restarted_skipped,omitempty"`
+	KnownRestarted   int    `json:"known_restarted,omitempty"`
 	// Known counts broken workloads that an earlier scan reported (Options.State).
 	Known int `json:"known,omitempty"`
 	// KnownRisks counts risks that an earlier scan reported (Options.State).
@@ -143,11 +148,11 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	if opt.Since <= 0 {
 		opt.Since = 30 * time.Minute
 	}
-	items, total, err := broken(ctx, client, opt)
+	items, once, total, err := broken(ctx, client, opt)
 	notice := ""
 	if apierrors.IsForbidden(err) && opt.Namespace == "" && opt.Fallback != "" {
 		opt.Namespace = opt.Fallback
-		if items, total, err = broken(ctx, client, opt); apierrors.IsForbidden(err) {
+		if items, once, total, err = broken(ctx, client, opt); apierrors.IsForbidden(err) {
 			return nil, fmt.Errorf("this account may not list pods in all namespaces, and not in namespace %s either. Name one that you may read: kubetective scan -n <namespace>. To see what is missing: kubetective doctor -n <namespace> (%w)", opt.Namespace, err)
 		}
 		notice = narrowedTo(opt.Namespace)
@@ -180,6 +185,7 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 		return nil, err
 	}
 	updates, custom := others.updates, others.custom
+	res.addRestarted(once, items, opt)
 	if opt.State != nil {
 		var note string
 		if note, res.CaughtUp = opt.State.catchUp(updates, custom, risks, opt.Now); note != "" {
@@ -197,14 +203,14 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, parallel)
-	for i := range res.Items {
+	for _, it := range slices.Concat(pointers(res.Items), pointers(res.Restarted)) {
 		wg.Add(1)
 		go func(it *Item) {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			diagnose(ctx, inv, it, opt)
-		}(&res.Items[i])
+		}(it)
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
@@ -213,6 +219,10 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	for i := range res.Items {
 		res.uncheck(res.Items[i].unread...)
 	}
+	for i := range res.Restarted {
+		res.uncheck(res.Restarted[i].unread...)
+	}
+	res.moveBroken()
 	res.Items = foldMissing(res.Items)
 	groups := customItems(foldNamed(res.Items, custom))
 	n := min(len(groups), opt.Max)
@@ -226,6 +236,14 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	return res, nil
 }
 
+func pointers(items []Item) []*Item {
+	out := make([]*Item, len(items))
+	for i := range items {
+		out[i] = &items[i]
+	}
+	return out
+}
+
 func (r *Result) skip(items []Item) {
 	r.Skipped += len(items)
 	for _, it := range items {
@@ -233,22 +251,23 @@ func (r *Result) skip(items []Item) {
 	}
 }
 
-// broken groups the unhealthy pods by workload, the widest failure first.
-func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]Item, int, error) {
+// broken groups the unhealthy pods by workload, the widest failure first. once are
+// the workloads that are fine again after one restart.
+func broken(ctx context.Context, client kubernetes.Interface, opt Options) (failing, once []Item, total int, err error) {
 	type group struct {
 		Item
 		worst   int // symptom rank of the pod to investigate
 		now     int // pods failing inside the window
 		old     int // pods that failed before it
 		healthy int
+		once    *Item // a pod that is fine again
 	}
 	groups := map[string]*group{}
 	stuck := map[string]*Item{} // deletions that do not finish, by workload
-	total := 0
 	for next := ""; ; {
 		list, err := client.CoreV1().Pods(opt.Namespace).List(ctx, metav1.ListOptions{Limit: pageSize, Continue: next})
 		if err != nil {
-			return nil, 0, fmt.Errorf("list pods: %w", err)
+			return nil, nil, 0, fmt.Errorf("list pods: %w", err)
 		}
 		for i := range list.Items {
 			p := &list.Items[i]
@@ -277,7 +296,11 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]It
 			reason, old := problem(p, opt)
 			rank := 3
 			switch {
-			case reason == "":
+			case reason == "" || strings.HasPrefix(reason, restartedOnce):
+				if reason != "" && g.once == nil {
+					g.once = &Item{Type: TypeWorkload, Target: w, Symptom: reason, pod: model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name}}
+					g.once.key = restartedKey(*g.once)
+				}
 				g.healthy++
 				g.PodsTotal++
 				continue
@@ -312,6 +335,10 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]It
 			g.Pods = g.now
 		case g.old > 0 && g.healthy == 0:
 			g.Pods, g.PodsTotal = g.old, g.old
+		case g.once != nil && stuck[g.Target.String()] == nil:
+			g.once.PodsTotal = g.PodsTotal
+			once = append(once, *g.once)
+			continue
 		default:
 			continue
 		}
@@ -327,7 +354,8 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) ([]It
 		}
 		return out[i].Target.String() < out[j].Target.String()
 	})
-	return out, total, nil
+	sort.Slice(once, func(i, j int) bool { return once[i].Target.String() < once[j].Target.String() })
+	return out, once, total, nil
 }
 
 // restarted starts the symptom of a pod that is up again after a crash.
@@ -350,13 +378,17 @@ func problem(p *corev1.Pod, opt Options) (reason string, old bool) {
 	// Up or starting again, after a crash inside the window.
 	for _, s := range p.Status.ContainerStatuses {
 		if t := s.LastTerminationState.Terminated; t != nil && t.Reason != "Completed" && t.FinishedAt.After(start) {
-			if t.Reason == "" {
-				return fmt.Sprintf("%sexit code %d", restarted, t.ExitCode), false
+			why := t.Reason
+			if why == "" {
+				why = fmt.Sprintf("exit code %d", t.ExitCode)
 			}
-			return restarted + t.Reason, false
+			if !settled(s, opt.Now) {
+				return restarted + why, false
+			}
+			reason = restartedOnce + why
 		}
 	}
-	return "", false
+	return reason, false
 }
 
 // since is when the pod started to be not ready.
@@ -387,9 +419,16 @@ func failedAt(p *corev1.Pod) time.Time {
 }
 
 func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) {
+	var res *api.InvestigationResult
+	defer func() {
+		if strings.HasPrefix(it.Symptom, restartedOnce) {
+			it.inPast(res)
+		}
+	}()
 	it.Severity, it.Status = model.SevHigh, model.StatusUnknown
 	it.Cause = "unknown (" + it.Symptom + ")"
-	res, err := inv.Investigate(ctx, &api.InvestigationRequest{
+	var err error
+	res, err = inv.Investigate(ctx, &api.InvestigationRequest{
 		Target: it.pod,
 		Window: api.Window{Start: opt.Now.Add(-opt.Since), End: opt.Now},
 		// The log line can decide between two causes, so without it a scan and
@@ -464,6 +503,10 @@ func (r *Result) WithoutLogs() *Result {
 			it.Cause = it.noLog
 		}
 	}
+	out.Restarted = slices.Clone(r.Restarted)
+	for i := range out.Restarted {
+		out.Restarted[i].Cause = out.Restarted[i].noLog
+	}
 	return &out
 }
 
@@ -483,6 +526,7 @@ func (r *Result) text(w io.Writer) {
 		} else {
 			fmt.Fprintf(w, "nothing is broken (%d pods checked)\n", r.PodsScanned)
 		}
+		r.restarted(w)
 		r.risks(w)
 		r.notes(w)
 		return
@@ -511,9 +555,10 @@ func (r *Result) text(w io.Writer) {
 	if r.Known > 0 {
 		fmt.Fprintf(w, "\n%d known problem(s) not shown\n", r.Known)
 	}
-	if len(r.Risks)+r.KnownRisks == 0 {
+	if len(r.Risks)+r.KnownRisks+len(r.Restarted) == 0 {
 		fmt.Fprintln(w)
 	}
+	r.restarted(w)
 	r.risks(w)
 	r.notes(w)
 }
@@ -638,6 +683,7 @@ func (r *Result) markdown(w io.Writer, esc func(string) string) {
 			fmt.Fprintf(w, "Nothing is broken (%d pods checked).\n", r.PodsScanned)
 		}
 		fmt.Fprintln(w)
+		r.mdRestarted(w, esc)
 		r.mdRisks(w, esc)
 		r.mdNotes(w)
 		return
@@ -654,6 +700,7 @@ func (r *Result) markdown(w io.Writer, esc func(string) string) {
 		fmt.Fprintf(w, "\n%d more not investigated.\n", r.Skipped)
 	}
 	fmt.Fprintln(w)
+	r.mdRestarted(w, esc)
 	r.mdRisks(w, esc)
 	r.mdNotes(w)
 }

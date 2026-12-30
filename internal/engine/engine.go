@@ -169,7 +169,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		// Nothing matched. If something is visibly broken, say that the cause
 		// is unknown. Naming a cause the evidence does not support is worse
 		// than naming none.
-		for _, s := range analyze.Symptoms(observations) {
+		for _, s := range analyze.BrokenNow(observations) {
 			summary.Unexplained = append(summary.Unexplained, s.Text)
 		}
 		if len(summary.Unexplained) > 0 {
@@ -182,10 +182,15 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			// or a missing permission reads as "nothing found".
 			summary.Status = model.StatusNoData
 		} else {
-			summary.Note = analyze.AtZero(req.Target, observations)
+			if summary.Note = analyze.AtZero(req.Target, observations); summary.Note == "" {
+				summary.Note = analyze.RestartNote(observations, true)
+			}
 		}
 	} else {
 		summary.Confidence = top.Score.Score
+		if analyze.OnlyPast(top, evidence, observations) {
+			summary.Severity, summary.Note = model.SevWarning, analyze.RestartNote(observations, false)
+		}
 	}
 	home := req.Target.Namespace
 	if home == "" && req.Target.Kind == "namespace" {
