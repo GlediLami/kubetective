@@ -48,16 +48,25 @@ func UnreadySince(p *corev1.Pod) (at time.Time, fault string) {
 	return at, ""
 }
 
+// loopRestarts is how many restarts make a loop out of a container that just stopped.
+const loopRestarts = 2
+
 // firstCrash is when a crash loop began, and zero without one. Each restart makes the pod
 // ready for a moment, so the time of that change is only the one of the last crash. The
 // kubelet waits longer before each restart, so their number says how long it takes at least.
 func firstCrash(p *corev1.Pod, unready time.Time) (first time.Time) {
 	for _, s := range slices.Concat(p.Status.InitContainerStatuses, p.Status.ContainerStatuses) {
 		t, w, r := s.LastTerminationState.Terminated, s.State.Waiting, s.State.Running
+		// The node can stop to report between a crash and the next wait. The status then
+		// stays at the crash, and the kubelet may have cleaned up the one before.
+		stopped := s.State.Terminated
+		if stopped != nil && s.RestartCount >= loopRestarts && (t == nil || endedItself(p, s.Name, t)) {
+			t = stopped
+		}
 		if t == nil || !endedItself(p, s.Name, t) {
 			continue
 		}
-		if (w == nil || w.Reason != "CrashLoopBackOff") && (r == nil || unready.Sub(r.StartedAt.Time) >= analyze.StartupGrace*time.Second) {
+		if t != stopped && (w == nil || w.Reason != "CrashLoopBackOff") && (r == nil || unready.Sub(r.StartedAt.Time) >= analyze.StartupGrace*time.Second) {
 			continue
 		}
 		at := t.FinishedAt.Time
