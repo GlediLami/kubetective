@@ -94,6 +94,7 @@ var (
 	absentRE  = regexp.MustCompile(`service (\S+) does not exist, and this workload`)
 	dnsPolRE  = regexp.MustCompile(`^NetworkPolicy (.+) keeps this pod from the cluster DNS`)
 	policyRE  = regexp.MustCompile(`^NetworkPolicy (.+) blocks the connection to service ([^\s,]+)`)
+	defaultRE = regexp.MustCompile(`the workload sets no ([\w-]+ \w+), so the number comes from a default`)
 	quotaRE   = regexp.MustCompile(`the quota (\S+) is used up`)
 	accountRE = regexp.MustCompile(`the service account "([^"]+)" does not exist`)
 	rightRE   = regexp.MustCompile(`^Missing permission: (.+) may not (.+) \(RBAC\)$`)
@@ -123,6 +124,9 @@ func labelsOf(h *model.Hypothesis) map[string]string {
 func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 	labels := labelsOf(h)
 	at := who.Subject(res, h)
+	if a := foreignSetting(res, h, at); a != "" {
+		return a
+	}
 	switch h.Category {
 	case model.CatMissingConfig, model.CatMissingSecret:
 		if m := find(missingRE, h.Claim); m != nil && m[1] != "" {
@@ -132,11 +136,11 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		}
 	case model.CatMemory:
 		if m := find(limitRE, labels["limit"]); m != nil {
-			return fmt.Sprintf("raise the memory limit above %s, or make the application use less", m[1])
+			return fmt.Sprintf("raise the memory limit above %s in %s, or make the application use less", m[1], analyze.Workload(res.Observations, at))
 		}
 	case model.CatCPU:
 		if m := find(limitRE, labels["limit"]); m != nil {
-			return fmt.Sprintf("raise the CPU limit above %s, or remove it", m[1])
+			return fmt.Sprintf("raise the CPU limit above %s in %s, or remove it", m[1], analyze.Workload(res.Observations, at))
 		}
 	case model.CatConfig:
 		commit, _, _ := strings.Cut(labels["commit"], ":")
@@ -219,6 +223,9 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		}
 	case model.CatCreateBlocked:
 		if m := find(quotaRE, h.Claim); m != nil {
+			if d := find(defaultRE, h.Claim); d != nil {
+				return fmt.Sprintf("set an own %s in %s, lower the default in the LimitRange of namespace %s, or raise the quota %s", d[1], analyze.Workload(res.Observations, workloadOf(res, at)), at.Namespace, m[1])
+			}
 			return fmt.Sprintf("raise the quota %s, or ask for less in the pods", m[1])
 		} else if m := find(accountRE, h.Claim); m != nil {
 			return fmt.Sprintf("create the ServiceAccount %s, or fix its name in the workload", m[1])
@@ -468,6 +475,11 @@ func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		}
 		for _, r := range analyze.PayloadMaps(o.Payload, "resources") {
 			if offered, _ := analyze.PayloadInt64(r, "offered_by"); r["too_large"] == true && offered > 0 {
+				name, _ := r["name"].(string)
+				largest, _ := r["largest"].(string)
+				if i, ok := analyze.InjectedRequest(res.Observations, at, name, largest); ok {
+					return ownValue(res, at, i, "lower", fmt.Sprintf("The largest node has %s", largest))
+				}
 				return fmt.Sprintf("ask for less %v than %v, or add a larger node. The largest one has %v", r["name"], r["request"], r["largest"])
 			} else if r["too_large"] == true {
 				return fmt.Sprintf("check that a node has %v and that its device plugin runs", r["name"])

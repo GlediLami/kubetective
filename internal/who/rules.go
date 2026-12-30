@@ -579,6 +579,12 @@ func scheduling(v *view) answer {
 		case autoscaled:
 			return unclear("The pod asks for %v of %s, and the largest node has %v. An autoscaler looks after the nodes, and it gave the pod none.", r["request"], name, r["largest"])
 		default:
+			largest, _ := r["largest"].(string)
+			if i, ok := analyze.InjectedRequest(v.res.Observations, v.at, name, largest); ok {
+				a := fromInjection(i, analyze.Workload(v.res.Observations, v.at))
+				a.reason += " The largest node has " + largest + "."
+				return a
+			}
 			return workload("The pod asks for %v of %s, and the largest node has %v.", r["request"], name, r["largest"])
 		}
 	}
@@ -586,6 +592,9 @@ func scheduling(v *view) answer {
 		return unclear("No node is large enough for all requests of the pod together. An autoscaler looks after the nodes, and it gave the pod none.")
 	}
 	if num("candidates") == 0 {
+		if i, ok := analyze.Injected(v.res.Observations, v.at, "", "memory request", "cpu request", "ephemeral-storage request"); ok {
+			return unclear("No node is large enough for all requests of the pod together, and %s does not set its own %s.", analyze.Workload(v.res.Observations, v.at), i.Field)
+		}
 		return workload("No node is large enough for all requests of the pod together.")
 	}
 	if num("open") == 0 {

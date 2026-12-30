@@ -45,6 +45,7 @@ var Reads = []Read{
 	{Resource: "persistentvolumeclaims", Verbs: []string{"get"}, Lost: "volume claims that are not bound"},
 	{Resource: "services", Verbs: []string{"get", "list"}, Lost: "service problems and causes in another workload"},
 	{Resource: "endpoints", Verbs: []string{"get"}, Lost: "the endpoints of services (the state of their pods is used instead)"},
+	{Resource: "limitranges", Verbs: []string{"list"}, Lost: "which LimitRange set a limit that the workload does not have"},
 	{Resource: "configmaps", Verbs: []string{"get"}, Lost: "services that only a ConfigMap names"},
 	{Group: "apps", Resource: "deployments", Verbs: []string{"get", "list"}, Lost: "rollout problems of Deployments"},
 	{Group: "apps", Resource: "replicasets", Verbs: []string{"get", "list"}, Lost: "what the last rollout of a Deployment changed"},

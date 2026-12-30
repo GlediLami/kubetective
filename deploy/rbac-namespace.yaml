@@ -57,6 +57,9 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"] # the services that a workload names in them. Remove it if they hold secrets
     verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["limitranges"] # which one set a limit that the workload does not have
+    verbs: ["list"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
     verbs: ["get", "list"]

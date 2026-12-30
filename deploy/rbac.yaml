@@ -18,7 +18,7 @@
 #
 # What it reads:
 #   pods + logs, nodes, events, pvcs, services, endpoints, hpas,
-#   ingresses, ingress classes and network policies, ConfigMaps,
+#   ingresses, ingress classes and network policies, ConfigMaps, limit ranges,
 #   disruption budgets, API services, custom resource definitions,
 #   validating and mutating webhook configurations,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
@@ -62,6 +62,9 @@ rules:
     resources:
       ["events", "persistentvolumeclaims", "services", "endpoints"]
     verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["limitranges"] # which one set a limit that the workload does not have
+    verbs: ["list"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
     verbs: ["get", "list"]

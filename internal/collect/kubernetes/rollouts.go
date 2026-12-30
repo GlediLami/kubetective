@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/collect/manifest"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -223,6 +224,11 @@ func (c *run) pausedChanges(ctx context.Context, dep *appsv1.Deployment) []map[s
 // a pause holds back, and who scaled it to 0.
 func (c *run) deploymentState(ctx context.Context, dep *appsv1.Deployment, res model.ResourceRef, ref model.SourceRef) model.Observation {
 	o := deploymentStateObservation(dep, res, ref, c.now)
+	if analyze.ReplicaFailure(o) != nil {
+		if l := unsetResources(&dep.Spec.Template); len(l) > 0 {
+			o.Payload["unset_resources"] = l
+		}
+	}
 	zero := dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0
 	if rs := c.newestSet(ctx, dep); rs != nil {
 		recordVersion(o.Payload, rs.CreationTimestamp, strings.TrimPrefix(rs.Name, dep.Name+"-"))

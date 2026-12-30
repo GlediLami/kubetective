@@ -442,6 +442,8 @@ var identityKeys = map[string]string{
 	"operator":                  "workload",
 	"link":                      "workload",
 	"cr_name":                   "workload",
+	"by_name":                   "workload",
+	"object_name":               "workload",
 	"workloads":                 "workload",
 	"pull_secrets":              "workload",
 	"failing_pull_secrets":      "workload",
@@ -455,7 +457,7 @@ var structuralKeys = map[string]bool{
 	"owner_kind": true, "kind": true, "metric": true, "unit": true,
 	"health": true, "sync": true, "controller": true, "workload_health": true, "workload_sync": true,
 	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "root_failing_reason": true, "field": true, "blocked_direction": true,
-	"queue_state": true, "queue_reason": true, "held_by_kind": true, "held_by_group": true, "object_group": true, "scaled_down_by": true, "scaled_down_until": true,
+	"queue_state": true, "queue_reason": true, "held_by_kind": true, "held_by_group": true, "object_group": true, "by_kind": true, "object_kind": true, "unset_resources": true, "scaled_down_by": true, "scaled_down_until": true,
 	"resource": true, "lost": true, "need": true, "state": true,
 }
 

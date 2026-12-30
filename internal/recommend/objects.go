@@ -151,6 +151,41 @@ func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 	return ""
 }
 
+// foreignSetting is the advice for a value that the workload does not set itself.
+func foreignSetting(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
+	i, ok := who.InjectedIn(res, h)
+	if !ok {
+		return ""
+	}
+	return ownValue(res, at, i, "raise", "")
+}
+
+// ownValue says where a value from outside of the workload can be changed. how is what
+// has to happen to the number.
+func ownValue(res *api.InvestigationResult, at model.ResourceRef, i analyze.Injection, how, why string) string {
+	owner := analyze.Workload(res.Observations, at)
+	own := fmt.Sprintf("set an own %s in %s", i.Field, owner)
+	out := ""
+	switch {
+	case i.Field == "container":
+		return fmt.Sprintf("find what adds the container %s to the pods of %s, and change it there", i.Container, owner)
+	case i.By == "LimitRange" && i.Name != "":
+		out = fmt.Sprintf("%s, or %s the default in limitrange/%s", own, how, i.Name)
+	case i.By == "LimitRange":
+		out = fmt.Sprintf("%s, or %s the default in the LimitRange of namespace %s: kubectl get limitranges%s", own, how, at.Namespace, in(at.Namespace))
+	case i.By != "":
+		out = fmt.Sprintf("%s the %s that %s allows for %s", how, i.Field, i.Source(), owner)
+	case i.Changed:
+		out = fmt.Sprintf("compare the %s of the pod with %s, and find what changes it", i.Field, owner)
+	default:
+		out = fmt.Sprintf("%s, or find the webhook that adds it", own)
+	}
+	if why != "" {
+		out += ". " + why
+	}
+	return out
+}
+
 func refused(h *model.Hypothesis) string {
 	if m := find(hookDenyRE, h.Claim); m != nil {
 		return fmt.Sprintf("change what the admission %s %s refuses, or ask its owner", m[1], m[2])

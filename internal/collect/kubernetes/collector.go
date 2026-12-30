@@ -90,6 +90,8 @@ type run struct {
 	revisions       map[string][]appsv1.ControllerRevision
 	keda            *bool     // whether the cluster has KEDA, nil until asked
 	blind           Unread    // reads that failed
+	templates       map[string]*corev1.PodTemplateSpec
+	limitRanges     map[string][]corev1.LimitRange
 	crds            *crdCache // the only cache that outlives a run
 
 	ownerKeys   []string
@@ -140,6 +142,7 @@ func (c *Collector) newRun(now time.Time) *run {
 		owned:   map[string]ownedWorkload{},
 		unready: map[string][]customObject{}, unreadCRDs: map[string][]string{}, nodePods: map[string][]corev1.Pod{},
 		sizes: map[string][]workloadSize{}, revisions: map[string][]appsv1.ControllerRevision{}, crds: &c.crds,
+		templates: map[string]*corev1.PodTemplateSpec{}, limitRanges: map[string][]corev1.LimitRange{},
 		ownerKeys: c.ownerKeys, ownerChosen: c.ownerChosen, certPercent: c.certPercent, owners: map[model.ResourceRef]bool{},
 	}
 	if r.now.IsZero() {
@@ -268,7 +271,12 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 	}}
 	c.noteOwner("pod", ns, name, pod.ObjectMeta)
 	res := model.ResourceRef{Kind: "pod", Namespace: ns, Name: name}
-	obs := []model.Observation{podStateObservation(pod, res, refs[0], c.now)}
+	state := podStateObservation(pod, res, refs[0], c.now)
+	if l := c.injectedRefs(ctx, pod); len(l) > 0 {
+		state.Payload["injected_refs"] = l
+		state = collect.NewObservation(state.Kind, state.Source, state.Timestamp, res, state.Payload, 1.0)
+	}
+	obs := []model.Observation{state}
 	// Owner chain: emit one resource.owner observation per hop so the graph
 	// builder can link Pod ← ReplicaSet ← Deployment (or Pod ← Deployment).
 	obs = append(obs, c.ownerChainObservations(ctx, pod, res, refs[0])...)
@@ -294,13 +302,13 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 	// Container specs + states.
 	for i := range pod.Spec.Containers {
 		ctr := &pod.Spec.Containers[i]
-		obs = append(obs, containerSpecObservation(pod, ctr, res, refs[0], false))
+		obs = append(obs, c.containerSpec(ctx, pod, ctr, res, refs[0], false))
 		obs = append(obs, containerStateObservation(pod, ctr, res, refs[0], false, c.now))
 		obs = append(obs, previousTermination(pod, ctr.Name, res, refs[0], scope.Window)...)
 	}
 	for i := range pod.Spec.InitContainers {
 		ctr := &pod.Spec.InitContainers[i]
-		obs = append(obs, containerSpecObservation(pod, ctr, res, refs[0], true))
+		obs = append(obs, c.containerSpec(ctx, pod, ctr, res, refs[0], true))
 		obs = append(obs, containerStateObservation(pod, ctr, res, refs[0], true, c.now))
 	}
 
@@ -1032,7 +1040,7 @@ func closedGates(pod *corev1.Pod) (out []string, why string) {
 	return out, why
 }
 
-func containerSpecObservation(pod *corev1.Pod, ctr *corev1.Container, res model.ResourceRef, ref model.SourceRef, init bool) model.Observation {
+func (c *run) containerSpec(ctx context.Context, pod *corev1.Pod, ctr *corev1.Container, res model.ResourceRef, ref model.SourceRef, init bool) model.Observation {
 	ts := pod.CreationTimestamp.Time
 	if pod.Status.StartTime != nil {
 		ts = pod.Status.StartTime.Time
@@ -1048,6 +1056,9 @@ func containerSpecObservation(pod *corev1.Pod, ctr *corev1.Container, res model.
 	}
 	if p := probeFacts(ctr); len(p) > 0 {
 		payload["probes"] = p
+	}
+	if l := c.injections(ctx, pod, ctr); len(l) > 0 {
+		payload["injected"] = l
 	}
 	return collect.NewObservation("container.spec", ref, ts, res, payload, 1.0)
 }
