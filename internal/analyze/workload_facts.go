@@ -111,16 +111,21 @@ var (
 // process ended: a Go panic, or else the last line that reads like an error.
 // ok is false when no line does.
 func ErrorLine(o model.Observation) (line string, ok bool) {
+	line, ok = errorLine(o)
+	return CleanLine(line), ok
+}
+
+func errorLine(o model.Observation) (line string, ok bool) {
 	for _, l := range PayloadStrings(o.Payload, "lines") {
 		l = strings.TrimSpace(l)
 		if strings.HasPrefix(l, "panic:") {
-			return CleanLine(l), true
+			return l, true
 		}
 		if errorRE.MatchString(l) && !noErrorRE.MatchString(l) {
 			line, ok = l, true
 		}
 	}
-	return CleanLine(line), ok
+	return line, ok
 }
 
 // SaysNoError reports a line that names an error to say there was none.

@@ -452,6 +452,9 @@ func (c *run) collectOwned(ctx context.Context, scope *collect.ScopePlan, kind, 
 		refs = append(refs, model.SourceRef{System: "k8s", Query: "list events", RawRef: err.Error()})
 	}
 	obs = append(obs, w.obs...)
+	if o := c.lostPods(ctx, kind, ns, name, w.uid); o != nil {
+		obs = append(obs, *o)
+	}
 	pods, err := c.podsInNamespace(ctx, ns)
 	if err != nil {
 		return obs, refs, fmt.Errorf("list pods in namespace %s: %w", ns, err)
@@ -1047,7 +1050,11 @@ func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.Sourc
 		}
 	}
 	if pod.Status.Phase == corev1.PodFailed {
-		payload["failed_seconds"], payload["own_failure"] = secondsSince(FailedAt(pod), now), OwnFailure(pod)
+		payload["failed_seconds"], payload["can_repeat"] = secondsSince(FailedAt(pod), now), CanRepeat(pod)
+		payload["created_seconds"], payload["stopped_seconds"] = secondsSince(pod.CreationTimestamp.Time, now), secondsSince(StoppedAt(pod), now)
+	}
+	if pod.Status.Phase == corev1.PodSucceeded {
+		payload["succeeded_seconds"] = secondsSince(FailedAt(pod), now)
 	}
 	if h := RevisionHash(pod); h != "" {
 		payload["revision_hash"] = h

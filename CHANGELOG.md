@@ -47,6 +47,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
   restarted at that moment.
 - A scan names a node that ended pods and is still not ready or under pressure, also when the workloads run
   elsewhere by now.
+- A pod that filled its node, or that crossed its own limit, keeps its own cause on a node under pressure. A pod
+  that was only evicted goes with the node.
 
 ### Changed
 
@@ -89,8 +91,32 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 - **v1.7.0 hid workloads whose pods are evicted again and again.** When each pod crosses its own storage
   limit and the next one is ready at once, `investigate` said that nothing is wrong and `scan` did not
   list the workload. v1.6.1 reported it. Both report it again, with the cause, how many pods failed in the
-  last 30 minutes, and that the workload is ready for now. It counts from 3 failed pods on, while the last
-  one failed in the last 10 minutes. One or two evictions, and pods that the node evicted, stay quiet.
+  last 30 minutes, and that the workload is ready for now. It counts from 3 pods on that failed one
+  after the other, while the last one failed in the last 10 minutes. One or two evictions stay quiet, and so
+  do many replicas that a node evicts at once.
+- **Pods that their node evicts again and again count too**, such as one that eats the memory of the node. The
+  cause quotes the kubelet. Who acts is the workload owner only when the kubelet's numbers show that a container
+  took much more than it asked for. When a node evicted pods of 3 workloads or more, a note names the node.
+- **One failed pod every 16 minutes was silent all day.** A workload that loses a pod now and then, for 3 hours
+  or more, is a WARNING.
+- **StatefulSets and DaemonSets that lose one pod after the other were called healthy.** Their controllers delete
+  the failed pods, so `scan` and `investigate` now read the events about them. What events cannot tell is in the
+  [guide](docs/guide.md#pods-that-failed-earlier).
+- **A Job with many tries was too early to say for hours.** It is a problem from 3 failed pods without a success
+  on, or 10 minutes after the first failure. `began to fail` is the time of the oldest failure.
+- An indexed Job with an index that has no tries left is a problem until the Job ends, not only for the window
+  of the scan.
+- **Custom resources with a reason such as `Incomplete`, `NotCompleted` or `SuspendFailed` were never reported**,
+  and `ProvisioningFailed`, `InstallingFailed`, `CreatingFailed` and `UpdatingFailed` waited for an hour. They
+  count like every other fault. A Percona object that stays in `initializing` for more than an hour after an error
+  is a problem too.
+- `investigate` with the status `STARTING` names the reads that were refused, such as events.
+- **A word in one line of a log was tied to something that the line does not name:**
+  - "It cannot read its config file" needs an error about that file. An invalid license key is none.
+  - A refused password names a service only when the log names it, or when the kind of server fits. An outside
+    database is not taken for a service in the cluster.
+  - The next step no longer names a password setting that belongs to another server.
+  - The advice to change an image needs a version of a client or server in the last error.
 
 ## [1.7.0] - 2026-12-30
 

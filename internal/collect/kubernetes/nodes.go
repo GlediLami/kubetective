@@ -16,6 +16,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/pkg/api"
 )
 
 // A node as the target of an investigation. Everything here comes from the API
@@ -347,7 +348,7 @@ func (c *run) failingHere(ctx context.Context, n *corev1.Node, pods []*corev1.Po
 		all, err := c.podsInNamespace(ctx, p.Namespace)
 		if err == nil {
 			ok, bad := c.elsewhere(all, p, at, n.Name)
-			one["ok_elsewhere"], one["failing_elsewhere"], one["fails_by_itself"] = ok, bad, c.losesPods(all, p, at)
+			one["ok_elsewhere"], one["failing_elsewhere"], one["fails_by_itself"] = ok, bad, c.losesPods(ctx, all, p, at)
 		}
 		failing = append(failing, one)
 	}
@@ -359,14 +360,40 @@ func (c *run) failingHere(ctx context.Context, n *corev1.Node, pods []*corev1.Po
 }
 
 // losesPods reports a workload that ends its own pods, on whatever node they are.
-func (c *run) losesPods(all []corev1.Pod, p *corev1.Pod, at model.ResourceRef) bool {
-	var ago []time.Duration
+func (c *run) losesPods(ctx context.Context, all []corev1.Pod, p *corev1.Pod, at model.ResourceRef) bool {
+	owner := metav1.GetControllerOf(p)
+	if owner != nil && (owner.Kind == "StatefulSet" || owner.Kind == "DaemonSet") {
+		if _, err := c.eventsFor(ctx, p.Namespace, owner.Kind, owner.Name, api.Window{}); err != nil {
+			return false
+		}
+		o := c.lostPods(ctx, owner.Kind, p.Namespace, owner.Name, owner.UID)
+		if o == nil {
+			return false
+		}
+		l, _ := analyze.LostPods(*o)
+		msg, _ := o.Payload["message"].(string)
+		return l.N > 0 && analyze.OwnEviction(ReasonEvicted, msg)
+	}
+	var fails []analyze.Fail
+	var tries analyze.Tries
 	for i := range all {
-		if o := &all[i]; OwnFailure(o) && WorkloadOf(o) == at && RevisionHash(o) == RevisionHash(p) {
-			ago = append(ago, c.now.Sub(FailedAt(o)))
+		o := &all[i]
+		if WorkloadOf(o) != at || RevisionHash(o) != RevisionHash(p) {
+			continue
+		}
+		age, end := c.now.Sub(o.CreationTimestamp.Time), c.now.Sub(FailedAt(o))
+		switch {
+		case o.Status.Phase == corev1.PodSucceeded:
+			tries.Succeeded = append(tries.Succeeded, end)
+		case CanRepeat(o) && (!EndedByNode(o) || analyze.OwnEviction(o.Status.Reason, o.Status.Message)):
+			fails = append(fails, analyze.Fail{Born: age, Stopped: c.now.Sub(StoppedAt(o)), Ago: end})
+			tries.Failed = append(tries.Failed, analyze.Try{Ago: end, Ran: age - end})
 		}
 	}
-	_, _, yes := analyze.KeepsFailing(ago)
+	if owner != nil && owner.Kind == "Job" {
+		return len(tries.Failed) > 0 && tries.InVain()
+	}
+	_, yes := analyze.KeepsFailing(fails)
 	return yes
 }
 

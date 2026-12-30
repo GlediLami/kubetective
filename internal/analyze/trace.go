@@ -433,7 +433,7 @@ func updateNamed(o model.Observation, label string) bool {
 }
 
 func evicted(o model.Observation, _ string) bool {
-	return (o.Kind == "pod.state" || o.Kind == "event.recorded") && str(o.Payload, "reason") == "Evicted"
+	return (o.Kind == "pod.state" || o.Kind == "pods.lost" || o.Kind == "event.recorded") && str(o.Payload, "reason") == "Evicted"
 }
 
 func createRefused(o model.Observation, _ string) bool {

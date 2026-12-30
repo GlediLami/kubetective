@@ -160,8 +160,14 @@ func targetOf(line string, lookup bool) string {
 
 // isHost leaves out what only looks like one: a clock time or a source file.
 func isHost(s string) bool {
+	if clockRE.MatchString(s) {
+		return false
+	}
 	return strings.ContainsAny(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ[") && !sourceRE.MatchString(s) || net.ParseIP(s) != nil
 }
+
+// clockRE matches the start of a timestamp such as 2026-12-30T10:15:02Z.
+var clockRE = regexp.MustCompile(`^\d{4}-?\d\d-?\d\dT\d\d$`)
 
 var sourceRE = regexp.MustCompile(`(?i)\.(?:go|py|js|ts|java|rb|rs|php|c|cc|cpp|cs|kt|scala|ex)$`)
 

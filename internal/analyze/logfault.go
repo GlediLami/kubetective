@@ -12,9 +12,14 @@ import (
 // What the last error in a log says about a login and about versions.
 var (
 	loginRefusedRE = regexp.MustCompile(`(?i)password authentication failed|access denied for user|WRONGPASS|invalid username(?:-password| or password)|(?:incorrect|wrong|invalid) password|login failed for user|authentication failed`)
-	versionsRE     = regexp.MustCompile(`(?i)version mismatch|server version: .*; \S+ version:|(?:client|server) version \S+ is (?:too (?:old|new)|not supported)|unsupported (?:client|server) version|client .* is too (?:old|new)`)
-	passwordRE     = regexp.MustCompile(`(?i)pass|pwd`)
-	ofCronJobRE    = regexp.MustCompile(`^(.+)-\d{8,}$`)
+	versionsRE     = regexp.MustCompile(`(?i)(?:client|server) version mismatch|server version: .*; \S+ version:|(?:client|server) version \S+ is (?:too (?:old|new)|not supported)|unsupported (?:client|server) version`)
+	accountRE      = regexp.MustCompile(`(?i)user|passw|credential|login`)
+	// A Secret can hold a certificate or the token for something else.
+	loginWordRE = regexp.MustCompile(`(?i)pass|pwd|cred|auth|login|account|url|uri|dsn|database|(?:^|[^a-z])db(?:[^a-z]|$)`)
+	notLoginRE  = regexp.MustCompile(`(?i)token|tls|cert|api_?key`)
+	passwordRE  = regexp.MustCompile(`(?i)pass|pwd`)
+	callerRE    = regexp.MustCompile(`(?i)\bfrom (?:client|peer|user|\S*\d)|\b(?:peer|remote|caller)\b`) // the client is somebody else
+	ofCronJobRE = regexp.MustCompile(`^(.+)-\d{8,}$`)
 )
 
 // SecretRef is a setting that takes its value from a Secret.
@@ -47,57 +52,53 @@ type Login struct {
 // RefusedLogin reads it from the log of a pod and the specs of both sides.
 func RefusedLogin(obs []model.Observation, pod model.ResourceRef) (Login, bool) {
 	var l Login
-	container := ""
+	var deps []model.Observation
+	images, refs := map[string]string{}, map[string][]map[string]any{}
+	for _, o := range obs {
+		switch {
+		case o.Resource != pod:
+		case o.Kind == "container.spec":
+			c := str(o.Payload, "container")
+			images[c], refs[c] = str(o.Payload, "image"), PayloadMaps(o.Payload, "secret_refs")
+		case o.Kind == "dependency.state":
+			deps = append(deps, o)
+		}
+	}
 	for _, o := range obs {
 		if o.Kind != "log.snippet" || o.Resource != pod {
 			continue
 		}
-		if line, ok := ErrorLine(o); ok && loginRefusedRE.MatchString(line) {
-			l.Line, container = line, str(o.Payload, "container")
-			break
-		}
-	}
-	if l.Line == "" {
-		return l, false
-	}
-	services := 0
-	for _, o := range obs {
-		if o.Resource != pod {
+		line, ok := errorLine(o) // CleanLine takes addresses out
+		container := str(o.Payload, "container")
+		if !ok || !refusesUs(line, images[container], deps) {
 			continue
 		}
-		switch o.Kind {
-		case "container.spec":
-			if str(o.Payload, "container") == container {
-				l.Own = passwordOf(PayloadMaps(o.Payload, "secret_refs"))
-			}
-		case "dependency.state":
-			// The line can name the service. Otherwise the only one with a password is it.
-			name, ref := str(o.Payload, "service"), passwordOf(PayloadMaps(o.Payload, "backend_secrets"))
-			inLine := regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`).MatchString(l.Line)
-			if ref == (SecretRef{}) && !inLine {
-				continue
-			}
-			if services++; services > 1 && !inLine {
-				if !strings.Contains(l.Line, l.Service) {
-					l.Service, l.Other, l.Theirs = "", "", SecretRef{}
-				}
-				continue
-			}
-			l.Service, l.Theirs, l.Other = name, ref, ""
-			if w := str(o.Payload, "backend"); w != "" {
-				l.Other = str(o.Payload, "backend_kind") + "/" + w
+		kind := kindOfLine(line)
+		l.Line, l.Own = CleanLine(line), passwordOf(refs[container], kind)
+		if d := serverOf(line, pod.Namespace, deps); d != nil {
+			l.Service, l.Theirs = str(d.Payload, "service"), passwordOf(PayloadMaps(d.Payload, "backend_secrets"), kind)
+			if w := str(d.Payload, "backend"); w != "" {
+				l.Other = str(d.Payload, "backend_kind") + "/" + w
 			}
 		}
+		return l, true
 	}
-	return l, true
+	return l, false
 }
 
-// passwordOf picks the one setting that has to be the password, or none.
-func passwordOf(refs []map[string]any) SecretRef {
+// passwordOf picks the one setting that has to be the password for this kind of server,
+// or none.
+func passwordOf(refs []map[string]any, kind string) SecretRef {
 	var all, named []SecretRef
 	for _, r := range refs {
 		s := SecretRef{str(r, "setting"), str(r, "path"), str(r, "object_name"), str(r, "key")}
-		all = append(all, s)
+		words := s.Setting + " " + s.Path + " " + s.Secret + " " + s.Key
+		if k := kindNamed(words); k != "" && kind != "" && k != kind {
+			continue // the password for another server
+		}
+		if s.Setting == "" && s.Path == "" || loginWordRE.MatchString(words) && !notLoginRE.MatchString(words) {
+			all = append(all, s)
+		}
 		if passwordRE.MatchString(s.Setting) || s.Setting == "" && passwordRE.MatchString(s.Key) {
 			named = append(named, s)
 		}
@@ -113,15 +114,27 @@ func passwordOf(refs []map[string]any) SecretRef {
 // VersionClash is a log that says that two programs have versions that do not fit.
 type VersionClash struct{ Container, Image, Line string }
 
-// ClashOf reads it from the last lines of a pod.
+// clashReach is how far from the last error a line about versions can stand.
+const clashReach = 2
+
+// ClashOf reads it from the last error of a pod and the lines next to it. A warning
+// further up is not why it fails.
 func ClashOf(obs []model.Observation, pod model.ResourceRef) (VersionClash, bool) {
 	var c VersionClash
 	for _, o := range obs {
 		if o.Kind != "log.snippet" || o.Resource != pod {
 			continue
 		}
-		for _, l := range PayloadStrings(o.Payload, "lines") {
-			if versionsRE.MatchString(l) {
+		lines := PayloadStrings(o.Payload, "lines")
+		last, _ := errorLine(o)
+		at := -1
+		for i, l := range lines {
+			if strings.TrimSpace(l) == last {
+				at = i
+			}
+		}
+		for i, l := range lines {
+			if at >= 0 && i >= at-clashReach && i <= at+clashReach && versionsRE.MatchString(l) && !callerRE.MatchString(l) {
 				c.Line, c.Container = CleanLine(l), str(o.Payload, "container") // the last one has the numbers
 			}
 		}

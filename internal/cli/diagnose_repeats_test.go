@@ -47,6 +47,18 @@ func every(gap, last time.Duration, n int) (out []time.Duration) {
 	return out
 }
 
+// life is 15 seconds, or less when the pod before it failed later than that. There is one
+// replica, so a pod is created when the one before it is gone.
+func life(l lost, pods []lost) time.Duration {
+	d := 15 * time.Second
+	for _, o := range pods {
+		if gap := o.ago - l.ago; gap > 0 {
+			d = min(d, gap)
+		}
+	}
+	return d
+}
+
 // loses is a Deployment whose pods failed one after the other, and one pod that runs.
 func loses(ready int32, pods ...lost) []runtime.Object {
 	objs := healthy("own").objects()
@@ -56,7 +68,7 @@ func loses(ready int32, pods ...lost) []runtime.Object {
 	objs = append(objs, old)
 	for i, l := range pods {
 		p := objs[2].(*corev1.Pod).DeepCopy()
-		p.Name, p.CreationTimestamp = "own-abc12-"+string(rune('a'+i/26))+string(rune('a'+i%26)), ago(l.ago+15*time.Second)
+		p.Name, p.CreationTimestamp = "own-abc12-"+string(rune('a'+i/26))+string(rune('a'+i%26)), ago(l.ago+life(l, pods))
 		start := p.CreationTimestamp
 		p.Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: l.reason, Message: l.message, StartTime: &start,
 			ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "Error", FinishedAt: ago(l.ago)}}}}}
@@ -169,18 +181,16 @@ func TestFailedPodsThatAreOver(t *testing.T) {
 		}
 	}
 	for name, pods := range map[string][]lost{
-		"one eviction":             evictedAt(ownLimit, time.Minute),
-		"two evictions":            evictedAt(ownLimit, time.Minute, 2*time.Minute),
-		"two of its own, one old":  evictedAt(ownLimit, time.Minute, 2*time.Minute, 40*time.Minute),
-		"two and one of the node":  append(evictedAt(ownLimit, time.Minute, 2*time.Minute), lost{3 * time.Minute, "Evicted", nodeLow, nil}),
-		"the loop stopped":         evictedAt(ownLimit, every(10*time.Second, 11*time.Minute, 20)...),
-		"the node was low":         stopped("Evicted", nodeLow),
-		"the node rejects them":    stopped("Evicted", rejected),
-		"an eviction without text": stopped("Evicted", ""),
-		"preempted":                stopped("Preempting", "Preempted in order to admit critical pod"),
-		"the node was shut down":   stopped("Terminated", "Pod was terminated in response to imminent node shutdown."),
-		"stopped by a taint":       disrupted,
-		"fixed by a rollout":       before,
+		"one eviction":            evictedAt(ownLimit, time.Minute),
+		"two evictions":           evictedAt(ownLimit, time.Minute, 2*time.Minute),
+		"two of its own, one old": evictedAt(ownLimit, time.Minute, 2*time.Minute, 40*time.Minute),
+		"the loop stopped":        evictedAt(ownLimit, every(10*time.Second, 11*time.Minute, 20)...),
+		"the node was low twice":  evictedAt(nodeLow, time.Minute, 2*time.Minute),
+		"the node rejects them":   stopped("Evicted", rejected),
+		"preempted":               stopped("Preempting", "Preempted in order to admit critical pod"),
+		"the node was shut down":  stopped("Terminated", "Pod was terminated in response to imminent node shutdown."),
+		"stopped by a taint":      disrupted,
+		"fixed by a rollout":      before,
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := diagnose(t, fake.NewSimpleClientset(loses(1, pods...)...), "deployment", "own")

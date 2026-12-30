@@ -16,8 +16,13 @@ import (
 // analyze.EarlierThanNode. A pod that is only not ready has no such fault: a node can
 // break its pods long before the time that its condition has now.
 func UnreadySince(p *corev1.Pod) (at time.Time, fault string) {
-	if p.Status.Phase == corev1.PodFailed && analyze.EvictedByOwnLimit(p.Status.Reason, p.Status.Message) {
+	if p.Status.Phase == corev1.PodFailed && analyze.OwnEviction(p.Status.Reason, p.Status.Message) {
 		return FailedAt(p), analyze.FaultLimit
+	}
+	if p.Status.Phase == corev1.PodFailed && !EndedByNode(p) && slices.ContainsFunc(p.Status.ContainerStatuses, func(s corev1.ContainerStatus) bool {
+		return s.State.Terminated != nil && endedItself(p, s.Name, s.State.Terminated)
+	}) {
+		return FailedAt(p), analyze.FaultCrash
 	}
 	for _, c := range p.Status.Conditions {
 		if c.Type == corev1.PodReady && c.Status != corev1.ConditionTrue {

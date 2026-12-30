@@ -278,11 +278,13 @@ A comparison needs at least three broken workloads. These rules keep a coinciden
 - The trait must be far more common among broken pods, and the difference must be larger than
   chance explains. Ten pods of one Deployment count as one there.
 - A workload whose own facts name another reason, such as a missing ConfigMap, stays outside.
-  So does one that also fails on other nodes. A full volume or a memory limit goes with the workload
+  So does one that also fails on other nodes. A workload that
+  loses one pod after the other counts as broken, also when only events tell about it. A full volume or a memory limit goes with the workload
   to the next node, so it is no reason to blame a node. A full disk of the node is one.
 - A workload that failed by itself before its node did stays outside too, and keeps its own cause. It
   needs a fault that it has on every node: settings that keep its container from starting, an image that
-  does not exist, a crash loop with exit codes, or its own limit. A pod that is only not ready stays with
+  does not exist, a crash loop with exit codes, or its own limit. A pod that the kubelet names as the big consumer of its node
+  is one too, and a pod that was only evicted is not. A pod that is only not ready stays with
   the node, however long ago that began. A node can break its pods first and stop to report later, and
   then its condition has the later time. An exit by SIGKILL or SIGTERM is no such fault either.
 - The kubelet needs some minutes to notice a broken node. So the fault counts as earlier when it began 5
@@ -324,14 +326,14 @@ too early to say, scan again in some minutes: 1
 |---|---|
 | An update that failed and can pass, such as a timeout or a failed health check | 5 minutes |
 | An update that is going in | Until Flux or Argo CD ends it. A sync of Argo CD that waits for something for 30 minutes is a problem |
-| A custom resource that is not ready | 10 minutes, or one hour while it starts |
+| A custom resource that is not ready | 10 minutes, or one hour while its reason says that it starts |
 | A custom resource whose operator reports an error, such as `Error`, `Failed` or `ReconcileError` | 3 minutes |
 | A pod that is not ready | 1 minute. A workload with a pod that fails already is a problem, and so is a pod on a node that is not ready, unless the node joined less than 2 minutes ago |
 | A pod whose startup probe still has time, or whose first readiness check is not due yet | Until that time is over |
 | A workload without pods, a load balancer without an address, an autoscaler without readings | A few minutes |
 | A disruption budget that changed, and whose pods Kubernetes has not counted since. Only when one of them is on a cordoned node | 2 minutes. After that the budget blocks the drain, and the platform has to look at kube-controller-manager |
 | A certificate that is not issued, or whose renewal is a little late | At least 10 minutes |
-| A Job with a failed pod and tries left | Until the Job is done or has no tries left |
+| A Job with a failed pod and tries left | Until 3 of its pods failed, or until 10 minutes after the first failure, whichever comes first. See [a Job that tries again](#pods-that-failed-earlier) |
 
 - What does not pass by itself gets no such time. It is a problem at once. Examples are a release
   that was rolled back, a field that cannot change, a build error, a missing branch, and a sync that
@@ -358,7 +360,7 @@ problem only while its work is missing.
 |---|---|
 | A Job that is complete, or a CronJob whose later run worked | Nothing |
 | A Job that was deleted | Nothing |
-| A Job that has tries left | [Too early to say](#too-early-to-say) |
+| A Job that has tries left | First [too early to say](#too-early-to-say), then a problem |
 | A Job that failed, or an indexed Job with an index that has no tries left | A problem |
 | A Deployment, StatefulSet or DaemonSet with all replicas ready | Nothing, unless its pods keep failing |
 | The same with a replica missing, or with a rollout that is not through | A problem |
@@ -388,14 +390,26 @@ neither is one that was preempted or drained.
 
 When the node is well again, both say nothing about it.
 
+**A Job that tries again.** `backoffLimit` can be 100, and the pause between two tries grows to 6
+minutes. So a scan does not wait for the last try:
+
+- Without a success, it is a problem from 3 failed pods on, or 10 minutes after the first failure,
+  whichever comes first.
+- When some pods of the Job worked, both have to be true, counted from the last success. Single pods of a big
+  Job may fail.
+- A try that runs for more than 10 minutes, and longer than each failed one, gets its time. It is past
+  the point where the others failed.
+- A Job that worked in the end is nothing to report, however many pods failed on the way.
+
 **Pods that keep failing.** A workload without a readiness probe is ready as soon as its new pod
 runs, even when each pod is evicted seconds later. That is a problem while it goes on. It counts
 when all of this is true:
 
-- At least 3 pods of the workload failed in the last 30 minutes, and the last one in the last 10
-  minutes. So a workload that loses a pod every 10 minutes or more often is always found.
-- They failed by themselves. The pod crossed its own storage limit, which can also come from a
-  LimitRange or be the `sizeLimit` of an `emptyDir`, or its container ended with an error.
+- The replacements fail too. At least 3 pods failed one after the other in the last 30 minutes, each created
+  after the one before it had failed. The last one failed in the last 10 minutes. So a workload with one
+  replica that loses a pod every 10 minutes or more often is always found. When several replicas fail
+  together, it takes three such rounds.
+- They were evicted, whoever caused that, or their container ended with an error.
 - They are of a version that still runs. After a rollout that fixes it, the old ones do not count.
 
 `scan` and `investigate` then name the cause, and say how many failed and that the workload is ready
@@ -406,8 +420,44 @@ for now:
     Storage limit exceeded: the pod used more ephemeral storage than its limit and was evicted. 13 pods of deployment/prod/own failed like this in the last 30 minutes, the last one less than a minute ago. All replicas are ready for now, and the next pod can fail the same way (87%)
 ```
 
-Pods that were evicted because the node was low on something, that were preempted or that were on
-a node that was shut down do not count here. That is about the node.
+**One now and then.** A workload that loses a pod every 16 minutes never has 3 in half an hour. It is a
+WARNING when at least 5 pods failed one after the other in 3 hours or more, at least once a day on average,
+and the last one is not older than two such pauses. This needs the failed pods to be still there.
+
+**When the node ran out of something**, the cause says so and quotes the kubelet. The kubelet names each
+container that uses more than its request, also small ones. So who acts is `unclear`, unless a container
+used more than its request by at least the amount that the node has to keep free. Then it is the
+`workload owner`:
+
+```
+ 1. HIGH     deployment/prod/own  (5/6 pods failed, ready for now)
+    Node ran out of memory and evicted the pod, which used much more than it asked for. The kubelet says: "Container app was using 14Gi, request is 0, has larger consumption of memory". 5 pods of deployment/prod/own failed like this in the last 30 minutes, the last one 2 minutes ago. All replicas are ready for now, and the next pod can fail the same way (87%)
+    who acts: workload owner
+    next: find out why container app uses 14Gi, and give it a memory request and limit that fit (its request is 0)
+```
+
+**Replicas that fail together** are not a loop. A node under pressure can evict 10 replicas of a workload in
+one minute. When the next ones work, that is over, and only `investigate` mentions it in a note. The same
+goes for a second round, because the next node can be full too.
+
+When one node evicted pods of 3 workloads or more in the window of the scan, a note names the node and the
+workloads. Each node has one line. If the node still has its problem, that line says so too. If the node is
+what [broken workloads have in common](#what-broken-workloads-have-in-common), the evictions stand there.
+
+**StatefulSets and DaemonSets.** Their controllers delete a failed pod before they make the next one.
+Only events tell about it: `RecreatingFailedPod`, `FailedDaemonPod` and `Evicted`. The rules above are
+the same, with these limits:
+
+- A cluster keeps events for one hour by default. So a loss now and then is not found here, only a loop.
+- An event does not say when the pod was created. Failures count as one after the other when they are of the
+  same pod of a StatefulSet, or of a DaemonSet on the same node.
+- The count is the least it can be, because Kubernetes drops events when there are many.
+- Only an eviction says why the pod failed. Without one, the cause is `unknown`, and only failures of the
+  same pod or on the same node count.
+- The account needs the right to list events. Without it the scan says that it did not read them.
+
+These do not count, however often they happen: pods that were preempted, pods on a node that was shut
+down or lost, and pods that a node rejected before they ran.
 
 #### Failed updates
 
@@ -468,7 +518,8 @@ error for more than 3 minutes. Younger ones are
 | A problem when `True` | `Error`, `Failed`, `Failure`, `Degraded`, `Stalled`, and every type that ends with one of these words, such as `ReconcileError`. Also `NotReady` and `InvalidSpec` |
 
 Capital and small letters are the same, so `error` of Percona counts. Percona keeps the conditions of
-earlier states at `True`. Only the one that `status.state` names counts there.
+earlier states at `True`. Only the one that `status.state` names counts there. An object that stays in
+`initializing` for more than one hour after an error, and was not ready in between, is a problem with that error.
 
 Everything else is left alone, because `False` is often the good answer, such as for
 `Progressing`. A type that names a phase, such as `initializing`, or that turns the meaning around,
@@ -495,6 +546,8 @@ Kubernetes. Without the name of an account it is `unclear`.
   A condition that says that the settings do not apply still counts.
 - No line for objects that are finished, paused, suspended or being deleted. An object whose
   reason is a word such as `Creating` gets one hour.
+- A reason that says the opposite is not taken for one of these. Examples are `ProvisioningFailed`,
+  `UpdatingTimedOut`, `Incomplete`, `NotCompleted`, `PartiallySucceeded` and `SuspendFailed`.
 - If a custom resource and one of its parts are both not ready, only the part is listed. A part
   that is not ready under a ready owner is not listed, such as an old Revision of Knative.
 - If a broken workload belongs to the custom resource, it is listed with the workload.
@@ -1540,7 +1593,9 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
   listed as a hint, because declaring a port is optional. It is a cause when a second fact says the
   same: a probe of the pod passes on another port, or a caller logs a refused connection.
 - When a password is refused, the report names the Secret and the key on both sides, as far as the
-  specs name them. It never reads the Secret, so it cannot say which side is wrong.
+  specs name them. It never reads the Secret, so it cannot say which side is wrong. It names a service
+  of the cluster only when the log names it, or when it is the only one the pod calls that is this kind
+  of server, by its image or its name. When the log names another host, no service is named.
 - What sends a SIGKILL from outside of a container is not in the API. The report names the node. It names a
   reason only when the node has one at that moment: an event `SystemOOM`, the condition `MemoryPressure`, or
   a restart. Events are kept for one hour in most clusters.
@@ -1587,9 +1642,18 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 - A provisioner is found by the arguments and the name of its Deployment. One that runs as a
   DaemonSet or outside of the cluster is not found, and then the report only names it.
 - A mounted ConfigMap is linked to a log line by the path of the file. A program that does not log
-  the path gives no link.
-- A workload that is ready and loses a pod less often than every 10 minutes can be missed. See
+  the path gives no link. The line with the path has to be the error, or the next line has to give a
+  place in the file, such as "line 4".
+- A StatefulSet or DaemonSet that is ready and loses a pod less often than every 10 minutes can be
+  missed. So can every workload whose failed pods are deleted soon. See
   [pods that failed earlier](#pods-that-failed-earlier).
+- A workload whose pods are preempted again and again, and that is ready in between, is not reported.
+- A CronJob that fails now and then is quiet as soon as a later run works, also when every second run
+  fails.
+- A StatefulSet or DaemonSet that lacks some of its pods, because the API server refuses to create them, is
+  not found by `scan` while its other pods are ready. `investigate` reads its events.
+- A custom resource that is paused, suspended or finished is quiet for as long as it says so. A reason
+  such as `AccountSuspended` is read as a pause.
 - A CronJob with `Forbid` is reported from the second skipped run on, and only when the run takes
   longer than each finished run that is still there. A run that is younger than three minutes is
   never called stuck.

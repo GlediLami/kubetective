@@ -86,7 +86,7 @@ func EndedByNode(p *corev1.Pod) bool {
 	}
 	switch p.Status.Reason {
 	case "Evicted":
-		return !analyze.EvictedByOwnLimit(p.Status.Reason, p.Status.Message)
+		return !analyze.EvictedByOwnLimit(p.Status.Message)
 	case "NodeLost", "NodeShutdown", "Shutdown", "Terminated":
 		return true
 	}

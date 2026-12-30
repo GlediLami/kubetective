@@ -144,6 +144,19 @@ func (s *seen) pod(f podFact, reason string, back bool) {
 	s.pods = append(s.pods, f)
 }
 
+// losing marks the pods that are up of a workload that loses one after the other. They
+// are no sign that all is well where they run.
+func (s *seen) losing(workload string) {
+	if s == nil {
+		return
+	}
+	for i := range s.pods {
+		if p := &s.pods[i]; p.workload == workload && !p.broken {
+			p.restarted = true
+		}
+	}
+}
+
 // starting takes out of the broken workloads the ones that an investigation found to be
 // on their way up.
 func (s *seen) starting(broken, moved []Item) []Item {
@@ -198,6 +211,8 @@ func ownReason(kind string, it Item) bool {
 	switch it.Category {
 	case model.CatStorage:
 		return !nodeStorageRE.MatchString(it.Cause)
+	case model.CatNode:
+		return analyze.BlamesConsumer(it.Cause) // it filled the node
 	case model.CatVolumeAttach:
 		return elsewhereRE.MatchString(it.Cause)
 	}
@@ -647,7 +662,7 @@ func (g *grouping) beforeNode(kind string) map[string]bool {
 		if !p.broken {
 			continue
 		}
-		if analyze.EarlierThanNode(p.unready, downSince(g.nodes[p.node]), p.fault) {
+		if p.fault == analyze.FaultLimit || analyze.EarlierThanNode(p.unready, downSince(g.nodes[p.node]), p.fault) {
 			out[p.workload] = true
 		} else {
 			later[p.workload] = true
@@ -756,6 +771,11 @@ func (g *grouping) group(best []trait) Group {
 			x.Who = &model.Who{Side: model.SidePlatform, Reason: "The node is not ready."}
 		} else if n != nil && n.Spec.Unschedulable {
 			x.Facts = append([]string{"the node is cordoned"}, x.Facts...)
+		}
+		for _, p := range pressures(n) {
+			if !strings.Contains(strings.Join(x.Facts, " "), p) {
+				x.Facts = append([]string{"the node reports " + p + " now"}, x.Facts...)
+			}
 		}
 	case GroupZone, GroupPool:
 		of := zoneOf

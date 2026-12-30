@@ -16,6 +16,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/together"
 )
 
 // nodeRestart is a node whose containers all ended at the same time.
@@ -65,7 +66,8 @@ func (d *downNodes) has(ctx context.Context, client kubernetes.Interface, name s
 
 // stillTroubled words the nodes that ended pods and are not well yet. The workloads run
 // elsewhere, so nothing else in the scan would name the node.
-func stillTroubled(ctx context.Context, client kubernetes.Interface, ended map[string][]string) (out []string, refused bool) {
+func stillTroubled(ctx context.Context, client kubernetes.Interface, ended map[string][]string, evicted pressure) (out map[string]string, refused bool) {
+	out = map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(ended)) {
 		node, err := client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
 		refused = refused || apierrors.IsForbidden(err)
@@ -74,21 +76,58 @@ func stillTroubled(ctx context.Context, client kubernetes.Interface, ended map[s
 		}
 		var bad []string
 		for _, c := range node.Status.Conditions {
-			switch {
-			case c.Type == corev1.NodeReady && c.Status != corev1.ConditionTrue:
+			if c.Type == corev1.NodeReady && c.Status != corev1.ConditionTrue {
 				bad = append(bad, "is not ready")
-			case strings.HasSuffix(string(c.Type), "Pressure") && c.Status == corev1.ConditionTrue:
-				bad = append(bad, "reports "+string(c.Type))
 			}
+		}
+		for _, p := range pressures(node) {
+			bad = append(bad, "reports "+p)
 		}
 		if len(bad) == 0 {
 			continue
 		}
 		slices.Sort(ended[name])
 		w := slices.Compact(ended[name])
-		out = append(out, fmt.Sprintf("node %s %s now, and pods of %d workload(s) ended there: %s. Their work is done or goes on without these pods. Next: kubetective investigate node/%s", name, strings.Join(bad, " and "), len(w), some(w, maxExamples), name))
+		out[name] = fmt.Sprintf("node %s %s now, and pods of %d workload(s) ended there: %s. Their work is done or goes on without these pods%s. Next: kubetective investigate node/%s", name, strings.Join(bad, " and "), len(w), some(w, maxExamples), evicted.names(name), name)
 	}
 	return out, refused
+}
+
+func pressures(n *corev1.Node) (out []string) {
+	if n == nil {
+		return nil
+	}
+	for _, c := range n.Status.Conditions {
+		if strings.HasSuffix(string(c.Type), "Pressure") && c.Status == corev1.ConditionTrue {
+			out = append(out, string(c.Type))
+		}
+	}
+	return out
+}
+
+// oneStory gives each node one line. What a group says about a node is not said again. Its
+// evictions become a fact of the group.
+func oneStory(groups []Group, trouble, pressed map[string]string) (notes []string) {
+	inGroup := map[string]bool{}
+	for i := range groups {
+		if g := &groups[i]; g.Kind == together.Node {
+			inGroup[g.Name] = true
+			if s := pressed[g.Name]; s != "" {
+				g.Facts = append(g.Facts, s)
+			}
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(trouble)) {
+		if !inGroup[n] {
+			notes = append(notes, trouble[n])
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(pressed)) {
+		if !inGroup[n] && trouble[n] == "" {
+			notes = append(notes, pressed[n])
+		}
+	}
+	return notes
 }
 
 // explains reports whether a container crashed because its node restarted. Too little

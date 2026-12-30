@@ -98,6 +98,7 @@ type Item struct {
 	unread    []string            // what its investigation could not read
 	noLog     string              // the cause without log text
 	repeats   string              // it loses one pod after the other, and is ready in between
+	slow      bool                // that happens only now and then
 	back      *back               // it crashed, and is ready again
 	nextNoLog string              // the next step without log text
 	key       string              // in the state file, when it is not the target
@@ -206,7 +207,7 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	res := &Result{PodsScanned: total, Unchecked: unchecked, Namespace: opt.Namespace, Notice: notice, NotCovered: NotCovered, left: map[string]int{}, now: opt.Now}
 	res.uncheck(missed...)
 	res.uncheck(pods.unchecked...)
-	res.Notes, res.badNodes = slices.Concat(pods.trouble, pods.nodes), len(pods.trouble)
+	res.Notes, res.badNodes = pods.nodes, len(pods.trouble)
 	others, err := lookBeyond(ctx, client, opt, items, meta, res)
 	if err != nil {
 		return nil, err
@@ -257,6 +258,7 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	res.Notes = append(res.Notes, oneStory(common, pods.trouble, pods.pressed)...)
 	res.Notes = append(res.Notes, shareNode(slices.Concat(pointers(res.Items), pointers(res.Restarted)), common)...)
 	res.Notes = append(res.Notes, restartsOnNode(opt, res.Restarted, common, res.Notes)...)
 	res.Items = foldMissing(res.Items)
@@ -290,13 +292,15 @@ func (r *Result) skip(items []Item) {
 
 // podScan is what the pods say.
 type podScan struct {
-	failing   []Item // the widest failure first
-	back      []Item // crashed, and ready again
-	young     []Item // may still be starting
-	total     int
-	nodes     []string // a line for each node that restarted
-	trouble   []string // a line for each node that ended pods and is not well yet
-	unchecked []string
+	failing []Item // the widest failure first
+	back    []Item // crashed, and ready again
+	young   []Item // may still be starting
+	total   int
+	nodes   []string // a line for each node that restarted
+	// trouble has a line for each node that ended pods and is not well yet, and pressed one
+	// for each node that evicted pods of many workloads.
+	trouble, pressed map[string]string
+	unchecked        []string
 }
 
 // group is what the pods of one workload show.
@@ -327,8 +331,10 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 	groups := map[string]*group{}
 	down := downNodes{known: map[string]bool{}, now: opt.Now}
 	lost := map[string][]k8scollect.LostPod{} // by node
-	stuck := map[string]*Item{}               // deletions that do not finish, by workload
-	dead := map[string][]deadPod{}            // pods in phase Failed, by workload
+	tries := jobTries{}
+	stuck := map[string]*Item{} // deletions that do not finish, by workload
+	pressed := pressure{}
+	dead := map[string][]deadPod{} // pods in phase Failed, by workload
 	for next := ""; ; {
 		list, err := client.CoreV1().Pods(opt.Namespace).List(ctx, metav1.ListOptions{Limit: pageSize, Continue: next})
 		if err != nil {
@@ -357,6 +363,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				g = &group{Item: Item{Type: TypeWorkload, Target: w}}
 				groups[w.String()] = g
 			}
+			tries.see(p, opt.Now)
 			if p.Status.Phase == corev1.PodSucceeded {
 				g.healthy++
 				continue
@@ -367,6 +374,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 			}
 			if p.Status.Phase == corev1.PodFailed {
 				dead[w.String()] = append(dead[w.String()], deadPodOf(p, w, reason, old))
+				pressed.see(w, p, opt)
 				continue
 			}
 			var again *back
@@ -405,25 +413,21 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 			break
 		}
 	}
-	after := controllers{ctx, client, opt.Namespace}
+	after := controllers{ctx, client, opt.Namespace, tries}
 	ended := map[string][]string{} // workloads that are fine again, by the node that ended their pod
 	for k, pods := range dead {
 		g := groups[k]
-		var done []deadPod
+		var done, again []deadPod
+		// The latest one has the most to say, such as its events.
+		slices.SortStableFunc(pods, func(a, b deadPod) int { return b.at.Compare(a.at) })
 		for _, d := range pods {
 			switch f := after.fate(g.Target, d); {
 			case f == replaced:
-				if d.node != "" {
-					ended[d.node] = append(ended[d.node], g.Target.String())
-				}
 				done = append(done, d)
 			case f == triesAgain:
 				opt.seen.pod(d.fact, startingAt+d.reason, false)
-				if g.young == nil {
-					it := earlyJob(g.Target, d, opt.Now)
-					g.young = &it
-				}
-			case d.old:
+				again = append(again, d)
+			case d.old && f != inVain:
 				g.old++
 				g.see(1, d.reason, d.name)
 			default:
@@ -433,18 +437,31 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				g.see(3, d.reason, d.name)
 			}
 		}
-		if pods, text := keepsFailing(g, done, opt.Now); text != "" {
-			g.repeats = text
+		if len(again) > 0 && g.young == nil {
+			it := earlyJob(g.Target, again[len(again)-1], opt.Now)
+			g.young = &it
+		}
+		if pods, l := keepsFailing(g, done, opt.Now); len(pods) > 0 {
+			g.lose(l)
 			g.now += len(pods)
 			g.PodsTotal += len(pods)
 			g.see(3, pods[0].reason, pods[0].name)
 			for _, d := range pods {
 				opt.seen.pod(d.fact, d.reason, false)
 			}
+			opt.seen.losing(k)
+		}
+		for _, d := range done {
+			if d.node != "" && g.now == 0 {
+				ended[d.node] = append(ended[d.node], k)
+			}
 		}
 	}
+	if !lostByController(ctx, client, groups, opt) {
+		res.unchecked = append(res.unchecked, "events")
+	}
 	var refused bool
-	if res.trouble, refused = stillTroubled(ctx, client, ended); refused || down.refused {
+	if res.trouble, refused = stillTroubled(ctx, client, ended, pressed); refused || down.refused {
 		res.unchecked = append(res.unchecked, "nodes")
 	}
 	restarts, refused := nodeRestarts(ctx, client, lost)
@@ -500,6 +517,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 			res.nodes = append(res.nodes, restarts[n].note(n, opt.Now))
 		}
 	}
+	res.pressed = pressed.notes(opt.Now)
 	res.failing = out
 	return res, nil
 }
@@ -584,7 +602,10 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 		it.Cause, it.noLog = redact.Scrub(top.Claim), redact.Scrub(top.WithoutLog())
 		it.setNext(res, top)
 	}
-	if it.repeats != "" {
+	if it.slow {
+		it.Severity = model.SevWarning
+	}
+	if it.repeats != "" && !analyze.Repeats(it.Cause) {
 		it.Cause += ". " + it.repeats
 		if it.noLog != "" {
 			it.noLog += ". " + it.repeats

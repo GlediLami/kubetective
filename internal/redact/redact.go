@@ -643,7 +643,7 @@ func (r *Redactor) payloadString(key, val string) string {
 			val = quotedImageRE.ReplaceAllStringFunc(val, func(q string) string { return `"` + r.images.get(strings.Trim(q, `"`)) + `"` })
 		}
 		return r.text(val)
-	case "image", "image_from", "image_to":
+	case "image", "image_from", "image_to", "backend_image":
 		if r.opts.KeepImages {
 			return val
 		}

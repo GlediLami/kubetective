@@ -139,6 +139,10 @@ func Symptoms(obs []model.Observation) []Symptom {
 			if o.Payload["failed_condition"] == true {
 				add(o, "%s failed %s", o.Resource, paren(str(o.Payload, "reason")))
 			}
+		case "pods.lost":
+			if l, _ := LostPods(o); str(o.Payload, "reason") == "" {
+				add(o, "%d pods of %s failed, one after the other, and no event says why", l.N, o.Resource)
+			}
 		case "resource.terminating":
 			add(o, "%s is stuck in Terminating", o.Resource)
 		case "service.state":

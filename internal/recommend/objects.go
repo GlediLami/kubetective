@@ -47,6 +47,7 @@ var (
 	leftRE      = regexp.MustCompile(`finalizers remaining: (\S+)`)
 	volumeRE    = regexp.MustCompile(`wrote more than (\S+) to emptyDir volume "([^"]+)"`)
 	pressureRE  = regexp.MustCompile(`^Node (\S+) is under pressure \((.+)\)`)
+	eaterRE     = regexp.MustCompile(`^Node ran out of (\S+) and evicted the pod, which used much more .*"[Cc]ontainer (\S+) was using (\S+), request is ([^\s,]+)`)
 	evictedRE   = regexp.MustCompile(`^Node ran out of (\S+) and evicted`)
 	zeroRE      = regexp.MustCompile(`(?:because )?(\w+/\S+) (?:behind service \S+ )?is scaled to 0`)
 )
@@ -130,6 +131,9 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			return read("find out why the kubelet evicted the pod", "describe pod", at)
 		}
 	case model.CatNode:
+		if m := find(eaterRE, h.Claim); m != nil {
+			return fmt.Sprintf("find out why container %s uses %s, and give it a %s request and limit that fit (its request is %s)", m[2], m[3], m[1], m[4])
+		}
 		if strings.HasPrefix(h.ID, "nodeoom.") {
 			return fmt.Sprintf("give the pods on node %s memory requests that fit, or add a node. The kernel log of the node names the process", at.Name)
 		} else if m := find(pressureRE, h.Claim); m != nil {

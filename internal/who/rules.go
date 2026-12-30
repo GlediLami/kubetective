@@ -64,7 +64,7 @@ var rules = map[model.HypothesisCategory]rule{
 
 	// Facts that do not name one owner.
 	model.CatScheduling:     {side: model.SideUnclear, why: "The pod can ask for too much, and the cluster can have too little.", symptom: true, decide: scheduling},
-	model.CatNode:           {side: model.SideUnclear, why: "The node runs out of something. It can be too small, or a pod on it can use too much."},
+	model.CatNode:           {side: model.SideUnclear, why: "The node runs out of something. It can be too small, or a pod on it can use too much.", decide: node},
 	model.CatPVC:            {side: model.SideUnclear, why: "The claim can ask for the wrong storage, or the cluster can lack it.", control: true, decide: claim},
 	model.CatVolumeAttach:   {side: model.SideUnclear, why: "The node cannot use the volume. The storage system, the old node or the update strategy of the workload can cause that.", control: true},
 	model.CatInit:           {side: model.SideUnclear, why: "The init container still runs. What it waits for was not recorded.", symptom: true},
@@ -396,6 +396,13 @@ func scaledDown(v *view) answer {
 
 func rollout(v *view) answer {
 	return workload("The workload itself holds the rollout back: %s.", v.labels["held"])
+}
+
+func node(v *view) answer {
+	if quote, big := analyze.BigConsumer(v.messages()); big {
+		return workload("The kubelet names it as the one that used much more than it asked for: %s.", quote)
+	}
+	return answer{side: model.SideUnclear}
 }
 
 func storage(v *view) answer {

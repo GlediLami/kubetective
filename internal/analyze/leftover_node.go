@@ -8,32 +8,40 @@ import (
 	"github.com/GlediLami/kubetective/internal/model"
 )
 
-// WithoutPast is WithoutLeftovers, and leaves out the nodes that only those pods were on
-// too. Such a node can still have its problem, but not this workload. The note names it.
-func WithoutPast(target model.ResourceRef, obs []model.Observation) (kept []model.Observation, note string, again map[string]string) {
+// WithoutPast is WithoutLeftovers, and leaves out the nodes that say nothing about what is
+// wrong now: those that only leftovers were on, and those of a workload that ends its own
+// pods. Such a node can still have its problem, and the note names it.
+func WithoutPast(target model.ResourceRef, obs []model.Observation) (kept []model.Observation, note string, again map[string]Again) {
 	kept, note, again = WithoutLeftovers(target, obs)
-	stays := map[string]bool{}
-	pods := map[string]bool{}
+	own := map[string]bool{} // workloads that end their own pods, by their pods' owner
 	for _, o := range kept {
-		// A pod that failed by its own limit has no fault of the node to show.
-		if o.Kind == "pod.state" && again[o.Resource.String()] == "" && !EvictedByOwnLimit(str(o.Payload, "reason"), str(o.Payload, "message")) {
-			stays[str(o.Payload, "node")], pods[o.Resource.String()] = true, true
+		if again[o.Resource.String()].Text != "" && endsItself(o, true) {
+			own[ownerOf(o)] = true
 		}
 	}
-	if target.Kind == "node" {
-		stays[target.Name] = true
+	stays := map[string]bool{target.Name: target.Kind == "node"}
+	pods := map[string]bool{}
+	for _, o := range kept {
+		if o.Kind != "pod.state" {
+			continue
+		}
+		pods[o.Resource.String()] = true
+		up := str(o.Payload, "phase") == "Running" && str(o.Payload, "unready_since") == ""
+		if !endsItself(o, again[o.Resource.String()].Text != "") && !(up && own[ownerOf(o)]) {
+			stays[str(o.Payload, "node")] = true
+		}
 	}
 	past := map[string][]string{} // node to the pods that it ended
 	var nodes []string
 	for _, o := range obs {
 		n := str(o.Payload, "node")
-		if o.Kind != "pod.state" || n == "" || pods[o.Resource.String()] || stays[n] {
+		if o.Kind != "pod.state" || n == "" || stays[n] {
 			continue
 		}
 		if _, ok := past[n]; !ok {
 			nodes, past[n] = append(nodes, n), nil
 		}
-		if o.Payload["ended_by_node"] == true {
+		if o.Payload["ended_by_node"] == true && !pods[o.Resource.String()] {
 			past[n] = append(past[n], o.Resource.Name)
 		}
 	}
@@ -49,6 +57,20 @@ func WithoutPast(target model.ResourceRef, obs []model.Observation) (kept []mode
 		_, gone := past[o.Resource.Name]
 		return o.Resource.Kind == "node" && gone
 	}), note, again
+}
+
+// endsItself reports a failed pod, or the lost ones of a workload, that no node ended. The
+// kubelet can name a pod as the one that filled its node, and that is its own doing too. An
+// exit code says that only when it comes again and again: a full disk can cause one.
+func endsItself(o model.Observation, again bool) bool {
+	return OwnEviction(str(o.Payload, "reason"), str(o.Payload, "message")) || again && str(o.Payload, "own_fault") == FaultCrash
+}
+
+func ownerOf(o model.Observation) string {
+	if o.Kind == "pods.lost" {
+		return strings.ToLower(o.Resource.Kind) + "/" + o.Resource.Name
+	}
+	return strings.ToLower(str(o.Payload, "owner_kind")) + "/" + str(o.Payload, "owner_name")
 }
 
 func podNames(pods []string) string {
