@@ -233,7 +233,7 @@ func NotSeen(res *api.InvestigationResult) string {
 }
 
 func isHint(g model.EvidenceGap) bool {
-	return g.Category == analyze.GapHint || g.Category == analyze.GapNotApplied
+	return g.Category == analyze.GapHint || g.Category == analyze.GapNotApplied || g.Category == analyze.GapPort
 }
 
 // Hints names changes that may be the cause and have no proof, and a change that

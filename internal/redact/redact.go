@@ -436,6 +436,7 @@ var identityKeys = map[string]string{
 	"down_nodes":                "node",
 	"active_job":                "workload",
 	"holders":                   "workload",
+	"refused_callers":           "workload",
 	"port_holders":              "workload",
 	"queue":                     "workload",
 	"managed_by":                "workload",

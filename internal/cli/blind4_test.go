@@ -9,9 +9,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/report"
 )
 
 // The situations of the second blind test for 1.7 (hack/live/blind/fourth), each with
@@ -153,5 +155,75 @@ func TestPodThatNoSchedulerHasSeen(t *testing.T) {
 				t.Errorf("%s: %s", name, h.Claim)
 			}
 		}
+	}
+}
+
+// portCase is a Service on target in front of a ready pod that declares and probes other ports,
+// and a caller with its log.
+func portCase(target int, declared []corev1.ContainerPort, probe int, callerLog string) ([]runtime.Object, map[string]string) {
+	w := healthy("helpdesk")
+	w.spec.Containers[0].Name = "web"
+	w.status.ContainerStatuses[0].Name = "web"
+	w.spec.Containers[0].Ports = declared
+	if probe != 0 {
+		w.spec.Containers[0].ReadinessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Port: intstr.FromInt32(int32(probe))}}}
+	}
+	w.status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+	objs := adds(w, func(*corev1.Pod) {})
+	svc := objs[3].(*corev1.Service)
+	svc.Spec.ClusterIP = "10.96.0.7"
+	svc.Spec.Ports = []corev1.ServicePort{{Port: 80, TargetPort: intstr.FromInt32(int32(target))}}
+	caller := healthy("mailbot")
+	caller.spec.Containers[0].Env = []corev1.EnvVar{{Name: "HELPDESK", Value: "http://helpdesk/"}}
+	return append(objs, adds(caller, func(*corev1.Pod) {})...), map[string]string{"prod/app": callerLog, "prod/web": "started"}
+}
+
+func TestServiceToAPortWhereNobodyListens(t *testing.T) {
+	port := func(name string, n int32) corev1.ContainerPort {
+		return corev1.ContainerPort{Name: name, ContainerPort: n}
+	}
+	const refusal = "wget: can't connect to remote host (10.96.0.7): Connection refused"
+	for name, c := range map[string]struct {
+		target   int
+		declared []corev1.ContainerPort
+		probe    int
+		log      string
+		cause    bool
+		says     string // in the claim, or in the hint
+	}{
+		"11: the containers moved to 3000":   {8080, []corev1.ContainerPort{port("", 3000)}, 3000, "", true, "to port 8080, and nothing seems to listen there. The application seems to listen on port 3000"},
+		"the caller is refused":              {8080, []corev1.ContainerPort{port("", 3000)}, 0, refusal, true, "seems to listen on port 3000"},
+		"declared, and refused all the same": {8080, []corev1.ContainerPort{port("", 8080)}, 3000, "dial tcp: connect to helpdesk:80: connection refused", true, "seems to listen on port 3000"},
+		"only declared":                      {8080, []corev1.ContainerPort{port("", 3000)}, 0, "", false, "port 8080, which no container declares. They declare 3000"},
+		"only refused":                       {8080, nil, 0, refusal, false, "the log of mailbot says that the connection to the Service is refused"},
+		"only probed":                        {8080, nil, 3000, "", false, "the probe asks port 3000"},
+		"the probe asks the health port":     {8080, []corev1.ContainerPort{port("http", 8080), port("health", 9000)}, 9000, "", false, ""},
+		"only the metrics port is declared":  {8080, []corev1.ContainerPort{port("metrics", 9090)}, 9090, "", false, ""},
+		"the caller got through later":       {8080, []corev1.ContainerPort{port("", 8080)}, 0, refusal + "\nconnected to helpdesk", false, ""},
+		"another service refused the caller": {8080, []corev1.ContainerPort{port("", 8080)}, 3000, "dial tcp: connect to billing:80: connection refused", false, ""},
+		"everything fits":                    {8080, []corev1.ContainerPort{port("", 8080)}, 8080, "", false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			objs, logs := portCase(c.target, c.declared, c.probe, c.log)
+			res := said(t, objs, logs, "service", "helpdesk")
+			hints := strings.Join(report.Hints(res), "\n")
+			if c.cause {
+				wantClaim(t, res, model.CatService, c.says)
+				wantNext(t, res, "set targetPort of service/helpdesk to 3000")
+				if res.Who.Side != model.SideWorkload || res.Incident.Status != "WRONGPORT" || hints != "" {
+					t.Errorf("who %+v, status %s, hints %q", res.Who, res.Incident.Status, hints)
+				}
+				return
+			}
+			if len(res.Hypotheses) != 0 || !strings.Contains(hints, c.says) || (c.says == "") != (hints == "") {
+				t.Errorf("hints = %q, %+v", hints, res.Hypotheses)
+			}
+		})
+	}
+	// The pod says itself that the port is open.
+	objs, logs := portCase(8080, []corev1.ContainerPort{port("", 3000)}, 3000, "")
+	logs["prod/web"] = "admin on 3000\nlistening on 0.0.0.0:8080"
+	if res := said(t, objs, logs, "service", "helpdesk"); len(res.Hypotheses) != 0 {
+		t.Errorf("%+v", res.Hypotheses)
 	}
 }

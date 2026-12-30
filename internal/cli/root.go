@@ -51,6 +51,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/sandbox"
 	"github.com/GlediLami/kubetective/internal/analyze/scheduling"
 	"github.com/GlediLami/kubetective/internal/analyze/service"
+	"github.com/GlediLami/kubetective/internal/analyze/serviceport"
 	"github.com/GlediLami/kubetective/internal/analyze/stuckrun"
 	"github.com/GlediLami/kubetective/internal/analyze/suspended"
 	"github.com/GlediLami/kubetective/internal/analyze/terminating"
@@ -245,6 +246,7 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(dns.New())
 	ar.Register(pvc.New())
 	ar.Register(service.New())
+	ar.Register(serviceport.New())
 	ar.Register(hpa.New())
 	ar.Register(missingref.New())
 	ar.Register(initblocked.New())

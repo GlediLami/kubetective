@@ -70,6 +70,7 @@ type Hinter interface {
 // starts.
 const (
 	GapHint    = "unverified-deploy"
+	GapPort    = "unverified-port"
 	HintPrefix = "a hint, not a proven cause: "
 	// GapNotApplied is a newest change in Git that did not reach the cluster.
 	GapNotApplied = "change-not-applied"

@@ -207,6 +207,15 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 	case model.CatScheduling:
 		return place(res, h, at)
 	case model.CatService:
+		for _, d := range analyze.ListensElsewhere(res.Observations) {
+			if h.ID != "serviceport."+d.Service.Name {
+				continue
+			}
+			if d.Other() != "" {
+				return fmt.Sprintf("set targetPort of service/%s to %s, or make the application listen on %s", d.Service.Name, d.Other(), strings.Join(d.Ports, ", "))
+			}
+			return fmt.Sprintf("find out on which port the application listens, and set targetPort of service/%s to it. It is %s now", d.Service.Name, strings.Join(d.Ports, ", "))
+		}
 		if s, ok := strings.CutPrefix(labels["selector"], "selector: "); ok && labels["nomatch"] != "" {
 			return fmt.Sprintf("fix the selector of Service %s. No pod has the labels %s", at.Name, s)
 		} else if labels["port"] != "" {

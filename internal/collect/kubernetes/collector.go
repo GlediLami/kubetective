@@ -236,6 +236,9 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		o.Payload["context"] = true
 		obs = append(obs, collect.NewObservation(o.Kind, ref, o.Timestamp, res, o.Payload, 1.0))
 	}
+	if logs := scope.Logs || scope.WantsHint("logs"); logs && len(scope.Targets) > 0 {
+		c.refusedCallers(ctx, obs, scope.Targets[0])
+	}
 	obs = append(obs, c.clusterDNS(ctx, obs, scope.Logs || scope.WantsHint("logs"))...)
 	if len(scope.Targets) > 0 {
 		obs = append(obs, c.blind.Observations("k8s", scope.Targets[0])...)
@@ -643,6 +646,7 @@ func (c *run) serviceState(ctx context.Context, svc *corev1.Service, ref model.S
 	if named, numbers := unmatchedPorts(svc, pods); len(named)+len(numbers) > 0 {
 		payload["missing_port_names"], payload["undeclared_ports"] = named, numbers
 	}
+	portFacts(svc, pods, payload)
 	if unlisted != nil {
 		delete(payload, "matching_pods")
 	} else if len(pods) == 0 {

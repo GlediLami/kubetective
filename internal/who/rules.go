@@ -361,6 +361,8 @@ func service(v *view) answer {
 	switch {
 	case v.has("port"):
 		return workload("The Service names a port that no container of its pods has.")
+	case strings.HasPrefix(v.h.ID, "serviceport."):
+		return workload("The Service and the application do not agree on the port.")
 	case v.has("nomatch"):
 		return workload("No pod in the namespace has the labels that the Service selects.")
 	}
