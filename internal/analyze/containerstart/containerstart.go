@@ -85,7 +85,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		c := analyze.NewCase("containerstart", o.Resource.Name)
 		c.For("state", "container state: "+reason, score.WeightDecisive)
 		if msg != "" {
-			c.For("message", "runtime: "+analyze.Short(strings.TrimSpace(msg), 200), score.WeightStrong)
+			c.For("message", "runtime: "+analyze.Message(msg), score.WeightStrong)
 		}
 		if n := restarts[key]; n > 1 {
 			c.For("restarts", fmt.Sprintf("the same after %d restarts", n), score.WeightContextual)

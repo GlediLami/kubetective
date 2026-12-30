@@ -112,7 +112,7 @@ not ready. This is how to change what counts:
 
 ```yaml
 scan:
-  grace: 15m # how long an object may be not ready, 10m by default
+  grace: 15m # how long an object may be not ready or report an error, 10m and 3m by default
   conditions:
     ContinuousArchiving: "False" # one more type, for every kind
     Synced: ignore               # never look at this type

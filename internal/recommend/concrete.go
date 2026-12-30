@@ -106,6 +106,7 @@ var (
 	logLineRE = regexp.MustCompile(`^log: (".*")$`)
 	rolledRE  = regexp.MustCompile(`which changed (.+)$`)
 	shortRE   = regexp.MustCompile(`Insufficient ([\w./-]*\w)`)
+	fullRE    = regexp.MustCompile(`Insufficient |is in use|less than \S+ of \S+ left|has that many free|asks for \S+ of \S+, and the largest`)
 	inUseRE   = regexp.MustCompile(`every (\S+) is in use, by (.+)$`)
 	limitRE   = regexp.MustCompile(`(?:configured: |limit is )(\S+)$`)
 )
@@ -206,6 +207,15 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 	case model.CatScheduling:
 		return place(res, h, at)
 	case model.CatService:
+		for _, d := range analyze.ListensElsewhere(res.Observations) {
+			if h.ID != "serviceport."+d.Service.Name {
+				continue
+			}
+			if d.Other() != "" {
+				return fmt.Sprintf("set targetPort of service/%s to %s, or make the application listen on %s", d.Service.Name, d.Other(), strings.Join(d.Ports, ", "))
+			}
+			return fmt.Sprintf("find out on which port the application listens, and set targetPort of service/%s to it. It is %s now", d.Service.Name, strings.Join(d.Ports, ", "))
+		}
 		if s, ok := strings.CutPrefix(labels["selector"], "selector: "); ok && labels["nomatch"] != "" {
 			return fmt.Sprintf("fix the selector of Service %s. No pod has the labels %s", at.Name, s)
 		} else if labels["port"] != "" {
@@ -221,6 +231,16 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		if m := find(portsRE, labels["port"]); m != nil {
 			return fmt.Sprintf("call service %s on port %s and not on %s", m[1], m[2], m[3])
 		} else if m := find(absentRE, h.Claim); m != nil {
+			for _, d := range analyze.DeadDependencies(res.Observations)[at.String()] {
+				if d.Service != m[1] || d.Setting == "" {
+					continue
+				}
+				where := "in " + analyze.Workload(res.Observations, at)
+				if d.ConfigMap != "" {
+					where = "in ConfigMap " + d.ConfigMap
+				}
+				return fmt.Sprintf("correct %s %s, which holds the name %s, or create the Service %s", d.Setting, where, m[1], m[1])
+			}
 			return fmt.Sprintf("deploy service %s, or fix its name in this workload", m[1])
 		} else if up, ok := who.Upstream(res, h); ok {
 			return fmt.Sprintf("look at %s first, not at this workload", up)
@@ -406,7 +426,7 @@ func update(res *api.InvestigationResult) string {
 		}
 		return fmt.Sprintf("fix the manifests of %s that the message names. Build them on your machine first to see the same error", target.Resource)
 	case analyze.UpdateInvalid:
-		return fmt.Sprintf("fix the field of %s that the message names", object)
+		return invalidField(f, object)
 	case analyze.UpdateImmutable:
 		return fmt.Sprintf("take the change of that field back, or plan to create %s again", object)
 	case analyze.UpdateForbidden:
@@ -425,6 +445,20 @@ func update(res *api.InvestigationResult) string {
 		return fmt.Sprintf("check that the controller for %s runs", target.Resource)
 	}
 	return ""
+}
+
+func invalidField(f analyze.UpdateFault, object string) string {
+	switch {
+	case f.Field == "":
+		return fmt.Sprintf("fix the field of %s that the message names", object)
+	case f.Detail == "unknown":
+		return fmt.Sprintf("correct or remove the field %s of %s. The API server does not know it", f.Field, object)
+	case f.Detail == "required":
+		return fmt.Sprintf("set %s of %s, which is required", f.Field, object)
+	case f.Value == "":
+		return fmt.Sprintf("fix %s of %s. The API server does not accept what it has now", f.Field, object)
+	}
+	return fmt.Sprintf("fix %s of %s. The API server does not accept %s", f.Field, object, analyze.CleanLine(f.Value))
 }
 
 // rolledBack is for a release that Flux took back because it did not get ready. The
@@ -511,6 +545,9 @@ func taintOf(o model.Observation) string {
 }
 
 func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
+	if u, ok := analyze.UnseenPod(res.Observations, at); ok {
+		return u.Next(analyze.Workload(res.Observations, at))
+	}
 	for _, o := range res.Observations {
 		if o.Kind != "scheduling.nodes" || o.Resource != at {
 			continue
@@ -547,7 +584,9 @@ func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		if m := find(inUseRE, h.Claim); m != nil {
 			return fmt.Sprintf("add a node with %s, or free one of those that %s uses", m[1], m[2])
 		}
-		return "add a node, or ask for less in the pod"
+		if num("candidates") == 0 || fullRE.MatchString(h.Claim) {
+			return "add a node, or ask for less in the pod"
+		}
 	}
 	// Without the nodes only the message of the scheduler is left.
 	m := shortRE.FindStringSubmatch(h.Claim)
@@ -557,7 +596,14 @@ func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 	case strings.Contains(h.Claim, "node affinity/selector"):
 		return "compare the node selector of the pod with the labels of the nodes: kubectl get nodes --show-labels"
 	}
-	return ""
+	return "read what the scheduler says about it" + describePod(at)
+}
+
+func describePod(at model.ResourceRef) string {
+	if at.Kind != "pod" || !safeRE.MatchString(at.Name) || !safeRE.MatchString(at.Namespace) {
+		return ""
+	}
+	return fmt.Sprintf(": kubectl describe pod %s -n %s", at.Name, at.Namespace)
 }
 
 // isError reports a log line that names an error, and not just the last one.

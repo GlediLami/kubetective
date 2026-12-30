@@ -83,7 +83,7 @@ func argocdState(app *unstructured.Unstructured, objects []*object, p map[string
 	started := nestedString(app, "status", "operationState", "startedAt")
 	dry, _, _ := unstructured.NestedBool(app.Object, "status", "operationState", "operation", "sync", "dryRun")
 	if why := syncError(app, results, retries); why != "" && !dry {
-		p["sync_error"] = truncate(why, 160)
+		p["sync_error"] = truncate(why, 240)
 	}
 	if touched && !dry {
 		deploy(p, started, nestedString(app, "status", "operationState", "finishedAt"),

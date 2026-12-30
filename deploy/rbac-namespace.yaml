@@ -25,6 +25,7 @@
 #   cluster issuers       - a ClusterIssuer of cert-manager that does not exist or does not work
 #   Argo CD applications  - they usually live in the namespace of Argo CD
 #   Flux objects in flux-system - a scan reads them there too, for updates of this namespace
+#   the scheduler         - it runs in kube-system
 #   the cluster DNS       - it runs in kube-system
 # A report names what it could not read. Whoever runs the cluster can add single
 # reads with a ClusterRole, for example only `nodes`.

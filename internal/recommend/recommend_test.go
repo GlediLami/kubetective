@@ -28,7 +28,7 @@ func TestForTopKnownCategories(t *testing.T) {
 		{model.CatConfig, model.RiskMedium, "roll back"},
 		{model.CatCrashLoop, model.RiskMedium, "inspect"},
 		{model.CatImage, model.RiskLow, "verify"},
-		{model.CatScheduling, model.RiskLow, "right-size"},
+		{model.CatScheduling, model.RiskLow, "read what the scheduler says"},
 		{model.CatNode, model.RiskHigh, "evict"},
 		{model.CatProbe, model.RiskLow, "probe"},
 		{model.CatPVC, model.RiskMedium, "storage class"},

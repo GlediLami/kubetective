@@ -27,6 +27,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/sandbox"
 	"github.com/GlediLami/kubetective/internal/analyze/scheduling"
 	"github.com/GlediLami/kubetective/internal/analyze/service"
+	"github.com/GlediLami/kubetective/internal/analyze/serviceport"
 	"github.com/GlediLami/kubetective/internal/analyze/stuckrun"
 	"github.com/GlediLami/kubetective/internal/analyze/terminating"
 	"github.com/GlediLami/kubetective/internal/analyze/unreached"
@@ -51,7 +52,7 @@ func contractFactory(cs ...collect.Collector) api.Investigator {
 	areg := analyze.NewRegistry()
 	for _, a := range []analyze.Analyzer{
 		oom.New(), crashloop.New(), imagepull.New(), scheduling.New(),
-		probe.New(), service.New(), nodepressure.New(), configregression.New(),
+		probe.New(), service.New(), serviceport.New(), nodepressure.New(), configregression.New(),
 		dns.New(), pvc.New(), hpa.New(), missingref.New(), initblocked.New(),
 		eviction.New(), cputhrottle.New(), upstream.New(),
 		createblocked.New(), nodenotready.New(), loadbalancer.New(), volumeattach.New(),

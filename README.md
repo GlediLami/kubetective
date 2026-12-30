@@ -53,7 +53,7 @@ Access to one namespace is enough. `scan` then covers that namespace and says so
 
 ## What it does
 
-- **Finds the cause.** 38 analyzers for crashes, memory, images, probes, scheduling, GPUs,
+- **Finds the cause.** 39 analyzers for crashes, memory, images, probes, scheduling, GPUs,
   storage, nodes, rollouts, autoscalers, services, certificates, network policies and the
   custom resources of operators.
 - **Looks at one node.** `kubetective investigate node/worker-1` says why a node is not ready or
@@ -106,17 +106,22 @@ or a binary (Linux, macOS, and Windows from 1.6.0 on), package or container imag
 
 ## How good is it
 
-Two tests used incidents that it had never seen. The answers were written down first, for [1.6](hack/live/blind/second/answers.md) and for
-[1.7](hack/live/blind/third/answers.md).
+Three tests used incidents that it had never seen. The answers were written down first: once for
+[1.6](hack/live/blind/second/answers.md), and for 1.7 [once](hack/live/blind/third/answers.md) and
+[once more](hack/live/blind/fourth/answers.md) after the misses of the first test were worked on.
 
 | Version | New incidents | Right | Partly | Wrong |
 |---|---|---|---|---|
 | 1.6 | 21 | 15 | 4 | 2 |
 | 1.7 | 24, mostly in what is new in 1.7 | 13 | 4 | 7 |
+| 1.7, second test | 14 others | 6 | 3 | 5 |
+| 1.6.1, for comparison | the same 14 | 3 | 4 | 7 |
 
-So 1.7 named the cause in about half of them, and that is the number to go by for the new parts.
-In one of the 24 it named the wrong side under WHO ACTS. [What was missed](hack/live/blind/third/results.md)
-was worked on after the test, so these incidents cannot show whether it is better now.
+So 1.7 named the cause in 13 of 24, and then in 6 of 14. About half is the number to go by for hard
+incidents. It named the wrong side under WHO ACTS once in the first test and never in the second.
+What was missed in the [first](hack/live/blind/third/results.md) and the
+[second](hack/live/blind/fourth/results.md) test was worked on afterwards, so these incidents cannot
+show whether it is better now.
 133 recorded incidents, 75 of them from a real cluster, also run on every commit. All pass, but
 the rules were written with them in view, so they only show that known bugs stay fixed. The
 [scenario notes](scenarios/README.md) list each one, and the [guide](docs/guide.md#known-limits)

@@ -303,6 +303,8 @@ func own(u *unit, target model.ResourceRef) string {
 		return "the target could not be read"
 	case score.Top(u.res.Hypotheses) == nil && analyze.TooEarly(u.res.Observations) != "":
 		return where + "too early to say: " + analyze.TooEarly(u.res.Observations) + unread(u.res)
+	case inc.Status == analyze.StatusStarting:
+		return where + "too early to say" + unread(u.res)
 	case score.Top(u.res.Hypotheses) == nil && len(inc.Unexplained) > 0:
 		return where + "it is broken, and the cause is unknown" + unread(u.res)
 	case score.Top(u.res.Hypotheses) == nil:

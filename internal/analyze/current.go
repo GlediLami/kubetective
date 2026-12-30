@@ -1,6 +1,7 @@
 package analyze
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -104,8 +105,21 @@ func (p *presence) over(o model.Observation) bool {
 
 // Current leaves out the events whose trouble is over. An event is history: it
 // stays in the window after the pod came up, and is a cause only while the state
-// of the pod still shows the problem. Without a state, the event counts.
+// of the pod still shows the problem. Without a state, the event counts. A probe that fails
+// while the pod may still start is no trouble yet.
 func Current(obs []model.Observation) []model.Observation {
+	starting := Startups(obs)
+	out := present(obs)
+	if len(starting) == 0 {
+		return out
+	}
+	return slices.DeleteFunc(out, func(o model.Observation) bool {
+		_, ok := starting[o.Resource.String()]
+		return ok && o.Kind == "event.recorded" && str(o.Payload, "type") != "Normal"
+	})
+}
+
+func present(obs []model.Observation) []model.Observation {
 	pods := presences(obs)
 	out := make([]model.Observation, 0, len(obs))
 	for _, o := range obs {

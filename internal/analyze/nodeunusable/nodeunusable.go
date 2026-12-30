@@ -62,7 +62,7 @@ func (a *Analyzer) Hints(obs []model.Observation) []model.EvidenceGap {
 func tooEarly(o model.Observation) (out []model.EvidenceGap) {
 	if names := analyze.PayloadStrings(o.Payload, "young_pods"); len(names) > 0 {
 		out = append(out, model.EvidenceGap{Category: "too-early", Expected: fmt.Sprintf("%d pod(s) that are too young to judge", len(names)),
-			Description: fmt.Sprintf("too early to judge: the pods %s on the node are not ready, and made less than %d seconds ago. Ask again in a minute", analyze.Short(strings.Join(names, ", "), 200), analyze.StartupGrace)})
+			Description: fmt.Sprintf("too early to judge: the pods %s on the node are not ready. They were made less than %d seconds ago, or their probes give them more time to start. Ask again in a minute", analyze.Short(strings.Join(names, ", "), 200), analyze.StartupGrace)})
 	}
 	if names := analyze.PayloadStrings(o.Payload, "detaching"); len(names) > 0 {
 		out = append(out, model.EvidenceGap{Category: "too-early", Expected: fmt.Sprintf("%d volume(s) that are still detaching", len(names)),

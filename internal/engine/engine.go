@@ -82,7 +82,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 
 	// Stage 2 - initial collection.
 	observations, gaps, sources := e.collectAll(ctx, scopePlan)
-	observations = dedup(observations)
+	observations, leftover := analyze.WithoutLeftovers(req.Target, dedup(observations))
 
 	// Stage 3–5 - build + analyze + score.
 	events, changes, g := e.buildStage(observations, req)
@@ -100,7 +100,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		scopePlan.EvidenceRequests = requests
 		newObs, ngaps, _ := e.collectAll(ctx, scopePlan)
 		gaps = append(gaps, ngaps...)
-		merged := dedup(append(observations, newObs...))
+		merged, _ := analyze.WithoutLeftovers(req.Target, dedup(append(observations, newObs...)))
 		if len(merged) == len(observations) {
 			break // nothing new arrived; re-requesting would spin
 		}
@@ -141,10 +141,22 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 	}
 	// Declaring a container port is optional, so an undeclared one is a hint and
 	// not a fault.
+	doubts := map[string]analyze.PortDoubt{}
+	for _, d := range analyze.ListensElsewhere(observations) {
+		doubts[d.Service.String()] = d
+	}
 	for _, o := range observations {
+		if o.Kind == "service.state" && req.Target.Kind == "service" && o.Resource.Name == req.Target.Name && o.Payload["unproven_ports"] != nil {
+			d, ok := doubts[o.Resource.String()]
+			if !ok || d.Facts() != 1 || len(d.Probed) > 0 && o.Payload["declared_ports"] != nil {
+				continue
+			}
+			res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{Category: analyze.GapPort, Expected: "whether the application listens on port " + strings.Join(d.Ports, ", "), Description: d.Hint()})
+			continue
+		}
 		if ports := analyze.PayloadStrings(o.Payload, "undeclared_ports"); o.Kind == "service.state" && req.Target.Kind == "service" && o.Resource.Name == req.Target.Name && len(ports) > 0 {
 			res.EvidenceGaps = append(res.EvidenceGaps, model.EvidenceGap{
-				Category:    "unverified-port",
+				Category:    analyze.GapPort,
 				Expected:    fmt.Sprintf("whether the application listens on port %s", strings.Join(ports, ", ")),
 				Description: fmt.Sprintf("service %s sends traffic to port %s, which no container declares. That can still work, so check that the application listens there", o.Resource.Name, strings.Join(ports, ", ")),
 			})
@@ -183,9 +195,17 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			summary.Status = model.StatusNoData
 		} else {
 			if summary.Note = analyze.Note(req.Target, observations); summary.Note == "" {
+				if summary.Note = analyze.StartNote(observations); summary.Note != "" {
+					summary.Status, summary.Severity = analyze.StatusStarting, model.SevInfo
+				}
+			}
+			if summary.Note == "" {
 				var warn bool
 				if summary.Note, warn = analyze.RestartNote(observations, true); warn {
 					summary.Severity = model.SevWarning
+				}
+				if summary.Note == "" {
+					summary.Note = leftover
 				}
 			}
 		}
@@ -325,6 +345,7 @@ func (e *Engine) analyzeAll(ctx context.Context, observations []model.Observatio
 		evidence = append(evidence, evs...)
 	}
 	analyze.Trace(evidence, hypotheses, observations)
+	analyze.TidyAll(hypotheses)
 	return findings, hypotheses, evidence, gaps
 }
 

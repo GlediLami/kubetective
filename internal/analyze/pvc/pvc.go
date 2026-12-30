@@ -124,7 +124,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, eEvent)
 			label := "binding failure event"
 			if msg != "" {
-				label = fmt.Sprintf("binding: %s", truncate(msg, 80))
+				label = fmt.Sprintf("binding: %s", analyze.ShortMessage(msg, 120))
 			}
 			terms = append(terms, score.EvidenceTerm{ID: eEvent.ID, Label: label, Weight: weightEvent, Strength: 1.0, Polarity: +1})
 		}
@@ -174,13 +174,6 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 func breakdown(terms []score.EvidenceTerm) *model.ScoreBreakdown {
 	bd := score.Breakdown(model.Hypothesis{}, terms, 0)
 	return &bd
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n-1] + "…"
 }
 
 func (a *Analyzer) NeedsEvidence(_ model.Hypothesis) []analyze.EvidenceRequest { return nil }

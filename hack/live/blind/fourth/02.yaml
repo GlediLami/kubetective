@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: members}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: members-api, namespace: members}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: members-api}}
+  template:
+    metadata: {labels: {app: members-api}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: members-api, namespace: members}
+spec: {selector: {app: members-api}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: db.acme.example/v1
+kind: MySQLCluster
+metadata: {name: members, namespace: members}
+spec: {size: 3, storage: 10Gi}
+---
+apiVersion: db.acme.example/v1
+kind: MySQLCluster
+metadata: {name: sessions, namespace: members}
+spec: {size: 1, storage: 5Gi}

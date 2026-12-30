@@ -164,8 +164,10 @@ func (c *run) youngPods(pods []*corev1.Pod) (out []string) {
 	return out
 }
 
+// starting reports a pod that is no fault yet: it was just made, or its own probes give
+// it more time.
 func (c *run) starting(p *corev1.Pod) bool {
-	return c.now.Sub(p.CreationTimestamp.Time) < analyze.StartupGrace*time.Second
+	return c.now.Sub(p.CreationTimestamp.Time) < analyze.StartupGrace*time.Second || StillStarting(p, c.now)
 }
 
 // nodeResources compares what the node has, what it offers and what its pods ask
@@ -346,7 +348,9 @@ func (c *run) elsewhere(all []corev1.Pod, p *corev1.Pod, at model.ResourceRef, n
 			continue
 		}
 		if PodProblem(o) != "" {
-			bad++
+			if !StillStarting(o, c.now) {
+				bad++
+			}
 		} else if podReady(o) {
 			ok++
 		}

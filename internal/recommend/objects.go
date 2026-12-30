@@ -75,6 +75,8 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			return fmt.Sprintf("find the node that still holds volume %s: kubectl get volumeattachments", m[1])
 		} else if m := find(mountRE, h.Claim); m != nil {
 			return read("read why volume "+m[1]+" cannot be mounted", "describe pod", at)
+		} else if at.Kind == "pod" {
+			return read("read why the node cannot use the volume", "describe pod", at)
 		}
 	case model.CatInit:
 		if m := find(initRE, h.Claim); m != nil && safeRE.MatchString(m[1]) {
@@ -122,6 +124,8 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		}
 		if m := find(volumeRE, h.Claim); m != nil {
 			return fmt.Sprintf("raise the sizeLimit of volume %s above %s, or make the application write less", m[2], m[1])
+		} else if h.Claim == "The kubelet evicted the pod" {
+			return read("find out why the kubelet evicted the pod", "describe pod", at)
 		}
 	case model.CatNode:
 		if strings.HasPrefix(h.ID, "nodeoom.") {
@@ -202,12 +206,27 @@ func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		return fmt.Sprintf("find out why the application answers its %s with status %s, or fix the path of the probe", name, s[1])
 	}
 	if strings.Contains(h.Claim, "connection refused") {
-		return fmt.Sprintf("fix the port of the %s, or make the application listen on it. If it starts slowly, add a startup probe", name)
+		slow := "add a startup probe"
+		if hasStartupProbe(res, at) {
+			slow = "raise failureThreshold of its startup probe"
+		}
+		return fmt.Sprintf("fix the port of the %s, or make the application listen on it. If it starts slowly, %s", name, slow)
 	}
 	if node := nodeOf(res, at); analyze.TimedOut(h.Claim) && safeRE.MatchString(node) {
 		return fmt.Sprintf("find out why the %s gets no answer in time: the application is slow, or its node is. Look at the node: %s", name, Command(model.ResourceRef{Kind: "node", Name: node}))
 	}
 	return ""
+}
+
+func hasStartupProbe(res *api.InvestigationResult, at model.ResourceRef) bool {
+	for _, o := range res.Observations {
+		for _, p := range analyze.PayloadMaps(o.Payload, "probes") {
+			if o.Resource == at && p["type"] == "startup" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // logNames is the advice when the log names a setting of the pod or a failed call. That
@@ -233,6 +252,9 @@ func logNames(res *api.InvestigationResult, h *model.Hypothesis, at model.Resour
 		case "denied":
 			return fmt.Sprintf("give the process the right to use %s, or take the change of the security context back in %s", path, owner)
 		}
+	}
+	if a := logFault(res, h, at, owner); a != "" {
+		return a
 	}
 	u, ok := analyze.UnreachedCalls(res.Observations)[at.String()]
 	labels := labelsOf(h)

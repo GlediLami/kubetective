@@ -416,7 +416,7 @@ func TestNodeSaysWhatIsTooYoung(t *testing.T) {
 	}
 	wantShort(t, res, "NOT CHECKED: 1 pod(s) that are too young to judge, 1 volume(s) that are still detaching")
 	gaps := fmt.Sprint(res.EvidenceGaps)
-	for _, want := range []string{"the pods prod/", "are not ready, and made less than 60 seconds ago", "the volumes pvc-1 are still detaching"} {
+	for _, want := range []string{"the pods prod/", "are not ready. They were made less than 60 seconds ago, or their probes give them more time to start", "the volumes pvc-1 are still detaching"} {
 		if !strings.Contains(gaps, want) {
 			t.Errorf("no %q in %s", want, gaps)
 		}

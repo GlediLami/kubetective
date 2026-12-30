@@ -50,7 +50,7 @@ func anyOf(fs ...func(model.Observation, string) bool) func(model.Observation, s
 }
 
 // quoted matches facts whose message appears in the label. Labels cut long
-// messages and end them with an ellipsis.
+// messages, at the end or in the middle, and put an ellipsis there.
 func quoted(f func(model.Observation, string) bool) func(model.Observation, string) bool {
 	return func(o model.Observation, label string) bool {
 		msg := str(o.Payload, "message")
@@ -60,6 +60,11 @@ func quoted(f func(model.Observation, string) bool) func(model.Observation, stri
 		if cut, ok := strings.CutSuffix(label, "…"); ok {
 			_, cut, _ = strings.Cut(cut, ": ")
 			return cut != "" && strings.HasPrefix(msg, cut)
+		}
+		if front, back, ok := strings.Cut(label, " … "); ok {
+			_, front, _ = strings.Cut(front, ": ")
+			msg = strings.TrimSpace(msg)
+			return front != "" && strings.HasPrefix(msg, front) && strings.HasSuffix(msg, back)
 		}
 		return strings.Contains(label, msg)
 	}
@@ -161,6 +166,8 @@ var traceRules = map[string]traceRule{
 	"crashloop.probekill": {onSelf, func(o model.Observation, _ string) bool { return probeKill(o) }},
 	"probe.kill":          {onSelf, func(o model.Observation, _ string) bool { return probeKill(o) }},
 
+	"crashloop.killed":      {onSelf, anyOf(crash, kind("container.spec"))},
+	"crashloop.killnode":    {anywhere, anyOf(event("SystemOOM"), event("Rebooted"), condition("MemoryPressure"))},
 	"crashloop.dnsdown":     {anywhere, coreDNS},
 	"crashloop.configfile":  {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
 	"crashloop.missingfile": {onSelf, anyOf(kind("log.snippet"), kind("container.spec"))},
@@ -392,6 +399,7 @@ var traceRules = map[string]traceRule{
 	"upstream.scaled":   {onSelf, dependencyNamed},
 	"probe.budget":      {onSelf, anyOf(kind("container.spec"), kind("log.snippet"))},
 
+	"scheduling.unseen":  {onSelf, kind("scheduling.none")},
 	"scheduling.nodes":   {onSelf, kind("scheduling.nodes")},
 	"scheduling.scaleup": {onSelf, event("NotTriggerScaleUp")},
 
@@ -399,12 +407,15 @@ var traceRules = map[string]traceRule{
 	"hpa.replicas": {onSelf, kind("hpa.state")},
 	"hpa.pods":     {anywhere, anyOf(failing, kind("container.running"))},
 
-	"service.scaled":     {onSelf, kind("service.state")},
-	"service.onpurpose":  {onSelf, kind("service.state")},
-	"service.idle":       {onSelf, kind("service.state")},
-	"upstream.idle":      {onSelf, kind("dependency.state")},
-	"upstream.onpurpose": {onSelf, kind("dependency.state")},
-	"service.port":       {onSelf, kind("service.state")},
+	"service.scaled":       {onSelf, kind("service.state")},
+	"service.onpurpose":    {onSelf, kind("service.state")},
+	"service.idle":         {onSelf, kind("service.state")},
+	"upstream.idle":        {onSelf, kind("dependency.state")},
+	"upstream.onpurpose":   {onSelf, kind("dependency.state")},
+	"serviceport.refused":  {onSelf, kind("service.state")},
+	"serviceport.declared": {onSelf, kind("service.state")},
+	"serviceport.probed":   {onSelf, kind("service.state")},
+	"service.port":         {onSelf, kind("service.state")},
 
 	"dns.events":  {anywhere, dnsEvent},
 	"dns.coredns": {anywhere, coreDNS},

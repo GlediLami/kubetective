@@ -462,6 +462,10 @@ func TestProbeWithoutAMessage(t *testing.T) {
 			t.Error("a private address can be in the cluster")
 		}
 	})
+	// The Service behind the name is there, so the name is not the cause.
+	terms := func(ns string) *corev1.Service {
+		return &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "terms", Namespace: ns}, Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 8080}}}}
+	}
 	const lookup = "wget: bad address 'terms.suggest.svc.cluster.local:8080'\nsuggest: loading terms failed"
 	t.Run("the cluster DNS is down", func(t *testing.T) {
 		res := ask(lookup, dnsPod(waiting("CrashLoopBackOff", "back-off"), false))
@@ -474,7 +478,7 @@ func TestProbeWithoutAMessage(t *testing.T) {
 		}
 	})
 	t.Run("the cluster DNS works", func(t *testing.T) {
-		res := ask(lookup, dnsPod(running(true, time.Hour), true))
+		res := ask(lookup, dnsPod(running(true, time.Hour), true), terms("suggest"))
 		wantTop(t, res, model.CatUpstream, "the name terms.suggest.svc.cluster.local cannot be resolved")
 		wantWho(t, res.Who, model.SideUnclear, "")
 		wantNext(t, res, "terms.suggest.svc.cluster.local")
@@ -499,7 +503,7 @@ func TestProbeWithoutAMessage(t *testing.T) {
 	})
 	t.Run("the DNS cannot be read", func(t *testing.T) {
 		w := notReady("rates", nil)
-		c := fake.NewSimpleClientset(append(adds(w, func(*corev1.Pod) {}), quiet)...)
+		c := fake.NewSimpleClientset(append(adds(w, func(*corev1.Pod) {}), quiet, terms("prod"))...)
 		refuse(c, func(_, _, ns string) bool { return ns == "kube-system" })
 		c.PrependReactor("get", "pods/log", func(k8stesting.Action) (bool, runtime.Object, error) {
 			return true, &runtime.Unknown{Raw: []byte("wget: bad address 'terms'")}, nil

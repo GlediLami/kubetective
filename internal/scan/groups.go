@@ -62,7 +62,7 @@ const (
 // Group is what several broken workloads have in common.
 type Group struct {
 	ID    string `json:"id"`   // kind/name
-	Kind  string `json:"kind"` // service | registry | image | admission | volume | provisioner | node | zone | node-pool | storage-class | deploy
+	Kind  string `json:"kind"` // service | registry | image | admission | volume | provisioner | scheduler | node | zone | node-pool | storage-class | deploy
 	Name  string `json:"name"`
 	Basis string `json:"basis"` // verdict | comparison
 	Text  string `json:"text"`
@@ -117,14 +117,8 @@ type seen struct {
 	restarts map[string]*nodeRestart
 }
 
-func (s *seen) pod(p *corev1.Pod, w model.ResourceRef, reason string, back bool) {
-	if s == nil {
-		return
-	}
+func factOf(p *corev1.Pod, w model.ResourceRef) podFact {
 	f := podFact{workload: w.String(), node: p.Spec.NodeName, created: p.CreationTimestamp.Time}
-	f.early = strings.HasPrefix(reason, startingAt)
-	f.broken = reason != "" && !f.early
-	f.restarted = back && !f.broken
 	for _, v := range p.Spec.Volumes {
 		if v.PersistentVolumeClaim != nil {
 			f.claims = append(f.claims, p.Namespace+"/"+v.PersistentVolumeClaim.ClaimName)
@@ -133,7 +127,32 @@ func (s *seen) pod(p *corev1.Pod, w model.ResourceRef, reason string, back bool)
 	for _, c := range p.Spec.Containers {
 		f.images = append(f.images, c.Image)
 	}
+	return f
+}
+
+func (s *seen) pod(f podFact, reason string, back bool) {
+	if s == nil {
+		return
+	}
+	f.early = strings.HasPrefix(reason, startingAt)
+	f.broken = reason != "" && !f.early
+	f.restarted = back && !f.broken
 	s.pods = append(s.pods, f)
+}
+
+// starting takes out of the broken workloads the ones that an investigation found to be
+// on their way up.
+func (s *seen) starting(broken, moved []Item) []Item {
+	young := map[string]bool{}
+	for _, it := range moved {
+		young[it.Target.String()] = true
+	}
+	for i := range s.pods {
+		if p := &s.pods[i]; young[p.workload] && p.broken {
+			p.broken, p.early = false, true
+		}
+	}
+	return slices.DeleteFunc(broken, func(it Item) bool { return it.Type == TypeWorkload && young[it.Target.String()] })
 }
 
 func (s *seen) workload(ref model.ResourceRef, o metav1.Object) {
@@ -307,6 +326,11 @@ func (g *grouping) byVerdict(opt Options) []Group {
 				x.Facts = append(x.Facts, c.Name+" is broken too")
 			}
 			x.Facts = append(x.Facts, "healthy workloads are not counted, because their volumes exist already")
+		case together.Scheduler:
+			if at := "pod/" + c.Pod; g.broken[at] {
+				x.Root = at
+			}
+			x.Facts = append(x.Facts, "healthy pods are not counted, because they have their node already")
 		case together.Volume:
 			x.Facts = append(x.Facts, "healthy workloads that mount it are not counted, because they may only read")
 		case together.Admission:

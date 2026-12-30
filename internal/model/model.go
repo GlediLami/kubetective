@@ -278,7 +278,7 @@ type AlertGroup struct {
 // SharedCause is one object that the verdicts of several targets blame.
 type SharedCause struct {
 	ID         string  `json:"id"`   // kind/name
-	Kind       string  `json:"kind"` // service | registry | image | admission | volume | provisioner | node
+	Kind       string  `json:"kind"` // service | registry | image | admission | volume | provisioner | scheduler | node
 	Name       string  `json:"name"`
 	Text       string  `json:"text"`
 	Confidence float64 `json:"confidence"` // the lowest of the verdicts

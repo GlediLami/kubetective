@@ -359,7 +359,12 @@ func (c *check) checkBudgets() {
 			budgets := c.budgetsOf(p)
 			noRoom, several := k8scollect.HoldBack(budgets, p)
 			for _, b := range noRoom {
-				c.add(full(b), n.Name, p)
+				f := full(b)
+				if n := c.stillStarting(b); n > 0 {
+					f.Kind, f.Text = "budget-full", fmt.Sprintf("Budget %s allows no eviction right now, because %d of its pods still start (%s)", b.Name, n, rule(b))
+					f.Who, f.Next = unclear("Nothing is wrong with the pods yet."), "wait until they are ready and check again"
+				}
+				c.add(f, n.Name, p)
 			}
 			if several {
 				w, names := k8scollect.WorkloadOf(p), k8scollect.BudgetNames(budgets)
@@ -370,6 +375,24 @@ func (c *check) checkBudgets() {
 		}
 		c.runsOut(n.Name)
 	}
+}
+
+// stillStarting counts the pods that a budget waits for, when each of them is within the
+// time that its probes give it. One other pod that is missing makes it 0.
+func (c *check) stillStarting(b *policyv1.PodDisruptionBudget) int {
+	if state, _ := k8scollect.BudgetState(b); state != k8scollect.BudgetBroken {
+		return 0
+	}
+	n := 0
+	for _, p := range c.all {
+		if slices.Contains(c.budgetsOf(p), b) && p.DeletionTimestamp == nil && k8scollect.StillStarting(p, c.Now) {
+			n++
+		}
+	}
+	if b.Status.CurrentHealthy+int32(n) < b.Status.ExpectedPods {
+		return 0
+	}
+	return n
 }
 
 func rule(b *policyv1.PodDisruptionBudget) string {

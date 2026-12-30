@@ -2,6 +2,7 @@ package scan
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,7 +32,13 @@ var (
 var failWords = map[string]bool{"failed": true, "error": true, "errored": true, "failure": true, "faulted": true, "crashed": true, "crashloopbackoff": true}
 
 // passedWords turn the meaning around, such as NoError or RecoveringFromFailure.
-var passedWords = map[string]bool{"no": true, "not": true, "without": true, "recovering": true, "recovered": true, "retrying": true, "over": true, "from": true}
+var passedWords = map[string]bool{"no": true, "not": true, "without": true, "recovering": true, "recovered": true, "retrying": true, "over": true, "from": true,
+	"on": true, "ignore": true, "tolerate": true, "tolerates": true, "allow": true}
+
+// wordsOf splits UpdateFailed into update and failed.
+func wordsOf(name string) []string {
+	return strings.Fields(strings.ToLower(splitRE.ReplaceAllString(camelRE.ReplaceAllString(name, "$1 $2"), " ")))
+}
 
 // failedPhase reports a phase that clearly means a failure. A failure word counts at
 // the start or at the end, as a word of its own.
@@ -39,15 +46,9 @@ func failedPhase(phase string) bool {
 	if phase == "CrashLoopBackOff" {
 		return true
 	}
-	words := strings.Fields(splitRE.ReplaceAllString(camelRE.ReplaceAllString(phase, "$1 $2"), " "))
-	if len(words) == 0 {
+	words := wordsOf(phase)
+	if len(words) == 0 || slices.ContainsFunc(words, func(w string) bool { return passedWords[w] }) {
 		return false
-	}
-	for i, w := range words {
-		words[i] = strings.ToLower(w)
-		if passedWords[words[i]] {
-			return false
-		}
 	}
 	return failWords[words[0]] || failWords[words[len(words)-1]]
 }

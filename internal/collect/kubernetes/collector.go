@@ -245,6 +245,9 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		o.Payload["context"] = true
 		obs = append(obs, collect.NewObservation(o.Kind, ref, o.Timestamp, res, o.Payload, 1.0))
 	}
+	if logs := scope.Logs || scope.WantsHint("logs"); logs && len(scope.Targets) > 0 {
+		c.refusedCallers(ctx, obs, scope.Targets[0])
+	}
 	obs = append(obs, c.clusterDNS(ctx, obs, scope.Logs || scope.WantsHint("logs"))...)
 	if len(scope.Targets) > 0 {
 		obs = append(obs, c.blind.Observations("k8s", scope.Targets[0])...)
@@ -306,6 +309,7 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 	obs = append(obs, c.dependencyObservations(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.dnsBlocked(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.placementObservation(ctx, pod, res)...)
+	obs = append(obs, c.unseenByScheduler(ctx, pod, res)...)
 	obs = append(obs, c.budgetObservations(ctx, pod)...)
 	obs = append(obs, c.customObservations(ctx, pod, res, scope.Logs)...)
 
@@ -341,6 +345,9 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 			obs = append(obs, nodeObservations(node, refs[0])...)
 		}
 		c.unread(nerr, "nodes", "")
+		if killed(pod) {
+			obs = append(obs, c.nodeEventsOf(ctx, pod.Spec.NodeName, scope.Window)...)
+		}
 	}
 
 	// Logs: Stage B, on demand, capped.
@@ -348,8 +355,33 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 		logs := c.logSnippets(ctx, scope, pod, res, refs[0])
 		obs = append(obs, logs...)
 		obs = append(obs, c.mountObservations(ctx, pod, res, refs[0], logs)...)
+		obs = append(obs, c.absentName(ctx, pod, res, refs[0], logs, obs)...)
 	}
 	return obs, refs, nil
+}
+
+// killed reports a container that SIGKILL ended, and not its memory limit. Only then can
+// the events of the node say more about the pod.
+func killed(pod *corev1.Pod) bool {
+	return slices.ContainsFunc(pod.Status.ContainerStatuses, func(s corev1.ContainerStatus) bool {
+		for _, t := range []*corev1.ContainerStateTerminated{s.State.Terminated, s.LastTerminationState.Terminated} {
+			if t != nil && t.ExitCode == 137 && t.Reason != "OOMKilled" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// nodeEventsOf reads the events of a node that can explain a SIGKILL.
+func (c *run) nodeEventsOf(ctx context.Context, name string, w api.Window) (out []model.Observation) {
+	evs, _ := c.eventsFor(ctx, nodeEvents, "Node", name, w) // a refused read is noted there
+	for _, e := range evs {
+		if o := collect.NewObservation(e.Kind, e.Source, e.Timestamp, model.ResourceRef{Kind: "node", Name: name}, e.Payload, 1.0); analyze.EndsProcesses(o) {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 func (c *run) collectDeployment(ctx context.Context, scope *collect.ScopePlan, ns, name string) ([]model.Observation, []model.SourceRef, error) {
@@ -653,6 +685,7 @@ func (c *run) serviceState(ctx context.Context, svc *corev1.Service, ref model.S
 	if named, numbers := unmatchedPorts(svc, pods); len(named)+len(numbers) > 0 {
 		payload["missing_port_names"], payload["undeclared_ports"] = named, numbers
 	}
+	portFacts(svc, pods, payload)
 	if unlisted != nil {
 		delete(payload, "matching_pods")
 	} else if len(pods) == 0 {
@@ -1083,6 +1116,9 @@ func (c *run) containerSpec(ctx context.Context, pod *corev1.Pod, ctr *corev1.Co
 	if l := c.injections(ctx, pod, ctr); len(l) > 0 {
 		payload["injected"] = l
 	}
+	if l := secretRefs(pod, ctr); len(l) > 0 {
+		payload["secret_refs"] = l
+	}
 	if l := c.configMounts(ctx, pod, ctr); len(l) > 0 {
 		payload["config_mounts"] = l
 	}
@@ -1114,6 +1150,10 @@ func probeFacts(ctr *corev1.Container) []map[string]any {
 			failures = 3
 		}
 		out = append(out, map[string]any{"type": p.kind, "budget_seconds": p.probe.InitialDelaySeconds + period*failures})
+	}
+	// Of the readiness probe only the delay counts, because it never kills a container.
+	if r := ctr.ReadinessProbe; r != nil && r.InitialDelaySeconds > 0 {
+		out = append(out, map[string]any{"type": "readiness", "delay_seconds": r.InitialDelaySeconds})
 	}
 	return out
 }
@@ -1224,14 +1264,76 @@ func deploymentStateObservation(dep *appsv1.Deployment, res model.ResourceRef, r
 	if dep.Spec.Replicas != nil {
 		desired = *dep.Spec.Replicas
 	}
-	return collect.NewObservation("deployment.state", ref, dep.CreationTimestamp.Time, res, map[string]any{
+	payload := map[string]any{
 		"desired_replicas":   desired,
 		"age_seconds":        secondsSince(dep.CreationTimestamp.Time, now),
 		"replicas":           dep.Status.Replicas,
 		"updated_replicas":   dep.Status.UpdatedReplicas,
 		"available_replicas": dep.Status.AvailableReplicas,
 		"conditions":         deploymentConditions(dep),
-	}, 1.0)
+	}
+	if limit, left := progressLeft(dep, now); left > 0 {
+		payload["progress_deadline_seconds"], payload["progress_left_seconds"] = limit, left
+	}
+	if DeploymentReady(dep) {
+		payload["all_ready"] = true
+	}
+	return collect.NewObservation("deployment.state", ref, dep.CreationTimestamp.Time, res, payload, 1.0)
+}
+
+// progressLeft is how long a rollout that still moves may go on. The controller counts
+// from the last step forward.
+func progressLeft(dep *appsv1.Deployment, now time.Time) (limit, left int64) {
+	limit = 600
+	if dep.Spec.ProgressDeadlineSeconds != nil {
+		limit = int64(*dep.Spec.ProgressDeadlineSeconds)
+	}
+	for _, c := range dep.Status.Conditions {
+		if c.Type == appsv1.DeploymentProgressing && c.Status == corev1.ConditionTrue && c.Reason != "NewReplicaSetAvailable" && !c.LastUpdateTime.IsZero() {
+			return limit, limit - secondsSince(c.LastUpdateTime.Time, now)
+		}
+	}
+	return limit, 0
+}
+
+// StillStarting reports a pod whose own spec gives it more time: nothing in it failed, and
+// each container that is not ready is inside of its startup probe or before its first
+// readiness probe.
+func StillStarting(p *corev1.Pod, now time.Time) bool {
+	waits := false
+	for _, st := range p.Status.ContainerStatuses {
+		if st.RestartCount > 0 || st.State.Running == nil {
+			return false
+		}
+		if st.Ready {
+			continue
+		}
+		allowed := int64(0)
+		for i := range p.Spec.Containers {
+			if ctr := &p.Spec.Containers[i]; ctr.Name == st.Name {
+				allowed = startAllowance(ctr)
+			}
+		}
+		if secondsSince(st.State.Running.StartedAt.Time, now) >= allowed {
+			return false
+		}
+		waits = true
+	}
+	return waits
+}
+
+func startAllowance(ctr *corev1.Container) (n int64) {
+	for _, p := range probeFacts(ctr) {
+		budget, _ := p["budget_seconds"].(int32)
+		delay, _ := p["delay_seconds"].(int32)
+		switch p["type"] {
+		case "startup":
+			return int64(budget)
+		case "readiness":
+			n = int64(delay)
+		}
+	}
+	return n
 }
 
 func deploymentConditions(dep *appsv1.Deployment) []map[string]any {

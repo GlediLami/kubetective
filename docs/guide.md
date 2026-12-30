@@ -264,7 +264,7 @@ There are two kinds of groups. The JSON calls them `basis`:
 
 | Basis | What it rests on |
 |---|---|
-| `verdict` | The facts of each workload name the same thing: a service that is down, a registry that does not answer, an image that does not exist, an admission webhook, a policy or a quota that refuses the pods, a volume that is full, a provisioner of volumes that does not run, or a node that is not ready, is under pressure or has a full disk |
+| `verdict` | The facts of each workload name the same thing: a service that is down, a registry that does not answer, an image that does not exist, an admission webhook, a policy or a quota that refuses the pods, a volume that is full, a provisioner of volumes that does not run, a scheduler that looks at no pod, or a node that is not ready, is under pressure or has a full disk |
 | `comparison` | The broken pods share something that the healthy ones do not have: a node, a node pool, a zone, a storage class, or a deploy of Flux or Argo CD shortly before. The report calls it a common trait, not a proven cause |
 
 A node is one group, whatever is wrong with it, and the next step is
@@ -283,6 +283,9 @@ A comparison needs at least three broken workloads. These rules keep a coinciden
 - If the same pods share a node pool and a zone, the group names both. The numbers cannot tell
   them apart.
 - Two different images that are missing in one registry are two problems.
+- Pods that wait for the same scheduler, and that it has not looked at, are one problem. Pods for which it finds
+  no room are not, because each of them can ask for something else.
+- A failed pod whose [work is done](#pods-that-failed-earlier) is in none of the numbers.
 - What is [too early to say](#too-early-to-say) counts for neither side. The group names it, because
   it may belong there a minute later.
 
@@ -313,10 +316,13 @@ too early to say, scan again in some minutes: 1
 | An update that failed and can pass, such as a timeout or a failed health check | 5 minutes |
 | An update that is going in | Until Flux or Argo CD ends it. A sync of Argo CD that waits for something for 30 minutes is a problem |
 | A custom resource that is not ready | 10 minutes, or one hour while it starts |
+| A custom resource whose operator reports an error, such as `Error`, `Failed` or `ReconcileError` | 3 minutes |
 | A pod that is not ready | 1 minute. A workload with a pod that fails already is a problem |
+| A pod whose startup probe still has time, or whose first readiness check is not due yet | Until that time is over |
 | A workload without pods, a load balancer without an address, an autoscaler without readings | A few minutes |
 | A disruption budget that changed, and whose pods Kubernetes has not counted since. Only when one of them is on a cordoned node | 2 minutes. After that the budget blocks the drain |
 | A certificate that is not issued, or whose renewal is a little late | At least 10 minutes |
+| A Job with a failed pod and tries left | Until the Job is done or has no tries left |
 
 - What does not pass by itself gets no such time. It is a problem at once. Examples are a release
   that was rolled back, a field that cannot change, a build error, a missing branch, and a sync that
@@ -328,6 +334,41 @@ too early to say, scan again in some minutes: 1
 - A [group](#what-broken-workloads-have-in-common) does not count these workloads. It names the ones
   that share its node, its registry or its deploy.
 - A pod that is shutting down, a Job that waits in a queue and a new route are not in the list.
+
+`investigate` does the same. A pod within its startup probe has the status `STARTING` and no owner.
+The report says how much time is left, and whether pods of the old version serve. When the time is
+over, or when the kubelet stopped the container because of the probe, it is a fault. A rollout within its
+`progressDeadlineSeconds` is `STARTING` too, but only when nothing else in it fails.
+
+#### Pods that failed earlier
+
+A pod in the phase `Failed` never runs again, and it stays in the list for a long time. It is a
+problem only while its work is missing.
+
+| Owner of the failed pod | What a scan says |
+|---|---|
+| A Job that is complete, or a CronJob whose later run worked | Nothing |
+| A Job that was deleted | Nothing |
+| A Job that has tries left | [Too early to say](#too-early-to-say) |
+| A Job that failed, or an indexed Job with an index that has no tries left | A problem |
+| A Deployment, StatefulSet or DaemonSet with all replicas ready | Nothing |
+| The same with a replica missing, or with a rollout that is not through | A problem |
+
+This covers pods that were evicted or preempted, and pods of a node that was shut down.
+`investigate` on the Job or the workload says the same, with a note that names the failed pods.
+Investigate the pod itself to see why it failed.
+
+When a node ended the pod, and the node is still not ready or still under pressure, a scan keeps the
+node in the report. The workload runs elsewhere, but the next pod can fail in the same way:
+
+```
+$ kubetective scan
+no workload is broken, but 1 node(s) have a problem (3 pods checked)
+node node-a reports DiskPressure now, and pods of 1 workload(s) ended there: deployment/prod/web. Their work is done or goes on without these pods. Next: kubetective investigate node/node-a
+...
+```
+
+When the node is well again, the scan says nothing about it.
 
 #### Failed updates
 
@@ -361,6 +402,14 @@ message of the controller, and the message is in the evidence. A message that Ku
 not know is shown as it is, and who acts is `unclear`. An investigation of a workload that the
 update should have changed names the [same cause](#flux-and-argo-cd).
 
+A long message is cut in the middle, and `…` marks the place. It keeps the start and the end,
+because the reason stands at the end. When the message names the field that the API server does
+not accept, the next step names the field, the object and the value:
+
+```
+next: fix spec.type of service/newsletter/newsletter-podinfo. The API server does not accept "loadbalancer"
+```
+
 If the fix is in the manifests, the next step says to change them in Git. A change in the cluster
 does not last. When the controller tells which revision fails, the next step names it.
 
@@ -370,16 +419,21 @@ and KubeTective never reads Secrets. `helm list -A --failed --pending` shows the
 #### Custom resources
 
 Operators write into `status.conditions` whether an object works. A scan lists the custom
-resources and reports the ones that have been not ready for more than 10 minutes. Younger ones are
+resources and reports the ones that have been not ready for more than 10 minutes, or that report an
+error for more than 3 minutes. Younger ones are
 [too early to say](#too-early-to-say).
 
 | Status | Condition types |
 |---|---|
-| A problem when `False` | `Ready`, `Available`, `Healthy`, `Synced`, `Reconciled`, `ResourcesApplied`, `ResourcesHealthy`, `AllMembersReady`, `BackupReady` |
-| A problem when `True` | `Degraded`, `Failed`, `Stalled`, `Failure`, `NotReady` |
+| A problem when `False` | `Ready`, `Available`, `Healthy`, `Synced`, `Reconciled`, `ResourcesApplied`, `ResourcesHealthy`, `AllMembersReady`, `BackupReady`, and `ReconcileSuccess`, `ClusterAvailable` and `AllReplicasReady` of RabbitMQ |
+| A problem when `True` | `Error`, `Failed`, `Failure`, `Degraded`, `Stalled`, and every type that ends with one of these words, such as `ReconcileError`. Also `NotReady` and `InvalidSpec` |
+
+Capital and small letters are the same, so `error` of Percona counts. Percona keeps the conditions of
+earlier states at `True`. Only the one that `status.state` names counts there.
 
 Everything else is left alone, because `False` is often the good answer, such as for
-`Progressing`. `Unknown` is no problem either. You can
+`Progressing`. A type that names a phase, such as `initializing`, or that turns the meaning around,
+such as `NoError`, is no problem. `Unknown` is no problem either. You can
 [change the list](configuration.md#custom-resources-in-a-scan).
 
 Some operators write no such condition, only a word in `status.phase`, `state`, `status`, `health`
@@ -635,7 +689,7 @@ something is lost, down or refused. `note` is good to know.
 | `budget-broken` | blocks | A budget without room, because its pods are not healthy |
 | `budget-cannot-count` | blocks | A budget whose pods Kubernetes cannot count. With `maxUnavailable` or a percentage it counts the replicas of controllers, so pods without one can never be evicted |
 | `budget-not-counted` | blocks | A budget that was just made or changed. It allows nothing until Kubernetes has counted its pods |
-| `budget-full` | blocks | A budget that is used up right now |
+| `budget-full` | blocks | A budget that is used up right now, or that waits for pods that still start |
 | `budget-twice` | blocks | Two budgets for one pod. Kubernetes evicts no such pod |
 | `budget-runs-out` | blocks | A budget that allows fewer evictions than it has pods that fit nowhere else |
 | `pod-does-not-end` | blocks | A pod that does not finish its deletion |
@@ -938,7 +992,7 @@ the rights that are needed.
 
 ## What it detects
 
-There are 38 analyzers:
+There are 39 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
   readiness probes, applications that need longer to start than a probe allows (only when
@@ -954,7 +1008,8 @@ There are 38 analyzers:
   network setup (CNI), suspended Jobs, Jobs that wait in a Kueue queue, and pods refused by a quota, a policy or a webhook.
   For a pending pod it names the reason: a GPU that no node offers or that others
   use, a request larger than every node, a label, a taint, a cordoned node, a host port, a
-  scheduling gate.
+  scheduling gate. When no scheduler has said anything about the pod for a minute, it says that,
+  names `spec.schedulerName`, and looks at the pods of kube-scheduler.
 - **Rollouts:** a rollout that is paused, held by a partition or by the strategy `OnDelete`,
   or stopped by its first broken pod, for Deployments, StatefulSets and DaemonSets.
 - **Drains:** a PodDisruptionBudget that lets no pod go from a cordoned node.
@@ -966,7 +1021,9 @@ There are 38 analyzers:
 - **Disks:** [which disk is full](#disk-full): a claim, a volume in memory, the disk of the node, a
   quota, or none at all.
 - **Services:** selectors and ports that match nothing, load balancers without an
-  address, broken upstream services, calls to a port the service does not have, services
+  address, broken upstream services, calls to a port the service does not have, a `targetPort` that
+  nobody listens on, a name that no Service has (with a similar one and the setting that holds the
+  name), services
   whose workload is scaled to 0 (and [who did that on purpose](#paused-on-purpose)), HPA limits, autoscalers that cannot read their
   metric, readiness gates and DNS. When a probe fails without a message, the log can name the
   connection that does not work. The report names its address then. When the log cannot resolve a
@@ -1038,8 +1095,8 @@ NOT CHECKED: the log of the kubelet and the host
   that has more than one, so keep one of them. A scan and the report of the workload say the same.
 - A budget that was made or changed less than 2 minutes ago, and that Kubernetes has not counted since,
   is no cause yet. The report names it under what was not checked.
-- Pods that are not ready and younger than 60 seconds, and volumes that detach for less than 6 minutes,
-  are no fault yet. The report names them under what was not checked, so ask again a moment later.
+- Pods that are not ready and younger than 60 seconds, pods within their startup probe or before their first
+  readiness check, and volumes that detach for less than 6 minutes, are no fault yet. The report names them under what was not checked, so ask again a moment later.
 - Budgets and failing pods are read in at most 20 namespaces of a node, and at most 5000
   VolumeAttachments of the cluster. The report says so when there are more.
 - A taint that somebody set for a pool of nodes is no fault. It is a note, with who sets it when
@@ -1264,6 +1321,12 @@ The answer comes from the facts and not only from the kind of cause. Some exampl
 | A crash whose log names a panic, a missing setting, a syntax error or a missing module | workload owner |
 | A crash whose log names a connection, a full disk or another thing outside of the process | unclear |
 | A crash whose log says nothing that the tool knows, or no error | unclear |
+| A container ends with 137, and nothing in Kubernetes did that: no OOM kill, no memory limit, no failed probe | unclear |
+| The same, and its node ran out of memory, was short of memory or restarted at that moment | platform |
+| Another service refuses the password | unclear |
+| No scheduler looked at the pod, and it asks for `default-scheduler` | platform |
+| No scheduler looked at the pod, and it asks for another one | unclear |
+| A Service sends traffic to a port that nobody listens on | workload owner |
 | Nothing listens at the port of the probe, or the answer is 404 | workload owner |
 | A probe times out, or the answer is a 5xx | unclear |
 | A probe fails, and the log names a connection that does not work | unclear |
@@ -1415,7 +1478,13 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 - The score is not a probability measured on real clusters. It adds up fixed
   weights.
 - A Service that sends traffic to a port number no container declares is only
-  listed as a hint, because declaring a port is optional.
+  listed as a hint, because declaring a port is optional. It is a cause when a second fact says the
+  same: a probe of the pod passes on another port, or a caller logs a refused connection.
+- When a password is refused, the report names the Secret and the key on both sides, as far as the
+  specs name them. It never reads the Secret, so it cannot say which side is wrong.
+- What sends a SIGKILL from outside of a container is not in the API. The report names the node. It names a
+  reason only when the node has one at that moment: an event `SystemOOM`, the condition `MemoryPressure`, or
+  a restart. Events are kept for one hour in most clusters.
 - A commit is linked by time and by what it changed. That is strong evidence, not proof.
   The report shows both, and you decide.
 - If somebody changes a workload by hand while a sync runs, the sync is blamed.
@@ -1460,6 +1529,8 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
   DaemonSet or outside of the cluster is not found, and then the report only names it.
 - A mounted ConfigMap is linked to a log line by the path of the file. A program that does not log
   the path gives no link.
+- A workload whose pods are evicted again and again, each time with a new pod that gets ready, is
+  no problem in a scan. Pressure on the node is reported.
 - A CronJob with `Forbid` is reported from the second skipped run on, and only when the run takes
   longer than each finished run that is still there. A run that is younger than three minutes is
   never called stuck.
@@ -1477,7 +1548,7 @@ calibration:   126 ground-truth points (0 incorrect), accuracy 100%
 
 75 scenarios were recorded on a real cluster, with faults put there on purpose. The
 analyzers were written with the scenarios in view, so the 100% says that known bugs are
-fixed. It is not a measure of new incidents. For that there are four tests, where the
+fixed. It is not a measure of new incidents. For that there are five tests, where the
 engine saw the incidents for the first time:
 
 | Version | New incidents | Right | Partly | Wrong |
@@ -1486,10 +1557,12 @@ engine saw the incidents for the first time:
 | 1.5.2 | 31, in areas it was weak in | 8 | 16 | 7 |
 | 1.6 | 21, in the same areas | 15 | 4 | 2 |
 | 1.7 | 24, mostly in what is new in 1.7 | 13 | 4 | 7 |
+| 1.7, second test | 14, six of them in areas that failed before | 6 | 3 | 5 |
 
-In the last three, the [answers](../hack/live/blind/answers.md) were written down
+In the last four, the [answers](../hack/live/blind/answers.md) were written down
 [before the run](../hack/live/blind/second/answers.md), also for
-[1.7](../hack/live/blind/third/results.md), and "partly" means that the reader has to
+[1.7](../hack/live/blind/third/results.md) and its
+[second test](../hack/live/blind/fourth/results.md), and "partly" means that the reader has to
 find the last step alone. The misses were worked on after each test, so the same incidents say nothing new.
 The same person wrote the incidents and the rules. Your cluster will have others. If it gets
 one wrong, `kubetective report` helps you to send it. The

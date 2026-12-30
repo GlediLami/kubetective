@@ -141,6 +141,21 @@ func (r *Result) addEarly(list []Item, elsewhere ...[]Item) {
 	})
 }
 
+// moveStarting takes out what an investigation found to be on its way up, and returns it.
+func (r *Result) moveStarting() (young []Item) {
+	r.Items = slices.DeleteFunc(r.Items, func(it Item) bool {
+		if it.Status != analyze.StatusStarting {
+			return false
+		}
+		e := early(it.Type, it.Target, time.Time{}, it.Cause)
+		e.Since, e.pod = it.Since, it.pod
+		young = append(young, e)
+		return true
+	})
+	r.addEarly(young, r.Items, r.TooEarly)
+	return young
+}
+
 // quiet is the first line of a scan without a problem.
 func (r *Result) quiet() string {
 	switch {
@@ -150,6 +165,9 @@ func (r *Result) quiet() string {
 		return fmt.Sprintf("too early to say whether something is broken: %d thing(s) changed a moment ago (%d pods checked)", len(r.TooEarly), r.PodsScanned)
 	case r.canFailAgain() > 0:
 		return fmt.Sprintf("nothing fails right now, but %d workload(s) crashed more than once and can fail again (%d pods checked)", r.canFailAgain(), r.PodsScanned)
+	}
+	if r.badNodes > 0 {
+		return fmt.Sprintf("no workload is broken, but %d node(s) have a problem (%d pods checked)", r.badNodes, r.PodsScanned)
 	}
 	return fmt.Sprintf("nothing is broken (%d pods checked)", r.PodsScanned)
 }

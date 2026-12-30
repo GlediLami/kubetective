@@ -153,7 +153,9 @@ type Result struct {
 	CustomResources *CustomStats `json:"custom_resources,omitempty"`
 
 	left map[string]int // items beyond Options.Max by type
-	now  time.Time
+	// badNodes ended pods whose work goes on elsewhere, and are not well yet.
+	badNodes int
+	now      time.Time
 }
 
 // Run scans the cluster. It only reads.
@@ -203,7 +205,7 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	res := &Result{PodsScanned: total, Unchecked: unchecked, Namespace: opt.Namespace, Notice: notice, NotCovered: NotCovered, left: map[string]int{}, now: opt.Now}
 	res.uncheck(missed...)
 	res.uncheck(pods.unchecked...)
-	res.Notes = pods.nodes
+	res.Notes, res.badNodes = slices.Concat(pods.trouble, pods.nodes), len(pods.trouble)
 	others, err := lookBeyond(ctx, client, opt, items, meta, res)
 	if err != nil {
 		return nil, err
@@ -249,6 +251,7 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 		res.uncheck(res.Restarted[i].unread...)
 	}
 	all = append(all, res.moveBroken()...)
+	all = opt.seen.starting(all, res.moveStarting())
 	common := findGroups(ctx, client, opt, all, res.Items, res)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -291,24 +294,37 @@ type podScan struct {
 	young     []Item // may still be starting
 	total     int
 	nodes     []string // a line for each node that restarted
+	trouble   []string // a line for each node that ended pods and is not well yet
 	unchecked []string
+}
+
+// group is what the pods of one workload show.
+type group struct {
+	Item
+	worst   int // symptom rank of the pod to investigate
+	now     int // pods failing inside the window
+	old     int // pods that failed before it
+	healthy int
+	back    []*back // pods that are ready again after a crash
+	young   *Item   // a pod that had no time to start, or a Job that tries again
+}
+
+// see picks the pod to investigate: one that is down rather than one that is up
+// again, and either rather than an old failure.
+func (g *group) see(rank int, reason, pod string) {
+	if rank > g.worst {
+		g.worst, g.Symptom = rank, reason
+		g.pod = model.ResourceRef{Kind: "pod", Namespace: g.Target.Namespace, Name: pod}
+	}
 }
 
 // broken groups the unhealthy pods by workload.
 func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*podScan, error) {
-	type group struct {
-		Item
-		worst   int // symptom rank of the pod to investigate
-		now     int // pods failing inside the window
-		old     int // pods that failed before it
-		healthy int
-		back    []*back // pods that are ready again after a crash
-		young   *Item   // a pod that had no time to start
-	}
 	res := &podScan{}
 	groups := map[string]*group{}
 	lost := map[string][]k8scollect.LostPod{} // by node
 	stuck := map[string]*Item{}               // deletions that do not finish, by workload
+	dead := map[string][]deadPod{}            // pods in phase Failed, by workload
 	for next := ""; ; {
 		list, err := client.CoreV1().Pods(opt.Namespace).List(ctx, metav1.ListOptions{Limit: pageSize, Continue: next})
 		if err != nil {
@@ -342,12 +358,16 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				continue
 			}
 			reason, old := problem(p, opt)
+			if p.Status.Phase == corev1.PodFailed {
+				dead[w.String()] = append(dead[w.String()], deadPodOf(p, w, reason, old))
+				continue
+			}
 			var again *back
 			if reason == "" {
 				again = cameBack(p, opt)
 			}
 			if !old {
-				opt.seen.pod(p, w, reason, again != nil)
+				opt.seen.pod(factOf(p, w), reason, again != nil)
 			}
 			rank := 3
 			switch {
@@ -366,26 +386,47 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				g.healthy++
 				g.PodsTotal++
 				continue
-			case old:
-				g.old++
-				rank = 1
-			default:
-				g.now++
-				g.PodsTotal++
-				if strings.HasPrefix(reason, restarted) {
-					rank = 2
-				}
+			case strings.HasPrefix(reason, restarted):
+				rank = 2
 			}
-			// Investigate a pod that is down rather than one that is up again,
-			// and either rather than an old failure.
-			if rank > g.worst {
-				g.worst, g.Symptom = rank, reason
-				g.pod = model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name}
-			}
+			g.now++
+			g.PodsTotal++
+			g.see(rank, reason, p.Name)
 		}
 		if next = list.Continue; next == "" {
 			break
 		}
+	}
+	after := controllers{ctx, client, opt.Namespace}
+	ended := map[string][]string{} // workloads that are fine again, by the node that ended their pod
+	for k, pods := range dead {
+		g := groups[k]
+		for _, d := range pods {
+			switch f := after.fate(g.Target, d); {
+			case f == replaced:
+				if d.node != "" {
+					ended[d.node] = append(ended[d.node], g.Target.String())
+				}
+			case f == triesAgain:
+				opt.seen.pod(d.fact, startingAt+d.reason, false)
+				if g.young == nil {
+					it := earlyJob(g.Target, d, opt.Now)
+					g.young = &it
+				}
+			case d.old:
+				g.old++
+				g.see(1, d.reason, d.name)
+			default:
+				opt.seen.pod(d.fact, d.reason, false)
+				g.now++
+				g.PodsTotal++
+				g.see(3, d.reason, d.name)
+			}
+		}
+	}
+	var refused bool
+	if res.trouble, refused = stillTroubled(ctx, client, ended); refused {
+		res.unchecked = append(res.unchecked, "nodes")
 	}
 	restarts, refused := nodeRestarts(ctx, client, lost)
 	if refused {
@@ -455,7 +496,7 @@ func problem(p *corev1.Pod, opt Options) (reason string, old bool) {
 	if p.Status.Phase == corev1.PodFailed {
 		return reason, failedAt(p).Before(start)
 	}
-	if (reason == "Pending" || reason == "NotReady") && opt.Now.Sub(since(p)) < analyze.StartupGrace*time.Second {
+	if (reason == "Pending" || reason == "NotReady") && opt.Now.Sub(since(p)) < analyze.StartupGrace*time.Second || reason == "NotReady" && k8scollect.StillStarting(p, opt.Now) {
 		reason = startingAt + reason
 	}
 	if reason != "" && !strings.HasPrefix(reason, startingAt) {
@@ -531,6 +572,9 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 		if (g.Category == model.GapPermission || g.Category == model.GapReadFailed) && g.Expected != "" {
 			it.unread = append(it.unread, g.Expected)
 		}
+	}
+	if res.Incident.Status == analyze.StatusStarting {
+		it.Status, it.Cause = analyze.StatusStarting, tooEarlyText+". "+res.Incident.Note
 	}
 	if top := score.Top(res.Hypotheses); top != nil {
 		it.Status, it.Severity = res.Incident.Status, res.Incident.Severity

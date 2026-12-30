@@ -329,6 +329,9 @@ func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res m
 				continue
 			}
 			payload["ready_endpoints"], payload["total_endpoints"] = ready, total
+			if ready > 0 && !podReady(pod) {
+				c.behindService(ctx, svc, payload)
+			}
 			if names, dir := c.serviceBlocked(ctx, pod, svc); len(names) > 0 {
 				payload["blocked_by"], payload["blocked_direction"] = names, dir
 			}
@@ -366,6 +369,9 @@ func (c *run) dependencyObservations(ctx context.Context, pod *corev1.Pod, res m
 			}
 		} else {
 			payload["ready_endpoints"], payload["total_endpoints"] = 0, 0
+			if services, err := c.servicesInNamespace(ctx, r.namespace); err == nil {
+				c.whereNamed(ctx, pod, "", r.service, r.service, services, payload)
+			}
 		}
 		obs = append(obs, collect.NewObservation("dependency.state", ref, ts, res, payload, 1.0))
 	}

@@ -45,9 +45,9 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Reason: "image pull failure - the referenced image/manifest was not found or is unauthorized",
 		},
 		model.CatScheduling: {
-			Action: "right-size the pod requests or add capacity to the nodes",
+			Action: "read what the scheduler says about the pod: kubectl describe pod",
 			Risk:   model.RiskLow,
-			Reason: "the scheduler cannot place the pod - requests exceed available node capacity",
+			Reason: "the pod has no node, so none of its containers can start",
 		},
 		model.CatNode: {
 			Action: "reduce node pressure: evict non-critical workloads, free disk, or add nodes",

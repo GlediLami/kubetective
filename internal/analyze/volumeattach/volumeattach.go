@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"strings"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -95,7 +94,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			claim = "A volume of the pod cannot be attached to its node"
 		}
 		c := analyze.NewCase("volumeattach", res.Name)
-		c.For("event", reason+": "+analyze.Short(strings.TrimSpace(msg), 200), score.WeightDecisive)
+		c.For("event", reason+": "+analyze.Message(msg), score.WeightDecisive)
 		c.For("waiting", "the pod is Pending and has a node", score.WeightCorroborating)
 		if repeats > 2 {
 			c.For("repeats", fmt.Sprintf("still failing after %d attempts", repeats), score.WeightContextual)

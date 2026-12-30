@@ -149,7 +149,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		c := analyze.NewCase("createblocked", o.Resource.Name)
 		c.For("refused", "the API server refuses to create the pods", score.WeightDecisive)
 		if msg != "" {
-			c.For("message", "message: "+analyze.Short(strings.TrimSpace(msg), 200), score.WeightCorroborating)
+			c.For("message", "message: "+analyze.Message(msg), score.WeightCorroborating)
 		}
 		if want > 0 && have < want {
 			c.For("replicas", fmt.Sprintf("%d of %d pods exist", have, want), score.WeightContextual)

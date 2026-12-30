@@ -25,6 +25,8 @@ const (
 	Volume    = "volume"
 	// Provisioner is the program that has to make the volumes of claims.
 	Provisioner = "provisioner"
+	// Scheduler is the one that pods ask for, and that has looked at none of them.
+	Scheduler = "scheduler"
 )
 
 // MinScore is how sure a verdict must be before others are compared with it.
@@ -41,6 +43,8 @@ type Cause struct {
 	Next string `json:"next"`
 	// Problem sorts a failed image pull, see analyze.PullProblem.
 	Problem string `json:"-"`
+	// Pod is the scheduler pod that is not ready, as namespace/name.
+	Pod string `json:"-"`
 }
 
 // Key tells two causes apart.
@@ -79,6 +83,8 @@ func Of(res *api.InvestigationResult) *Cause {
 		}
 	case model.CatStorage:
 		return fullDisk(top.Claim, res.Incident.Target.Namespace)
+	case model.CatScheduling:
+		return scheduler(res.Observations)
 	case model.CatPVC:
 		return provisioner(res.Observations, top)
 	case model.CatCreateBlocked:
@@ -143,6 +149,26 @@ func provisioner(obs []model.Observation, top *model.Hypothesis) *Cause {
 		}
 		return &Cause{Kind: Provisioner, Name: at.String(), Text: "the provisioner " + p.Name + " has to make their volumes, and " + at.String() + " " + why,
 			Next: "look at " + at.String() + " first: kubetective investigate " + p.Workload + " -n " + p.Namespace}
+	}
+	return nil
+}
+
+// scheduler blames the scheduler only when it has said nothing about the pod. One that
+// finds no node has a reason that belongs to the pod or to the nodes.
+func scheduler(obs []model.Observation) *Cause {
+	for _, o := range obs {
+		u, ok := analyze.UnseenPod(obs, o.Resource)
+		if o.Kind != "scheduling.none" || !ok {
+			continue
+		}
+		c := &Cause{Kind: Scheduler, Name: u.Scheduler, Text: "no scheduler has looked at their pods. They ask for the scheduler " + u.Scheduler, Next: u.Next("the workloads")}
+		if state := u.State(); state != "" {
+			c.Text += ". " + state
+		}
+		if u.Pod != "" {
+			c.Pod = "kube-system/" + u.Pod
+		}
+		return c
 	}
 	return nil
 }

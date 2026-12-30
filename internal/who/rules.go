@@ -66,7 +66,7 @@ var rules = map[model.HypothesisCategory]rule{
 	model.CatScheduling:     {side: model.SideUnclear, why: "The pod can ask for too much, and the cluster can have too little.", symptom: true, decide: scheduling},
 	model.CatNode:           {side: model.SideUnclear, why: "The node runs out of something. It can be too small, or a pod on it can use too much."},
 	model.CatPVC:            {side: model.SideUnclear, why: "The claim can ask for the wrong storage, or the cluster can lack it.", control: true, decide: claim},
-	model.CatVolumeAttach:   {side: model.SideUnclear, why: "The volume is not at the node. The storage system, the old node or the update strategy of the workload can cause that.", control: true},
+	model.CatVolumeAttach:   {side: model.SideUnclear, why: "The node cannot use the volume. The storage system, the old node or the update strategy of the workload can cause that.", control: true},
 	model.CatInit:           {side: model.SideUnclear, why: "The init container still runs. What it waits for was not recorded.", symptom: true},
 	model.CatCertificate:    {side: model.SideUnclear, why: "The certificate can name the wrong issuer, or the issuer can be missing or broken.", decide: ofCertificate},
 	model.CatCustomResource: {side: model.SideUnclear, why: "The custom resource is not ready. Its own settings or its operator can be the reason.", control: true},
@@ -127,6 +127,12 @@ func FaultOf(res *api.InvestigationResult, h *model.Hypothesis) (analyze.SpecFau
 func crash(v *view) answer {
 	if a, ok := ofTheSpec(v); ok {
 		return a
+	}
+	if k := analyze.KilledFromOutside(v.res.Observations)[v.at.String()]; v.has("killed") && k.Why != "" {
+		return platform("%s.", k.Why)
+	}
+	if v.has("killed") {
+		return unclear("Something outside of the container most likely kills the process. The node shows what, and the API does not.")
 	}
 	return ended(v, exitCode(v), v.about("log.snippet"))
 }
@@ -362,6 +368,8 @@ func service(v *view) answer {
 	switch {
 	case v.has("port"):
 		return workload("The Service names a port that no container of its pods has.")
+	case strings.HasPrefix(v.h.ID, "serviceport."):
+		return workload("The Service and the application do not agree on the port.")
 	case v.has("nomatch"):
 		return workload("No pod in the namespace has the labels that the Service selects.")
 	}
@@ -460,6 +468,9 @@ func Upstream(res *api.InvestigationResult, h *model.Hypothesis) (model.Resource
 }
 
 func upstream(v *view) answer {
+	if _, ok := analyze.RefusedLogin(v.res.Observations, v.at); ok && v.has("call") {
+		return unclear("The other side answers and refuses the password. It can be wrong here or there.")
+	}
 	switch {
 	case v.has("call"):
 		u := analyze.UnreachedCalls(v.res.Observations)[v.at.String()]
@@ -528,6 +539,9 @@ func failing(reason, message string, image *analyze.Pull) answer {
 		return pull(image)
 	case message != "":
 		return refusedStart(message)
+	}
+	if reason == "" {
+		return unclear("Why it is not ready was not looked at.")
 	}
 	return unclear("Its state is %s, and the reason for that was not looked at.", reason)
 }
@@ -661,8 +675,17 @@ func ofTheAutoscaler(o model.Observation) bool {
 }
 
 func scheduling(v *view) answer {
+	if u, ok := analyze.UnseenPod(v.res.Observations, v.at); ok {
+		if u.Own {
+			return unclear("The pod asks for the scheduler %s. Either that one does not run, or the name in the pod is wrong.", u.Scheduler)
+		}
+		return platform("Placing pods is the work of the control plane, and its scheduler has not looked at this pod.")
+	}
 	placed := v.about("scheduling.nodes")
 	if len(placed) == 0 {
+		if v.schedulerSays() == "" {
+			return unclear("The pod has no node, and no scheduler has said why.")
+		}
 		return unclear("The scheduler finds no node. Whether the pod asks for too much or the cluster is full was not seen.")
 	}
 	p := placed[len(placed)-1].Payload
@@ -716,7 +739,23 @@ func scheduling(v *view) answer {
 			return platform("Every node that fits has a problem of its own (%v).", taints[0]["taint"])
 		}
 	}
-	return unclear("The nodes that fit have no room. Somebody has to add nodes, or to ask for less.")
+	switch msg := v.schedulerSays(); {
+	case strings.Contains(msg, "Insufficient "):
+		return unclear("The nodes that fit have no room. Somebody has to add nodes, or to ask for less.")
+	case msg != "":
+		return unclear("The scheduler refuses every node. The reason can be a rule of the pod or the state of the nodes.")
+	}
+	return unclear("The pod has no node, and no scheduler has said why.")
+}
+
+func (v *view) schedulerSays() string {
+	out := ""
+	for _, o := range v.about("event.recorded") {
+		if m, _ := o.Payload["message"].(string); o.Payload["reason"] == "FailedScheduling" && m != "" {
+			out = m
+		}
+	}
+	return out
 }
 
 func nodeDown(v *view) answer {

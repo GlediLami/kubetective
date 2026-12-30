@@ -104,16 +104,17 @@ func jobStateObservation(job *batchv1.Job, now time.Time) model.Observation {
 	if job.Spec.Parallelism != nil {
 		desired = *job.Spec.Parallelism
 	}
-	limit := int32(6) // the API default
-	if job.Spec.BackoffLimit != nil {
-		limit = *job.Spec.BackoffLimit
-	}
 	payload := map[string]any{
 		"active": job.Status.Active, "succeeded": job.Status.Succeeded, "failed": job.Status.Failed,
-		"backoff_limit": limit, "desired_replicas": desired, "failed_condition": false,
+		"backoff_limit": backoffLimit(job), "desired_replicas": desired, "failed_condition": false,
 		"suspended":   job.Spec.Suspend != nil && *job.Spec.Suspend,
 		"created":     job.CreationTimestamp.UTC().Format(time.RFC3339),
 		"age_seconds": secondsSince(job.CreationTimestamp.Time, now),
+	}
+	if JobDone(job) {
+		payload["complete"] = true
+	} else if JobTrying(job) {
+		payload["trying"] = true
 	}
 	ts := job.CreationTimestamp.Time
 	if cond := JobFailure(job); cond != nil {

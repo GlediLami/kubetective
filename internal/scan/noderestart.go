@@ -3,7 +3,9 @@ package scan
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -36,6 +38,34 @@ func nodeRestarts(ctx context.Context, client kubernetes.Interface, lost map[str
 		if at, ready, ok := k8scollect.NodeRestart(node, pods); ok {
 			out[name] = &nodeRestart{at: at, ready: ready}
 		}
+	}
+	return out, refused
+}
+
+// stillTroubled words the nodes that ended pods and are not well yet. The workloads run
+// elsewhere, so nothing else in the scan would name the node.
+func stillTroubled(ctx context.Context, client kubernetes.Interface, ended map[string][]string) (out []string, refused bool) {
+	for _, name := range slices.Sorted(maps.Keys(ended)) {
+		node, err := client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
+		refused = refused || apierrors.IsForbidden(err)
+		if err != nil {
+			continue
+		}
+		var bad []string
+		for _, c := range node.Status.Conditions {
+			switch {
+			case c.Type == corev1.NodeReady && c.Status != corev1.ConditionTrue:
+				bad = append(bad, "is not ready")
+			case strings.HasSuffix(string(c.Type), "Pressure") && c.Status == corev1.ConditionTrue:
+				bad = append(bad, "reports "+string(c.Type))
+			}
+		}
+		if len(bad) == 0 {
+			continue
+		}
+		slices.Sort(ended[name])
+		w := slices.Compact(ended[name])
+		out = append(out, fmt.Sprintf("node %s %s now, and pods of %d workload(s) ended there: %s. Their work is done or goes on without these pods. Next: kubetective investigate node/%s", name, strings.Join(bad, " and "), len(w), some(w, maxExamples), name))
 	}
 	return out, refused
 }
