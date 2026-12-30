@@ -28,6 +28,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/createblocked"
 	"github.com/GlediLami/kubetective/internal/analyze/custom"
 	"github.com/GlediLami/kubetective/internal/analyze/customresource"
+	"github.com/GlediLami/kubetective/internal/analyze/diskfull"
 	"github.com/GlediLami/kubetective/internal/analyze/dns"
 	"github.com/GlediLami/kubetective/internal/analyze/drain"
 	"github.com/GlediLami/kubetective/internal/analyze/eviction"
@@ -267,6 +268,7 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(drain.New())
 	ar.Register(customresource.New())
 	ar.Register(logcause.New())
+	ar.Register(diskfull.New())
 	ar.Register(readinessgate.New())
 	ar.Register(suspended.New())
 	ar.Register(failedupdate.New())

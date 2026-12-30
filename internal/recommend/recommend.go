@@ -92,7 +92,7 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 		model.CatStorage: {
 			Action: "raise the volume or ephemeral-storage limit, or make the application write less",
 			Risk:   model.RiskLow,
-			Reason: "every replacement pod fills the same limit and is evicted again",
+			Reason: "a new pod fills the same space again",
 		},
 		model.CatCPU: {
 			Action: "raise or remove the CPU limit, then check the probe timeout",

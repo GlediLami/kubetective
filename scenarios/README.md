@@ -78,7 +78,7 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (105)
+## Current suite (118)
 
 **From a live cluster (64).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
@@ -203,6 +203,11 @@ Eight more come from `TestWorkloadScenarios` in
 `sandbox-cni-failure`, `command-not-found`, `failed-job` and `namespace-terminating`.
 The messages in them are written after real ones. `hack/smoke-container.sh` makes the
 quota, load balancer, command, Job and namespace cases happen in a real kind cluster.
+
+Seven come from `internal/cli/diagnose_disk_test.go`, about "no space left on device":
+`disk-claim-full`, `disk-memory-volume-full`, `disk-node-full`, `disk-etcd-quota`,
+`disk-of-another-database`, `disk-file-watches`, and `disk-line-of-a-healthy-pod`, where nothing is
+wrong.
 
 Six come from `internal/cli/diagnose_nodes_test.go`. Their target is a node:
 `node-runtime-down`, `node-cordoned`, `node-gpu-gone`, `node-volume-does-not-detach`,

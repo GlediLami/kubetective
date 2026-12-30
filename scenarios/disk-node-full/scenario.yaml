@@ -1,0 +1,19 @@
+name: disk-node-full
+description: >-
+  A program writes to the file system of its container, and that is full. It is the disk of the node.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_disk_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The disk of the node is full.
+  top_hypothesis_category: storage-exhaustion
+  min_score: 0.8
+  expected_finding_analyzers: [diskfull]
+  expected_status: CRASHLOOPBACKOFF
+  who: unclear
+mutations:
+  - name: without-the-log
+    reason: >-
+      Only the log says why the program ends.
+    remove_kinds: [log.snippet]
+    expect_category: "crashloop"

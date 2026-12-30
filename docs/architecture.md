@@ -6,7 +6,7 @@ kubectl investigate deployment/checkout
         ▼
 ┌─────────────┐   ┌────────────────┐   ┌──────────────────┐
 │  Collect    │──▶│  Build         │──▶│  Analyze         │
-│  (k8s, prom,│   │  timeline,     │   │  (35 rule-based  │
+│  (k8s, prom,│   │  timeline,     │   │  (36 rule-based  │
 │  git, gitops│   │  evidence      │   │  analyzers)      │
 │  (staged)   │   │  graph, changes│   │                  │
 └─────────────┘   └────────────────┘   └────────┬─────────┘

@@ -1,0 +1,19 @@
+name: disk-file-watches
+description: >-
+  A program gets the error for a full disk, because the node has no more file watches.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_disk_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The inotify limit of the node is used up.
+  top_hypothesis_category: storage-exhaustion
+  min_score: 0.8
+  expected_finding_analyzers: [diskfull]
+  expected_status: CRASHLOOPBACKOFF
+  who: unclear
+mutations:
+  - name: without-the-log
+    reason: >-
+      Only the log says why the program ends.
+    remove_kinds: [log.snippet]
+    expect_category: "crashloop"

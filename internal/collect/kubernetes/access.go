@@ -61,6 +61,7 @@ var Reads = []Read{
 	{Group: "coordination.k8s.io", Resource: "leases", Verbs: []string{"get"}, Lost: lostNode, Cluster: true},
 	{Group: "storage.k8s.io", Resource: "volumeattachments", Verbs: []string{"list"}, Lost: lostNode, Cluster: true},
 	{Group: "storage.k8s.io", Resource: "csinodes", Verbs: []string{"get"}, Lost: lostNode, Cluster: true},
+	{Group: "storage.k8s.io", Resource: "storageclasses", Verbs: []string{"get"}, Lost: "whether a full volume claim can grow", Cluster: true},
 	{Resource: "persistentvolumes", Verbs: []string{"list"}, Lost: "volumes that keep a pod on one node (only for upgrade-check)", Cluster: true},
 	{Group: "networking.k8s.io", Resource: "ingresses", Verbs: []string{"get", "list"}, Lost: "Ingress problems"},
 	{Group: "networking.k8s.io", Resource: "ingressclasses", Verbs: []string{"list"}, Lost: "ingress classes that do not exist", Cluster: true},

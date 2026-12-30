@@ -52,7 +52,7 @@ Access to one namespace is enough. `scan` then covers that namespace and says so
 
 ## What it does
 
-- **Finds the cause.** 35 analyzers for crashes, memory, images, probes, scheduling, GPUs,
+- **Finds the cause.** 36 analyzers for crashes, memory, images, probes, scheduling, GPUs,
   storage, nodes, rollouts, autoscalers, services, certificates, network policies and the
   custom resources of operators.
 - **Looks at one node.** `kubetective investigate node/worker-1` says why a node is not ready or
@@ -61,6 +61,9 @@ Access to one namespace is enough. `scan` then covers that namespace and says so
 - **Checks before an upgrade.** `kubetective upgrade-check` lists what stops or hurts a drain:
   budgets that never let a pod go, pods that fit nowhere else, data on a node. See
   [before an upgrade](docs/guide.md#before-an-upgrade).
+- **Names the disk that is full.** "No space left on device" can mean a claim, a volume in memory,
+  the disk of the node, a quota or no disk at all. The report says
+  [which one](docs/guide.md#disk-full).
 - **Finds the change.** It reads commits from Git, Flux and Argo CD, and what the last rollout
   changed.
 - **Finds what failed silently.** `scan` also lists [updates](docs/guide.md#failed-updates) of
@@ -96,7 +99,7 @@ or a binary (Linux, macOS, and Windows from 1.6.0 on), package or container imag
 On 21 incidents it had never seen, version 1.6 named the cause of 15. In 4 it was partly right
 and in 2 it found nothing. That is the number to go by. The answers were
 [written down first](hack/live/blind/second/answers.md), and the misses are fixed since then.
-111 recorded incidents, 64 of them from a real cluster, also run on every commit. All pass, but
+118 recorded incidents, 64 of them from a real cluster, also run on every commit. All pass, but
 the rules were written with them in view, so they only show that known bugs stay fixed. The
 [scenario notes](scenarios/README.md) list each one, and the [guide](docs/guide.md#known-limits)
 lists the limits.

@@ -1,0 +1,10 @@
+name: disk-line-of-a-healthy-pod
+description: >-
+  Negative control: the log has the line about a full disk, and the pod is ready and never restarted.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_disk_test.go, not from a live one.
+ground_truth:
+  root_cause: ""
+  expect_no_findings: true
+  expected_status: INVESTIGATED
+  who: none

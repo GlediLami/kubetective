@@ -318,10 +318,36 @@ func rollout(v *view) answer {
 }
 
 func storage(v *view) answer {
+	if strings.HasPrefix(v.h.ID, "diskfull.") {
+		return diskFull(v)
+	}
 	if !v.has("limit") {
 		return unclear("The kubelet evicted the pod, and the reason was not recorded.")
 	}
 	return workload("The pod wrote more than its own storage limit allows.")
+}
+
+// diskFull names a side only when the pod itself sets the size.
+func diskFull(v *view) answer {
+	switch {
+	case v.has("memorydir"):
+		return workload("The volume is part of the pod, and the pod sets its size.")
+	case v.has("shm"):
+		return workload("The pod can mount a larger volume at /dev/shm.")
+	case v.has("fixedsize"):
+		return unclear("The owner can free space. Only whoever runs the storage can let the claim grow.")
+	case v.has("claim"):
+		return unclear("The claim can be too small, or the application can keep more than it should.")
+	case v.has("dbquota"):
+		return unclear("The database can need compaction, or its limit can be too low. Who runs it was not recorded.")
+	case v.has("watches"):
+		return unclear("Any pod on the node can use up the watches, and the node sets the limit.")
+	case v.has("elsewhere"):
+		return unclear("The database server is somewhere else. Who runs it was not recorded.")
+	case v.has("nodedir"), v.has("rootfs"), v.has("node"):
+		return unclear("This pod or any other one on the node can have filled the disk.")
+	}
+	return unclear("The log does not say which volume is full.")
 }
 
 var serviceRE = regexp.MustCompile(`service (\S+?)[,.]? (?:has no ready endpoints|does not exist|, which)`)

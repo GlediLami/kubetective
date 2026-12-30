@@ -118,9 +118,11 @@ error, such as a timeout. The areas that no scan looks at are always there.
 
 ```
   WARN  access
-       team-a: 18 of 29 reads allowed
+       team-a: 18 of 30 reads allowed
        nodes unreadable: node causes will be missing
        leases and volumeattachments and csinodes unreadable: volumes that hang at a node, and its last sign of life will be missing
+       storageclasses unreadable: whether a full volume claim can grow will be missing
+       persistentvolumes unreadable: volumes that keep a pod on one node (only for upgrade-check) will be missing
        ingressclasses unreadable: ingress classes that do not exist will be missing
        networkpolicies unreadable: network policies that block traffic will be missing
        apiservices unreadable: why an API that blocks a deletion is down will be missing
@@ -582,7 +584,7 @@ the rights that are needed.
 
 ## What it detects
 
-There are 35 analyzers:
+There are 36 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
   readiness probes, applications that need longer to start than a probe allows, CPU
@@ -602,6 +604,8 @@ There are 35 analyzers:
 - **Nodes:** pressure, evictions, and nodes that stopped answering. For [one node](#nodes) also a
   cordon, a taint, a missing device, no room, versions that do not fit, volumes that hang at it, and
   pods that fail only there.
+- **Disks:** [which disk is full](#disk-full): a claim, a volume in memory, the disk of the node, a
+  quota, or none at all.
 - **Services:** selectors and ports that match nothing, load balancers without an
   address, broken upstream services, calls to a port the service does not have, services
   whose workload is scaled to 0 (and [who did that on purpose](#paused-on-purpose)), HPA limits, autoscalers that cannot read their
@@ -687,6 +691,53 @@ NOTE: node/node-a has the taint
 
 It needs to read nodes, pods in all namespaces, leases, VolumeAttachments and CSINodes. An account
 for one namespace cannot read a node, and the report says that.
+
+### Disk full
+
+A program that finds no space ends, and the pod is in a crash loop. The report names the disk and
+not the crash loop. The path in the log line is compared with the mounts of the container:
+
+```
+$ kubetective investigate deployment/store -n prod
+deployment/prod/store: CRASHLOOPBACKOFF, high, 87%
+
+CAUSE: The volume of PersistentVolumeClaim store-data (10Gi) is full
+WHO ACTS: unclear. The claim can be too small, or the application can keep more
+  than it should.
+FACTS:
+  + log: "Error: ENOSPC: no space left on device, write '/data/db/0001.log'"
+  + the container ends with exit code 1
+  + /data is the PersistentVolumeClaim store-data (10Gi)
+  + its StorageClass fast allows a claim to grow
+NEXT: delete what is not needed in PersistentVolumeClaim store-data, or raise
+  its spec.resources.requests.storage. StorageClass fast allows that
+CHECK: kubectl rollout status deployment/store -n prod
+```
+
+| What the log says | What the report names |
+|---|---|
+| A path on a claim | The PersistentVolumeClaim with its size |
+| A path on an emptyDir in memory | That volume, with its `sizeLimit` |
+| A path on another emptyDir, on a hostPath or on no volume | The disk of the node |
+| `disk quota exceeded` | A quota, not a full disk |
+| The error of a PostgreSQL or MySQL server, in the log of the server | The only claim that the container mounts |
+| The same error in the log of another program | The database server that it uses, not this pod |
+| `could not resize shared memory segment` | `/dev/shm`, which has 64 MiB by default |
+| `mvcc: database space exceeded` | The size limit of etcd. A larger disk does not help |
+| `ENOSPC` for a file watch | The inotify limit of the node. No disk is full |
+| No path, or paths on two volumes | That the volume is not known |
+
+- The advice to enlarge a claim comes only when `allowVolumeExpansion` of its storage class allows
+  it. If the class does not allow it, the report says so.
+- The kubelet can be the one without space, while it pulls an image or makes the sandbox of a pod.
+  Then the report names the disk of the node, and not the registry or the network.
+- With `--prometheus-url` the report also says how full the claim was. It asks for
+  `kubelet_volume_stats_used_bytes`, `kubelet_volume_stats_inodes_used` and their limits, only for
+  the claims that the log is about. A volume without inodes has too many files. If the metric shows
+  a volume with room, the cause gets a lower score.
+- Without the log there is no such cause. With logs from Loki only, the volume is not named.
+- Other limits of the kernel, such as semaphores and eBPF maps, give the same error. They are not
+  reported as a full disk.
 
 ### Paused on purpose
 
@@ -952,10 +1003,10 @@ the change. It runs only with `--apply <action-id> --yes`. If Flux or Argo CD ca
 The scenario suite runs on every commit:
 
 ```
-111/111 scenarios passed
-mutation gate: 82/82 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    111/111 verdicts held under 500 irrelevant observations
-calibration:   102 ground-truth points (0 incorrect), accuracy 100%
+118/118 scenarios passed
+mutation gate: 94/94 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    118/118 verdicts held under 500 irrelevant observations
+calibration:   113 ground-truth points (0 incorrect), accuracy 100%
 ```
 
 64 scenarios were recorded on a real cluster, with faults put there on purpose. The

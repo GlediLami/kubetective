@@ -100,7 +100,8 @@ func (c *Collector) Collect(ctx context.Context, scope *collect.ScopePlan) ([]mo
 			obs = append(obs, o...)
 		}
 	}
-	return obs, refs, nil
+	o, r, err := c.volumes(ctx, scope)
+	return append(obs, o...), append(refs, r...), err
 }
 
 // fetchSeries runs one query_range and emits one metric.series observation
@@ -108,40 +109,10 @@ func (c *Collector) Collect(ctx context.Context, scope *collect.ScopePlan) ([]mo
 // analyzers turn into breach/growth evidence.
 func (c *Collector) fetchSeries(ctx context.Context, scope *collect.ScopePlan, query, metric string, pod model.ResourceRef) ([]model.Observation, model.SourceRef, error) {
 	ref := model.SourceRef{System: "prometheus", Query: query}
-	start, end := scope.Window.Start, scope.Window.End
-	if start.IsZero() {
-		start = end.Add(-30 * time.Minute)
-	}
-	if end.IsZero() {
-		end = time.Now()
-	}
-
-	u := fmt.Sprintf("%s/api/v1/query_range?query=%s&start=%d&end=%d&step=%ds",
-		c.baseURL, url.QueryEscape(query), start.Unix(), end.Unix(), int(step.Seconds()))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	qr, err := c.queryRange(ctx, scope, query)
 	if err != nil {
 		return nil, ref, err
 	}
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, ref, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return nil, ref, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, ref, fmt.Errorf("prometheus query failed (%d): %s", resp.StatusCode, truncate(string(body), 200))
-	}
-	var qr queryRangeResult
-	if err := json.Unmarshal(body, &qr); err != nil {
-		return nil, ref, fmt.Errorf("prometheus response parse: %w", err)
-	}
-	if qr.Status != "success" {
-		return nil, ref, fmt.Errorf("prometheus status=%s", qr.Status)
-	}
-
 	var obs []model.Observation
 	for _, series := range qr.Data.Result {
 		container := series.Metric["container"]
@@ -171,6 +142,44 @@ func (c *Collector) fetchSeries(ctx context.Context, scope *collect.ScopePlan, q
 		))
 	}
 	return obs, ref, nil
+}
+
+func (c *Collector) queryRange(ctx context.Context, scope *collect.ScopePlan, query string) (*queryRangeResult, error) {
+	start, end := scope.Window.Start, scope.Window.End
+	if start.IsZero() {
+		start = end.Add(-30 * time.Minute)
+	}
+	if end.IsZero() {
+		end = time.Now()
+	}
+
+	u := fmt.Sprintf("%s/api/v1/query_range?query=%s&start=%d&end=%d&step=%ds",
+		c.baseURL, url.QueryEscape(query), start.Unix(), end.Unix(), int(step.Seconds()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("prometheus query failed (%d): %s", resp.StatusCode, truncate(string(body), 200))
+	}
+	var qr queryRangeResult
+	if err := json.Unmarshal(body, &qr); err != nil {
+		return nil, fmt.Errorf("prometheus response parse: %w", err)
+	}
+	if qr.Status != "success" {
+		return nil, fmt.Errorf("prometheus status=%s", qr.Status)
+	}
+
+	return &qr, nil
 }
 
 type summary struct {

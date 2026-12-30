@@ -105,6 +105,9 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 	case model.CatTerminating:
 		return terminating(h, labels)
 	case model.CatStorage:
+		if strings.HasPrefix(h.ID, "diskfull.") {
+			return diskFull(res, at, labels)
+		}
 		if m := find(volumeRE, h.Claim); m != nil {
 			return fmt.Sprintf("raise the sizeLimit of volume %s above %s, or make the application write less", m[2], m[1])
 		}

@@ -124,7 +124,7 @@ Precedence is CLI flag > environment variable > per-context profile
 
 | Environment variable | Purpose |
 |---|---|
-| `KUBETECTIVE_PROMETHEUS` | Prometheus base URL for metric evidence (same as `--prometheus-url`) |
+| `KUBETECTIVE_PROMETHEUS` | Prometheus base URL for metric evidence, such as memory, CPU and [how full a volume was](guide.md#disk-full) (same as `--prometheus-url`) |
 | `KUBETECTIVE_LOKI_URL` | Grafana Loki base URL for log evidence (same as `--loki-url`) |
 | `KUBETECTIVE_GIT_REPO` | Path to the manifests git checkout (same as `--git-repo`) |
 | `KUBETECTIVE_RULES` | File or directory with [your own rules](rules.md) (same as `--rules`) |

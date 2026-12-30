@@ -19,7 +19,7 @@
 # What it reads:
 #   pods + logs, nodes, events, pvcs, services, endpoints, hpas,
 #   ingresses, ingress classes and network policies, ConfigMaps,
-#   disruption budgets, leases of nodes, volume attachments, CSI nodes, volumes,
+#   disruption budgets, leases of nodes, volume attachments, CSI nodes, volumes, storage classes,
 #   API services, custom resource definitions,
 #   validating and mutating webhook configurations,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
@@ -86,6 +86,9 @@ rules:
     verbs: ["list"]
   - apiGroups: ["storage.k8s.io"]
     resources: ["csinodes"] # how many volumes a node can hold
+    verbs: ["get"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"] # whether a claim that is full can grow
     verbs: ["get"]
   - apiGroups: [""]
     resources: ["persistentvolumes"] # for upgrade-check: volumes that exist on one node only

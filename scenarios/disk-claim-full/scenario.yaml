@@ -1,0 +1,24 @@
+name: disk-claim-full
+description: >-
+  A program crashes, because the volume behind its PersistentVolumeClaim is full. The path in the log is below the mount of that claim, and its storage class allows a claim to grow.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_disk_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The volume of the claim store-data is full.
+  top_hypothesis_category: storage-exhaustion
+  min_score: 0.8
+  expected_finding_analyzers: [diskfull]
+  expected_status: CRASHLOOPBACKOFF
+  who: unclear
+mutations:
+  - name: without-the-log
+    reason: >-
+      Only the log says why the program ends.
+    remove_kinds: [log.snippet]
+    expect_category: "crashloop"
+  - name: without-the-mounts
+    reason: >-
+      Without the mounts nobody knows which volume the path is on. The disk is still full.
+    remove_kinds: [container.mounts]
+    expect_category: "storage-exhaustion"

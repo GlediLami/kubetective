@@ -158,18 +158,26 @@ var (
 	farewellRE = regexp.MustCompile(`(?i)startup failed|exiting|exited|shut(ting)? ?down|exit (code|status)|terminated|traceback`)
 )
 
+// Later returns the last error in the lines, or "". A program that went on to
+// another error did not end because of the line before.
+func Later(lines []string) string {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if l := escapedRE.ReplaceAllString(lines[i], `"`); errorRE.MatchString(l) && !farewellRE.MatchString(l) {
+			return strings.TrimSpace(l)
+		}
+	}
+	return ""
+}
+
 // match returns the last line that names a cause, and an error of another kind
-// that came after it. A program that went on did not end because of that line.
+// that came after it.
 func match(lines []string) (s *sign, m []string, line, later string) {
 	for i := len(lines) - 1; i >= 0; i-- {
 		l := escapedRE.ReplaceAllString(lines[i], `"`)
 		for j := range signs {
 			if m := signs[j].re.FindStringSubmatch(l); m != nil {
-				return &signs[j], m, strings.TrimSpace(l), later
+				return &signs[j], m, strings.TrimSpace(l), Later(lines[i+1:])
 			}
-		}
-		if later == "" && errorRE.MatchString(l) && !farewellRE.MatchString(l) {
-			later = strings.TrimSpace(l)
 		}
 	}
 	return nil, nil, "", ""

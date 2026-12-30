@@ -401,7 +401,7 @@ func TestKindsAreDocumented(t *testing.T) {
 	}
 	openapi, api := read("../../docs/openapi.yaml"), read("../../docs/api.md")
 	for k := range kinds {
-		if !regexp.MustCompile(`[\[ ]` + k + `[,\]]`).MatchString(openapi) || !strings.Contains(api, "`"+k+"`") {
+		if !regexp.MustCompile(`[\[ ]`+k+`[,\]]`).MatchString(openapi) || !strings.Contains(api, "`"+k+"`") {
 			t.Errorf("%s is not in the API docs", k)
 		}
 	}
