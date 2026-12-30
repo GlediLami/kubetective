@@ -136,8 +136,8 @@ func certificateRisk(o model.Observation) (Risk, bool) {
 	r.Who = &model.Who{Side: model.SideUnclear, Reason: "The certificate can name the wrong issuer, or the issuer can be broken."}
 	r.Next = "read why cert-manager does not renew Certificate " + o.Resource.Name
 	if safe(o.Resource) {
-		r.Next += fmt.Sprintf(": kubectl describe certificate %s -n %s", o.Resource.Name, o.Resource.Namespace)
-		r.Check = fmt.Sprintf("kubectl get certificate %s -n %s", o.Resource.Name, o.Resource.Namespace)
+		r.Next += fmt.Sprintf(": kubectl describe certificates.cert-manager.io %s -n %s", o.Resource.Name, o.Resource.Namespace)
+		r.Check = fmt.Sprintf("kubectl get certificates.cert-manager.io %s -n %s", o.Resource.Name, o.Resource.Namespace)
 	}
 	return r, true
 }

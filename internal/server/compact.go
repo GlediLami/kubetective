@@ -28,6 +28,7 @@ type compact struct {
 	Who        *model.Who `json:"who,omitempty"`
 	Next       string     `json:"next,omitempty"`
 	Check      string     `json:"check,omitempty"`
+	Cluster    string     `json:"cluster,omitempty"` // the commands do not name it
 	NotChecked string     `json:"not_checked,omitempty"`
 	RecordID   string     `json:"record_id,omitempty"`
 	More       string     `json:"more"`
@@ -43,7 +44,7 @@ func shared(res *api.InvestigationResult) *api.InvestigationResult {
 
 func compactResult(res *api.InvestigationResult) compact {
 	out := compact{
-		Who: res.Who, Check: res.Check, NotChecked: report.NotSeen(res), RecordID: report.RecordName(res), Hint: strings.Join(report.Hints(res), " "),
+		Who: res.Who, Check: res.Check, Cluster: report.ClusterName(res.Meta), NotChecked: report.NotSeen(res), RecordID: report.RecordName(res), Hint: strings.Join(report.Hints(res), " "),
 		More: `Call investigate with detail "full" for all evidence, the other causes, the timeline and the changes.`,
 	}
 	inc := res.Incident

@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"context"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -176,7 +177,36 @@ func updateObservation(u Update, now time.Time) model.Observation {
 	if !u.Since.IsZero() && u.Broken() {
 		p["failing_seconds"] = int64(now.Sub(u.Since).Seconds())
 	}
+	if g := objectGroup(u); g != "" {
+		p["object_group"] = g
+	}
 	return collect.NewObservation("gitops.update", source("GET "+u.Ref.String()), u.Since, u.Ref, p, 1.0)
+}
+
+var (
+	argoObjectRE = regexp.MustCompile(`^waiting for [a-z ]+ of ([a-z0-9.-]+)/[A-Z][A-Za-z]+/`)
+	fluxObjectRE = regexp.MustCompile(`\b([A-Z][A-Za-z]+)/([a-z0-9-]+)/([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)`)
+)
+
+// objectGroup is the API group of the object that the message names first. Argo CD
+// writes it there. Flux does not, but it keeps a list of what it applied.
+func objectGroup(u Update) string {
+	if m := argoObjectRE.FindStringSubmatch(u.Message); m != nil {
+		return m[1]
+	}
+	m := fluxObjectRE.FindStringSubmatch(u.Message)
+	if m == nil {
+		return ""
+	}
+	entries, _, _ := unstructured.NestedSlice(u.obj.Object, "status", "inventory", "entries")
+	for _, x := range entries {
+		e, _ := x.(map[string]any)
+		// <namespace>_<name>_<group>_<kind>
+		if id := strings.Split(str(e, "id"), "_"); len(id) == 4 && id[0] == m[2] && id[1] == m[3] && id[3] == m[1] {
+			return id[2]
+		}
+	}
+	return ""
 }
 
 // destination is the namespace that an Application fills. Argo CD leaves it out

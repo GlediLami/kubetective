@@ -693,7 +693,7 @@ func renderActionPreview(w io.Writer, acts []action.Action, choice clusterChoice
 		}
 		fmt.Fprintln(w)
 	}
-	fmt.Fprintln(w, "apply with: kubetective action <incident-id> --apply <id> --yes")
+	fmt.Fprintln(w, choice.inCommands("apply with: kubetective action <incident-id> --apply <id> --yes"))
 	return nil
 }
 

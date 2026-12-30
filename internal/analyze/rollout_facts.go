@@ -86,6 +86,31 @@ func NewVersion(obs []model.Observation) map[string]Rollout {
 	return out
 }
 
+// OtherVersionWorks reports a ready pod of the same workload that runs another
+// version than this one. Then the new version is what makes the difference.
+func OtherVersionWorks(obs []model.Observation, pod model.ResourceRef) bool {
+	owner, hash, ready := ownerWorkload(obs), map[string]string{}, map[string]bool{}
+	for _, o := range obs {
+		switch key := o.Resource.String(); {
+		case o.Kind == "pod.state":
+			hash[key] = str(o.Payload, "revision_hash")
+		case o.Kind == "container.running":
+			if was, seen := ready[key]; !seen || was {
+				ready[key] = o.Payload["ready"] == true
+			}
+		case o.Kind == "container.waiting" || o.Kind == "container.terminated" && o.Payload["previous"] != true:
+			ready[key] = false
+		}
+	}
+	this := pod.String()
+	for key, h := range hash {
+		if ready[key] && h != "" && hash[this] != "" && h != hash[this] && owner[this] != "" && owner[key] == owner[this] {
+			return true
+		}
+	}
+	return false
+}
+
 func otherVersion(pod, rollout model.Observation) bool {
 	a, b := str(pod.Payload, "revision_hash"), str(rollout.Payload, "revision_hash")
 	return a != "" && b != "" && a != b

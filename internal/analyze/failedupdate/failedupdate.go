@@ -142,6 +142,10 @@ func Claim(o model.Observation) string {
 		return tool + " cannot decrypt a file of the update" + message
 	case analyze.UpdateBuild:
 		return tool + " cannot build the manifests of the update" + message
+	case analyze.UpdateToolDown:
+		return tool + " got no manifests, because the part of it that builds them did not answer" + message
+	case analyze.UpdateToolFull:
+		return tool + " cannot work on the update, because it has a problem with its own disk or memory" + message
 	case analyze.UpdateInvalid:
 		return fmt.Sprintf("The API server refuses %s of the update, because a field is not valid%s", object, message)
 	case analyze.UpdateImmutable:

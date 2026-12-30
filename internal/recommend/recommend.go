@@ -190,7 +190,7 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Reason: "the pod recovers on its own once the operator has finished its work",
 		},
 		model.CatPermission: {
-			Action: "add a Role with exactly this verb and resource, and bind it to the ServiceAccount",
+			Action: "add a Role with exactly this verb and resource, and bind it to the ServiceAccount. For the whole cluster it has to be a ClusterRole",
 			Risk:   model.RiskMedium,
 			Reason: "the API server refuses the call - a wider role than needed is a security problem",
 		},
@@ -314,7 +314,7 @@ func onPurpose(h *model.Hypothesis) (rule, bool) {
 			Reason: "the Job asks for more than the whole queue can give, so it does not fit even when the queue is empty",
 		}},
 		{"queue", rule{
-			Action: "wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io). Do not change spec.suspend of the Job",
+			Action: "wait for the queue, or look at its quota and at what is ahead (kubectl get workloads.kueue.x-k8s.io -A). Do not change spec.suspend of the Job",
 			Risk:   model.RiskLow,
 			Reason: "Kueue starts the Job when the queue admits it - resuming it by hand goes around the queue",
 		}},
@@ -334,7 +334,7 @@ func onPurpose(h *model.Hypothesis) (rule, bool) {
 			Reason: "that controller decides when the Job runs, and it can undo a change made by hand",
 		}},
 		{"idle", rule{
-			Action: "check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobject). Do not scale the workload up by hand",
+			Action: "check the trigger of its ScaledObject, if there should be work (kubectl describe scaledobjects.keda.sh -A). Do not scale the workload up by hand",
 			Risk:   model.RiskLow,
 			Reason: "KEDA owns the number of replicas - it goes back to 0 while no trigger is active",
 		}},

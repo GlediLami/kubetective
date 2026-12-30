@@ -251,6 +251,28 @@ func nodeHealthy(v *view) bool {
 	return ready && v.at.Kind == "pod"
 }
 
+// badNode says what is wrong with the node of the pod, or "".
+func (v *view) badNode() string {
+	at := ""
+	for _, o := range v.about("pod.state") {
+		at, _ = o.Payload["node"].(string)
+	}
+	for _, o := range v.res.Observations {
+		if o.Kind != "node.condition" || at != "" && o.Resource.Name != at {
+			continue
+		}
+		typ, _ := o.Payload["type"].(string)
+		status, _ := o.Payload["status"].(string)
+		switch {
+		case typ == "Ready" && status != "True":
+			return "its node " + o.Resource.Name + " is not ready"
+		case typ != "Ready" && status == "True":
+			return "its node " + o.Resource.Name + " reports " + typ
+		}
+	}
+	return ""
+}
+
 // ControlPlane is what no collector reads: the API server, the scheduler and the
 // controllers of Kubernetes.
 const ControlPlane = "control plane"
