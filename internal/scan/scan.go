@@ -110,6 +110,9 @@ type Result struct {
 	Known int `json:"known,omitempty"`
 	// KnownRisks counts risks that an earlier scan reported (Options.State).
 	KnownRisks int `json:"known_risks,omitempty"`
+	// CaughtUp counts what this scan marked as known without a report, because the
+	// state file is from a version that did not look for it. A note says so.
+	CaughtUp int `json:"caught_up,omitempty"`
 	// Namespace is the one that was scanned. Empty means all of them.
 	Namespace string `json:"namespace,omitempty"`
 	// Notice says that the scan covers less than was asked for.
@@ -178,6 +181,10 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	}
 	updates, custom := others.updates, others.custom
 	if opt.State != nil {
+		var note string
+		if note, res.CaughtUp = opt.State.catchUp(updates, custom, risks, opt.Now); note != "" {
+			res.Notes = append([]string{note}, res.Notes...)
+		}
 		known := [3]int{}
 		items, known[0] = opt.State.fresh(items, opt.Now)
 		updates, known[1] = opt.State.fresh(updates, opt.Now)
