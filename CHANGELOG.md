@@ -49,6 +49,7 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
   elsewhere by now.
 - A pod that filled its node, or that crossed its own limit, keeps its own cause on a node under pressure. A pod
   that was only evicted goes with the node.
+- When a dead node is the cause, a note says that the workload also keeps failing by its own limit.
 
 ### Changed
 
@@ -64,6 +65,9 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 - A second alert on the same target was ignored for ten minutes. Now it is looked at when it is another alert, when
   its severity went up, or when it was resolved in between.
 - An alert about a machine led to the pod of the exporter that reported it.
+- A workload that is ready elsewhere got the status `NODEPRESSURE` or `EVICTED` when its old pod had ended with exit
+  code 0 at the eviction.
+- The status could be `NODEPRESSURE` while the cause was a limit of the pod. Now both are about the same problem.
 - **Blocked drains that nobody saw:** a scan was silent when it could not read the pods behind a disruption
   budget. Now it names them as not checked. It also finds a blocked drain in a namespace with more than 1000 pods,
   and `investigate` finds one in a cluster with more than 2000 nodes.

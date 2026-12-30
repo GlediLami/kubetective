@@ -371,7 +371,8 @@ Investigate the pod itself to see why it failed.
 
 Of the failed pods of one workload, `investigate` reads the newest 3 and the oldest in full, with
 their logs. The oldest one often has the cause, such as the first worker of a Job that ran out of memory.
-Of the others it takes the exit codes and reasons, and all of them count. When something is broken, the report says so under what was not checked.
+Of the others it takes the exit codes, the reasons and the limits, and all of them count. When something is
+broken, the report says so, for example `NOT CHECKED: 83 of 87 failed pods in full`.
 
 When a node ended the pod, and the node is still not ready or still under pressure, a scan keeps the
 node in the report. The workload runs elsewhere, but the next pod can fail in the same way:
@@ -389,6 +390,12 @@ of something, it shut down, or it was lost. A pod that went over its own limit i
 neither is one that was preempted or drained.
 
 When the node is well again, both say nothing about it.
+
+A program that ends with exit code 0 when its node evicts it leaves the phase `Succeeded`. Such a pod is
+treated like a failed one, but not when it belongs to a Job.
+
+When the only live pod of a workload is on a dead node, the node is the cause. If the pods before it were
+evicted one after the other because of their own limit, a line `NOTE` says so. That goes on when the node is back.
 
 **A Job that tries again.** `backoffLimit` can be 100, and the pause between two tries grows to 6
 minutes. So a scan does not wait for the last try:
