@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: imports}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: importer, namespace: imports}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: importer}}
+  template:
+    metadata: {labels: {app: importer}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w
+          echo ok >/w/index.html
+          echo "importer listening on 8093"
+          exec httpd -f -p 8093 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8093}, periodSeconds: 3}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: imports-api, namespace: imports}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: imports-api}}
+  template:
+    metadata: {labels: {app: imports-api}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: imports-api, namespace: imports}
+spec: {selector: {app: imports-api}, ports: [{port: 80, targetPort: 8080}]}

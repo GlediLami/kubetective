@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: helpdesk}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: helpdesk, namespace: helpdesk}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: helpdesk}}
+  template:
+    metadata: {labels: {app: helpdesk}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        ports: [{containerPort: 8080}]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: helpdesk, namespace: helpdesk}
+spec: {selector: {app: helpdesk}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mailbot, namespace: helpdesk}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: mailbot}}
+  template:
+    metadata: {labels: {app: mailbot}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          while true; do
+            if wget -q -T 3 -O /dev/null http://helpdesk/; then
+              touch /tmp/ok
+            else
+              echo "mailbot: cannot create ticket, helpdesk does not answer"
+              rm -f /tmp/ok
+            fi
+            sleep 5
+          done
+        readinessProbe: {exec: {command: [test, -f, /tmp/ok]}, periodSeconds: 5}

@@ -1,0 +1,53 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: accounts}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: accounts-db, namespace: accounts}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: accounts-db}}
+  template:
+    metadata: {labels: {app: accounts-db}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: accounts-db, namespace: accounts}
+spec: {selector: {app: accounts-db}, ports: [{port: 5432, targetPort: 8080}]}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: accounts-backup, namespace: accounts}
+spec:
+  schedule: "*/2 * * * *"
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: app
+            image: busybox:1.36.1
+            command:
+            - sh
+            - -c
+            - |
+              echo "dumping accounts from accounts-db"
+              echo "pg_dump: error: aborting because of server version mismatch" >&2
+              echo "pg_dump: detail: server version: 17.2; pg_dump version: 15.9" >&2
+              exit 1
