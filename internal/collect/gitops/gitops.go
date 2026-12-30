@@ -138,6 +138,9 @@ func (r *run) argocd(ctx context.Context) {
 	if r.failed(argocdAppGVR, "", err) {
 		return
 	}
+	for _, o := range r.objects {
+		o.app = trackingApp(o, list.Items)
+	}
 	for i := range list.Items {
 		if m := argocdMatch(&list.Items[i], r.objects); len(m.objects) > 0 {
 			r.add(argocdObservation(&list.Items[i], m))
@@ -216,6 +219,7 @@ func argocdObservation(u *unstructured.Unstructured, m match) model.Observation 
 		"sync":       nestedString(u, "status", "sync", "status"),
 		"revision":   nestedString(u, "status", "sync", "revision"),
 	})
+	payload["app_namespace"] = u.GetNamespace()
 	argocdState(u, m.objects, payload)
 	return collect.NewObservation(
 		"gitops.state",

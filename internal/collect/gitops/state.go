@@ -53,9 +53,8 @@ func argocdState(app *unstructured.Unstructured, objects []*object, p map[string
 	touched := false
 	for _, o := range objects {
 		result := entryOf(results, o)
-		// kubectl says "deployment.apps/api unchanged".
 		touched = touched || str(result, "status") == "Synced" &&
-			(retries > 0 || !strings.HasSuffix(str(result, "message"), " unchanged"))
+			(retries > 0 || !unchanged(str(result, "message")))
 		if o.beside {
 			continue
 		}
@@ -89,6 +88,15 @@ func argocdState(app *unstructured.Unstructured, objects []*object, p map[string
 		}
 		deploy(p, str(h, "deployStartedAt"), str(h, "deployedAt"), str(h, "revision"))
 	}
+}
+
+// unchanged reads the message of a sync. Client-side apply says "created",
+// "configured" or "unchanged", with the warnings of the API server behind it.
+// Server-side apply always says "serverside-applied" and replace "replaced", so a
+// sync that is not unchanged only may have changed something.
+func unchanged(message string) bool {
+	first, _, _ := strings.Cut(message, ". ")
+	return strings.HasSuffix(first, " unchanged")
 }
 
 func before(a, b string) bool {
