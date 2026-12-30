@@ -13,6 +13,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -21,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/analyze/logcause"
@@ -243,9 +245,15 @@ func TestDiagnoseCustomResource(t *testing.T) {
 		{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gateways"}:             "GatewayList",
 		{Group: "cert-manager.io", Version: "v1", Resource: "certificates"}:                   "CertificateList",
 	}
+	denied := false
 	run := func(c *fake.Clientset, cr *unstructured.Unstructured) *api.InvestigationResult {
 		t.Helper()
 		dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds, crd, cr)
+		if denied {
+			dyn.PrependReactor("list", "databases", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "example.com", Resource: "databases"}, "", nil)
+			})
+		}
 		res, err := newEngine(k8scollect.New(c).WithDynamic(dyn)).Investigate(context.Background(), &api.InvestigationRequest{
 			Target: model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "orders"}, Window: api.Since(30 * time.Minute), Scope: api.ScopeOptions{Logs: true}})
 		if err != nil {
@@ -271,6 +279,13 @@ func TestDiagnoseCustomResource(t *testing.T) {
 
 	waits := cluster([]runtime.Object{event("orders-abc12-x1", "Unhealthy", "Readiness probe failed: ", 9)}, notReady("orders", []string{"sh", "-c", "nc -z main 5432"}))
 	wantTop(t, run(waits, customObj("example.com/v1", "Database", "prod", "main", map[string]any{"status": ready("False")})), model.CatCustomResource, "This pod waits for Database main")
+
+	denied = true
+	res := run(c, customObj("example.com/v1", "Database", "prod", "main", map[string]any{"spec": spec}))
+	wantTop(t, res, model.CatMissingSecret, "orders-db")
+	if len(res.EvidenceGaps) != 1 || !strings.Contains(res.EvidenceGaps[0].Description, "databases.example.com") {
+		t.Errorf("gaps = %+v", res.EvidenceGaps)
+	}
 }
 
 func TestDiagnoseLogCauses(t *testing.T) {
