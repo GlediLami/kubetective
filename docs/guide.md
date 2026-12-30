@@ -507,24 +507,61 @@ HURTS: the drain goes on, and something is lost, down or refused
 
 NOTES
   - 2 workload(s) lose the content of an emptyDir: deployment/prod/api, deployment/prod/web
-  - 2 workload(s) with one pod and no budget are down while it moves: deployment/prod/guard, deployment/prod/search
+  - All 2 ready pods of deployment/prod/api are on nodes that are drained, and no budget holds them. Nothing waits until a moved pod is ready, so all of them can be down at once
+  - 2 workload(s) with one pod that no budget holds are down while it moves: deployment/prod/guard, deployment/prod/search
 
 NOT CHECKED
   ! metrics of the API server (they were not read): deprecated API versions that are still used
 
 assumed: one node is drained at a time, and it is back before the next one
-never checked: pod affinity and topology spread constraints, whether a cluster autoscaler adds a node, what your provider does when a drain takes too long, manifests in Git or Helm that name an old API version, custom resources and their operators
+never checked: pod affinity and topology spread constraints, whether a cluster autoscaler adds a node, webhooks that call a URL or a Service without a selector, what your provider does when a drain takes too long, manifests in Git or Helm that name an old API version, custom resources and their operators
 ```
 
 `kubetective upgrade-check node/worker-1` checks one node, and `--selector pool=general` checks a
 pool. `--to 1.36` names the version after the upgrade. Without it that is the next minor version.
 
-| Level | What it finds |
-|---|---|
-| `blocks` | A budget that never allows an eviction, that is used up now, or that has no room because its pods are broken. Two budgets for one pod. A budget that allows fewer evictions than there are pods that fit nowhere else. A pod that does not finish its deletion. A node that does not answer |
-| `hurts` | Pods without a controller. A hostPath that a pod can write to, and volumes that exist on one node only. Pods that fit on no other node, or nodes without enough room for all of them. A termination time of an hour or more. A webhook that refuses new pods while its only node is drained. A volume that hangs. A kubelet that is too old for the next API server |
-| `note` | One replica without a budget, an emptyDir, a hostPath that is only read, a termination time over 10 minutes, finalizers of pods, volumes that have to detach and attach again |
+`blocks` means that the drain waits until somebody acts. `hurts` means that it goes on, and that
+something is lost, down or refused. `note` is good to know.
 
+| Kind | Level | What it finds |
+|---|---|---|
+| `budget-never` | blocks | A budget that needs all of its pods, such as `maxUnavailable: 0` |
+| `budget-broken` | blocks | A budget without room, because its pods are not healthy |
+| `budget-cannot-count` | blocks | A budget whose pods Kubernetes cannot count. With `maxUnavailable` or a percentage it counts the replicas of controllers, so pods without one can never be evicted |
+| `budget-not-counted` | blocks | A budget that was just made or changed. It allows nothing until Kubernetes has counted its pods |
+| `budget-full` | blocks | A budget that is used up right now |
+| `budget-twice` | blocks | Two budgets for one pod. Kubernetes evicts no such pod |
+| `budget-runs-out` | blocks | A budget that allows fewer evictions than it has pods that fit nowhere else |
+| `pod-does-not-end` | blocks | A pod that does not finish its deletion |
+| `node-not-ready` | blocks, hurts | A node that does not answer blocks. One that says it is not ready hurts |
+| `webhook-down` | blocks, hurts | A webhook that refuses when it does not answer, and that has no ready pod or no Service. It blocks when it is asked for evictions. It hurts when it is asked for new pods, because evicted pods do not come back |
+| `webhook-one-node` | hurts | The same webhook, when it runs and all of its pods are on one node |
+| `all-on-one-node` | hurts | All ready pods of a workload are on one node, and no budget holds them |
+| `no-controller` | hurts | Pods that nothing makes again |
+| `no-other-node` | hurts, note | A pod that fits on no other node. A note when it can push out a pod with a lower priority |
+| `not-enough-room` | hurts | The pods of a node ask for more than the other nodes have left |
+| `only-node` | hurts | No other node is ready and open |
+| `local-volume` | hurts | Volumes that exist on one node only |
+| `host-path` | hurts | Directories of the node that a pod can write to |
+| `volume-stuck` | hurts | A volume that does not attach or detach |
+| `kubelet-too-old` | hurts | A kubelet that is too old for the next API server. Virtual nodes do not count |
+| `long-termination` | hurts, note | A termination time of an hour or more. A note from 10 minutes on |
+| `deprecated-api` | hurts, note | Somebody asks for an API version that goes. A note when it stays for this upgrade |
+| `deprecated-api-hint` | note | A client wrote an object in such a version |
+| `single-replica` | note | One pod that no budget holds |
+| `no-budget` | note | Several pods on nodes that are drained, and no budget. Nothing waits until a moved pod is ready |
+| `empty-dir` | note | An emptyDir, which is lost with its pod |
+| `host-path-read` | note | Files of the node that a pod reads |
+| `pod-finalizer` | note | Finalizers of pods |
+| `volumes-move` | note | Volumes that have to detach and attach again |
+| `node-cordoned` | note | A node that is cordoned already |
+
+- A pod that is not ready has a rule of its own. Kubernetes lets it go past a full budget only when the
+  budget needs at least one healthy pod and has enough of them, or when its
+  `unhealthyPodEvictionPolicy` is `AlwaysAllow`. One replica that is not ready with
+  `maxUnavailable: 1` therefore blocks the drain.
+- When something that matters could not be read, the second line says that the answer is not complete.
+  The same is true when a deadline ends the comparison of pods and nodes.
 - A pod fits on a node if the labels, the node affinity, the taints, the host ports, the required
   anti-affinity, the zone of its volume and the free requests allow it. The check compares each pod
   alone. For all pods of a node it only compares the sums of CPU and memory.
@@ -552,7 +589,7 @@ reach that level. A missing right to read the metrics of the API server does not
 flag the exit code is 0.
 
 The check reads the whole cluster: nodes, pods, budgets, persistent volumes, volume attachments,
-webhook configurations and their Services. An account for one namespace cannot use it.
+webhook configurations and their Services, and the labels of namespaces when a webhook selects by them. An account for one namespace cannot use it.
 
 ### What changed
 
@@ -874,6 +911,10 @@ NOT CHECKED: the log of the kubelet and the host
 
 - When a budget keeps pods on a cordoned node, the report names the budget, because it stops the
   drain.
+- Pods that are not ready and younger than 60 seconds, and volumes that detach for less than 6 minutes,
+  are no fault yet. The report names them under what was not checked, so ask again a moment later.
+- Budgets and failing pods are read in at most 20 namespaces of a node. The report says so when there
+  are more.
 - A taint that somebody set for a pool of nodes is no fault. It is a note, with who sets it when
   that is known:
 

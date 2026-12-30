@@ -6,7 +6,6 @@ import (
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
-	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -28,9 +27,6 @@ func NodeSelected(pod *corev1.Pod, n *corev1.Node) bool { return nodeSelected(po
 // Untolerated returns the first taint that keeps the pod off a node.
 func Untolerated(pod *corev1.Pod, n *corev1.Node) string { return untolerated(pod, n) }
 
-// BudgetHolds reports whether the budget is asked when a drain evicts the pod.
-func BudgetHolds(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool { return guards(b, pod) }
-
 // VolumeReaches reports whether a volume can be used on a node.
 func VolumeReaches(pv *corev1.PersistentVolume, n *corev1.Node) bool {
 	if pv.Spec.NodeAffinity == nil || pv.Spec.NodeAffinity.Required == nil {
@@ -44,13 +40,15 @@ func VolumeReaches(pv *corev1.PersistentVolume, n *corev1.Node) bool {
 	return false
 }
 
-// PodHook is an admission webhook that new pods wait for and that refuses them
-// when it does not answer.
+// PodHook is an admission webhook that a drain needs, because it is asked for new
+// pods or for evictions, and refuses them when it does not answer.
 type PodHook struct {
 	Config      model.ResourceRef
 	Name        string
 	Namespace   string // of its Service
 	Service     string
+	Creates     bool // it is asked for new pods
+	Evicts      bool // it is asked for evictions
 	Namespaces  *metav1.LabelSelector
 	Objects     *metav1.LabelSelector
 	Conditional bool // it has matchConditions, which nobody evaluates here
@@ -62,8 +60,11 @@ func PodHooks(ctx context.Context, client kubernetes.Interface) ([]PodHook, erro
 	hooks, err := New(client).newRun(time.Time{}).listHooks(ctx)
 	var out []PodHook
 	for _, h := range hooks {
-		if s := h.client.Service; h.fail && s != nil && matchesRule(h.rules, admissionv1.Create, "", "pods") {
-			out = append(out, PodHook{Config: model.ResourceRef{Kind: h.kind, Name: h.config}, Name: h.name, Namespace: s.Namespace, Service: s.Name, Namespaces: h.namespaces, Objects: h.objects, Conditional: len(h.conditions) > 0})
+		s := h.client.Service
+		creates, evicts := matchesRule(h.rules, admissionv1.Create, "", "pods"), matchesRule(h.rules, admissionv1.Create, "", "pods/eviction")
+		if h.fail && s != nil && (creates || evicts) {
+			out = append(out, PodHook{Config: model.ResourceRef{Kind: h.kind, Name: h.config}, Name: h.name, Namespace: s.Namespace, Service: s.Name,
+				Creates: creates, Evicts: evicts, Namespaces: h.namespaces, Objects: h.objects, Conditional: len(h.conditions) > 0})
 		}
 	}
 	return out, err

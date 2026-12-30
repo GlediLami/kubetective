@@ -814,7 +814,7 @@ components:
             type: object
             required: [kind, level, target, text, who, next]
             properties:
-              kind: { type: string, enum: [budget-never, budget-full, budget-broken, budget-cannot-count, budget-twice, budget-runs-out, pod-does-not-end, node-not-ready, no-controller, host-path, host-path-read, local-volume, no-other-node, not-enough-room, only-node, long-termination, webhook-one-node, volume-stuck, volumes-move, kubelet-too-old, node-cordoned, single-replica, empty-dir, pod-finalizer, deprecated-api, deprecated-api-hint] }
+              kind: { type: string, enum: [budget-never, budget-full, budget-broken, budget-cannot-count, budget-not-counted, budget-twice, budget-runs-out, pod-does-not-end, node-not-ready, no-controller, host-path, host-path-read, local-volume, no-other-node, not-enough-room, only-node, long-termination, webhook-down, webhook-one-node, volume-stuck, volumes-move, kubelet-too-old, node-cordoned, single-replica, all-on-one-node, no-budget, empty-dir, pod-finalizer, deprecated-api, deprecated-api-hint] }
               level: { type: string, enum: [blocks, hurts, note], description: 'blocks: the drain waits until somebody acts. hurts: something is lost, down or refused.' }
               target: { $ref: '#/components/schemas/ResourceRef' }
               nodes: { type: array, items: { type: string } }

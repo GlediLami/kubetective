@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/klog/v2"
 
@@ -416,39 +417,76 @@ func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.O
 		} else if v := b.Spec.MaxUnavailable; v != nil {
 			rule = "maxUnavailable " + v.String()
 		}
+		state, message := BudgetState(b)
 		out = append(out, collect.NewObservation("pdb.blocking", model.SourceRef{System: "k8s", Query: "list poddisruptionbudgets"}, b.CreationTimestamp.Time,
 			model.ResourceRef{Kind: "pdb", Namespace: b.Namespace, Name: b.Name}, map[string]any{
 				"node": pod.Spec.NodeName, "pod": pod.Name, "rule": rule,
 				"healthy": b.Status.CurrentHealthy, "desired_healthy": b.Status.DesiredHealthy, "expected": b.Status.ExpectedPods,
+				"state": state, "message": message,
 			}, 1.0))
 	}
 	return out
 }
 
-// BudgetFull reports a budget that allows no eviction right now.
+// BudgetFull reports a budget that allows no eviction right now. It is worth a word
+// only when it guards a pod: a budget without pods allows none either.
 func BudgetFull(b *policyv1.PodDisruptionBudget) bool {
-	return b.Status.DisruptionsAllowed == 0 && b.Status.ExpectedPods > 0 && b.Status.ObservedGeneration >= b.Generation
+	return b.Status.DisruptionsAllowed <= 0 || b.Status.ObservedGeneration < b.Generation
+}
+
+// Why a budget that guards a pod has no room.
+const (
+	BudgetCannotCount  = "cannot-count"  // the controller gave up, its message says why
+	BudgetNotYet       = "not-yet"       // the controller has not counted the pods yet
+	BudgetNoController = "no-controller" // it counts replicas, and its pods have no controller
+	BudgetNever        = "never"         // it needs all of its pods
+	BudgetBroken       = "broken"        // pods that are not healthy use it up
+	BudgetUsed         = "used"          // evictions that go on use it up
+)
+
+// BudgetState returns the reason, and the message of the controller if there is one.
+func BudgetState(b *policyv1.PodDisruptionBudget) (state, message string) {
+	s, byScale := b.Status, b.Spec.MinAvailable == nil || b.Spec.MinAvailable.Type == intstr.String
+	for _, cond := range s.Conditions {
+		if cond.Type == policyv1.DisruptionAllowedCondition && cond.Reason == policyv1.SyncFailedReason && cond.Status == metav1.ConditionFalse {
+			return BudgetCannotCount, cond.Message
+		}
+	}
+	switch {
+	case s.ObservedGeneration < b.Generation, s.ExpectedPods <= 0 && !byScale:
+		return BudgetNotYet, ""
+	case s.ExpectedPods <= 0:
+		return BudgetNoController, ""
+	case s.DesiredHealthy >= s.ExpectedPods:
+		return BudgetNever, ""
+	case s.CurrentHealthy < s.ExpectedPods:
+		return BudgetBroken, ""
+	}
+	return BudgetUsed, ""
 }
 
 // guards reports whether a budget without room keeps a drain from evicting a pod.
+// It follows the eviction API (pkg/registry/core/pod/storage/eviction.go).
 func guards(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
-	if pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != "" {
-		return false // the eviction API ignores the budget for these
+	return AsksBudgets(pod) && !GoesUnready(b, pod) && budgetSelects(b, pod)
+}
+
+// AsksBudgets reports whether a drain evicts the pod and the API looks at its budgets.
+func AsksBudgets(pod *corev1.Pod) bool {
+	if pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil || ended(pod) || pod.Status.Phase == corev1.PodPending {
+		return false
 	}
-	for _, o := range pod.OwnerReferences {
-		if o.Kind == "DaemonSet" || o.Kind == "Node" {
-			return false // a drain leaves them where they are
-		}
+	return !slices.ContainsFunc(pod.OwnerReferences, func(o metav1.OwnerReference) bool { return o.Kind == "DaemonSet" || o.Kind == "Node" })
+}
+
+// GoesUnready reports a pod that is not ready and that the budget lets go without
+// counting it. With 0 healthy pods needed it does not, unless its policy says so.
+func GoesUnready(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
+	if podReady(pod) {
+		return false
 	}
-	for _, cond := range pod.Status.Conditions {
-		if cond.Type == corev1.PodReady && cond.Status != corev1.ConditionTrue {
-			policy := b.Spec.UnhealthyPodEvictionPolicy
-			if policy != nil && *policy == policyv1.AlwaysAllow || b.Status.CurrentHealthy >= b.Status.DesiredHealthy {
-				return false
-			}
-		}
-	}
-	return budgetSelects(b, pod)
+	policy := b.Spec.UnhealthyPodEvictionPolicy
+	return policy != nil && *policy == policyv1.AlwaysAllow || b.Status.CurrentHealthy >= b.Status.DesiredHealthy && b.Status.DesiredHealthy > 0
 }
 
 func budgetSelects(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {

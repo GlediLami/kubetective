@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -68,5 +69,42 @@ func TestMCPStartsWithoutACluster(t *testing.T) {
 	}
 	if srv.ClusterID == "" {
 		t.Error("the cluster id is not set after connecting")
+	}
+}
+
+// An agent that reads about a tool only here must read about all of them.
+func TestEveryListOfMCPToolsIsComplete(t *testing.T) {
+	t.Setenv("KUBETECTIVE_HOME", t.TempDir())
+	out, err := newMCPServer(filepath.Join(t.TempDir(), "config"), "").HandleMessage([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		Result struct{ Tools []struct{ Name string } }
+	}
+	if err := json.Unmarshal(out, &res); err != nil || len(res.Result.Tools) < 8 {
+		t.Fatalf("%v %s", err, out)
+	}
+	// Each list is the text from the first to the last tool of one paragraph.
+	list := regexp.MustCompile(`(?s)investigate\b.{0,200}?action_preview`)
+	places := map[string]string{"kubetective mcp --help": newMCPCmd().Long}
+	for _, p := range []string{"skills/kubernetes-incident-investigation/SKILL.md", "docs/api.md", "site/llms.txt", "site/index.html"} {
+		b, err := os.ReadFile("../../" + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		places[p] = string(b)
+	}
+	for name, text := range places {
+		found := list.FindString(text)
+		if found == "" {
+			t.Errorf("%s has no list of the MCP tools", name)
+			continue
+		}
+		for _, tool := range res.Result.Tools {
+			if !regexp.MustCompile(`\b` + tool.Name + `\b`).MatchString(found) {
+				t.Errorf("%s does not name %s in %q", name, tool.Name, found)
+			}
+		}
 	}
 }

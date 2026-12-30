@@ -100,8 +100,8 @@ gaps:
 Without a cluster you can show how it works: `kubetective demo`.
 
 If the user has the MCP server configured (`kubetective mcp`), you can call
-the `investigate`, `scan`, `changes`, `replay`, `list_incidents`, `read_incident` and
-`action_preview` tools instead of the CLI. All of them are read-only. Since v1.7.0
+the `investigate`, `scan`, `upgrade_check`, `changes`, `replay`, `list_incidents`,
+`read_incident` and `action_preview` tools instead of the CLI. All of them are read-only. Since v1.7.0
 `investigate` returns a short answer. Set `detail` to `full` when you need the other causes,
 the timeline or the points.
 

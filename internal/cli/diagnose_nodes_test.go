@@ -374,6 +374,71 @@ func TestCordonedNodeWithABudget(t *testing.T) {
 	wantWho(t, res.Who, model.SideSetup, "PodDisruptionBudget api")
 }
 
+// The eviction API refuses these too, and their numbers alone do not say why.
+func TestCordonedNodeWithABudgetThatDoesNotCount(t *testing.T) {
+	one := intstr.FromInt32(1)
+	budget := func(change func(*policyv1.PodDisruptionBudget)) *policyv1.PodDisruptionBudget {
+		b := &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "prod"},
+			Spec: policyv1.PodDisruptionBudgetSpec{MaxUnavailable: &one, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "api"}}}}
+		change(b)
+		return b
+	}
+	for want, b := range map[string]*policyv1.PodDisruptionBudget{
+		"because it counts only pods of a controller": budget(func(b *policyv1.PodDisruptionBudget) { b.Status.CurrentHealthy = 1 }),
+		"because it has not counted its pods since": budget(func(b *policyv1.PodDisruptionBudget) {
+			b.Generation = 2
+			b.Status = policyv1.PodDisruptionBudgetStatus{ObservedGeneration: 1, ExpectedPods: 1, CurrentHealthy: 1, DisruptionsAllowed: 1}
+		}),
+		"because it cannot count its pods": budget(func(b *policyv1.PodDisruptionBudget) {
+			b.Status.Conditions = []metav1.Condition{{Type: policyv1.DisruptionAllowedCondition, Status: metav1.ConditionFalse, Reason: policyv1.SyncFailedReason, Message: "found no controllers for pod"}}
+		}),
+	} {
+		res := diagnoseNode(t, "node-a", []runtime.Object{goodNode("node-a", func(n *corev1.Node) { n.Spec.Unschedulable = true }), b}, healthy("api"))
+		wantTop(t, res, model.CatDrain, "The drain of node node-a cannot finish: PodDisruptionBudget api allows no eviction, "+want)
+	}
+	// A budget that has no pod on the node holds nothing up.
+	other := budget(func(b *policyv1.PodDisruptionBudget) { b.Spec.Selector.MatchLabels["app"] = "other" })
+	res := diagnoseNode(t, "node-a", []runtime.Object{goodNode("node-a", func(n *corev1.Node) { n.Spec.Unschedulable = true }), other}, healthy("api"))
+	wantTop(t, res, model.CatNodeUnusable, "is cordoned")
+}
+
+// "Nothing is wrong" would be wrong while something is only too young to judge.
+func TestNodeSaysWhatIsTooYoung(t *testing.T) {
+	young := brokenImage("api")
+	young.age = 20 * time.Second
+	at := ago(time.Minute)
+	going := attachment("pvc-1", "node-a", func(a *storagev1.VolumeAttachment) {
+		a.DeletionTimestamp, a.Finalizers = &at, []string{"external-attacher/ebs-csi-aws-com"}
+	})
+	res := diagnoseNode(t, "node-a", []runtime.Object{goodNode("node-a", nil), going}, young)
+	if len(res.Hypotheses) != 0 {
+		t.Errorf("blamed: %+v", res.Hypotheses)
+	}
+	wantShort(t, res, "NOT CHECKED: 1 pod(s) that are too young to judge, 1 volume(s) that are still detaching")
+	gaps := fmt.Sprint(res.EvidenceGaps)
+	for _, want := range []string{"the pods prod/", "are not ready, and made less than 60 seconds ago", "the volumes pvc-1 are still detaching"} {
+		if !strings.Contains(gaps, want) {
+			t.Errorf("no %q in %s", want, gaps)
+		}
+	}
+	if gaps := fmt.Sprint(diagnoseNode(t, "node-a", []runtime.Object{goodNode("node-a", nil)}, healthy("api")).EvidenceGaps); strings.Contains(gaps, "too early") {
+		t.Error(gaps)
+	}
+}
+
+func TestVirtualNodeHasNoOldKubelet(t *testing.T) {
+	for _, change := range []func(*corev1.Node){
+		func(n *corev1.Node) {
+			n.Labels["type"], n.Status.NodeInfo.KubeletVersion = "virtual-kubelet", "v1.20.0"
+		},
+		func(n *corev1.Node) { n.Status.NodeInfo.KubeletVersion = "v1.20.0-vk-azure-aci-1.6.2" },
+	} {
+		if res := diagnoseNode(t, "node-a", []runtime.Object{goodNode("node-a", change)}); len(res.Hypotheses) != 0 {
+			t.Errorf("blamed: %+v", res.Hypotheses)
+		}
+	}
+}
+
 func TestNodeThatCannotBeRead(t *testing.T) {
 	c := nodeCluster([]runtime.Object{goodNode("node-a", nil)}, healthy("api"))
 	refuse(c, func(_, resource, _ string) bool { return resource == "nodes" })

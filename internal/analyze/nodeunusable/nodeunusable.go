@@ -48,12 +48,27 @@ func (a *Analyzer) Hints(obs []model.Observation) []model.EvidenceGap {
 	if target < 0 {
 		return nil
 	}
+	early := tooEarly(obs[target])
 	found, _, _, _ := a.Analyze(context.Background(), &analyze.AnalysisInput{Observations: obs})
 	if len(found) == 0 && !slices.ContainsFunc(obs, analyze.NodeDown) && !slices.ContainsFunc(obs, pressure) {
-		return nil
+		return early
 	}
-	return []model.EvidenceGap{{Category: "host", Expected: "the log of the kubelet and the host",
-		Description: "the log of the kubelet and the host of " + obs[target].Resource.String() + " are not in the API of Kubernetes. On the machine: journalctl -u kubelet"}}
+	return append(early, model.EvidenceGap{Category: "host", Expected: "the log of the kubelet and the host",
+		Description: "the log of the kubelet and the host of " + obs[target].Resource.String() + " are not in the API of Kubernetes. On the machine: journalctl -u kubelet"})
+}
+
+// tooEarly names what is not ready yet and is too young to be called a problem. An
+// answer without it would read as if all was well.
+func tooEarly(o model.Observation) (out []model.EvidenceGap) {
+	if names := analyze.PayloadStrings(o.Payload, "young_pods"); len(names) > 0 {
+		out = append(out, model.EvidenceGap{Category: "too-early", Expected: fmt.Sprintf("%d pod(s) that are too young to judge", len(names)),
+			Description: fmt.Sprintf("too early to judge: the pods %s on the node are not ready, and made less than %d seconds ago. Ask again in a minute", analyze.Short(strings.Join(names, ", "), 200), analyze.StartupGrace)})
+	}
+	if names := analyze.PayloadStrings(o.Payload, "detaching"); len(names) > 0 {
+		out = append(out, model.EvidenceGap{Category: "too-early", Expected: fmt.Sprintf("%d volume(s) that are still detaching", len(names)),
+			Description: fmt.Sprintf("too early to judge: the volumes %s are still detaching from the node. Kubernetes itself waits 6 minutes", analyze.Short(strings.Join(names, ", "), 200))})
+	}
+	return out
 }
 
 func pressure(o model.Observation) bool {
@@ -310,8 +325,17 @@ func Behind(kubelet int) int {
 	return 3
 }
 
+// Virtual reports a node that no kubelet runs, such as the one of Azure Container
+// Instances. Its version counts for itself, and nobody can upgrade it.
+func Virtual(labels map[string]string, version string) bool {
+	return labels["type"] == "virtual-kubelet" || strings.Contains(version, "-vk-")
+}
+
 func version(f *found, o model.Observation) {
 	node, api := text(o.Payload, "kubelet_version"), text(o.Payload, "server_version")
+	if o.Payload["virtual"] == true || Virtual(nil, node) {
+		return
+	}
 	k, ok1 := Minor(node)
 	s, ok2 := Minor(api)
 	if !ok1 || !ok2 || k <= s && s-k <= Behind(k) {

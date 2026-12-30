@@ -253,12 +253,12 @@ func newMCPCmd() *cobra.Command {
 		Use:   "mcp",
 		Short: "Run the MCP server over stdio (Model Context Protocol)",
 		Long: `Runs a minimal MCP server (JSON-RPC 2.0 over stdio) exposing
-read-only tools: investigate, scan, changes, replay, list_incidents,
-read_incident, action_preview. Remediation stays human-gated in the CLI - there is
+read-only tools: investigate, scan, upgrade_check, changes, replay,
+list_incidents, read_incident, action_preview. Remediation stays human-gated in the CLI - there is
 deliberately no apply tool.
 
-It starts without a cluster too. investigate, scan and changes connect when they are
-called and say what is missing if they cannot.`,
+It starts without a cluster too. investigate, scan, upgrade_check and changes connect
+when they are called and say what is missing if they cannot.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			mcp := newMCPServer(kubeconfig, kubeCtx)
 			sc := bufio.NewScanner(os.Stdin)

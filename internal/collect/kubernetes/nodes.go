@@ -48,12 +48,17 @@ func (c *run) collectNode(ctx context.Context, scope *collect.ScopePlan, name st
 	res := model.ResourceRef{Kind: "node", Name: name}
 	pods, podsKnown := c.podsOn(ctx, name)
 	obs := nodeObservations(node, refs[0])
-	obs = append(obs, collect.NewObservation("node.state", refs[0], node.CreationTimestamp.Time, res, c.nodeState(ctx, node, pods, podsKnown), 1.0))
+	state := c.nodeState(ctx, node, pods, podsKnown)
+	volumes, detaching := c.volumesOf(ctx, node, res)
+	if len(detaching) > 0 {
+		state["detaching"] = detaching
+	}
+	obs = append(obs, collect.NewObservation("node.state", refs[0], node.CreationTimestamp.Time, res, state, 1.0))
 	evs, _ := c.eventsFor(ctx, nodeEvents, "Node", name, scope.Window)
 	for _, e := range evs { // a node is in no namespace, its events are
 		obs = append(obs, collect.NewObservation(e.Kind, e.Source, e.Timestamp, res, e.Payload, 1.0))
 	}
-	obs = append(obs, c.volumesOf(ctx, node, res)...)
+	obs = append(obs, volumes...)
 	ctx, cancel := context.WithTimeout(ctx, compareTimeout)
 	defer cancel()
 	if o, ok := c.failingHere(ctx, node, pods, res); ok {
@@ -87,8 +92,16 @@ func ended(p *corev1.Pod) bool {
 func (c *run) nodeState(ctx context.Context, n *corev1.Node, pods []*corev1.Pod, podsKnown bool) map[string]any {
 	info := n.Status.NodeInfo
 	p := map[string]any{"kubelet_version": info.KubeletVersion, "runtime_version": info.ContainerRuntimeVersion, "cordoned": n.Spec.Unschedulable}
-	if v, err := c.client.Discovery().ServerVersion(); err == nil {
+	v, err := c.client.Discovery().ServerVersion()
+	c.unreadFor(err, "the version of the API server", "", "whether the kubelet fits to it", "")
+	if err == nil {
 		p["server_version"] = v.GitVersion
+	}
+	if n.Labels["type"] == "virtual-kubelet" {
+		p["virtual"] = true
+	}
+	if young := c.youngPods(pods); len(young) > 0 {
+		p["young_pods"] = young
 	}
 	if n.Spec.Unschedulable {
 		if by, at := lastSetBy(n.ManagedFields, "f:spec", "f:unschedulable"); by != "" {
@@ -117,6 +130,20 @@ func (c *run) nodeState(ctx context.Context, n *corev1.Node, pods []*corev1.Pod,
 		p["lease_missing"] = true
 	}
 	return p
+}
+
+// youngPods are the ones that failingHere leaves out.
+func (c *run) youngPods(pods []*corev1.Pod) (out []string) {
+	for _, p := range pods {
+		if PodProblem(p) != "" && c.starting(p) {
+			out = append(out, p.Namespace+"/"+p.Name)
+		}
+	}
+	return out
+}
+
+func (c *run) starting(p *corev1.Pod) bool {
+	return c.now.Sub(p.CreationTimestamp.Time) < analyze.StartupGrace*time.Second
 }
 
 // nodeResources compares what the node has, what it offers and what its pods ask
@@ -195,16 +222,16 @@ func lastSetBy(fields []metav1.ManagedFieldsEntry, path ...string) (manager stri
 }
 
 // volumesOf reports the volumes that do not get to the node or away from it, and
-// how many of them each driver still allows.
-func (c *run) volumesOf(ctx context.Context, n *corev1.Node, res model.ResourceRef) []model.Observation {
+// how many of them each driver still allows. detaching has the ones that are on
+// their way, and not for long enough to be a problem.
+func (c *run) volumesOf(ctx context.Context, n *corev1.Node, res model.ResourceRef) (out []model.Observation, detaching []string) {
 	list, err := c.client.StorageV1().VolumeAttachments().List(ctx, metav1.ListOptions{Limit: attachmentCap})
 	c.unread(err, "volumeattachments", "")
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	ref := model.SourceRef{System: "k8s", Query: "list volumeattachments"}
 	perDriver := map[string]int64{}
-	var out []model.Observation
 	for i := range list.Items {
 		a := &list.Items[i]
 		if a.Spec.NodeName != n.Name {
@@ -213,12 +240,14 @@ func (c *run) volumesOf(ctx context.Context, n *corev1.Node, res model.ResourceR
 		perDriver[a.Spec.Attacher]++
 		if p, at := attachmentProblem(a, c.now); p != nil {
 			out = append(out, collect.NewObservation("volume.attachment", ref, at, res, p, 1.0))
+		} else if v := a.Spec.Source.PersistentVolumeName; a.DeletionTimestamp != nil && v != nil {
+			detaching = append(detaching, *v)
 		}
 	}
 	csi, err := c.client.StorageV1().CSINodes().Get(ctx, n.Name, metav1.GetOptions{})
 	c.unread(err, "csinodes", "")
 	if err != nil || list.Continue != "" {
-		return out
+		return out, detaching
 	}
 	for _, d := range csi.Spec.Drivers {
 		if d.Allocatable == nil || d.Allocatable.Count == nil {
@@ -227,7 +256,7 @@ func (c *run) volumesOf(ctx context.Context, n *corev1.Node, res model.ResourceR
 		out = append(out, collect.NewObservation("node.volumes", model.SourceRef{System: "k8s", Query: "GET csinodes/" + n.Name}, time.Time{}, res,
 			map[string]any{"driver": d.Name, "limit": int64(*d.Allocatable.Count), "attached": perDriver[d.Name]}, 1.0))
 	}
-	return out
+	return out, detaching
 }
 
 func attachmentProblem(a *storagev1.VolumeAttachment, now time.Time) (map[string]any, time.Time) {
@@ -261,10 +290,11 @@ func (c *run) failingHere(ctx context.Context, n *corev1.Node, pods []*corev1.Po
 	for _, p := range pods {
 		reason := PodProblem(p)
 		at := WorkloadOf(p)
-		if reason == "" || seen[at] || c.now.Sub(p.CreationTimestamp.Time) < analyze.StartupGrace*time.Second {
+		if reason == "" || seen[at] || c.starting(p) {
 			continue
 		}
 		if namespaces[p.Namespace] = true; len(namespaces) > maxNamespaces {
+			c.capped("pods of other namespaces", "whether they fail only on this node")
 			break
 		}
 		seen[at] = true
@@ -306,6 +336,7 @@ func (c *run) drainOf(ctx context.Context, pods []*corev1.Pod) []model.Observati
 	namespaces := map[string]bool{}
 	for _, p := range pods {
 		if namespaces[p.Namespace] = true; len(namespaces) > maxNamespaces {
+			c.capped("poddisruptionbudgets of other namespaces", "budgets there that hold up the drain")
 			break
 		}
 		for _, o := range c.budgetObservations(ctx, p) {

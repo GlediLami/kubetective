@@ -26,6 +26,15 @@ func (a *Analyzer) Explain(f model.Finding) string { return f.Title + ": " + f.D
 
 func (a *Analyzer) Supports(o model.Observation) bool { return o.Kind == "pdb.blocking" }
 
+// uncounted says why the numbers of a budget mean nothing, by the state of the fact.
+var uncounted = map[string]string{
+	"cannot-count":  "cannot count its pods",
+	"not-yet":       "has not counted its pods since it was made or changed",
+	"no-controller": "counts only pods of a controller, and its pods have none",
+}
+
+func text(o model.Observation, k string) string { s, _ := o.Payload[k].(string); return s }
+
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
 	var findings []model.Finding
 	var hypotheses []model.Hypothesis
@@ -45,12 +54,23 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 
 		c := analyze.NewCase("drain", o.Resource.Name)
 		c.For("budget", fmt.Sprintf("0 evictions allowed: %d of %d pods are healthy and %d must be (%s)", healthy, expected, needed, rule), score.WeightDecisive)
-		c.For("node", fmt.Sprintf("node %s is cordoned, and a pod of the budget still runs there", node), score.WeightStrong)
+		onNode := fmt.Sprintf("node %s is cordoned, and a pod of the budget still runs there", node)
+		c.For("node", onNode, score.WeightStrong)
 		claim := fmt.Sprintf("The drain of node %s cannot finish: PodDisruptionBudget %s allows no eviction (%s, and there are %d pods)", node, o.Resource.Name, rule, expected)
 		if healthy < expected && needed < expected {
 			// With all pods healthy there would be room.
 			c.Against("unhealthy", fmt.Sprintf("%d of %d pods are not healthy, and that is what uses up the budget", expected-healthy, expected), score.WeightCorroborating)
 			claim = fmt.Sprintf("The drain of node %s cannot finish: PodDisruptionBudget %s has no room, because %d of %d pods are not healthy", node, o.Resource.Name, expected-healthy, expected)
+		}
+		if why := uncounted[text(o, "state")]; why != "" {
+			fact := "0 evictions allowed: the budget " + why
+			if m := text(o, "message"); m != "" {
+				fact += ": " + analyze.Short(m, 160)
+			}
+			c = analyze.NewCase("drain", o.Resource.Name)
+			c.For("budget", fact, score.WeightDecisive)
+			c.For("node", onNode, score.WeightStrong)
+			claim = fmt.Sprintf("The drain of node %s cannot finish: PodDisruptionBudget %s allows no eviction, because it %s", node, o.Resource.Name, why)
 		}
 		if broken {
 			c.Against("pods", "pods are broken, and a drain does not break them", score.WeightCorroborating)

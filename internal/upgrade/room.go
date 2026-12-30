@@ -1,14 +1,13 @@
 package upgrade
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -35,8 +34,9 @@ var offText = map[string]string{
 
 // checkRoom asks for every pod whether another node could take it now. The other
 // nodes are the ones that are ready and not cordoned.
-func (c *check) checkRoom() {
-	for _, n := range c.targets {
+func (c *check) checkRoom(ctx context.Context) {
+	c.index = c.newIndex()
+	for i, n := range c.targets {
 		var others []*corev1.Node
 		for _, o := range c.nodes {
 			if o.Name != n.Name && !o.Spec.Unschedulable && readiness(o) == corev1.ConditionTrue {
@@ -59,6 +59,11 @@ func (c *check) checkRoom() {
 		for _, p := range pods {
 			if p.DeletionTimestamp != nil {
 				continue
+			}
+			if ctx.Err() != nil {
+				c.unchecked("the room on the other nodes", "the time ran out",
+					fmt.Sprintf("whether the pods of %d of %d node(s) fit on another one, and budgets that allow too few evictions for those that do not", len(c.targets)-i, len(c.targets)), Blocks)
+				return
 			}
 			why, takes := c.compare(p, others)
 			if len(takes) == 0 {
@@ -101,7 +106,7 @@ func (c *check) keepsOff(p *corev1.Pod, n *corev1.Node) string {
 	if k8scollect.Untolerated(p, n) != "" {
 		return offTaint
 	}
-	want := k8scollect.Requests(p)
+	want := c.index.of(p).requests
 	for name, q := range want {
 		if q.Cmp(n.Status.Allocatable[name]) > 0 {
 			return offSize
@@ -124,48 +129,22 @@ func (c *check) keepsOff(p *corev1.Pod, n *corev1.Node) string {
 // apart reports a host port that is taken, or a required anti-affinity that a pod
 // on the node, or in its zone, breaks.
 func (c *check) apart(p *corev1.Pod, n *corev1.Node) bool {
-	ports := k8scollect.HostPorts(p)
-	for _, o := range c.pods[n.Name] {
-		for port := range k8scollect.HostPorts(o) {
-			if ports[port] {
-				return true
-			}
+	w := c.index.of(p)
+	for port := range w.ports {
+		if c.index.ports[n.Name][port] {
+			return true
 		}
 	}
-	if p.Spec.Affinity == nil || p.Spec.Affinity.PodAntiAffinity == nil {
-		return false
-	}
-	for _, t := range p.Spec.Affinity.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution {
-		zone, ok := n.Labels[t.TopologyKey]
-		if !ok || len(t.MatchLabelKeys)+len(t.MismatchLabelKeys) > 0 {
+	for _, t := range w.apart {
+		zone, ok := n.Labels[t.key]
+		if !ok {
 			continue // nothing that these facts can prove
 		}
-		for _, o := range c.nodes {
-			if o.Labels[t.TopologyKey] == zone && c.runs(o.Name, p, t) {
-				return true
-			}
+		others := t.pods[zone]
+		if home := c.index.nodes[p.Spec.NodeName]; t.itself && home != nil && home.Labels[t.key] == zone {
+			others--
 		}
-	}
-	return false
-}
-
-func (c *check) runs(node string, p *corev1.Pod, t corev1.PodAffinityTerm) bool {
-	sel, err := metav1.LabelSelectorAsSelector(t.LabelSelector)
-	if err != nil {
-		return false
-	}
-	in := map[string]bool{}
-	for _, ns := range t.Namespaces {
-		in[ns] = true
-	}
-	if len(in) == 0 && t.NamespaceSelector == nil {
-		in[p.Namespace] = true
-	}
-	for _, o := range c.pods[node] {
-		if o.UID == p.UID && o.Name == p.Name && o.Namespace == p.Namespace {
-			continue
-		}
-		if in[o.Namespace] && sel.Matches(labels.Set(o.Labels)) {
+		if others > 0 {
 			return true
 		}
 	}
@@ -234,7 +213,7 @@ func (c *check) together(node string, pods []*corev1.Pod, open map[string]*corev
 	for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
 		var need, free resource.Quantity
 		for _, p := range pods {
-			need.Add(k8scollect.Requests(p)[name])
+			need.Add(c.index.of(p).requests[name])
 		}
 		for n := range open {
 			if q := c.free[n][name]; q.Sign() > 0 {

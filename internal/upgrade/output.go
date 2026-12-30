@@ -13,7 +13,8 @@ const maxNames = 5
 // noteHeads is the line for several notes of one kind. Notes are many, and a
 // reader needs the first two levels.
 var noteHeads = map[string]string{
-	"single-replica":      "workload(s) with one pod and no budget are down while it moves",
+	"single-replica":      "workload(s) with one pod that no budget holds are down while it moves",
+	"no-budget":           "workload(s) with several pods and no budget can be down at once, because nothing waits until a moved pod is ready",
 	"empty-dir":           "workload(s) lose the content of an emptyDir",
 	"host-path-read":      "workload(s) read files of their node",
 	"long-termination":    "workload(s) may take more than 10 minutes to end",
@@ -70,14 +71,19 @@ func (r *Result) head() string {
 	return s
 }
 
+// verdict never says that nothing is wrong when something that matters was not read.
 func (r *Result) verdict() string {
+	worst, say := Hurts, "nothing was found that stops a drain or hurts"
 	switch {
 	case r.Counts.Blocks > 0:
 		return fmt.Sprintf("%d thing(s) will stop a drain, and %d more will hurt", r.Counts.Blocks, r.Counts.Hurts)
 	case r.Counts.Hurts > 0:
-		return fmt.Sprintf("nothing was found that stops a drain, and %d thing(s) will hurt", r.Counts.Hurts)
+		worst, say = Blocks, fmt.Sprintf("nothing was found that stops a drain, and %d thing(s) will hurt", r.Counts.Hurts)
 	}
-	return "nothing was found that stops a drain or hurts"
+	if blind := r.Blind(worst); len(blind) > 0 {
+		return say + ", but this answer is not complete. Not checked: " + strings.Join(blind, ", ")
+	}
+	return say
 }
 
 const assumes = "one node is drained at a time, and it is back before the next one"

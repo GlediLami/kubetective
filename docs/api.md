@@ -93,10 +93,10 @@ explains [what it finds](guide.md#before-an-upgrade).
 | `not_covered` | What this check never looks at |
 
 `kind` is a stable name: `budget-never`, `budget-full`, `budget-broken`, `budget-cannot-count`,
-`budget-twice`, `budget-runs-out`, `pod-does-not-end`, `node-not-ready`, `no-controller`, `host-path`,
+`budget-not-counted`, `budget-twice`, `budget-runs-out`, `pod-does-not-end`, `node-not-ready`, `no-controller`, `host-path`,
 `host-path-read`, `local-volume`, `no-other-node`, `not-enough-room`, `only-node`, `long-termination`,
-`webhook-one-node`, `volume-stuck`, `volumes-move`, `kubelet-too-old`, `node-cordoned`,
-`single-replica`, `empty-dir`, `pod-finalizer`, `deprecated-api` and `deprecated-api-hint`.
+`webhook-down`, `webhook-one-node`, `volume-stuck`, `volumes-move`, `kubelet-too-old`, `node-cordoned`,
+`single-replica`, `all-on-one-node`, `no-budget`, `empty-dir`, `pod-finalizer`, `deprecated-api` and `deprecated-api-hint`.
 
 A node that does not exist or a selector that is not valid is a 400.
 

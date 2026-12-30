@@ -182,6 +182,7 @@ func TestWhatADrainRunsInto(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := run(t, Options{}, tc.objs...)
+			inTheGuide(t, guide(t), res)
 			f := find(res, tc.kind)
 			if f == nil {
 				t.Fatalf("no %s in %+v", tc.kind, res.Findings)
@@ -214,7 +215,7 @@ func TestNothingToSay(t *testing.T) {
 	res := run(t, Options{}, node("node-a"), node("node-b"), node("node-c"),
 		pod("web", "aaaaa", "node-a", apart), pod("web", "bbbbb", "node-b", apart), budget("web", 1, 2, 2, 1),
 		pod("ci", "aaaaa", "node-a", withVolume(corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/run/x", Type: &socket}}, false)), pod("ci", "bbbbb", "node-b"),
-		pod("guard", "aaaaa", "node-a"), pod("guard", "bbbbb", "node-b"), service("guard"), hook("guard", "prod"),
+		budget("ci", 1, 2, 2, 1), pod("guard", "aaaaa", "node-a"), pod("guard", "bbbbb", "node-b"), budget("guard", 1, 2, 2, 1), service("guard"), hook("guard", "prod"),
 		agent, static, done, job, going)
 	if len(res.Findings) != 0 {
 		t.Errorf("got %+v", res.Findings)
@@ -393,16 +394,31 @@ func TestKindsAreDocumented(t *testing.T) {
 		return string(b)
 	}
 	kinds := map[string]bool{}
-	for _, m := range regexp.MustCompile(`Kind(?:: |, f\.(?:Text|Level) = )"([a-z]+(?:-[a-z]+)+)"`).FindAllStringSubmatch(read("findings.go")+read("room.go")+read("apis.go"), -1) {
+	for _, m := range regexp.MustCompile(`Kind(?:: |, f\.(?:Text|Level) = )"([a-z]+(?:-[a-z]+)+)"`).FindAllStringSubmatch(read("findings.go")+read("webhooks.go")+read("room.go")+read("apis.go"), -1) {
 		kinds[m[1]] = true
 	}
-	if len(kinds) != 26 {
+	if len(kinds) != 30 {
 		t.Fatalf("%d kinds: %v", len(kinds), kinds)
 	}
 	openapi, api := read("../../docs/openapi.yaml"), read("../../docs/api.md")
 	for k := range kinds {
 		if !regexp.MustCompile(`[\[ ]`+k+`[,\]]`).MatchString(openapi) || !strings.Contains(api, "`"+k+"`") {
 			t.Errorf("%s is not in the API docs", k)
+		}
+		if !strings.Contains(read("../../docs/guide.md"), "| `"+k+"` | ") {
+			t.Errorf("%s is not in the table of the guide", k)
+		}
+	}
+}
+
+// inTheGuide compares a finding with the table of the guide, so that the two cannot
+// drift apart.
+func inTheGuide(t *testing.T, guide string, r *Result) {
+	t.Helper()
+	for _, f := range r.Findings {
+		m := regexp.MustCompile("\\| `" + f.Kind + "` \\| ([a-z, ]+) \\|").FindStringSubmatch(guide)
+		if m == nil || !strings.Contains(m[1], string(f.Level)) {
+			t.Errorf("%s has level %s, and the guide says %q", f.Kind, f.Level, m)
 		}
 	}
 }

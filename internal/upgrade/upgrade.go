@@ -49,6 +49,14 @@ type Finding struct {
 	Who    *model.Who        `json:"who"`
 	Next   string            `json:"next"`
 	Check  string            `json:"check,omitempty"`
+
+	// part keeps findings of one kind and object apart, such as two Services of
+	// one webhook configuration.
+	part string
+	// names are what the pods of one finding do not share, such as their volumes, and
+	// say writes the text and the command with all of them.
+	names []string
+	say   func(names []string) (text, check string)
 }
 
 // Gap is something that could not be read.
@@ -83,6 +91,7 @@ type Counts struct {
 var NotCovered = []string{
 	"pod affinity and topology spread constraints",
 	"whether a cluster autoscaler adds a node",
+	"webhooks that call a URL or a Service without a selector",
 	"what your provider does when a drain takes too long",
 	"manifests in Git or Helm that name an old API version",
 	"custom resources and their operators",
@@ -112,9 +121,12 @@ type check struct {
 	pods       map[string][]*corev1.Pod // by node, without the finished ones
 	all        []*corev1.Pod
 	budgets    []*policyv1.PodDisruptionBudget
+	counted    bool // the budgets could be read
+	selecting  map[*corev1.Pod][]*policyv1.PodDisruptionBudget
 	volumes    map[string]*corev1.PersistentVolume // by namespace/claim
-	namespaces map[string]*corev1.Namespace        // read so far, nil when that failed
+	namespaces *namespaces
 	free       map[string]corev1.ResourceList
+	index      *index
 	stuck      map[string][]*corev1.Pod // pods that fit on no other node, by node
 	found      map[string]*Finding
 }
@@ -138,18 +150,26 @@ func Run(ctx context.Context, client kubernetes.Interface, opt Options) (*Result
 	c.readRest(ctx)
 	c.checkNodes(ctx)
 	c.checkPods()
-	c.checkRoom()
-	c.checkBudgets()
+	c.checkReplicas()
 	c.checkWebhooks(ctx)
 	c.checkAPIs(ctx)
+	c.checkRoom(ctx) // last of what takes time, so that a deadline cuts only this
+	c.checkBudgets()
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return nil, ctx.Err()
+	}
 	c.finish()
 	return c.res, nil
 }
 
 func (c *check) versions() error {
-	if v, err := c.client.Discovery().ServerVersion(); err == nil {
+	v, err := c.client.Discovery().ServerVersion()
+	if err == nil {
 		c.res.ServerVersion = v.GitVersion
 		c.server, _ = nodeunusable.Minor(v.GitVersion)
+	}
+	if c.server == 0 && c.To == "" {
+		c.unchecked("the version of the API server", whyNot(err), "nodes whose kubelet is too old", Hurts)
 	}
 	if c.To == "" {
 		if c.server > 0 {
@@ -254,20 +274,26 @@ func (c *check) readPods(ctx context.Context) error {
 }
 
 func (c *check) gap(resource, missing string, level Level, err error) {
-	if err == nil {
-		return
+	if err != nil {
+		c.unchecked(resource, whyNot(err), missing, level)
 	}
-	reason := "it could not be read"
-	if apierrors.IsForbidden(err) {
-		reason = "no permission"
-	}
+}
+
+func (c *check) unchecked(resource, reason, missing string, level Level) {
 	c.res.Unchecked = append(c.res.Unchecked, Gap{Resource: resource, Reason: reason, Missing: missing, level: level})
+}
+
+func whyNot(err error) string {
+	if apierrors.IsForbidden(err) {
+		return "no permission"
+	}
+	return "it could not be read"
 }
 
 func (c *check) readRest(ctx context.Context) {
 	budgets, err := c.client.PolicyV1().PodDisruptionBudgets("").List(ctx, metav1.ListOptions{})
 	c.gap("poddisruptionbudgets", "budgets that stop the drain", Blocks, err)
-	if err == nil {
+	if c.counted = err == nil; c.counted {
 		for i := range budgets.Items {
 			c.budgets = append(c.budgets, &budgets.Items[i])
 		}
@@ -302,13 +328,24 @@ func stays(p *corev1.Pod) bool {
 	return slices.ContainsFunc(p.OwnerReferences, func(o metav1.OwnerReference) bool { return o.Kind == "DaemonSet" || o.Kind == "Node" })
 }
 
-// add keeps one finding per kind and object, and collects its nodes and pods.
+// add keeps one finding per kind and object, and collects its nodes, pods and
+// names. The worst of its pods decides what it says.
 func (c *check) add(f Finding, node string, pod *corev1.Pod) {
-	k := f.Kind + "/" + f.Target.String()
+	k := f.Kind + "/" + f.Target.String() + "/" + f.part
 	have := c.found[k]
 	if have == nil {
 		have = &f
 		c.found[k] = have
+	} else {
+		for _, n := range f.names {
+			if !slices.Contains(have.names, n) {
+				have.names = append(have.names, n)
+			}
+		}
+		if rank[f.Level] > rank[have.Level] {
+			f.Nodes, f.Pods, f.names = have.Nodes, have.Pods, have.names
+			*have = f
+		}
 	}
 	if node != "" && !slices.Contains(have.Nodes, node) {
 		have.Nodes = append(have.Nodes, node)
@@ -324,6 +361,10 @@ func (c *check) finish() {
 	for _, f := range c.found {
 		sort.Strings(f.Nodes)
 		sort.Strings(f.Pods)
+		if f.say != nil {
+			sort.Strings(f.names)
+			f.Text, f.Check = f.say(f.names)
+		}
 		c.res.Findings = append(c.res.Findings, *f)
 		switch f.Level {
 		case Blocks:
@@ -342,7 +383,10 @@ func (c *check) finish() {
 		if a.Kind != b.Kind {
 			return a.Kind < b.Kind
 		}
-		return a.Target.String() < b.Target.String()
+		if x, y := a.Target.String(), b.Target.String(); x != y {
+			return x < y
+		}
+		return a.part < b.part
 	})
 }
 

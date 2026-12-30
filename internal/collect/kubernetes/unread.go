@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -40,6 +41,11 @@ func (c *run) unread(err error, resource, ns string) {
 
 func (c *run) unreadFor(err error, resource, ns, lost, need string) {
 	c.blind.note(err, resource, ns, lost, need)
+}
+
+// capped notes what was left out, because a node can have pods of many namespaces.
+func (c *run) capped(resource, lost string) {
+	c.blind = append(c.blind, blindSpot{resource: resource, lost: lost, reason: fmt.Sprintf("only %d namespaces of a node are read", maxNamespaces)})
 }
 
 // Note adds a read that failed, with what the Reads list says about its kind.
