@@ -322,11 +322,15 @@ resources and reports the ones that have been not ready for more than 10 minutes
 
 | Status | Condition types |
 |---|---|
-| A problem when `False` | `Ready`, `Available`, `Healthy`, `Synced`, `Reconciled`, `ResourcesApplied`, `ResourcesHealthy`, `AllMembersReady`, `BackupReady` |
-| A problem when `True` | `Degraded`, `Failed`, `Stalled`, `Failure`, `NotReady` |
+| A problem when `False` | `Ready`, `Available`, `Healthy`, `Synced`, `Reconciled`, `ResourcesApplied`, `ResourcesHealthy`, `AllMembersReady`, `BackupReady`, and `ReconcileSuccess`, `ClusterAvailable` and `AllReplicasReady` of RabbitMQ |
+| A problem when `True` | `Error`, `Failed`, `Failure`, `Degraded`, `Stalled`, and every type that ends with one of these words, such as `ReconcileError`. Also `NotReady` and `InvalidSpec` |
+
+Capital and small letters are the same, so `error` of Percona counts. Percona keeps the conditions of
+earlier states at `True`. Only the one that `status.state` names counts there.
 
 Everything else is left alone, because `False` is often the good answer, such as for
-`Progressing`. `Unknown` is no problem either. You can
+`Progressing`. A type that names a phase, such as `initializing`, or that turns the meaning around,
+such as `NoError`, is no problem. `Unknown` is no problem either. You can
 [change the list](configuration.md#custom-resources-in-a-scan).
 
 Some operators write no such condition, only a word in `status.phase`, `state`, `status`, `health`

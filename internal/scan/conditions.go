@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,8 +31,14 @@ import (
 //	BackupReady       Gardener etcd-druid
 //	Degraded          OpenShift
 //	Failed, Stalled   kstatus and Flux
-//	Failure           Rook
+//	Failure           Rook, KubeVirt
 //	NotReady          Strimzi
+//	Error             Percona, which writes its types in small letters
+//	InvalidSpec       Argo Rollouts
+//	ReconcileSuccess, ClusterAvailable, AllReplicasReady   RabbitMQ
+//
+// A type whose last word names a fault counts too, such as ReplicaFailure of Argo
+// Rollouts or ReconcileError of the Operator SDK.
 //
 // Unknown is never a fault: the conventions say that it means no answer yet.
 // Everything else is left alone. Progressing, Active, Paused, Upgradeable,
@@ -41,13 +48,39 @@ import (
 var badStatus = map[string]string{
 	"synced": "False", "reconciled": "False", "resourcesapplied": "False",
 	"degraded": "True", "failed": "True", "stalled": "True", "failure": "True", "notready": "True",
+	"error": "True", "errored": "True", "invalidspec": "True", "reconcilesuccess": "False",
 	"resourceshealthy": "False", "allmembersready": "False", "backupready": "False",
+	"allreplicasready": "False", "clusteravailable": "False",
 	"ready": "False", "healthy": "False", "available": "False",
 }
 
 // conditionOrder puts the types first that say why, and Ready behind them.
-var conditionOrder = []string{"synced", "reconciled", "resourcesapplied", "degraded", "failed", "stalled", "failure", "notready",
-	"resourceshealthy", "allmembersready", "backupready", "ready", "healthy", "available"}
+var conditionOrder = []string{"error", "errored", "invalidspec", "reconcilesuccess", "synced", "reconciled", "resourcesapplied", "degraded", "failed", "stalled", "failure", "notready",
+	"resourceshealthy", "allmembersready", "allreplicasready", "backupready", "ready", "healthy", "available", "clusteravailable"}
+
+// faultWords end the name of a type that says what went wrong.
+var faultWords = map[string]bool{"failed": true, "error": true, "errored": true, "failure": true, "degraded": true, "stalled": true}
+
+// namesFault reports a type such as ReconcileError. NoError and TolerateFailure say
+// something else.
+func namesFault(typ string) bool {
+	words := wordsOf(typ)
+	return len(words) > 0 && !slices.ContainsFunc(words, func(w string) bool { return passedWords[w] }) && faultWords[words[len(words)-1]]
+}
+
+// pastState reports a condition that is an entry in a list of earlier states. Percona
+// adds one for each state, such as error and then ready, and never sets the old ones
+// to False. Only the one that status.state names is about now.
+func pastState(u *unstructured.Unstructured, list []any, typ string) bool {
+	if typ == "" || typ != strings.ToLower(typ) {
+		return false
+	}
+	state, _, _ := unstructured.NestedString(u.Object, "status", "state")
+	if state == "" || typ == state {
+		return false
+	}
+	return slices.ContainsFunc(list, func(x any) bool { m, _ := x.(map[string]any); return m["type"] == state })
+}
 
 // pausedWhen are condition types that say that an operator was told to wait.
 var pausedWhen = map[string]bool{"paused": true, "suspended": true, "reconciliationpaused": true, "hibernated": true}
@@ -80,7 +113,7 @@ var (
 
 // upTypes are the conditions that are bad on everything that does not run. The
 // others can still say something about an object that is off.
-var upTypes = map[string]bool{"ready": true, "notready": true, "healthy": true, "available": true, "degraded": true, "resourceshealthy": true, "allmembersready": true}
+var upTypes = map[string]bool{"ready": true, "notready": true, "healthy": true, "available": true, "degraded": true, "resourceshealthy": true, "allmembersready": true, "allreplicasready": true, "clusteravailable": true}
 
 const (
 	// DefaultGrace is how long an object may be not ready.
@@ -129,6 +162,9 @@ func (c Conditions) ignores(plural, group string) bool {
 // bad returns the status of a type that is a problem for a kind, or "".
 func (c Conditions) bad(kind, typ string) string {
 	out := badStatus[strings.ToLower(typ)]
+	if out == "" && namesFault(typ) {
+		out = "True"
+	}
 	for _, key := range []string{typ, kind + "/" + typ} { // the one for the kind wins
 		for k, v := range c.Bad {
 			if strings.EqualFold(k, key) {
@@ -171,13 +207,16 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 	}
 	list, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
 	found, early := map[string]fault{}, map[string]fault{}
-	var custom []string
+	var custom, faults []string
 	verdict, off := silent, switchedOff(u)
 	for _, x := range list {
 		m, _ := x.(map[string]any)
 		str := func(k string) string { s, _ := m[k].(string); return s }
 		typ, status := str("type"), str("status")
 		key := strings.ToLower(typ)
+		if pastState(u, list, typ) {
+			continue
+		}
 		if strings.EqualFold(status, "True") && (pausedWhen[key] || doneWhen[key]) {
 			return silent, fault{}
 		}
@@ -214,16 +253,21 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 		} else {
 			found[key] = f
 		}
-		if badStatus[key] == "" {
+		switch {
+		case badStatus[key] != "":
+		case namesFault(typ):
+			faults = append(faults, key)
+		default:
 			custom = append(custom, key)
 		}
 	}
-	for _, key := range append(conditionOrder, custom...) {
+	order := slices.Concat(faults, conditionOrder, custom)
+	for _, key := range order {
 		if f, ok := found[key]; ok {
 			return bad, f
 		}
 	}
-	for _, key := range append(conditionOrder, custom...) {
+	for _, key := range order {
 		if f, ok := early[key]; ok {
 			return young, f
 		}
