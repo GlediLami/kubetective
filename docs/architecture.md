@@ -21,6 +21,10 @@ kubectl investigate deployment/checkout
 1. **Collect.** Observations are normalized facts (`pod.state`, `container.waiting`,
    `event.recorded`, `git.commit`, ...). Nothing raw (log lines, secrets,
    annotations) crosses this boundary.
+   The GitOps collector runs after the Kubernetes collector and uses its owner chain. It
+   keeps a Flux or Argo CD object only with evidence that the object manages the target.
+   The record says which evidence (`match`) and which workloads. The rules are in
+   `internal/collect/gitops/match.go` and in the [guide](guide.md#flux-and-argo-cd).
 2. **Build.** The timeline anchors every observation in time. The evidence graph
    links resources (owns, runs-on, changed-before). The change detector answers
    "what changed?".

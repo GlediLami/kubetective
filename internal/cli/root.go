@@ -310,7 +310,7 @@ func buildLiveCollectors(kubeconfig, context, prometheusURL, gitRepo, lokiURL st
 		collectors = append(collectors, gitcollect.New(gitRepo))
 	}
 	if derr == nil {
-		collectors = append(collectors, gitopscollect.New(dyn))
+		collectors = append(collectors, gitopscollect.New(dyn).WithDiscovery(client.Discovery()))
 	}
 	return collectors, client, clusterID, nil
 }

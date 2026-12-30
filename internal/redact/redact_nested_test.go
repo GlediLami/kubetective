@@ -88,3 +88,21 @@ func TestRedactRewritesNestedPayloads(t *testing.T) {
 		t.Errorf("condition message lost its meaning: %q", msg)
 	}
 }
+
+// The app of a GitOps tool names the workloads it manages. The names go, and the
+// link between the two stays.
+func TestRedactKeepsWhatAnAppManages(t *testing.T) {
+	inc := &model.Incident{Observations: []model.Observation{
+		{ID: "o1", Kind: "deployment.state", Resource: model.ResourceRef{Kind: "deployment", Namespace: "acme-prod", Name: "ui"}},
+		{ID: "o2", Kind: "gitops.state", Resource: model.ResourceRef{Kind: "application", Namespace: "acme-prod", Name: "shop"},
+			Payload: map[string]any{"match": "status.resources", "workloads": []any{"ui"}}},
+	}}
+	out, _ := New(Options{}).Incident(inc)
+	app := out.Observations[1]
+	if got := app.Payload["workloads"].([]any)[0]; got == "ui" || got != out.Observations[0].Resource.Name {
+		t.Errorf("workloads = %v, the deployment is %s", got, out.Observations[0].Resource.Name)
+	}
+	if app.Payload["match"] != "status.resources" {
+		t.Errorf("match = %v", app.Payload["match"])
+	}
+}

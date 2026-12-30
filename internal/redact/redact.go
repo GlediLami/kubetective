@@ -402,6 +402,7 @@ var identityKeys = map[string]string{
 	"operator":         "workload",
 	"link":             "workload",
 	"cr_name":          "workload",
+	"workloads":        "workload",
 }
 
 // structuralKeys carry engine semantics ("OOMKilled", "Running", "MemoryPressure").

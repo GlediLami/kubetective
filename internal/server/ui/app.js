@@ -103,6 +103,7 @@ function say(o) {
   switch (o.kind) {
     case "git.commit": return `Commit ${p.sha}: ${(p.message || "").split("\n")[0]}`;
     case "gitops.state": return `${p.controller || "GitOps"} reports ${[p.health, p.sync, p.condition].filter(Boolean).join(", ") || "its state"}`;
+    case "gitops.unread": return `${p.refused ? "May" : "Could"} not read ${p.what}`;
     case "container.terminated": return `${p.container} ended: ${p.reason || "no reason"}, exit code ${p.exit_code}`;
     case "container.waiting": return `${p.container} waits: ${p.reason || "no reason"}${p.last_reason ? `, last ended with ${p.last_reason}` : ""}`;
     case "container.running": return `${p.container} runs${p.ready === false ? ", not ready" : ""}${p.restarts ? `, ${count(p.restarts, "restart")}` : ""}`;
@@ -138,7 +139,7 @@ const CHANGES = new Set(["git.commit", "gitops.state", "deployment.state"]);
 const BAD_EVENTS = /^(Unhealthy|BackOff|Failed|OOMKilling|Evicted|FailedMount|FailedScheduling|FailedBinding|FailedCreatePodSandBox|FailedToCreatePodSandBox)$/;
 function roleOf(o) {
   const p = o.payload || {};
-  if (o.kind === "gitops.state") return p.health === "Degraded" || p.health === "Missing" ? "broke" : "changed";
+  if (o.kind === "gitops.state") return !p.context && (p.health === "Degraded" || p.health === "Missing") ? "broke" : "changed";
   if (CHANGES.has(o.kind)) return "changed";
   switch (o.kind) {
     case "container.terminated": return p.reason === "Completed" ? "" : "broke";

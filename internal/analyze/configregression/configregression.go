@@ -11,6 +11,7 @@ package configregression
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,7 +80,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		case "git.commit":
 			all[key] = append(all[key], o)
 		case "gitops.state":
-			gitops[key] = o
+			// An app that only manages a Service or ConfigMap next to the
+			// workload is context. Its trouble is about something else.
+			if o.Payload["context"] != true {
+				gitops[key] = o
+			}
 		case "deployment.state":
 			if cur, ok := changes[key]; !ok || o.Timestamp.After(cur.Timestamp) {
 				changes[key] = o
@@ -114,11 +119,22 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	// a gitops object "checkout-app" relates to the change on "checkout".
 	var changedResources []model.ResourceRef
 	for _, o := range in.Observations {
-		if o.Kind == "deployment.state" {
+		if o.Kind == "deployment.state" && o.Payload["context"] != true {
 			changedResources = append(changedResources, o.Resource)
 		}
 	}
 	hasRelatedChange := func(r model.ResourceRef) bool {
+		// The collector says what the object manages. Records from before v1.6.1
+		// do not, so there the names have to do.
+		if g := gitops[r.String()]; g.Payload["match"] != nil {
+			managed := analyze.PayloadStrings(g.Payload, "workloads")
+			for _, c := range changedResources {
+				if slices.Contains(managed, c.Name) {
+					return true
+				}
+			}
+			return false
+		}
 		for _, c := range changedResources {
 			if c.Namespace != r.Namespace {
 				continue

@@ -362,6 +362,17 @@ func podObjectRefs(pod *corev1.Pod) []objectRef {
 	return out
 }
 
+// ConfigMapsOf lists the ConfigMaps a pod cannot start without.
+func ConfigMapsOf(spec corev1.PodSpec) []string {
+	var out []string
+	for _, r := range podObjectRefs(&corev1.Pod{Spec: spec}) {
+		if r.kind == "ConfigMap" {
+			out = append(out, r.name)
+		}
+	}
+	return out
+}
+
 // podCalls reports whether a pod uses name as a host.
 func podCalls(pod *corev1.Pod, name string) bool {
 	hit := false

@@ -155,6 +155,11 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			break // the same for every pod
 		}
 	}
+	for _, o := range observations {
+		if o.Kind == "gitops.unread" {
+			res.EvidenceGaps = append(res.EvidenceGaps, gitopsGap(o))
+		}
+	}
 	if top := score.Top(hypotheses); top == nil {
 		// Nothing matched. If something is visibly broken, say that the cause
 		// is unknown. Naming a cause the evidence does not support is worse
@@ -178,6 +183,16 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		res.Recommendations = recommend.ForTop(top, req.Target)
 	}
 	return res, nil
+}
+
+func gitopsGap(o model.Observation) model.EvidenceGap {
+	what, _ := o.Payload["what"].(string)
+	msg, _ := o.Payload["message"].(string)
+	text := "may not read " + what
+	if refused, _ := o.Payload["refused"].(bool); !refused {
+		text = "could not read " + what + " (" + msg + ")"
+	}
+	return model.EvidenceGap{Category: "gitops-unread", Description: text + ", so a GitOps change behind this could be missed"}
 }
 
 // clusterUnread reports whether a collector failed and no pod was seen.
