@@ -35,7 +35,7 @@ var (
 )
 
 func (a *Analyzer) Supports(o model.Observation) bool {
-	return (o.Kind == "pod.state" || o.Kind == "event.recorded") && o.Payload["reason"] == "Evicted"
+	return (o.Kind == "pod.state" || o.Kind == "event.recorded" || o.Kind == "pods.lost") && o.Payload["reason"] == "Evicted"
 }
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
@@ -52,7 +52,10 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	type group struct {
 		first model.ResourceRef
 		pods  map[string]bool
+		lost  int // pods that are gone
 		msg   string
+		claim string         // of msg
+		said  map[string]int // how often each claim fits
 		last  model.Observation
 	}
 	groups := map[string]*group{}
@@ -63,18 +66,30 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		pod := o.Resource.String()
 		key := owner[pod]
+		if o.Kind == "pods.lost" {
+			key = o.Resource.Namespace + "/" + o.Resource.Name
+		}
 		if key == "" {
 			key = pod
 		}
 		g := groups[key]
 		if g == nil {
-			g = &group{first: o.Resource, pods: map[string]bool{}}
+			g = &group{first: o.Resource, pods: map[string]bool{}, said: map[string]int{}}
 			groups[key] = g
 			order = append(order, key)
 		}
-		g.pods[pod] = true
+		if l, ok := analyze.LostPods(o); ok {
+			g.lost = l.N
+		} else {
+			g.pods[pod] = true
+		}
 		if m, _ := o.Payload["message"].(string); strings.TrimSpace(m) != "" {
-			g.msg = strings.TrimSpace(m)
+			m = strings.TrimSpace(m)
+			claim, _, _ := explain(m)
+			// The pods of a loop can end in more than one way. The most common one counts.
+			if g.said[claim]++; g.said[claim] >= g.said[g.claim] {
+				g.msg, g.claim = m, claim
+			}
 		}
 		if o.Timestamp.After(g.last.Timestamp) {
 			g.last = o
@@ -95,8 +110,8 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		} else {
 			c.Missing("limit")
 		}
-		if len(g.pods) > 1 {
-			c.For("repeats", fmt.Sprintf("%d pods of this workload evicted", len(g.pods)), score.WeightContextual)
+		if n := max(len(g.pods), g.lost); n > 1 {
+			c.For("repeats", fmt.Sprintf("%d pods of this workload evicted", n), score.WeightContextual)
 		}
 		hypotheses = append(hypotheses, c.Hypothesis(claim, cat))
 		evidence = append(evidence, c.Evidence()...)
@@ -119,7 +134,15 @@ func explain(msg string) (claim string, cat model.HypothesisCategory, named bool
 		return fmt.Sprintf("Storage limit exceeded: the pod wrote more than %s to emptyDir volume %q and was evicted", g[2], g[1]), model.CatStorage, true
 	}
 	if g := nodeLowRE.FindStringSubmatch(msg); g != nil {
-		return fmt.Sprintf("Node ran out of %s and evicted the pod", g[1]), model.CatNode, true
+		claim := fmt.Sprintf("Node ran out of %s and evicted the pod", g[1])
+		quote, big := analyze.BigConsumer(msg)
+		if big {
+			claim += ", which used much more than it asked for"
+		}
+		if quote != "" {
+			claim += fmt.Sprintf(". The kubelet says: %q", quote)
+		}
+		return claim, model.CatNode, true
 	}
 	if ephemeralRE.MatchString(msg) {
 		return "Storage limit exceeded: the pod used more ephemeral storage than its limit and was evicted", model.CatStorage, true

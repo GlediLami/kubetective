@@ -69,6 +69,7 @@ if the fact is only a hint.
 | `event.recorded` | `reason`, `message`, `type`, `count` |
 | `node.condition` | `type`, `status`, `reason`, `message` |
 | `pod.state` | `phase`, `reason`, `message`, `node`, `restarts` |
+| `pods.lost` | `count`, `span_seconds`, `last_seconds`, `reason`, `message` of a StatefulSet or DaemonSet whose pods fail one after the other |
 | `pvc.state` | `phase`, `requested`, `provisioner`, `provisioner_workload`, `provisioner_problem` |
 | `cronjob.state` | `concurrency_policy`, `active_job`, `active_seconds`, `skipped`, `replaced` |
 | `dns.state` | `ready`, `total`, `failing_pod`, `failing_reason` |

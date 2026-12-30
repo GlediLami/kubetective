@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
+
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // A workload without a readiness probe counts as ready as soon as its new pod runs,
@@ -17,42 +20,54 @@ const (
 	repeatLast  = 10 * time.Minute
 )
 
-// KeepsFailing takes how long ago each pod of a workload failed for a reason of its
-// own, and reports whether that goes on. n is how many count.
-func KeepsFailing(ago []time.Duration) (n int, last time.Duration, yes bool) {
-	last = repeatSpan
+// Loss is a workload that loses one pod after the other.
+type Loss struct {
+	N    int
+	Last time.Duration // since the last one
+	Span time.Duration // the time that N is about
+	// Slow is one that loses a pod now and then, for hours or days. It is up most of
+	// the time, so it is a warning.
+	Slow bool
+}
+
+// KeepsFailing takes how long ago each pod of a workload failed, and reports whether
+// that goes on.
+func KeepsFailing(ago []time.Duration) (Loss, bool) {
+	if len(ago) == 0 {
+		return Loss{}, false
+	}
+	l := Loss{Last: max(slices.Min(ago), 0), Span: repeatSpan}
 	for _, d := range ago {
-		if FailedLately(d) {
-			n, last = n+1, min(last, max(d, 0))
+		if l.Counts(d) {
+			l.N++
 		}
 	}
-	return n, last, n >= repeatCount && last <= repeatLast
-}
-
-// FailedLately reports a failure that counts for KeepsFailing.
-func FailedLately(ago time.Duration) bool { return ago <= repeatSpan }
-
-// KeepsFailingText is the sentence behind the cause.
-func KeepsFailingText(workload string, n int, last time.Duration) string {
-	when := "less than a minute"
-	if last >= time.Minute {
-		when = Age(last)
+	if l.N >= repeatCount && l.Last <= repeatLast {
+		return l, true
 	}
-	return fmt.Sprintf("%d pods of %s failed like this in the last %d minutes, the last one %s ago. All replicas are ready for now, and the next pod can fail the same way", n, workload, int(repeatSpan.Minutes()), when)
+	// The same rule as for a container that restarts again and again.
+	n, first := int64(len(ago)), slices.Max(ago)
+	l = Loss{N: len(ago), Last: l.Last, Span: first, Slow: true}
+	return l, often(n, first) && l.Last <= 2*first/time.Duration(n)
 }
 
-var (
-	// "Usage of EmptyDir volume "tmp" exceeds the limit "10Mi".", "Container app
-	// exceeded its local ephemeral storage limit "1Gi"." and "Pod ephemeral local
-	// storage usage exceeds the total limit of containers 10Mi.".
-	ownLimitRE = regexp.MustCompile(`(?i)usage of emptydir volume .* exceeds the limit|ephemeral (?:local )?storage .*limit`)
-	nodesRE    = regexp.MustCompile(`(?i)node was low on resource|node had condition`)
-)
+// Counts reports whether a failure is one of the N.
+func (l Loss) Counts(ago time.Duration) bool { return ago <= l.Span }
 
-// EvictedByOwnLimit reports an eviction that the pod caused itself. Pressure on the
-// node is the story of the node.
-func EvictedByOwnLimit(reason, message string) bool {
-	return reason == "Evicted" && ownLimitRE.MatchString(message) && !nodesRE.MatchString(message)
+// likeThis marks a cause that describes the loss of many pods.
+const likeThis = " failed like this in the last "
+
+// Text is the sentence behind the cause. ready says that the workload is up now.
+func (l Loss) Text(workload string, ready bool) string {
+	when := "less than a minute"
+	if l.Last >= time.Minute {
+		when = Age(l.Last)
+	}
+	s := fmt.Sprintf("%d pods of %s%s%s, the last one %s ago", l.N, workload, likeThis, Age(l.Span), when)
+	if ready {
+		s += ". All replicas are ready for now, and the next pod can fail the same way"
+	}
+	return s
 }
 
 // CurrentRevision keeps the failures of a version that still runs. After a rollout those
@@ -60,3 +75,89 @@ func EvictedByOwnLimit(reason, message string) bool {
 func CurrentRevision(revision string, running []string) bool {
 	return revision == "" || len(running) == 0 || slices.Contains(running, revision)
 }
+
+// Try is a failed pod of a Job.
+type Try struct{ Ago, Ran time.Duration }
+
+// Tries are the pods of a Job that has tries left.
+type Tries struct {
+	Failed    []Try
+	Succeeded []time.Duration // how long ago
+	Running   []time.Duration // for how long
+	// Count and Worked are from the status of the Job, which also knows the pods that
+	// are gone.
+	Count, Worked int64
+}
+
+const (
+	vainTries = 3
+	vainAfter = 10 * time.Minute
+)
+
+// InVain reports a Job that tries again and gets nowhere. The limit of tries can be 100,
+// and the pause between two tries grows to six minutes, so waiting for the end of the
+// Job can take a day. A Job is given up after three failures without a success, or ten
+// minutes after the first failure. One that had a success needs both, counted from the
+// last success, because single pods of a big Job may fail.
+//
+// A try that runs for more than ten minutes and longer than each failed one is past the
+// point where the others failed.
+func (t Tries) InVain() bool {
+	since := t.since()
+	n, first, longest := int64(len(since)), time.Duration(0), time.Duration(0)
+	for _, f := range since {
+		first, longest = max(first, f.Ago), max(longest, f.Ran)
+	}
+	for _, d := range t.Running {
+		if d >= vainAfter && d > longest {
+			return false
+		}
+	}
+	if t.Worked > 0 || len(t.Succeeded) > 0 {
+		return n >= vainTries && first >= vainAfter
+	}
+	return max(n, t.Count) >= vainTries || first >= vainAfter
+}
+
+// since are the failures after the last success.
+func (t Tries) since() []Try {
+	if len(t.Succeeded) == 0 {
+		return t.Failed
+	}
+	last := slices.Min(t.Succeeded)
+	return slices.DeleteFunc(slices.Clone(t.Failed), func(f Try) bool { return f.Ago > last })
+}
+
+// "Container app was using 14Gi, request is 0, has larger consumption of memory."
+var (
+	consumerRE  = regexp.MustCompile(`[Cc]ontainer \S+ was using (\S+), request is (\S+), has larger consumption of [a-z-]+`)
+	thresholdRE = regexp.MustCompile(`Threshold quantity: ([^\s,]+),`)
+)
+
+// BigConsumer is what the kubelet says about a container that used more than it asked
+// for, when the node ran out of something. The kubelet writes that about small ones too.
+// big is set for one that took more than the node has to keep free, on top of its request.
+func BigConsumer(message string) (quote string, big bool) {
+	keep := thresholdRE.FindStringSubmatch(message)
+	for _, m := range consumerRE.FindAllStringSubmatch(message, -1) {
+		if quote == "" {
+			quote = m[0]
+		}
+		if keep == nil {
+			continue
+		}
+		used, err1 := resource.ParseQuantity(m[1])
+		asked, err2 := resource.ParseQuantity(m[2])
+		free, err3 := resource.ParseQuantity(keep[1])
+		if err1 != nil || err2 != nil || err3 != nil {
+			continue
+		}
+		if used.Sub(asked); used.Cmp(free) >= 0 {
+			return m[0], true
+		}
+	}
+	return quote, false
+}
+
+// Repeats reports a cause that is about a workload that loses one pod after the other.
+func Repeats(claim string) bool { return strings.Contains(claim, likeThis) }

@@ -187,9 +187,13 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		}
 		if len(summary.Unexplained) > 0 {
 			summary.Status = model.StatusUnknown
-			summary.Note = firstAgain(observations, again)
+			more := firstAgain(observations, again)
+			summary.Note = more.Text
 			if summary.Severity == model.SevInfo {
 				summary.Severity = model.SevHigh
+			}
+			if more.Slow {
+				summary.Severity = model.SevWarning
 			}
 		} else if clusterUnread(gaps, observations) || targetUnread(observations) {
 			// No access is not good health. Without this, a typo in the name
@@ -213,8 +217,11 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		}
 	} else {
 		summary.Confidence = top.Score.Score
-		if text := aboutAgain(top, evidence, observations, again); text != "" {
-			top.AddToClaim(text)
+		if more := aboutAgain(top, evidence, observations, again); more.Text != "" {
+			top.AddToClaim(more.Text)
+			if more.Slow {
+				summary.Severity = model.SevWarning
+			}
 		}
 		if analyze.OnlyPast(top, evidence, observations) {
 			summary.Severity = model.SevWarning
@@ -225,7 +232,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 	if home == "" && req.Target.Kind == "namespace" {
 		home = req.Target.Name
 	}
-	res.EvidenceGaps = uniqueGaps(append(res.EvidenceGaps, unreadGaps(analyze.Current(observations), home, len(hypotheses)+len(summary.Unexplained) > 0)...))
+	res.EvidenceGaps = uniqueGaps(append(res.EvidenceGaps, unreadGaps(analyze.Current(observations), home, len(hypotheses)+len(summary.Unexplained) > 0 || summary.Status == analyze.StatusStarting)...))
 	if g := missingTarget(observations); g != nil {
 		res.EvidenceGaps = append([]model.EvidenceGap{*g}, res.EvidenceGaps...)
 	}
@@ -236,19 +243,19 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 }
 
 // firstAgain is the sentence about the first pod that failed like the ones before it.
-func firstAgain(obs []model.Observation, again map[string]string) string {
+func firstAgain(obs []model.Observation, again map[string]analyze.Again) analyze.Again {
 	for _, o := range obs {
-		if s := again[o.Resource.String()]; s != "" {
-			return s
+		if a := again[o.Resource.String()]; a.Text != "" {
+			return a
 		}
 	}
-	return ""
+	return analyze.Again{}
 }
 
 // aboutAgain is that sentence when the verdict rests on one of these pods.
-func aboutAgain(top *model.Hypothesis, evidence []model.Evidence, obs []model.Observation, again map[string]string) string {
+func aboutAgain(top *model.Hypothesis, evidence []model.Evidence, obs []model.Observation, again map[string]analyze.Again) analyze.Again {
 	if len(again) == 0 {
-		return ""
+		return analyze.Again{}
 	}
 	facts := map[string]bool{}
 	for _, e := range evidence {
