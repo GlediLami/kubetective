@@ -375,7 +375,12 @@ node node-a reports DiskPressure now, and pods of 1 workload(s) ended there: dep
 ...
 ```
 
-When the node is well again, the scan says nothing about it.
+`investigate` on the workload says that it has no fault, and names the failed pods and the node in its
+note. `investigate node/node-a` has the cause. Only pods that the node ended stand there: it was short
+of something, it shut down, or it was lost. A pod that went over its own limit is not one of them, and
+neither is one that was preempted or drained.
+
+When the node is well again, both say nothing about it.
 
 #### Failed updates
 

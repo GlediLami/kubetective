@@ -3,7 +3,6 @@ package scan
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -26,25 +25,18 @@ type deadPod struct {
 	at           time.Time
 	owner        metav1.OwnerReference
 	fact         podFact
-	node         string // that ended it, "" when its own container did
+	node         string // that ended it, "" when something else did
 }
 
 func deadPodOf(p *corev1.Pod, w model.ResourceRef, reason string, old bool) deadPod {
 	d := deadPod{name: p.Name, reason: reason, old: old, at: failedAt(p), fact: factOf(p, w)}
-	if p.Status.Reason != "" || disrupted(p) {
+	if k8scollect.EndedByNode(p) {
 		d.node = p.Spec.NodeName
 	}
 	if len(p.OwnerReferences) > 0 {
 		d.owner = p.OwnerReferences[0]
 	}
 	return d
-}
-
-// disrupted reports a pod that the cluster ended, such as one whose node is gone.
-func disrupted(p *corev1.Pod) bool {
-	return slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool {
-		return c.Type == corev1.DisruptionTarget && c.Status == corev1.ConditionTrue
-	})
 }
 
 type fate int

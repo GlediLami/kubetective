@@ -82,7 +82,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 
 	// Stage 2 - initial collection.
 	observations, gaps, sources := e.collectAll(ctx, scopePlan)
-	observations, leftover := analyze.WithoutLeftovers(req.Target, dedup(observations))
+	observations, leftover := analyze.WithoutPast(req.Target, dedup(observations))
 
 	// Stage 3–5 - build + analyze + score.
 	events, changes, g := e.buildStage(observations, req)
@@ -100,7 +100,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		scopePlan.EvidenceRequests = requests
 		newObs, ngaps, _ := e.collectAll(ctx, scopePlan)
 		gaps = append(gaps, ngaps...)
-		merged, _ := analyze.WithoutLeftovers(req.Target, dedup(append(observations, newObs...)))
+		merged, _ := analyze.WithoutPast(req.Target, dedup(append(observations, newObs...)))
 		if len(merged) == len(observations) {
 			break // nothing new arrived; re-requesting would spin
 		}

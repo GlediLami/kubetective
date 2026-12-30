@@ -127,10 +127,10 @@ func TestLeftoversOfANodeThatIsNotWell(t *testing.T) {
 	down := goodNode("node-a", readiness(corev1.ConditionUnknown, "NodeStatusUnknown", "Kubelet stopped posting node status."))
 	for name, c := range map[string]struct {
 		node *corev1.Node
-		top  string
+		note string
 	}{
-		"the disk is full":         {pressed(corev1.ConditionTrue), "Node node-a is under pressure (DiskPressure)"},
-		"the node does not report": {down, "Node node-a is not ready"},
+		"the disk is full":         {pressed(corev1.ConditionTrue), "Pod api-abc12-old ended on node node-a, which reports DiskPressure now. Next: kubetective investigate node/node-a"},
+		"the node does not report": {down, "Pod api-abc12-old ended on node node-a, which is not ready now. Next: kubetective investigate node/node-a"},
 		"the disk has room again":  {pressed(corev1.ConditionFalse), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -143,19 +143,75 @@ func TestLeftoversOfANodeThatIsNotWell(t *testing.T) {
 			old.Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted", Message: full, StartTime: ptr(ago(time.Hour)), Conditions: []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue, LastTransitionTime: ago(3 * time.Minute)}}}
 			k := cluster(append(objs, old))
 			res := diagnose(t, k, "deployment", "api")
-			top := topHypothesis(res)
-			if c.top == "" {
-				if top != nil || !strings.Contains(res.Incident.Note, "all replicas are ready without it") {
-					t.Errorf("%+v %q", top, res.Incident.Note)
-				}
-			} else if top == nil || !strings.HasPrefix(top.Claim, c.top) {
-				t.Errorf("top %+v", top)
+			if note := res.Incident.Note; topHypothesis(res) != nil || res.Incident.Severity != model.SevInfo || res.Who != nil || len(res.Dependents) > 0 ||
+				!strings.Contains(note, "all replicas are ready without it") || !strings.HasSuffix(note, c.note) || c.note == "" && strings.Contains(note, "node-a") {
+				t.Errorf("%+v %+v", topHypothesis(res), res.Incident)
 			}
-			if _, text := scanOf(t, k, nil); strings.Contains(text, "kubetective investigate node/node-a") != (c.top != "") {
+			if c.note != "" {
+				if top := topHypothesis(diagnoseNodeOn(t, "node-a", k)); top == nil || !strings.Contains(top.Claim, "node-a") {
+					t.Errorf("the node itself: %+v", top)
+				}
+			}
+			if _, text := scanOf(t, k, nil); strings.Contains(text, "kubetective investigate node/node-a") != (c.note != "") {
 				t.Errorf("%s", text)
 			}
 		})
 	}
+}
+
+// Only the pods that a node ended stand next to its name, and a node that a pod is on now
+// is still its problem.
+func TestWhatANodeDidNotEnd(t *testing.T) {
+	pressed := goodNode("node-a", func(n *corev1.Node) {
+		n.Status.Conditions[1].Status, n.Status.Conditions[1].LastTransitionTime = corev1.ConditionTrue, ago(4*time.Minute)
+	})
+	target := func(reason string) func(*corev1.PodStatus) {
+		return func(s *corev1.PodStatus) {
+			s.Reason, s.Conditions = "", []corev1.PodCondition{{Type: corev1.DisruptionTarget, Status: corev1.ConditionTrue, Reason: reason, LastTransitionTime: ago(3 * time.Minute)}}
+		}
+	}
+	says := func(msg string) func(*corev1.PodStatus) { return func(s *corev1.PodStatus) { s.Message = msg } }
+	for name, c := range map[string]struct {
+		change func(*corev1.PodStatus)
+		node   bool
+	}{
+		"the disk of the node": {says("The node was low on resource: ephemeral-storage. Threshold quantity: 1Gi, available: 1Mi. Container app was using 3Gi, which exceeds its request of 0. "), true},
+		"refused by the node":  {says("The node had condition: [DiskPressure]. "), true},
+		"a shutdown": {func(s *corev1.PodStatus) {
+			s.Reason, s.Message = "Terminated", "Pod was terminated in response to imminent node shutdown."
+		}, true},
+		"the node was gone":       {target("DeletionByPodGC"), true},
+		"its own limit":           {says("Pod ephemeral local storage usage exceeds the total limit of containers 10Mi. "), false},
+		"the limit of its volume": {says(`Usage of EmptyDir volume "m" exceeds the limit "10Mi". `), false},
+		"a limit of a container":  {says(`Container app exceeded its local ephemeral storage limit "10Mi". `), false},
+		"a preemption":            {target("PreemptionByScheduler"), false},
+		"a drain":                 {target("EvictionByEvictionAPI"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := healthy("api")
+			w.spec.NodeName = "node-b"
+			objs := append(w.objects(), pressed, goodNode("node-b", nil))
+			objs[0].(*appsv1.Deployment).Status = appsv1.DeploymentStatus{Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1}
+			old := objs[2].(*corev1.Pod).DeepCopy()
+			old.Name, old.Spec.NodeName = "api-abc12-old", "node-a"
+			old.Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted", StartTime: ptr(ago(time.Hour))}
+			c.change(&old.Status)
+			k := cluster(append(objs, old))
+			res := diagnose(t, k, "deployment", "api")
+			if topHypothesis(res) != nil || strings.Contains(res.Incident.Note, "investigate node/node-a") != c.node {
+				t.Errorf("%+v %+v", topHypothesis(res), res.Incident)
+			}
+			if _, text := scanOf(t, k, nil); strings.Contains(text, "investigate node/node-a") != c.node {
+				t.Errorf("%s", text)
+			}
+		})
+	}
+	// Its new pod is on the same node.
+	w := notReady("api", nil)
+	objs := append(w.objects(), pressed)
+	old := objs[2].(*corev1.Pod).DeepCopy()
+	old.Name, old.Status = "api-abc12-old", corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted", Message: "The node was low on resource: ephemeral-storage.", StartTime: ptr(ago(time.Hour))}
+	wantTop(t, diagnose(t, cluster(append(objs, old)), "deployment", "api"), model.CatNode, "Node ran out of ephemeral-storage")
 }
 
 func aboutNode(node, reason, msg string, d time.Duration) *corev1.Event {

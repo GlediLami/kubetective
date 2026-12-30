@@ -3,6 +3,8 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
 	"time"
 
@@ -83,3 +85,26 @@ func FailedAt(p *corev1.Pod) time.Time {
 	}
 	return at
 }
+
+// EndedByNode reports a failed pod that its node ended, because it was short of something,
+// shut down or was lost. A limit of the pod itself, a preemption and a drain are no fault
+// of the node.
+func EndedByNode(p *corev1.Pod) bool {
+	if p.Status.Phase != corev1.PodFailed {
+		return false
+	}
+	switch p.Status.Reason {
+	case "Evicted":
+		return !ownLimitRE.MatchString(p.Status.Message)
+	case "NodeLost", "NodeShutdown", "Shutdown", "Terminated":
+		return true
+	}
+	return slices.ContainsFunc(p.Status.Conditions, func(c corev1.PodCondition) bool {
+		return c.Type == corev1.DisruptionTarget && c.Status == corev1.ConditionTrue &&
+			(c.Reason == corev1.PodReasonTerminationByKubelet || c.Reason == "DeletionByPodGC" || c.Reason == "DeletionByTaintManager")
+	})
+}
+
+// ownLimitRE matches what the kubelet says about a volume, a container or a pod that went
+// over its own limit.
+var ownLimitRE = regexp.MustCompile(`(?i)^(usage of emptydir volume|pod ephemeral local storage usage|container .+ exceeded its local ephemeral storage limit)`)

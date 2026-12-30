@@ -1034,6 +1034,9 @@ func podStateObservation(pod *corev1.Pod, res model.ResourceRef, ref model.Sourc
 		// that is still starting cannot be told from one that is stuck.
 		"age_seconds": secondsSince(ts, now),
 	}
+	if EndedByNode(pod) {
+		payload["ended_by_node"] = true
+	}
 	if waitsForImage(pod) != nil {
 		payload["pull_secrets"] = pullSecrets(pod)
 	}
