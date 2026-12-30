@@ -223,6 +223,28 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 	}}
 }
 
+// InGit rewrites the advice for a workload that Flux or Argo CD applies: a change
+// in the cluster does not last there. manager is the name of that object, and
+// revision the change that broke the workload, or empty when it is not certain.
+func InGit(recs []model.Recommendation, h *model.Hypothesis, target model.ResourceRef, manager, revision string) {
+	if _, held := onPurpose(h); held || h.Action != "" || len(recs) == 0 {
+		return
+	}
+	change := "the change"
+	if revision != "" {
+		change = "revision " + revision
+	}
+	const pause = " can undo a rollback in the cluster, so pause its sync first if you need one"
+	switch r := &recs[0]; h.Category {
+	case model.CatMemory, model.CatConfig:
+		r.Action = fmt.Sprintf("revert %s in Git, from where %s applies it. That%s", change, manager, pause)
+	case model.CatCrashLoop:
+		r.Action = fmt.Sprintf("inspect %s container logs, then fix it or revert %s in Git. %s%s", target.String(), change, manager, pause)
+	case model.CatImage, model.CatProbe, model.CatCPU, model.CatStorage, model.CatContainerStart, model.CatScaledDown, model.CatScheduling, model.CatSuspended, model.CatJob:
+		r.Action += fmt.Sprintf(". Change the workload in Git, because %s can undo a change in the cluster", manager)
+	}
+}
+
 // onPurpose replaces the advice when the evidence says that a queue or a
 // controller holds the workload back. Starting it by hand is wrong then. So is a
 // rollback when no change is known.

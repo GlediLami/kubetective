@@ -251,7 +251,7 @@ func conditionSummary(u *unstructured.Unstructured) string {
 		}
 		text := str(m, "reason")
 		if msg := str(m, "message"); msg != "" {
-			text = truncate(msg, 80)
+			text = truncate(msg, 160)
 		}
 		return fmt.Sprintf("Ready:%s (%s)", str(m, "status"), text)
 	}

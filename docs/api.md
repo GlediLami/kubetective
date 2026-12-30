@@ -160,6 +160,8 @@ kubetective mcp   # JSON-RPC 2.0 over stdio
 Tools: `investigate`, `scan`, `replay`, `list_incidents`, `read_incident`,
 `action_preview`. All read-only.
 
+A rollback in `action_preview` has a `warning` when Flux or Argo CD can undo it.
+
 There is deliberately no apply tool. An agent can investigate, read history, and
 see what a remediation *would* do; executing it requires a human at a terminal.
 

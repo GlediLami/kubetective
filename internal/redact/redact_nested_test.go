@@ -106,3 +106,13 @@ func TestRedactKeepsWhatAnAppManages(t *testing.T) {
 		t.Errorf("match = %v", app.Payload["match"])
 	}
 }
+
+// Two commits stay two commits, and a missing one stays missing.
+func TestRevisionsStayApart(t *testing.T) {
+	const a, b = "5cdf5240a400fac07b15062daa9ed1ea17f6cfc2", "c8d921854d56f4939b30e0ba5fe2d80b8c10de70"
+	r := New(Options{})
+	got := []string{r.revision(a), r.revision(b), r.revision("main@sha1:" + a), r.revision("")}
+	if got[0] == got[1] || got[0] != got[2] || got[3] != "" || strings.Contains(strings.Join(got, " "), a[:7]) {
+		t.Errorf("%v", got)
+	}
+}

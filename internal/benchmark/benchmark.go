@@ -42,6 +42,10 @@ type GroundTruth struct {
 	MinScore                 float64  `yaml:"min_score"`
 	ExpectedFindingAnalyzers []string `yaml:"expected_finding_analyzers"`
 	ExpectedStatus           string   `yaml:"expected_status,omitempty"`
+	// Names has to be in the first cause, or in a gap when nothing is broken. NeverNames must not be in any cause,
+	// gap or advice, such as a commit that has nothing to do with it.
+	Names      string   `yaml:"names,omitempty"`
+	NeverNames []string `yaml:"never_names,omitempty"`
 	// ExpectNoFindings asserts the engine stays silent (false-positive gate).
 	ExpectNoFindings bool `yaml:"expect_no_findings,omitempty"`
 
@@ -181,6 +185,16 @@ func RunScenario(ctx context.Context, sc *Scenario, eng api.Investigator) (*Resu
 			}
 		}
 	}
+	if first := said(out); gt.Names != "" && (len(first) == 0 || !strings.Contains(first[0], gt.Names)) {
+		res.Fail("the first cause does not name %q", gt.Names)
+	}
+	for _, never := range gt.NeverNames {
+		for _, text := range said(out) {
+			if strings.Contains(text, never) {
+				res.Fail("names %q: %s", never, text)
+			}
+		}
+	}
 	if gt.ExpectedStatus != "" && res.Status != gt.ExpectedStatus {
 		res.Fail("incident status = %s, want %s", res.Status, gt.ExpectedStatus)
 	}
@@ -207,6 +221,21 @@ func RunScenario(ctx context.Context, sc *Scenario, eng api.Investigator) (*Resu
 			len(res.PlannedActions), plannedActionIDs(res.PlannedActions))
 	}
 	return res, nil
+}
+
+// said is everything that the engine tells about causes, the first cause first.
+func said(out *api.InvestigationResult) []string {
+	var texts []string
+	for _, h := range out.Hypotheses {
+		texts = append(texts, h.Claim)
+	}
+	for _, g := range out.EvidenceGaps {
+		texts = append(texts, g.Description)
+	}
+	for _, r := range out.Recommendations {
+		texts = append(texts, r.Action)
+	}
+	return texts
 }
 
 func plannedActionIDs(as []action.Action) []string {

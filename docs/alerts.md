@@ -217,3 +217,7 @@ kubectl apply -f deploy/scheduled-scan.yaml
 The token needs the scope `chat:write`, and the app must be in the channel. If Slack
 does not answer, the scan fails and the next one posts the same problems. The volume
 keeps the list of reported problems, with names of workloads and causes.
+
+A cause can quote a line of the application log, as in the replies to alerts. Secrets, addresses
+and emails are filtered by pattern first, and that can miss something. Add `--no-logs` to the
+arguments if no log line should reach the channel.

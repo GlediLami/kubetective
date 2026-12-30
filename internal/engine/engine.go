@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
+	"github.com/GlediLami/kubetective/internal/analyze/configregression"
 	"github.com/GlediLami/kubetective/internal/change"
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/graph"
@@ -186,7 +187,11 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 	} else {
 		summary.Confidence = top.Score.Score
 		// Deterministic, risk-leveled recommendations (Phase 2, read-only).
-		res.Recommendations = recommend.ForTop(top, analyze.Subject(top, req.Target, evidence, observations))
+		subject := analyze.Subject(top, req.Target, evidence, observations)
+		res.Recommendations = recommend.ForTop(top, subject)
+		if m := configregression.ManagerOf(observations, about(top, req.Target)...); m != nil {
+			recommend.InGit(res.Recommendations, top, subject, m.Name, m.Revision)
+		}
 	}
 	home := req.Target.Namespace
 	if home == "" && req.Target.Kind == "namespace" {
@@ -197,6 +202,22 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		res.EvidenceGaps = append([]model.EvidenceGap{*g}, res.EvidenceGaps...)
 	}
 	return res, nil
+}
+
+// about lists the names that a hypothesis is about: the target, unless that is a
+// namespace, and the ones in its evidence IDs, such as crashloop.<pod>.waiting.
+func about(h *model.Hypothesis, target model.ResourceRef) []string {
+	var names []string
+	if target.Kind != "namespace" {
+		names = append(names, target.Name)
+	}
+	for _, id := range h.Evidence {
+		first, last := strings.Index(id, "."), strings.LastIndex(id, ".")
+		if first >= 0 && first < last {
+			names = append(names, id[first+1:last])
+		}
+	}
+	return names
 }
 
 func (e *Engine) sourceIDs() []string {

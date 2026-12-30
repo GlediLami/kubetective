@@ -1,0 +1,21 @@
+name: live-argocd-two-syncs
+description: >-
+  RECORDED LIVE. Argo CD synced a commit with an image that does not exist. A second
+  sync came 50 seconds later and changed only a ConfigMap. The ReplicaSet was made one
+  second after the first sync began, so only the first commit is to blame.
+ground_truth:
+  root_cause: >-
+    The commit of the first sync set an image that does not exist.
+  top_hypothesis_category: config-regression
+  min_score: 0.85
+  names: revision 0000001
+  never_names: ["0000000"] # the commit that changed only the ConfigMap
+  expected_finding_analyzers: [imagepull, configregression]
+  expected_status: IMAGEPULLBACKOFF
+mutations:
+  - name: without-the-age-of-the-version
+    reason: >-
+      The deployment.state says when the ReplicaSet was made. Without it nothing
+      proves that a sync changed the workload, and only the image is left.
+    remove_kinds: [deployment.state]
+    expect_category: image

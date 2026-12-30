@@ -69,9 +69,9 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (93)
+## Current suite (99)
 
-**From a live cluster (58).** Recorded on real kind clusters with real kubelet
+**From a live cluster (64).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
 
 | Scenario | What it is | Engine 1.0 | Engine 1.1 |
@@ -171,6 +171,16 @@ of the first run.
 Two are from a kind cluster with Kueue, made for version 1.6.1: `live-kueue-queue-missing` (the
 LocalQueue does not exist) and `live-kueue-exceeds-max-quota` (the Job asks for more than the whole
 queue can give). The cause was right at first, and the advice to wait for the queue was wrong.
+
+Four are from a cluster with Argo CD and Flux, recorded while version 1.6.1 was tested. Each one
+is a mistake that version made.
+
+| Scenario | What is wrong | First run |
+|---|---|---|
+| `live-argocd-two-syncs` | The first of two syncs set an image that does not exist. | named the second commit |
+| `live-flux-later-commit` | Somebody broke the data by hand, and no commit did it. | named a commit that came 15 minutes later |
+| `live-crash-before-rollout` | A setting is missing, before the last rollout and after it. | said that the rollout brought it |
+| `live-flux-change-not-applied` | Nothing. The newest commit was not applied, and the workload is healthy. | did not mention it |
 
 **From the fake cluster (14).** `upstream-dependency`, `upstream-two-hops`,
 `init-waits-for-dead-service`, `missing-configmap-key`,

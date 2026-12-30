@@ -20,6 +20,13 @@ and `scaledobjects` of KEDA. If you use `deploy/scheduled-scan.yaml`, apply that
 - **Deploys blamed too early:** a workload that crashes makes its own app Degraded, and that looked like a
   cause. Now a deploy by Flux or Argo CD is a cause only when the broken pods run a version that was made
   during it. Otherwise the report names the deploy as a hint and does not advise a rollback.
+- **The wrong commit:** Flux and Argo CD keep little history, and the report could name a commit that came
+  later. Now it names the right one, or none.
+- **Rollbacks that do not last:** when Flux or Argo CD manages the workload, the advice is to revert in Git.
+  `action` warns that the tool can undo the rollback.
+- A crash that was there before the last rollout is no longer blamed on it.
+- `scan` reads the log of one pod per broken workload, so that it names the same cause as `investigate`.
+  `--no-logs` turns that off.
 - **Paused on purpose:** the advice for a Job that waits in a Kueue queue or belongs to another controller is
   no longer to resume it. The advice for a workload that KEDA or a downscaler set to 0 is no longer to scale
   it up.
@@ -45,6 +52,7 @@ and `scaledobjects` of KEDA. If you use `deploy/scheduled-scan.yaml`, apply that
 - `alerts.base_url` or `KUBETECTIVE_BASE_URL` adds a link to your web console to each answer.
 - The queue that holds a Job, and the reason that Kueue gives.
 - The report names the application, the revision and the minutes between the deploy and the failure.
+- A change that Flux could not apply is listed, also when the workload is healthy.
 - A target that does not exist gives names that are similar.
 - A workload with 0 replicas gets a note that says so, and who did that when a mark shows it.
 
