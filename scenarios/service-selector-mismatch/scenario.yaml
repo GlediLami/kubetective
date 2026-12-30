@@ -9,6 +9,7 @@ ground_truth:
   expected_finding_analyzers:
     - service
   expected_status: NOENDPOINTS
+  who: workload
 mutations:
   - name: without-the-service
     reason: >-

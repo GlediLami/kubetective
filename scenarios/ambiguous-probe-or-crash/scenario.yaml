@@ -12,3 +12,4 @@ ground_truth:
   top_hypothesis_category: crashloop
   max_score: 0.95
   expect_competing: true
+  who: workload

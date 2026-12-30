@@ -11,6 +11,7 @@ ground_truth:
     - probe
     - crashloop
   expected_status: CRASHLOOPBACKOFF
+  who: workload
 mutations:
   - name: without-probe-events
     reason: >-

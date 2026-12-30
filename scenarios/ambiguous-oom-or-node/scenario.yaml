@@ -13,3 +13,4 @@ ground_truth:
   top_hypothesis_category: memory
   max_score: 0.95
   expect_competing: true
+  who: workload

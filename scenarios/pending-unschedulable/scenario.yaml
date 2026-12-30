@@ -10,3 +10,4 @@ ground_truth:
   expected_finding_analyzers:
     - scheduling
   expected_status: PENDING
+  who: unclear

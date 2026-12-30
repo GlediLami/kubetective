@@ -10,6 +10,7 @@ ground_truth:
   min_score: 0.80
   expected_finding_analyzers: [upstream]
   expected_status: UPSTREAMDOWN
+  who: workload
 mutations:
   - name: without-the-dependency
     reason: >-

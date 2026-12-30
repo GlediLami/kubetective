@@ -8,6 +8,7 @@ ground_truth:
   min_score: 0.85
   expected_finding_analyzers: [readinessgate]
   expected_status: NOTREADY
+  who: unclear
 mutations:
   - name: without-the-pod
     reason: >-

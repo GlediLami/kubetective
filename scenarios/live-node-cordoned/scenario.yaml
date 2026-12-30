@@ -8,6 +8,7 @@ ground_truth:
   min_score: 0.90
   expected_finding_analyzers: [scheduling]
   expected_status: PENDING
+  who: platform
 mutations:
   - name: without-the-pod-and-its-events
     reason: >-

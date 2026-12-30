@@ -24,6 +24,7 @@ ground_truth:
   # Hedging is the correct behaviour when the cause is outside what was
   # collected.
   max_score: 0.80
+  who: unclear
 
 mutations:
   - name: without-the-probe-events

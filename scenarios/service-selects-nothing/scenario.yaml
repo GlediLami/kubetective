@@ -10,6 +10,7 @@ ground_truth:
   min_score: 0.8
   expected_finding_analyzers: [service]
   expected_status: NOENDPOINTS
+  who: workload
 mutations:
   - name: without-the-service-state
     reason: The Service is the only broken object. Everything else is healthy.

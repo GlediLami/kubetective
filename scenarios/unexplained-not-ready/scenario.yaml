@@ -8,3 +8,4 @@ ground_truth:
   root_cause: not determinable from the record
   expect_no_findings: true
   expected_status: UNKNOWN
+  who: unclear

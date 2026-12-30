@@ -7,3 +7,4 @@ ground_truth:
   root_cause: ""
   expect_no_findings: true
   expected_status: INVESTIGATED
+  who: none

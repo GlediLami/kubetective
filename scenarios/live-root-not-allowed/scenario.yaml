@@ -8,3 +8,4 @@ ground_truth:
   min_score: 0.90
   expected_finding_analyzers: [containerstart]
   expected_status: STARTERROR
+  who: workload

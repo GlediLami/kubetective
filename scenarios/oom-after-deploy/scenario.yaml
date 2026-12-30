@@ -10,6 +10,7 @@ ground_truth:
   expected_finding_analyzers:
     - oom
   expected_status: OOMKILLED
+  who: workload
 mutations:
   - name: termination-records-are-redundant
     reason: >-
