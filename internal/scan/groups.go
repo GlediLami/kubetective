@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -143,8 +144,16 @@ var ownReasons = []model.HypothesisCategory{
 	model.CatPermission, model.CatRollout, model.CatHPA, model.CatAutoscaling, model.CatCertificate,
 	model.CatRouting, model.CatLoadBalancer, model.CatContainerStart, model.CatMemory, model.CatJob,
 	model.CatCustomResource, model.CatCustom, model.CatService, model.CatDrain, model.CatReadinessGate,
-	model.CatNetPolicy, model.CatTerminating, model.CatCPU,
+	model.CatNetPolicy, model.CatTerminating, model.CatCPU, model.CatDNS, model.CatFailedUpdate, model.CatUpdateWaiting,
 }
+
+var (
+	// nodeStorageRE matches the verdicts about storage that the node is behind. The
+	// others are about a volume or a limit, which go with the pod.
+	nodeStorageRE = regexp.MustCompile(`^(?:The disk of |The node gives |The kubelet evicted )`)
+	// elsewhereRE matches a volume that another node still holds.
+	elsewhereRE = regexp.MustCompile(`still attached to another node`)
+)
 
 func ownReason(kind string, it Item) bool {
 	if it.Confidence < together.MinScore {
@@ -152,9 +161,16 @@ func ownReason(kind string, it Item) bool {
 	}
 	switch kind {
 	case GroupStorageClass:
-		return it.Category != model.CatPVC && it.Category != model.CatTerminating && slices.Contains(ownReasons, it.Category)
+		// A storage class does not fill a volume.
+		return it.Category == model.CatStorage || it.Category != model.CatPVC && it.Category != model.CatTerminating && slices.Contains(ownReasons, it.Category)
 	case GroupDeploy:
-		return slices.Contains([]model.HypothesisCategory{model.CatUpstream, model.CatNodeDown, model.CatNode}, it.Category)
+		return slices.Contains([]model.HypothesisCategory{model.CatUpstream, model.CatNodeDown, model.CatNode, model.CatNodeUnusable, model.CatDNS}, it.Category)
+	}
+	switch it.Category {
+	case model.CatStorage:
+		return !nodeStorageRE.MatchString(it.Cause)
+	case model.CatVolumeAttach:
+		return elsewhereRE.MatchString(it.Cause)
 	}
 	if it.Category == model.CatImage && it.shared != nil && it.shared.Kind == together.Registry {
 		return false // a node without network cannot reach the registry either

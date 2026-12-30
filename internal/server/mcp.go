@@ -308,7 +308,7 @@ func (m *MCPServer) handleToolCall(id json.RawMessage, params json.RawMessage) (
 		if err != nil {
 			return textResult(map[string]string{"error": err.Error()}, true)
 		}
-		return textResult(res, false)
+		return textResult(res.Shared(), false)
 	case "replay", "read_incident", "action_preview":
 		inc, err := m.loadIncident(strArg(call.Arguments, "incident_id"))
 		if err != nil {

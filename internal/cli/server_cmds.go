@@ -123,7 +123,7 @@ debugging - only enable when you need a profile).`,
 					opt.Dynamic, opt.Fallback = dynamicOf(collectors), choice.homeNamespace()
 					return changes.List(ctx, client, opt)
 				}
-				if rest.Alerts, err = alertEndpoint(ctx, kubeconfig, kubeCtx); err != nil {
+				if rest.Alerts, err = alertEndpoint(contextPkg.WithoutCancel(ctx), kubeconfig, kubeCtx); err != nil {
 					return err
 				}
 			}
@@ -154,14 +154,10 @@ debugging - only enable when you need a profile).`,
 				return err
 			case <-ctx.Done():
 			}
+			stop() // a second Ctrl-C ends it at once
 			slog.Info("shutting down (SIGINT/SIGTERM)")
 			fmt.Fprintln(textOut(cmd), "shutting down gracefully (SIGINT/SIGTERM) ...")
-			shutCtx, cancel := contextPkg.WithTimeout(contextPkg.Background(), 10*time.Second)
-			defer cancel()
-			if err := srv.Shutdown(shutCtx); err != nil {
-				return fmt.Errorf("graceful shutdown: %w", err)
-			}
-			return nil
+			return shutDown(srv, rest.Alerts)
 		},
 	}
 	cmd.Flags().StringVar(&listen, "listen", ":8080", "listen address")
@@ -174,6 +170,28 @@ debugging - only enable when you need a profile).`,
 	cmd.MarkFlagsMutuallyExclusive("auth-token", "no-auth")
 	cmd.Flags().BoolVar(&enablePprof, "pprof", false, "expose pprof profiling endpoints on /debug/pprof/")
 	return cmd
+}
+
+// drainTime is for the alerts that wait. Kubernetes gives a pod 30 seconds.
+const drainTime = 25 * time.Second
+
+// shutDown lets the open requests end and works off the alerts that wait.
+func shutDown(srv *http.Server, alerts *server.Alerts) error {
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		ctx, cancel := contextPkg.WithTimeout(contextPkg.Background(), drainTime)
+		defer cancel()
+		alerts.Drain(ctx)
+	}()
+	ctx, cancel := contextPkg.WithTimeout(contextPkg.Background(), 10*time.Second)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	<-drained
+	if err != nil {
+		return fmt.Errorf("graceful shutdown: %w", err)
+	}
+	return nil
 }
 
 // serverGuard reads who may use the server.

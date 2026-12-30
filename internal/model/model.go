@@ -271,6 +271,8 @@ type AlertGroup struct {
 	AnsweredBefore int `json:"answered_before,omitempty"`
 	// Truncated counts alerts that the sender left out.
 	Truncated int `json:"truncated,omitempty"`
+	// NotInvestigated counts the alerts that have a target nobody looked at.
+	NotInvestigated int `json:"not_investigated,omitempty"`
 }
 
 // SharedCause is one object that the verdicts of several targets blame.
@@ -296,6 +298,7 @@ type SharedCause struct {
 // GroupedAlert is one alert of a group.
 type GroupedAlert struct {
 	Alert  string `json:"alert,omitempty"` // cleaned for display
+	About  string `json:"about,omitempty"` // such as the disks of a node, cleaned for display
 	Target string `json:"target,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	Record string `json:"record,omitempty"`

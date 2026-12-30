@@ -953,6 +953,7 @@ components:
         targets: { type: integer }
         answered_before: { type: integer, description: Alerts whose target was investigated a moment ago. }
         truncated: { type: integer, description: Alerts that the sender left out. }
+        not_investigated: { type: integer, description: Alerts with a target that nobody looked at. The reason is in `not_explained`. }
         not_explained: { type: array, items: { $ref: '#/components/schemas/GroupedAlert' } }
         causes:
           type: array
@@ -976,6 +977,7 @@ components:
       type: object
       properties:
         alert: { type: string }
+        about: { type: string, description: 'What the alerts of this name are about, for example `mountpoint /, mountpoint /data`.' }
         target: { type: string }
         reason: { type: string }
         record: { type: string }

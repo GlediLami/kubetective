@@ -24,7 +24,8 @@ type heard struct {
 	severities []string // labels of its alerts
 	verdict    model.Severity
 	claim      string
-	alerts     map[string]time.Time // when each alert began to fire
+	// alerts has when each series of each alert began to fire.
+	alerts map[string]map[string]time.Time
 }
 
 // affected is one alert of a notification, with what was found on its target.
@@ -47,7 +48,7 @@ func (f affected) target() string {
 func (f affected) name() string { return string(f.from) + " " + f.Name }
 
 func (f affected) line() model.GroupedAlert {
-	return model.GroupedAlert{Alert: f.Display(), Target: f.target(), Reason: f.why}
+	return model.GroupedAlert{Alert: f.Display(), About: f.About(), Target: f.target(), Reason: f.why}
 }
 
 func (f affected) found() (model.Severity, string) {
@@ -66,7 +67,7 @@ func (e *explained) hear(now time.Time, facts []affected) {
 	for _, f := range facts {
 		h := e.heard[f.target()]
 		if h == nil {
-			h = &heard{alerts: map[string]time.Time{}}
+			h = &heard{alerts: map[string]map[string]time.Time{}}
 			e.heard[f.target()] = h
 		}
 		h.at = now
@@ -78,8 +79,15 @@ func (e *explained) hear(now time.Time, facts []affected) {
 			h.verdict = sev
 		}
 		h.claim = cmp.Or(claim, h.claim)
-		if t, ok := h.alerts[f.name()]; !ok || f.Since.After(t) {
-			h.alerts[f.name()] = f.Since
+		series := h.alerts[f.name()]
+		if series == nil {
+			series = map[string]time.Time{}
+			h.alerts[f.name()] = series
+		}
+		for _, x := range f.All() {
+			if t, ok := series[x.ID]; !ok || x.Since.After(t) {
+				series[x.ID] = x.Since
+			}
 		}
 	}
 }
@@ -112,17 +120,35 @@ func (e *explained) news(facts []affected) (unnamed []model.GroupedAlert, change
 		if claim != "" && h.claim != "" && claim != h.claim {
 			add(report.Line(fmt.Sprintf("%s: the cause reads different now: %s", f.target(), claim)))
 		}
-		began, named := h.alerts[f.name()]
-		switch {
-		case named && !began.IsZero() && f.Since.After(began):
-			again := f.line()
-			again.Reason = "it was resolved and fires again since " + f.Since.UTC().Format("15:04 UTC")
-			add(report.AlertLine(again))
-		case !named && !f.explains:
+		if known := h.alerts[f.name()]; known != nil {
+			for _, x := range f.All() {
+				if why := again(known, x); why != "" {
+					add(report.AlertLine(model.GroupedAlert{Alert: f.Display(), About: x.About, Target: f.target(), Reason: why}))
+				}
+			}
+		} else if !f.explains {
 			add(report.AlertLine(f.line()))
 		}
 	}
 	return unnamed, changed
+}
+
+// again says what is new about a series of an alert whose name was told, or "".
+func again(known map[string]time.Time, x alert.Series) string {
+	since := ""
+	if !x.Since.IsZero() {
+		since = " since " + x.Since.UTC().Format("15:04 UTC")
+	}
+	began, told := known[x.ID]
+	switch {
+	case !told:
+		return "one more alert of this name fires" + since
+	case began.IsZero() || !x.Since.After(began):
+		return ""
+	case x.ID == "": // it can be the same one or another
+		return "an alert of this name fires" + since
+	}
+	return "it was resolved and fires again" + since
 }
 
 // recent reports that all of them were named a moment ago.
@@ -155,18 +181,19 @@ func groupFacts(p *alert.Payload, c model.SharedCause, results []*api.Investigat
 	var out []affected
 	for i, list := range [][]model.GroupedAlert{c.Explains, c.Possible} {
 		for _, g := range report.Named(list) {
-			f := affected{Single: alert.Single{Name: g.Alert}, from: p.Kind, explains: i == 0, why: g.Reason}
+			// Two machines that turned out to be one node are two alerts with one name.
 			for _, a := range p.Alerts {
-				if a.Display() == g.Alert && a.Target.String() == g.Target {
-					f.Single = a
+				if a.Display() != g.Alert || a.About() != g.About || a.Target.String() != g.Target {
+					continue
 				}
-			}
-			for _, r := range results {
-				if r.Incident.Target == f.Target {
-					f.res = r
+				f := affected{Single: a, from: p.Kind, explains: i == 0, why: g.Reason}
+				for _, r := range results {
+					if r.Incident.Target == f.Target {
+						f.res = r
+					}
 				}
+				out = append(out, f)
 			}
-			out = append(out, f)
 		}
 	}
 	return out

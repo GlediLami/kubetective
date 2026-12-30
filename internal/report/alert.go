@@ -205,7 +205,13 @@ const maxNotChecked = 3
 // answer. The report has the full evidence gaps. When an alert fires and
 // nothing was found, it also names what was never going to be read.
 func NotChecked(res *api.InvestigationResult) string {
-	open := res.Alert != nil && quiet(res)
+	return notChecked(res, res.Alert != nil && quiet(res))
+}
+
+// Gaps is NotChecked without the sources that nobody set up.
+func Gaps(res *api.InvestigationResult) string { return notChecked(res, false) }
+
+func notChecked(res *api.InvestigationResult, open bool) string {
 	var items []string
 	add := func(s string) {
 		if s != "" && !slices.Contains(items, s) {

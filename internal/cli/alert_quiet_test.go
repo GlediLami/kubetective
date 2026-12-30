@@ -15,8 +15,14 @@ import (
 const notReadyAlert = "KubePodNotReady"
 
 func on(target string) alert.Single {
-	return alert.Single{Name: notReadyAlert, Severity: "warning", Since: time.Date(2026, 10, 1, 11, 50, 0, 0, time.UTC),
-		Target: model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: target}}
+	return series(alert.Single{Name: notReadyAlert, Severity: "warning", Since: time.Date(2026, 10, 1, 11, 50, 0, 0, time.UTC),
+		Target: model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: target}})
+}
+
+// series gives an alert one series, as the parser does.
+func series(a alert.Single, more ...alert.Series) alert.Single {
+	a.Series = append([]alert.Series{{ID: "1", Since: a.Since}}, more...)
+	return a
 }
 
 // post is one notification with exactly these alerts.
@@ -48,6 +54,8 @@ func TestQuietPeriodHidesNothingNew(t *testing.T) {
 	higher, again, meaning := on("a"), on("a"), on("a")
 	higher.Severity = "critical"
 	again.Since = again.Since.Add(18 * time.Minute)
+	again = series(again)
+	second := series(on("a"), alert.Series{ID: "2", Since: again.Since, About: "container proxy"})
 	meaning.Name = "CheckoutErrorRate"
 	for name, tt := range map[string]struct {
 		alerts []alert.Single
@@ -59,6 +67,7 @@ func TestQuietPeriodHidesNothingNew(t *testing.T) {
 		"a higher severity":           {[]alert.Single{higher}, []string{"deployment/prod/a", "critical", "warning"}},
 		"a higher severity, group":    {[]alert.Single{on("b"), higher}, []string{"deployment/prod/a", "critical"}},
 		"resolved and firing again":   {[]alert.Single{again}, []string{"deployment/prod/a", "fires again since 12:08 UTC"}},
+		"another container":           {[]alert.Single{second}, []string{"KubePodNotReady (container proxy) on deployment/prod/a: one more alert of this name fires since 12:08 UTC"}},
 		"again in a group":            {[]alert.Single{on("b"), again}, []string{"deployment/prod/a", "fires again since 12:08 UTC"}},
 		"an alert nobody knows":       {[]alert.Single{meaning}, []string{"CheckoutErrorRate on deployment/prod/a", "meaning of this alert is not known"}},
 		"nobody knows it, second one": {[]alert.Single{on("a"), meaning}, []string{"CheckoutErrorRate on deployment/prod/a"}},
@@ -187,12 +196,66 @@ func TestPointerNamesTheOtherAlertsOfTheTarget(t *testing.T) {
 	other.Name = "CheckoutErrorRate"
 	c.post(t, on("a"))
 	got := c.post(t, on("b"), other, nowhere)
-	for _, want := range []string{"KubePodNotReady is firing.\n", "New: CheckoutErrorRate on deployment/prod/b: the meaning of this alert is not known", "New: Watchdog: it names no Kubernetes target"} {
+	for _, want := range []string{"KubePodNotReady is firing.\n", "Also firing: CheckoutErrorRate on deployment/prod/b: the meaning of this alert is not known", "Also firing: Watchdog: it names no Kubernetes target"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("misses %q:\n%s", want, got)
 		}
 	}
 	if got = c.post(t, on("b"), other, nowhere); got != "" {
 		t.Errorf("said twice:\n%s", got)
+	}
+}
+
+// Alertmanager with max_alerts cuts alerts off and says how many. Nobody knows what
+// they are, so no answer is without them, also in the quiet period.
+func TestAlertsThatTheSenderLeftOut(t *testing.T) {
+	const left = "The sender left 40 more alert(s) out, so nothing is known about them."
+	c := quietChat(t)
+	for name, alerts := range map[string][]alert.Single{"known": {on("a")}, "new": {on("c")}, "another cause": {on("own")}, "no cause": {on("fine")}, "a group": {on("a"), on("b")}} {
+		p := &alert.Payload{Kind: alert.Alertmanager, Alerts: alerts, Truncated: 40, Before: 2}
+		p.Target, p.AlertName = alerts[0].Target, alerts[0].Name
+		n := len(c.said)
+		if err := c.handle(context.Background(), p); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(c.said[n:], "\n"); strings.Count(got, left) != 1 || strings.Count(got, "2 more alert(s) of this notification were investigated a moment ago.") != 1 {
+			t.Errorf("%s:\n%s", name, got)
+		}
+	}
+}
+
+// Two disks of one node are two alerts with one name. The first one never ended.
+func TestSecondDiskOfANode(t *testing.T) {
+	at := time.Date(2026, 10, 1, 11, 50, 0, 0, time.UTC)
+	disk := func(id, mount string, since time.Time) alert.Single {
+		return alert.Single{Name: "NodeFilesystemAlmostOutOfSpace", Severity: "warning", Since: since, Target: model.ResourceRef{Kind: "node", Name: "node-7"},
+			Series: []alert.Series{{ID: id, Since: since, About: mount}}}
+	}
+	for name, second := range map[string]alert.Single{"with labels": disk("2", "mountpoint /data", at.Add(8*time.Minute)), "at the same time": disk("2", "mountpoint /data", at), "without": disk("", "", at.Add(8*time.Minute))} {
+		c := newChat()
+		first := disk("1", "mountpoint /", at)
+		if name == "without" {
+			first = disk("", "", at)
+		}
+		if got := c.post(t, first); name != "without" && !strings.Contains(got, "The alert is about mountpoint /\n") {
+			t.Errorf("%s, the first one:\n%s", name, got)
+		}
+		got := c.post(t, second)
+		if strings.Contains(got, "resolved") || !strings.Contains(got, "NodeFilesystemAlmostOutOfSpace") || name != "without" && !strings.Contains(got, "(mountpoint /data) on node/node-7: one more alert of this name") {
+			t.Errorf("%s:\n%s", name, got)
+		}
+		if got = c.post(t, second); got != "" {
+			t.Errorf("%s, said twice:\n%s", name, got)
+		}
+	}
+}
+
+// The first answer already names every alert of the notification.
+func TestAnswerNamesAllAlertsOfTheTarget(t *testing.T) {
+	c := newChat()
+	other := on("own")
+	other.Name = "CheckoutErrorRate"
+	if got := c.post(t, on("own"), other); !strings.Contains(got, "Also firing: CheckoutErrorRate on deployment/prod/own: the meaning of this alert is not known") {
+		t.Errorf("one alert is missing:\n%s", got)
 	}
 }

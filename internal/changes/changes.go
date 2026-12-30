@@ -67,7 +67,8 @@ var NotVisible = []string{
 	"a deletion is only seen when an event names it",
 	"Helm releases without Flux or Argo CD are not named, only the new versions of their workloads",
 	"a workload keeps only its last versions, and Flux and Argo CD keep only their last syncs, so older ones can be missing",
-	"a rollback is only seen while its version is in use, not when a newer version followed",
+	"a version keeps only its last number, so of several rollbacks to the same version only the last one is seen",
+	"a scaling by hand during a rollout looks like a part of it. It is only shown when a field manager proves it",
 	"between two versions, images, CPU and memory, variables, commands, probes, ports, volumes, container security, scheduling rules and the service account are compared. Other fields are not named",
 	"of a node, only joining, leaving and cordons are read, not its labels, its other taints or its version",
 	"other kinds are not read, such as Services, Ingresses, Jobs, CronJobs, PodDisruptionBudgets, RBAC, volumes, limit ranges, admission policies and namespaces",
@@ -215,9 +216,9 @@ func (r *run) collect(ctx context.Context) error {
 			return fmt.Errorf("namespace %s does not exist", r.opt.Namespace)
 		}
 	}
+	r.autoscalers(ctx, ev)
 	r.rollouts(ctx, deps, ev)
 	r.revisions(ctx, ev)
-	r.scaling(ctx, deps, ev)
 	r.syncs(ctx)
 	r.policies(ctx)
 	if r.opt.Namespace == "" {
@@ -323,21 +324,6 @@ func edits(o metav1.Object) (out []metav1.ManagedFieldsEntry) {
 	return out
 }
 
-// creator is the manager that made the object, if that is certain.
-func creator(o metav1.Object) string {
-	name := ""
-	for _, f := range o.GetManagedFields() {
-		if f.Time == nil || f.Subresource != "" || slices.Contains(noise, f.Manager) || f.Time.Sub(o.GetCreationTimestamp().Time).Abs() >= 2*time.Second {
-			continue
-		}
-		if name != "" && name != f.Manager {
-			return ""
-		}
-		name = f.Manager
-	}
-	return name
-}
-
 // object adds the creation and the edits of an object without versions.
 func (r *run) object(kind, name string, o metav1.Object, detail string) {
 	text := "created"
@@ -349,10 +335,11 @@ func (r *run) object(kind, name string, o metav1.Object, detail string) {
 }
 
 // edited adds the edits, except those at the time of a rollout or a scale event,
-// which say more.
+// which say more. A manager that owns nothing of these did something else.
 func (r *run) edited(kind, name string, o metav1.Object, known ...time.Time) {
 	for _, f := range edits(o) {
-		if slices.ContainsFunc(known, func(t time.Time) bool { return f.Time.Sub(t).Abs() < rolloutSlack }) {
+		said := hasField(f, "f:spec", "f:template") || hasField(f, "f:spec", "f:replicas")
+		if said && slices.ContainsFunc(known, func(t time.Time) bool { return f.Time.Sub(t).Abs() < rolloutSlack }) {
 			continue
 		}
 		text := "edited, and what changed is not recorded"

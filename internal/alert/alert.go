@@ -11,9 +11,12 @@
 package alert
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -56,9 +59,11 @@ type Payload struct {
 	Alerts []Single
 	// Truncated counts alerts that the sender left out of the notification.
 	Truncated int
-	// Before counts alerts that were taken out, because their target was
-	// investigated a moment ago.
+	// Before counts alerts that were taken out, because they were investigated a
+	// moment ago.
 	Before int
+	// Print tells the alerts of a payload without a list apart.
+	Print string
 }
 
 // Single is one alert of a notification. Its target is empty when it names none.
@@ -72,21 +77,107 @@ type Single struct {
 	Why string
 	// Severity is the label of that name in lower case, and can be anything.
 	Severity string
-	// Since is when it began to fire. A later time than before means that it was
-	// resolved in between. It is zero when the sender does not say it.
+	// Since is when the last of them began to fire. It is zero when the sender does
+	// not say it.
 	Since time.Time
+	// Series are the alerts with this name and target, such as one for each disk of a
+	// node.
+	Series []Series
 }
 
-// merge keeps the highest severity and the latest start of the alerts with this
-// name and target.
-func (s *Single) merge(a labelAlert) {
+// Series is one alert of the sender, with labels of its own.
+type Series struct {
+	ID string // the same for the same labels, or "" when it is not known
+	// Since is when it began to fire. For the same series, a later time than before
+	// means that it was resolved in between.
+	Since time.Time
+	About string // the label that tells it from the others, cleaned for display
+}
+
+// All are the series, at least one.
+func (s Single) All() []Series {
+	if len(s.Series) == 0 {
+		return []Series{{Since: s.Since}}
+	}
+	return s.Series
+}
+
+// About names what the series are about, such as the disks.
+func (s Single) About() string {
+	var out []string
+	for _, x := range s.Series {
+		if x.About != "" && !slices.Contains(out, x.About) {
+			out = append(out, x.About)
+		}
+	}
+	if more := len(out) - maxAbout; more > 0 {
+		out = append(out[:maxAbout], fmt.Sprintf("%d more", more))
+	}
+	return strings.Join(out, ", ")
+}
+
+const maxAbout = 8
+
+// aboutOf has the labels that tell the alerts about one target apart for a reader.
+// The container of an alert about a node is the exporter.
+func aboutOf(labels map[string]any, node bool) string {
+	var out []string
+	add := func(name string, keys ...string) {
+		for _, k := range keys {
+			if v, _ := labels[k].(string); v != "" {
+				if !strings.Contains(v, "kube-state-metrics") {
+					out = append(out, name+" "+displayName(v))
+				}
+				return
+			}
+		}
+	}
+	if !node {
+		add("container", "exported_container", "container")
+		add("claim", "persistentvolumeclaim")
+	}
+	add("mountpoint", "mountpoint")
+	add("device", "device")
+	return strings.Join(out, " and ")
+}
+
+// identity is a hash of the labels, for every sender the same way. A label that can
+// change while the alert goes on is left out: the severity, the replica of Prometheus,
+// and the address of a kube-state-metrics that restarted.
+func identity(labels map[string]any) string {
+	text := func(k string) string { s, _ := labels[k].(string); return s }
+	exporter := strings.Contains(text("job")+text("pod"), "kube-state-metrics")
+	h := sha256.New()
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
+		switch {
+		case k == "severity", k == "prometheus", k == "prometheus_replica",
+			exporter && (k == "instance" || k == "pod" && strings.Contains(text(k), "kube-state-metrics")):
+			continue
+		}
+		fmt.Fprintf(h, "%q=%q\n", k, fmt.Sprint(labels[k]))
+	}
+	return hex.EncodeToString(h.Sum(nil)[:12])
+}
+
+// merge adds a series, and keeps the highest severity.
+func (s *Single) merge(a labelAlert, node bool) {
 	sev, _ := a.Labels["severity"].(string)
 	if sev = strings.ToLower(strings.TrimSpace(sev)); s.Severity == "" || Higher(sev, s.Severity) {
 		s.Severity = sev
 	}
+	x := Series{ID: identity(a.Labels), About: aboutOf(a.Labels, node)}
 	// A time that cannot be read is like none.
-	if t, err := time.Parse(time.RFC3339, a.StartsAt); err == nil && t.After(s.Since) {
-		s.Since = t
+	if t, err := time.Parse(time.RFC3339, a.StartsAt); err == nil {
+		x.Since = t
+	}
+	if x.Since.After(s.Since) {
+		s.Since = x.Since
+	}
+	i := slices.IndexFunc(s.Series, func(o Series) bool { return o.ID == x.ID })
+	if i < 0 {
+		s.Series = append(s.Series, x)
+	} else if x.Since.After(s.Series[i].Since) {
+		s.Series[i].Since = x.Since
 	}
 }
 
@@ -252,7 +343,13 @@ func parseAlertmanager(body []byte) (*Payload, error) {
 // fromAlerts fills the payload from the first firing alert that names a
 // target, a workload before a bare namespace.
 func (p *Payload) fromAlerts(alerts []labelAlert) error {
-	firing, seen := false, map[Single]int{}
+	type kind struct {
+		name   string
+		target model.ResourceRef
+		host   Host
+		why    string
+	}
+	firing, seen := false, map[kind]int{}
 	for _, a := range alerts {
 		if strings.EqualFold(a.Status, "resolved") {
 			continue
@@ -262,13 +359,14 @@ func (p *Payload) fromAlerts(alerts []labelAlert) error {
 		m := machineOf(a.Labels)
 		one := Single{Target: ref, Host: m.host, Why: m.why}
 		one.Name, _ = a.Labels["alertname"].(string)
-		i, dup := seen[one]
+		same := kind{one.Name, one.Target, one.Host, one.Why}
+		i, dup := seen[same]
 		if !dup {
 			i = len(p.Alerts)
-			seen[one] = i
+			seen[same] = i
 			p.Alerts = append(p.Alerts, one)
 		}
-		p.Alerts[i].merge(a)
+		p.Alerts[i].merge(a, ref.Kind == "node" || m.about)
 		if ok && (p.Target.Name == "" || (p.Target.Kind == "namespace" && ref.Kind != "namespace")) {
 			p.Target = ref
 			p.AlertName, _ = a.Labels["alertname"].(string)
@@ -471,10 +569,20 @@ func parseGrafana(body []byte) (*Payload, error) {
 	p.Title = strings.TrimSpace(lg.Title)
 	p.AlertName = firstNonEmpty(lg.RuleName, p.Title)
 	p.Description = strings.TrimSpace(lg.Message)
-	for _, m := range lg.EvalMatches {
-		if p.fromLabels(m.Tags) {
-			break
+	if len(lg.EvalMatches) == 1 {
+		p.fromLabels(lg.EvalMatches[0].Tags)
+	} else if len(lg.EvalMatches) > 1 {
+		var list []labelAlert
+		for _, m := range lg.EvalMatches {
+			labels := map[string]any{"alertname": p.AlertName}
+			maps.Copy(labels, m.Tags)
+			list = append(list, labelAlert{Labels: labels})
 		}
+		about := p.Description
+		if err := p.fromAlerts(list); err != nil {
+			return nil, err
+		}
+		p.Description = about
 	}
 	if (p.Target == model.ResourceRef{}) && p.lost() == "" {
 		for _, c := range []string{lg.Title, lg.Message, lg.RuleName} {

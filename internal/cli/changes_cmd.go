@@ -89,7 +89,7 @@ value, and ConfigMaps and Secrets are not read. Read-only.`,
 					return err
 				}
 			case "markdown":
-				res.Markdown(w, report.Escape)
+				res.Shared().Markdown(w, report.Escape)
 			default:
 				var text bytes.Buffer
 				res.Text(&text)
@@ -97,7 +97,7 @@ value, and ConfigMaps and Secrets are not read. Read-only.`,
 			}
 			if slack {
 				var text bytes.Buffer
-				res.Text(&text)
+				res.Shared().Text(&text)
 				return poster.Post(cmd.Context(), choice.headline()+report.Visible(text.String()))
 			}
 			return nil

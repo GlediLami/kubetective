@@ -26,11 +26,9 @@ type events struct {
 	scaled   map[string][]scaling       // by Deployment
 	rescaled map[string][]*corev1.Event // by autoscaler
 	nodes    []*corev1.Event
-	last     map[string]time.Time // the last event of each object that can be gone
-	// rolled are the times of the rollouts of each Deployment, and there what
-	// exists of each kind.
-	rolled map[string][]time.Time
-	there  map[string]*workloads
+	last     map[string]time.Time  // the last event of each object that can be gone
+	auto     map[string]bool       // kind/namespace/name of what an autoscaler scales
+	there    map[string]*workloads // what exists of each kind
 }
 
 var nodeEvents = map[string]string{
@@ -40,7 +38,7 @@ var nodeEvents = map[string]string{
 }
 
 func (r *run) events(ctx context.Context) *events {
-	ev := &events{scaled: map[string][]scaling{}, rescaled: map[string][]*corev1.Event{}, last: map[string]time.Time{}, there: map[string]*workloads{}}
+	ev := &events{scaled: map[string][]scaling{}, rescaled: map[string][]*corev1.Event{}, last: map[string]time.Time{}, auto: map[string]bool{}, there: map[string]*workloads{}}
 	r.eachOr(ctx, "events", func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 		return r.client.CoreV1().Events(r.opt.Namespace).List(ctx, o)
 	}, func(o runtime.Object) {

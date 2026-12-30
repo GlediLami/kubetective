@@ -33,6 +33,14 @@ func TestChangesOverREST(t *testing.T) {
 	if got, text := post("application/json", `{"namespace":"prod","since":"6h"}`); got != http.StatusOK || asked.Since != 6*time.Hour || !strings.Contains(text, `"changes":[]`) && !strings.Contains(text, `"changes": []`) || !strings.Contains(text, "not_visible") {
 		t.Errorf("status %d, %+v, %s", got, asked, text)
 	}
+	empty := s.Changes
+	s.Changes = func(context.Context, changes.Options) (*changes.Result, error) {
+		return &changes.Result{Changes: []changes.Change{{Object: "deployment/prod/web", By: "alice"}}}, nil
+	}
+	if _, text := post("application/json", "{}"); strings.Contains(text, "alice") || !strings.Contains(text, "deployment/prod/web") {
+		t.Errorf("the name of a person leaves: %s", text)
+	}
+	s.Changes = empty
 	for _, bad := range []string{`{`, `{"since":"yesterday"}`, `{"since":"-1h"}`, `{"around":"x"}`, `{"limit":100000}`, `{"page":"x"}`} {
 		if got, _ := post("application/json", bad); got != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", bad, got)
@@ -66,7 +74,10 @@ func TestChangesOverMCP(t *testing.T) {
 	var asked changes.Options
 	m.Changes = func(_ context.Context, opt changes.Options) (*changes.Result, error) {
 		asked = opt
-		return &changes.Result{Changes: []changes.Change{}, NotVisible: changes.NotVisible}, nil
+		return &changes.Result{Changes: []changes.Change{{Object: "deployment/prod/web", By: "alice"}}, NotVisible: changes.NotVisible}, nil
+	}
+	if got := ask(`{}`); strings.Contains(got, "alice") || !strings.Contains(got, "deployment/prod/web") {
+		t.Errorf("the name of a person leaves: %s", got)
 	}
 	if got := ask(`{"namespace":"prod","since":"6h","limit":7}`); !strings.Contains(got, "not_visible") || asked.Namespace != "prod" || asked.Since != 6*time.Hour || asked.Limit != 7 {
 		t.Errorf("%s %+v", got, asked)

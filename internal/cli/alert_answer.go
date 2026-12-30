@@ -166,33 +166,44 @@ func (a *answerer) answer(ctx context.Context, p *alert.Payload) error {
 	if old := a.earlier(key); old != nil {
 		t := newTopic(old, cause.Text, "", facts)
 		return a.point(ctx, p, []topic{t}, func(known []report.Answered) string {
-			// The text has the name of one alert.
-			for _, u := range t.unnamed {
-				if u.Reason != "" && u.Alert != p.Firing().Name {
-					known[0].News = append(known[0].News, report.AlertLine(u))
-				}
-			}
-			return withUnplaced(p, report.Pointer(res, known[0]))
+			said := func(f affected) bool { return slices.Contains(known[0].News, report.AlertLine(f.line())) }
+			return complete(p, slices.DeleteFunc(slices.Clone(facts), said), report.Pointer(res, known[0]))
 		})
 	}
 	if err := a.reply(ctx, p, plainAnswer(p, res), report.Link(a.baseURL, res)); err != nil {
 		return err
 	}
-	// The answer names one alert. The others are news the next time.
-	facts = slices.DeleteFunc(facts, func(f affected) bool { return f.Name != p.AlertName || f.Target != p.Target })
 	a.remember(key, report.RecordName(res), report.Link(a.baseURL, res)).hear(a.now(), facts)
 	return nil
 }
 
-// plainAnswer is the answer about one target, with the alerts that have none.
+// plainAnswer is the answer about one target.
 func plainAnswer(p *alert.Payload, res *api.InvestigationResult) string {
-	return withUnplaced(p, report.Plain(res))
+	return complete(p, factsOf(p, res), report.Plain(res))
 }
 
-func withUnplaced(p *alert.Payload, text string) string {
-	if more := report.Unplaced(p.Unplaced()); more != "" {
-		return text + "\n" + more
+// complete adds what the text about one target does not say: its other alerts, the
+// ones without a target, and the ones that nobody looked at.
+func complete(p *alert.Payload, facts []affected, text string) string {
+	if p.Firing() == nil {
+		return text
 	}
+	add := func(s string) {
+		if s != "" {
+			text += "\n" + s
+		}
+	}
+	for _, f := range facts {
+		switch {
+		case f.Why != "": // Unplaced has it
+		case f.Name != p.AlertName || f.Target != p.Target:
+			add("Also firing: " + report.AlertLine(f.line()))
+		case f.About() != "":
+			add("The alert is about " + f.About())
+		}
+	}
+	add(report.Unplaced(p.Unplaced()))
+	add(report.Omitted(p.Before, p.Truncated))
 	return text
 }
 
@@ -263,7 +274,8 @@ func (a *answerer) point(ctx context.Context, p *alert.Payload, old []topic, tex
 	}
 	enough := slack && all(func(t topic) bool { return t.pointers >= maxPointers && !t.unrelated })
 	named := slack && all(func(t topic) bool { return t.recent(now, t.facts) && !t.unrelated })
-	if (enough || named) && all(func(t topic) bool { return !t.new() }) {
+	// Nobody knows what the sender cut off, so that is never old.
+	if p.Truncated == 0 && (enough || named) && all(func(t topic) bool { return !t.new() }) {
 		slog.Info("alert says nothing new about a cause that was answered, no further answer", "target", p.Target.String(), "record", old[0].Record)
 		return nil
 	}
@@ -280,8 +292,10 @@ func (a *answerer) point(ctx context.Context, p *alert.Payload, old []topic, tex
 		}
 	}
 	msg := strings.Join(brief, "\n\n")
-	if !enough {
+	if !enough || msg == "" {
 		msg = text(known)
+	} else if more := report.Omitted(p.Before, p.Truncated); more != "" {
+		msg += "\n" + more
 	}
 	// Only what arrived counts.
 	if err := a.reply(ctx, p, msg, old[0].Link); err != nil {

@@ -130,3 +130,43 @@ func TestAFullDiskOfANode(t *testing.T) {
 		t.Errorf("groups %s", got)
 	}
 }
+
+// A cause that goes with the pod to the next node does not belong to a group about
+// the node. One that the node can be behind does.
+func TestWhichCausesBelongToANode(t *testing.T) {
+	for _, c := range []struct {
+		category model.HypothesisCategory
+		claim    string
+		in       bool
+	}{
+		{model.CatStorage, "The volume of PersistentVolumeClaim %s (10Gi) is full", false},
+		{model.CatStorage, "The storage behind PersistentVolumeClaim %s is full", false},
+		{model.CatStorage, "The emptyDir volume %s in memory is full. Its sizeLimit is 64Mi", false},
+		{model.CatStorage, "The shared memory of the container (/dev/shm) is full", false},
+		{model.CatStorage, "Storage limit exceeded: the pod used more ephemeral storage than its limit and was evicted", false},
+		{model.CatStorage, "The disk of node node-7 is full. The application writes to the emptyDir volume %s, which is on that disk", true},
+		{model.CatStorage, "The disk of the node behind the hostPath volume %s is full", true},
+		{model.CatStorage, "The node gives the program no more file watches (inotify). No disk is full, although the error says so", true},
+		{model.CatVolumeAttach, "Volume pvc-%s is still attached to another node", false},
+		{model.CatVolumeAttach, "The node cannot mount a volume of the pod", true},
+		{model.CatFailedUpdate, "The update of %s failed", false},
+		{model.CatUpdateWaiting, "The update of %s waits", false},
+		{model.CatDNS, "The cluster DNS has no ready pods", false},
+		{model.CatCrashLoop, "The container %s exits", true},
+		{model.CatNetwork, "The network plugin fails", true},
+		{model.CatGPU, "The GPU driver is missing", true},
+	} {
+		objs, by := fleet(), map[string]*api.InvestigationResult{}
+		for i := range 4 {
+			n := fmt.Sprintf("bad-%d", i)
+			claim := c.claim
+			if strings.Contains(claim, "%s") {
+				claim = fmt.Sprintf(claim, n)
+			}
+			objs, by[n] = append(objs, pod(n, of(n), on("node-7"), crashing)), verdict(model.SevHigh, 0.9, c.category, claim)
+		}
+		if got := groupsOf(newWorld(t, objs).scan(t, &verdicts{byPod: by}, Options{})); strings.Contains(got, "node/node-7") != c.in {
+			t.Errorf("%s: in a group of the node: %v, want %v (%s)", c.claim, !c.in, c.in, got)
+		}
+	}
+}
