@@ -9,7 +9,9 @@ import (
 
 // NotCovered are the areas that no scan looks at. Take one off the list when the
 // scan learns it. The text output, the JSON and the web console all read it here.
-var NotCovered = []string{"Flux", "Argo CD", "Helm releases", "volume usage", "storage systems"}
+//
+// The state of a Helm release is in a Secret, and KubeTective reads no Secrets.
+var NotCovered = []string{"Helm releases without Flux or Argo CD", "volume usage", "storage systems"}
 
 // narrowedTo is the notice of a scan that wanted every namespace and got one.
 func narrowedTo(ns string) string {
@@ -40,6 +42,17 @@ func (r *Result) mdNotes(w io.Writer) {
 
 // notes says what the scan could not see. Silence would read as good health.
 func (r *Result) notes(w io.Writer) {
+	for _, n := range r.Notes {
+		fmt.Fprintln(w, n)
+	}
+	if c := r.CustomResources; c != nil {
+		if n := len(c.NotAllowed); n > 0 {
+			fmt.Fprintf(w, "this account may not read %d kind(s) of custom resources, such as %s (see deploy/rbac-custom-resources.yaml)\n", n, strings.Join(c.NotAllowed[:min(n, 3)], ", "))
+		}
+		if len(c.Limits) > 0 {
+			fmt.Fprintf(w, "not all custom resources were read: %s\n", strings.Join(c.Limits, ", "))
+		}
+	}
 	if len(r.Unchecked) > 0 {
 		fmt.Fprintf(w, "not checked, because they could not be read: %s\n", strings.Join(r.Unchecked, ", "))
 	}

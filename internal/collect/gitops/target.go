@@ -177,3 +177,6 @@ func updateObservation(u Update, now time.Time) model.Observation {
 func destination(u *unstructured.Unstructured) string {
 	return nestedString(u, "spec", "destination", "namespace")
 }
+
+// Fact is the observation that an investigation of the update starts from.
+func (u Update) Fact(now time.Time) model.Observation { return updateObservation(u, now) }

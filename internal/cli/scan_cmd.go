@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/GlediLami/kubetective/internal/config"
 	"github.com/GlediLami/kubetective/internal/reply"
 	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/internal/scan"
@@ -31,6 +32,11 @@ create pods, load balancers without an address, failed Jobs and deletions that d
 not finish. A workload that fails because of another one is ranked below it.
 Read-only, and no incident records are written.
 
+It also finds updates of Flux and Argo CD that did not go in, and custom resources
+that their operator calls not ready. When a broken workload is the reason, they are
+listed with it. scan.conditions and scan.ignore_kinds in kubetective.yaml change
+which custom resources count.
+
 Without -n it scans all namespaces. If this account may not do that, it scans the
 namespace of the current context and says so. With -A it fails instead, which is
 what a scheduled scan of a whole cluster should do.
@@ -49,6 +55,10 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			choice, err := chooseCluster(kubeconfig, kubeCtx)
 			if err != nil {
 				return fmt.Errorf("connect to cluster: %w", err)
+			}
+			custom, err := scanConditions(choice.settings.Scan)
+			if err != nil {
+				return err
 			}
 			poster := reply.New(replyConfig(choice.settings))
 			if slack && (poster.SlackToken == "" || poster.SlackChannel == "") {
@@ -69,7 +79,7 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 			if err != nil {
 				return err
 			}
-			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: fallback, Since: since, Max: max, State: state})
+			res, err := scan.Run(cmd.Context(), client, newEngine(collectors...), scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: fallback, Since: since, Max: max, State: state, Custom: custom})
 			if err != nil {
 				return err
 			}
@@ -111,4 +121,17 @@ one file per cluster and namespace. deploy/scheduled-scan.yaml runs this on a sc
 	cmd.Flags().StringVar(&lokiURL, "loki-url", "", "Grafana Loki base URL (or KUBETECTIVE_LOKI_URL env)")
 	cmd.Flags().StringVar(&gitRepo, "git-repo", "", "path to the manifests git checkout (or KUBETECTIVE_GIT_REPO env)")
 	return cmd
+}
+
+// scanConditions reads the part of the settings about custom resources.
+func scanConditions(s config.ScanSettings) (scan.Conditions, error) {
+	c := scan.Conditions{Bad: s.Conditions, Ignore: s.IgnoreKinds}
+	if s.Grace != "" {
+		d, err := time.ParseDuration(s.Grace)
+		if err != nil || d <= 0 {
+			return c, fmt.Errorf("scan.grace: %q is no duration such as 10m", s.Grace)
+		}
+		c.Grace = d
+	}
+	return c, c.Check()
 }

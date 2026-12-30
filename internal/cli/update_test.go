@@ -15,6 +15,7 @@ import (
 
 	gitopscollect "github.com/GlediLami/kubetective/internal/collect/gitops"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
+	"github.com/GlediLami/kubetective/internal/config"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/pkg/api"
 )
@@ -102,5 +103,17 @@ func TestInvestigateAReadyUpdate(t *testing.T) {
 	res = investigateUpdate(t, apps)
 	if res.Incident.Status != model.StatusNoData || len(res.EvidenceGaps) == 0 || res.EvidenceGaps[0].Category != model.GapNotFound {
 		t.Errorf("missing object: %s, %+v", res.Incident.Status, res.EvidenceGaps)
+	}
+}
+
+func TestScanConditions(t *testing.T) {
+	c, err := scanConditions(config.ScanSettings{Grace: "15m", Conditions: map[string]string{"Synced": "ignore"}})
+	if err != nil || c.Grace != 15*time.Minute || c.Bad["Synced"] != "ignore" {
+		t.Errorf("got %+v, %v", c, err)
+	}
+	for _, s := range []config.ScanSettings{{Grace: "ten"}, {Grace: "-1m"}, {Conditions: map[string]string{"Ready": "bad"}}, {IgnoreKinds: []string{"["}}} {
+		if _, err := scanConditions(s); err == nil {
+			t.Errorf("%+v is accepted", s)
+		}
 	}
 }

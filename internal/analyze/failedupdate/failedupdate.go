@@ -99,18 +99,7 @@ func since(o model.Observation) string {
 	if !ok || n < 60 {
 		return ""
 	}
-	return ", failing for " + Age(time.Duration(n)*time.Second)
-}
-
-// Age is a duration as people say it.
-func Age(d time.Duration) string {
-	switch {
-	case d < 2*time.Hour:
-		return fmt.Sprintf("%d minutes", int(d.Minutes()))
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%d hours", int(d.Hours()))
-	}
-	return fmt.Sprintf("%d days", int(d.Hours()/24))
+	return ", failing for " + analyze.Age(time.Duration(n)*time.Second)
 }
 
 // Claim says in plain words why an update failed.

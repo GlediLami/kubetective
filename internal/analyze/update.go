@@ -1,9 +1,11 @@
 package analyze
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/GlediLami/kubetective/internal/model"
 )
@@ -223,4 +225,15 @@ func UpdateObjects(o model.Observation) []model.ResourceRef {
 		out = append(out, first)
 	}
 	return out
+}
+
+// Age is a duration as people say it.
+func Age(d time.Duration) string {
+	switch {
+	case d < 2*time.Hour:
+		return fmt.Sprintf("%d minutes", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d hours", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days", int(d.Hours()/24))
 }
