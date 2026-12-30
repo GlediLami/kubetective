@@ -1,0 +1,16 @@
+name: live-gpu-in-use
+description: >-
+  RECORDED LIVE. A pod waits for a GPU. The only one is used by another pod.
+ground_truth:
+  root_cause: >-
+    The only GPU is in use.
+  top_hypothesis_category: scheduling
+  min_score: 0.90
+  expected_finding_analyzers: [scheduling]
+  expected_status: PENDING
+mutations:
+  - name: without-the-pod-and-its-events
+    reason: >-
+      The verdict rests on the waiting pod and the message of the scheduler.
+    remove_kinds: [pod.state, event.recorded]
+    expect_category: "-"

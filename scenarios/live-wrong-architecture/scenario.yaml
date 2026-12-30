@@ -1,0 +1,16 @@
+name: live-wrong-architecture
+description: >-
+  RECORDED LIVE. A program was built for another CPU architecture than the node has.
+ground_truth:
+  root_cause: >-
+    The binary does not fit the CPU of the node.
+  top_hypothesis_category: container-start
+  min_score: 0.90
+  expected_finding_analyzers: [logcause]
+  expected_status: CRASHLOOPBACKOFF
+mutations:
+  - name: without-the-log
+    reason: >-
+      Only the log names it.
+    remove_kinds: [log.snippet]
+    expect_category: crashloop

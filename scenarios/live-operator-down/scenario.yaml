@@ -1,0 +1,16 @@
+name: live-operator-down
+description: >-
+  RECORDED LIVE. A Secret is missing. A custom resource names it, and the operator that should create it crashes.
+ground_truth:
+  root_cause: >-
+    The operator is down, so nobody creates the Secret.
+  top_hypothesis_category: custom-resource
+  min_score: 0.90
+  expected_finding_analyzers: [customresource]
+  expected_status: MISSINGCONFIG
+mutations:
+  - name: without-the-resource
+    reason: >-
+      Without the custom resource it is an ordinary missing Secret.
+    remove_kinds: [customresource.state]
+    expect_category: missing-secret

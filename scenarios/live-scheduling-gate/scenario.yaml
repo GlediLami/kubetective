@@ -1,0 +1,16 @@
+name: live-scheduling-gate
+description: >-
+  RECORDED LIVE. A pod has a scheduling gate that nobody removes. The scheduler never looks at it, so there is no event.
+ground_truth:
+  root_cause: >-
+    The pod waits for its scheduling gate.
+  top_hypothesis_category: scheduling
+  min_score: 0.85
+  expected_finding_analyzers: [scheduling]
+  expected_status: PENDING
+mutations:
+  - name: without-the-pod
+    reason: >-
+      The verdict rests on the pod that waits.
+    remove_kinds: [pod.state]
+    expect_category: "-"

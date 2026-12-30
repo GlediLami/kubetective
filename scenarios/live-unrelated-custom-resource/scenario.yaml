@@ -1,0 +1,16 @@
+name: live-unrelated-custom-resource
+description: >-
+  RECORDED LIVE. A pod crashes because a variable is not set. A custom resource with the name of a service it calls is not ready, but that service answers.
+ground_truth:
+  root_cause: >-
+    The variable DATABASE_URL is not set.
+  top_hypothesis_category: crashloop
+  min_score: 0.85
+  expected_finding_analyzers: [crashloop]
+  expected_status: CRASHLOOPBACKOFF
+mutations:
+  - name: without-the-crash
+    reason: >-
+      The unready resource must not take over as the cause.
+    remove_kinds: [container.terminated, container.waiting, log.snippet]
+    expect_category_not: custom-resource

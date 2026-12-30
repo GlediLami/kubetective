@@ -1,0 +1,16 @@
+name: live-model-loads-slowly
+description: >-
+  RECORDED LIVE. A model server needs minutes to load its weights. The startup probe allows 20 seconds.
+ground_truth:
+  root_cause: >-
+    The startup probe gives up before the model is loaded.
+  top_hypothesis_category: probe
+  min_score: 0.90
+  expected_finding_analyzers: [probe]
+  expected_status: CRASHLOOPBACKOFF
+mutations:
+  - name: without-the-events
+    reason: >-
+      The kill by the probe is only recorded as an event. Without it a container that restarts is left.
+    remove_kinds: [event.recorded]
+    expect_category_not: probe

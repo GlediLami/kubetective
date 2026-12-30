@@ -1,0 +1,16 @@
+name: live-service-scaled-down
+description: >-
+  RECORDED LIVE. A service has no pods, because its Deployment is scaled to 0.
+ground_truth:
+  root_cause: >-
+    The Deployment has 0 replicas.
+  top_hypothesis_category: scaled-to-zero
+  min_score: 0.85
+  expected_finding_analyzers: [service]
+  expected_status: NOENDPOINTS
+mutations:
+  - name: without-the-service
+    reason: >-
+      There is no pod to look at.
+    remove_kinds: [service.state]
+    expect_category: "-"

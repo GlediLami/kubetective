@@ -1,0 +1,16 @@
+name: live-certificate-secret-missing
+description: >-
+  RECORDED LIVE. A pod mounts the Secret of a certificate that was never issued.
+ground_truth:
+  root_cause: >-
+    The issuer of the certificate does not exist.
+  top_hypothesis_category: custom-resource
+  min_score: 0.85
+  expected_finding_analyzers: [customresource]
+  expected_status: MISSINGCONFIG
+mutations:
+  - name: without-the-resource
+    reason: >-
+      Without the Certificate it is an ordinary missing Secret.
+    remove_kinds: [customresource.state]
+    expect_category: missing-secret

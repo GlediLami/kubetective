@@ -1,0 +1,16 @@
+name: live-ds-on-delete
+description: >-
+  RECORDED LIVE. A DaemonSet with the strategy OnDelete got a new version, and no pod runs it.
+ground_truth:
+  root_cause: >-
+    OnDelete updates a pod only after somebody deletes it.
+  top_hypothesis_category: rollout-held
+  min_score: 0.85
+  expected_finding_analyzers: [rollout]
+  expected_status: ROLLOUTHELD
+mutations:
+  - name: without-the-strategy
+    reason: >-
+      Only the state of the DaemonSet shows it.
+    remove_kinds: [workload.state]
+    expect_category: "-"

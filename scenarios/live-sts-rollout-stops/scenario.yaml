@@ -1,0 +1,16 @@
+name: live-sts-rollout-stops
+description: >-
+  RECORDED LIVE. A new version of a StatefulSet crashes. The pods are updated one by one, so the rollout stops there.
+ground_truth:
+  root_cause: >-
+    The last rollout changed the command, and the process exits with an unknown flag.
+  top_hypothesis_category: crashloop
+  min_score: 0.90
+  expected_finding_analyzers: [crashloop]
+  expected_status: CRASHLOOPBACKOFF
+mutations:
+  - name: without-the-crash
+    reason: >-
+      The new version is only a problem because it crashes.
+    remove_kinds: [container.terminated, container.waiting, log.snippet, event.recorded]
+    expect_category: "-"

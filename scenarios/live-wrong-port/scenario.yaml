@@ -1,0 +1,16 @@
+name: live-wrong-port
+description: >-
+  RECORDED LIVE. A workload calls a healthy service on a port that the service does not have.
+ground_truth:
+  root_cause: >-
+    The port in the configuration is wrong.
+  top_hypothesis_category: upstream-dependency
+  min_score: 0.85
+  expected_finding_analyzers: [upstream]
+  expected_status: UPSTREAMDOWN
+mutations:
+  - name: without-the-call
+    reason: >-
+      Without the call only a probe that fails without a message is left.
+    remove_kinds: [dependency.state]
+    expect_category: probe

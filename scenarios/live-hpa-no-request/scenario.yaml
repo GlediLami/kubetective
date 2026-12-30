@@ -1,0 +1,16 @@
+name: live-hpa-no-request
+description: >-
+  RECORDED LIVE. An autoscaler targets a percentage of the CPU request, and the container has none.
+ground_truth:
+  root_cause: >-
+    The container has no CPU request.
+  top_hypothesis_category: autoscaling-broken
+  min_score: 0.85
+  expected_finding_analyzers: [hpa]
+  expected_status: INVESTIGATED
+mutations:
+  - name: without-the-autoscaler
+    reason: >-
+      The pods are fine. Only the autoscaler knows.
+    remove_kinds: [hpa.state]
+    expect_category: "-"

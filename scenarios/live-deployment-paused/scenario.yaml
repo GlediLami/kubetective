@@ -1,0 +1,16 @@
+name: live-deployment-paused
+description: >-
+  RECORDED LIVE. A paused Deployment got a new version. Its pods are healthy and old.
+ground_truth:
+  root_cause: >-
+    The Deployment is paused, so the change is not rolled out.
+  top_hypothesis_category: rollout-held
+  min_score: 0.85
+  expected_finding_analyzers: [rollout]
+  expected_status: ROLLOUTHELD
+mutations:
+  - name: without-the-deployment
+    reason: >-
+      The pause is a field of the Deployment. No pod shows it.
+    remove_kinds: [deployment.state]
+    expect_category: "-"
