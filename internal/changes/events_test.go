@@ -35,7 +35,7 @@ func rolling(name, reason string, age time.Duration) *appsv1.Deployment {
 // text of the last one and a count.
 func TestCombinedEvents(t *testing.T) {
 	const done, going = "NewReplicaSetAvailable", "ReplicaSetUpdated"
-	const lost = " more scale events. Kubernetes combined them with a later one, so what they said is not known. When is not known, only that it was after "
+	const lost = " more scale event(s). Kubernetes combined them with a later one, and only that one has its text. When is not known, only that it was after "
 	two := func(d *appsv1.Deployment, age time.Duration) []runtime.Object {
 		return []runtime.Object{d, replicaSet("web", "web-a", 1, 48*time.Hour, template("web:1")), replicaSet("web", "web-b", 2, age, template("web:2"))}
 	}
@@ -66,7 +66,7 @@ func TestCombinedEvents(t *testing.T) {
 		// The same text twice is one object with two times.
 		"the same scaling again": {append(two(rolling("web", done, 9*time.Hour), 10*time.Hour), counted(scaled("web", "Scaled up replica set web-b from 1 to 2", 5*time.Minute), 3, 40*time.Minute)), 0,
 			"11:55 deployment/prod/web scaled from 1 to 2 replicas\n11:20 deployment/prod/web scaled from 1 to 2 replicas",
-			"deployment/prod/web 1 more scale events with the text of another one: Scaled up replica set web-b from 1 to 2. When is not known, only that it was after 2026-10-01 11:20 UTC and not after 2026-10-01 11:55 UTC"},
+			"deployment/prod/web 1 more scale event(s) with the text of another one: Scaled up replica set web-b from 1 to 2. When is not known, only that it was after 2026-10-01 11:20 UTC and not after 2026-10-01 11:55 UTC"},
 		"an autoscaler": {[]runtime.Object{&autoscalingv2.HorizontalPodAutoscaler{ObjectMeta: meta("web", 48*time.Hour), Spec: autoscalingv2.HorizontalPodAutoscalerSpec{ScaleTargetRef: autoscalingv2.CrossVersionObjectReference{Kind: "Deployment", Name: "web"}}},
 			counted(event("HorizontalPodAutoscaler", "web", "SuccessfulRescale", combined+"New size: 7; reason: cpu", 5*time.Minute), 6, 50*time.Minute)}, 0,
 			"11:55 hpa/prod/web scaled deployment/web: New size: 7; reason: cpu", "hpa/prod/web 5" + lost + "2026-10-01 11:10 UTC and not after 2026-10-01 11:55 UTC"},

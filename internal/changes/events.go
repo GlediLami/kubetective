@@ -42,7 +42,7 @@ func (r *run) miss(object, what string, list []lost) {
 			continue
 		}
 		after, before := l.after.UTC(), l.before.UTC()
-		text := fmt.Sprintf("%d more %s. Kubernetes combined them with a later one, so what they said is not known", l.n, what)
+		text := fmt.Sprintf("%d more %s. Kubernetes combined them with a later one, and only that one has its text", l.n, what)
 		if l.text != "" {
 			text = fmt.Sprintf("%d more %s with the text of another one: %s", l.n, what, l.text)
 		}

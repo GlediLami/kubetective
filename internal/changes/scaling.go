@@ -166,7 +166,7 @@ func (r *run) autoscalers(ctx context.Context, ev *events) {
 		if t := h.Status.LastScaleTime; t != nil && !known {
 			r.add(Change{At: t.Time, Kind: KindScale, Object: ref("hpa", h), Text: fmt.Sprintf("scaled %s, which has %d replicas now", target, h.Status.CurrentReplicas), Source: FromStatus})
 		}
-		r.miss(ref("hpa", h), "scale events", ev.lost[ref("hpa", h)])
+		r.miss(ref("hpa", h), "scale event(s)", ev.lost[ref("hpa", h)])
 		r.object(KindScale, "hpa", h, fmt.Sprintf("scales %s up to %d replicas", target, h.Spec.MaxReplicas))
 	})
 	ev.there["horizontalpodautoscaler"] = hpas
@@ -175,7 +175,7 @@ func (r *run) autoscalers(ctx context.Context, ev *events) {
 // scaling adds the changes of the replicas of one Deployment, and returns the times
 // of those it told. An autoscaler tells its own.
 func (r *run) scaling(k string, h *history, m *metav1.ObjectMeta, p progress, rolled []time.Time, ev *events) []time.Time {
-	r.miss("deployment/"+k, "scale events", ev.lost["deployment/"+k])
+	r.miss("deployment/"+k, "scale event(s)", ev.lost["deployment/"+k])
 	if ev.auto["deployment/"+k] {
 		r.wentOn(k, h, p, nil, nil)
 		return nil
