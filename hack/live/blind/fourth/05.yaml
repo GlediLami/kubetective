@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: statements}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: statements-db, namespace: statements}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: statements-db}}
+  template:
+    metadata: {labels: {app: statements-db}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: statements-db, namespace: statements}
+spec: {selector: {app: statements-db}, ports: [{port: 5432, targetPort: 8080}]}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: statements-2026-12, namespace: statements}
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: statements
+        image: busybox:1.36.1
+        command: [sh, -c, "echo rendering 812 statements; sleep 10; echo done, 812 statements written"]
+      - name: db-proxy
+        image: busybox:1.36.1
+        command: [sh, -c, "mkdir -p /w; echo proxy ready for connections; exec httpd -f -p 5432 -h /w"]
