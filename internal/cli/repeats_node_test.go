@@ -81,14 +81,14 @@ func TestNodeReportAndPodsThatFailAgain(t *testing.T) {
 	}
 }
 
-// Only the newest are read in full, and all of them count.
+// Only some are read in full, and all of them count.
 func TestAllFailuresCount(t *testing.T) {
-	for _, n := range []int{4, 84} {
+	for _, n := range []int{5, 84} {
 		objs := loses(1, evictedAt(ownLimit, every(20*time.Second, 30*time.Second, n)...)...)
 		want := fmt.Sprintf("%d pods of deployment/prod/own failed like this in the last 30 minutes, the last one less than a minute ago", n)
 		res := investigateTarget(t, answerLogs(fake.NewSimpleClientset(objs...)), model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "own"})
 		wantTop(t, res, model.CatStorage, want)
-		if gaps := fmt.Sprint(res.EvidenceGaps); !strings.Contains(gaps, fmt.Sprintf("only the newest 3 of %d failed pods are read in full", n)) {
+		if gaps := fmt.Sprint(res.EvidenceGaps); !strings.Contains(gaps, fmt.Sprintf("only the newest 3 and the oldest of %d failed pods are read in full", n)) {
 			t.Errorf("gaps = %s", gaps)
 		}
 		if _, text := scanText(t, objs); !strings.Contains(text, want) {

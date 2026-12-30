@@ -363,8 +363,9 @@ This covers pods that were evicted or preempted, and pods of a node that was shu
 `investigate` on the Job or the workload says the same, with a note that names the failed pods.
 Investigate the pod itself to see why it failed.
 
-Of the failed pods of one workload, `investigate` reads the newest 3 in full, with their logs. The
-older ones only count. When something is broken, the report says so under what was not checked.
+Of the failed pods of one workload, `investigate` reads the newest 3 and the oldest in full, with
+their logs. The oldest one often has the cause, such as the first worker of a Job that ran out of memory.
+Of the others it takes the exit codes and reasons, and all of them count. When something is broken, the report says so under what was not checked.
 
 When a node ended the pod, and the node is still not ready or still under pressure, a scan keeps the
 node in the report. The workload runs elsewhere, but the next pod can fail in the same way:

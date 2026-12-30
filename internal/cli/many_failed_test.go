@@ -58,7 +58,7 @@ func withLogs(t *testing.T, c *fake.Clientset, name string) *api.InvestigationRe
 // The client may send 30 requests a second, so their number is the time that it takes.
 func TestManyFailedPodsAreFast(t *testing.T) {
 	last := 0
-	for _, n := range []int{4, 84} {
+	for _, n := range []int{5, 84} {
 		w := notReady("api", nil)
 		c := nodeCluster(append(failedPods(w, n), goodNode("node-a", nil)), w)
 		res := withLogs(t, c, "api")
@@ -70,7 +70,7 @@ func TestManyFailedPodsAreFast(t *testing.T) {
 		last = got[""]
 		wantTop(t, res, model.CatStorage, "more ephemeral storage than its limit")
 		gaps := fmt.Sprint(res.EvidenceGaps)
-		if want := fmt.Sprintf("only the newest 3 of %d failed pods are read in full", n); strings.Contains(gaps, want) != (n > 3) {
+		if want := fmt.Sprintf("only the newest 3 and the oldest of %d failed pods are read in full", n); strings.Contains(gaps, want) != (n > 4) {
 			t.Errorf("%d: %s", n, gaps)
 		}
 		seen := 0

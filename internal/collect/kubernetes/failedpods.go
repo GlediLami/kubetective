@@ -14,12 +14,13 @@ import (
 	"github.com/GlediLami/kubetective/internal/model"
 )
 
-// maxFailedPods bounds how many failed pods of one workload are read in full. An evicted
+// maxFailedPods bounds how many failed pods of one workload are read in full, next to the
+// oldest one: when one worker of a Job dies, the others end because of it. An evicted
 // pod stays until somebody deletes it, and the hundredth says what the first one did.
 const maxFailedPods = 3
 
-// collectPods reads the pods of a target. Of the failed ones only the newest are read in
-// full. The others count, with what the list says about them.
+// collectPods reads the pods of a target. Of the failed ones only the newest and the
+// oldest are read in full. The others count, with what the list says about them.
 func (c *run) collectPods(ctx context.Context, scope *collect.ScopePlan, pods []*corev1.Pod) (obs []model.Observation, refs []model.SourceRef) {
 	failed := map[model.ResourceRef][]*corev1.Pod{}
 	for _, p := range pods {
@@ -30,15 +31,15 @@ func (c *run) collectPods(ctx context.Context, scope *collect.ScopePlan, pods []
 	}
 	brief := map[*corev1.Pod]bool{}
 	for _, l := range failed {
-		if len(l) <= maxFailedPods {
+		if len(l) <= maxFailedPods+1 {
 			continue
 		}
 		sort.SliceStable(l, func(i, j int) bool { return FailedAt(l[i]).After(FailedAt(l[j])) })
-		for _, p := range l[maxFailedPods:] {
+		for _, p := range l[maxFailedPods : len(l)-1] {
 			brief[p] = true
 		}
-		c.blind = append(c.blind, blindSpot{resource: "all failed pods", namespace: l[0].Namespace, lost: "the logs and the surroundings of the older ones", need: needTrouble,
-			reason: fmt.Sprintf("only the newest %d of %d failed pods are read in full", maxFailedPods, len(l))})
+		c.blind = append(c.blind, blindSpot{resource: "all failed pods", namespace: l[0].Namespace, lost: "the logs and the surroundings of the others", need: needTrouble,
+			reason: fmt.Sprintf("only the newest %d and the oldest of %d failed pods are read in full", maxFailedPods, len(l))})
 	}
 	for _, p := range pods {
 		if brief[p] {
@@ -65,7 +66,15 @@ func ownedPods(pods []corev1.Pod, kind string, uid types.UID) (out []*corev1.Pod
 func (c *run) briefly(ctx context.Context, pod *corev1.Pod) []model.Observation {
 	res := model.ResourceRef{Kind: "pod", Namespace: pod.Namespace, Name: pod.Name}
 	ref := model.SourceRef{System: "k8s", Query: "list pods"}
-	return append([]model.Observation{podStateObservation(pod, res, ref, c.now)}, c.ownerChainObservations(ctx, pod, res, ref)...)
+	obs := append([]model.Observation{podStateObservation(pod, res, ref, c.now)}, c.ownerChainObservations(ctx, pod, res, ref)...)
+	for i, list := range [][]corev1.Container{pod.Spec.Containers, pod.Spec.InitContainers} {
+		for j := range list {
+			if o := containerStateObservation(pod, &list[j], res, ref, i == 1, c.now); o.Kind == "container.terminated" {
+				obs = append(obs, o)
+			}
+		}
+	}
+	return obs
 }
 
 // EndedByNode reports a failed pod that its node ended, because it was short of something,

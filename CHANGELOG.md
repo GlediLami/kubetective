@@ -77,7 +77,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
   say. Now they are a problem at once.
 - "Two causes are close" could name the same thing twice, for two drains of one node. Now it names the budgets.
 - `investigate` took 20 seconds and more for a workload with 80 failed pods, such as evicted ones. It asked the API
-  server about each pod again. Now it reads what the pods share once, and only the newest 3 failed pods in full.
+  server about each pod again. Now it reads what the pods share once, and only the newest 3 failed pods and the
+  oldest one in full.
 - Alerts that waited when `serve` stopped were lost without a word. Now it answers them first, for up to 25 seconds,
   and logs the rest. The log also says when it is not known whether an answer was posted.
 
