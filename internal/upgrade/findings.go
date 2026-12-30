@@ -194,7 +194,7 @@ func (c *check) leaving(p *corev1.Pod, node string) {
 // budgetsOf are the budgets that select a pod.
 func (c *check) budgetsOf(p *corev1.Pod) []*policyv1.PodDisruptionBudget {
 	if c.selecting == nil {
-		c.selecting = map[*corev1.Pod][]*policyv1.PodDisruptionBudget{}
+		c.selecting, c.selected = map[*corev1.Pod][]*policyv1.PodDisruptionBudget{}, map[*policyv1.PodDisruptionBudget][]*corev1.Pod{}
 		by := map[string][]*corev1.Pod{}
 		for _, p := range c.all {
 			by[p.Namespace] = append(by[p.Namespace], p)
@@ -206,7 +206,7 @@ func (c *check) budgetsOf(p *corev1.Pod) []*policyv1.PodDisruptionBudget {
 			}
 			for _, p := range by[b.Namespace] {
 				if s.Matches(labels.Set(p.Labels)) {
-					c.selecting[p] = append(c.selecting[p], b)
+					c.selecting[p], c.selected[b] = append(c.selecting[p], b), append(c.selected[b], p)
 				}
 			}
 		}
@@ -358,9 +358,13 @@ func (c *check) checkBudgets() {
 		for _, p := range c.moved(n.Name) {
 			budgets := c.budgetsOf(p)
 			noRoom, several := k8scollect.HoldBack(budgets, p)
+			if several {
+				noRoom = nil // Kubernetes updates one of them, and the numbers of the others are old
+			}
 			for _, b := range noRoom {
-				f := full(b)
-				if n := c.stillStarting(b); n > 0 {
+				count := c.count(b)
+				f := full(b, count)
+				if n := c.stillStarting(b, count); n > 0 {
 					f.Kind, f.Text = "budget-full", fmt.Sprintf("Budget %s allows no eviction right now, because %d of its pods still start (%s)", b.Name, n, rule(b))
 					f.Who, f.Next = unclear("Nothing is wrong with the pods yet."), "wait until they are ready and check again"
 				}
@@ -377,19 +381,26 @@ func (c *check) checkBudgets() {
 	}
 }
 
+// count holds the status of a budget against its pods.
+func (c *check) count(b *policyv1.PodDisruptionBudget) k8scollect.BudgetCount {
+	pods := c.selected[b]
+	shared := slices.ContainsFunc(pods, func(p *corev1.Pod) bool { return len(c.selecting[p]) > 1 })
+	return k8scollect.CountBudget(b, pods, shared, c.Now)
+}
+
 // stillStarting counts the pods that a budget waits for, when each of them is within the
 // time that its probes give it. One other pod that is missing makes it 0.
-func (c *check) stillStarting(b *policyv1.PodDisruptionBudget) int {
-	if state, _ := k8scollect.BudgetState(b); state != k8scollect.BudgetBroken {
+func (c *check) stillStarting(b *policyv1.PodDisruptionBudget, count k8scollect.BudgetCount) int {
+	if count.State != k8scollect.BudgetBroken {
 		return 0
 	}
 	n := 0
-	for _, p := range c.all {
-		if slices.Contains(c.budgetsOf(p), b) && p.DeletionTimestamp == nil && k8scollect.StillStarting(p, c.Now) {
+	for _, p := range c.selected[b] {
+		if p.DeletionTimestamp == nil && k8scollect.StillStarting(p, c.Now) {
 			n++
 		}
 	}
-	if b.Status.CurrentHealthy+int32(n) < b.Status.ExpectedPods {
+	if count.Healthy+int32(n) < b.Status.ExpectedPods {
 		return 0
 	}
 	return n
@@ -421,30 +432,45 @@ func moreRoom(b *policyv1.PodDisruptionBudget) string {
 	return fmt.Sprintf("let the budget allow one pod to go, such as maxUnavailable 1. With %s that takes at least %d replicas, because Kubernetes rounds up", rule(b), (100+99-share)/(100-share))
 }
 
+// notCounted says what to do about a status that is behind. After some minutes only the
+// control plane can change that.
+func notCounted(young bool) (*model.Who, string) {
+	if young {
+		return unclear("That takes seconds."), "wait a minute and check again"
+	}
+	return &model.Who{Side: model.SidePlatform, Reason: "The disruption controller of kube-controller-manager does not count the pods."},
+		"find out why kube-controller-manager does not count the pods of this budget. More pods do not help"
+}
+
 // full explains a budget that allows no eviction now.
-func full(b *policyv1.PodDisruptionBudget) Finding {
+func full(b *policyv1.PodDisruptionBudget, count k8scollect.BudgetCount) Finding {
 	ref := model.ResourceRef{Kind: "pdb", Namespace: b.Namespace, Name: b.Name}
 	f := Finding{Level: Blocks, Target: ref, Check: kubectl("get pdb %s -n %s", b.Name, b.Namespace)}
 	s := b.Status
-	state, message := k8scollect.BudgetState(b)
-	switch state {
+	switch count.State {
 	case k8scollect.BudgetCannotCount:
-		f.Kind, f.Text = "budget-cannot-count", fmt.Sprintf("Budget %s allows no eviction, because Kubernetes cannot count its pods: %s", b.Name, strings.TrimRight(redact.Scrub(message), ". "))
+		f.Kind, f.Text = "budget-cannot-count", fmt.Sprintf("Budget %s allows no eviction, because Kubernetes cannot count its pods: %s", b.Name, strings.TrimRight(redact.Scrub(count.Message), ". "))
 		f.Who, f.Next = unclear("The selector can match the wrong pods, or their controller has no scale."), "repair the selector of the budget"
 	case k8scollect.BudgetNoController:
 		f.Kind, f.Text = "budget-cannot-count", fmt.Sprintf("Budget %s never allows an eviction: with %s Kubernetes counts the replicas of a controller, and the pods of this budget have none", b.Name, rule(b))
 		f.Who, f.Next = owner(ref, "The budget and its pods belong to the workload."), "give the budget a whole number as minAvailable, or run the pods with a controller such as a Deployment"
 	case k8scollect.BudgetNotYet:
 		f.Kind, f.Text = "budget-not-counted", fmt.Sprintf("Budget %s allows no eviction, because Kubernetes has not counted its pods since it was made or changed", b.Name)
-		f.Who, f.Next = unclear("That takes seconds. If it stays so, the controller manager does not work."), "wait a minute and check again"
+		f.Who, f.Next = notCounted(count.Young)
+	case k8scollect.BudgetBehind:
+		f.Kind, f.Text = "budget-not-counted", fmt.Sprintf("Budget %s allows no eviction, although %d of %d pods are ready. Kubernetes has not counted them again", b.Name, count.Healthy, s.ExpectedPods)
+		f.Who, f.Next = notCounted(count.Young)
+	case k8scollect.BudgetShared:
+		f.Kind, f.Text = "budget-not-counted", fmt.Sprintf("Budget %s allows no eviction, although %d of %d pods are ready. Kubernetes has not counted them again, because another budget selects some of them too", b.Name, count.Healthy, s.ExpectedPods)
+		f.Who, f.Next = owner(ref, "The budgets belong to the workload."), "keep one budget for each pod"
 	case k8scollect.BudgetNever:
 		f.Kind, f.Text = "budget-never", fmt.Sprintf("Budget %s never allows an eviction: %s needs %d of %d pods", b.Name, rule(b), s.DesiredHealthy, s.ExpectedPods)
 		f.Who, f.Next = owner(ref, "The budget and the replicas belong to the workload."), moreRoom(b)
 	case k8scollect.BudgetBroken:
-		f.Kind, f.Text = "budget-broken", fmt.Sprintf("Budget %s allows no eviction, because only %d of %d pods are healthy and %s needs %d", b.Name, s.CurrentHealthy, s.ExpectedPods, rule(b), s.DesiredHealthy)
+		f.Kind, f.Text = "budget-broken", fmt.Sprintf("Budget %s allows no eviction, because only %d of %d pods are healthy and %s needs %d", b.Name, count.Healthy, s.ExpectedPods, rule(b), s.DesiredHealthy)
 		f.Who, f.Next = unclear("It depends on why the pods are not healthy."), "repair the pods of the budget first: kubetective scan -n "+b.Namespace
 		if s.DesiredHealthy <= 0 {
-			f.Text = fmt.Sprintf("Budget %s allows no eviction, because %d of %d pods are healthy. It keeps pods that are not ready too, although %s leaves room for one", b.Name, s.CurrentHealthy, s.ExpectedPods, rule(b))
+			f.Text = fmt.Sprintf("Budget %s allows no eviction, because %d of %d pods are healthy. It keeps pods that are not ready too, although %s leaves room for one", b.Name, count.Healthy, s.ExpectedPods, rule(b))
 			f.Next = "set unhealthyPodEvictionPolicy of the budget to AlwaysAllow, or repair the pods first: kubetective scan -n " + b.Namespace
 		}
 	default:
@@ -460,7 +486,7 @@ func (c *check) runsOut(node string) {
 	held := map[*policyv1.PodDisruptionBudget][]*corev1.Pod{}
 	for _, p := range c.stuck[node] {
 		for _, b := range c.budgetsOf(p) {
-			if k8scollect.AsksBudgets(p) && !k8scollect.GoesUnready(b, p) {
+			if len(c.budgetsOf(p)) == 1 && k8scollect.AsksBudgets(p) && !k8scollect.GoesUnready(b, p) {
 				held[b] = append(held[b], p)
 			}
 		}

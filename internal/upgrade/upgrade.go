@@ -123,6 +123,7 @@ type check struct {
 	budgets    []*policyv1.PodDisruptionBudget
 	counted    bool // the budgets could be read
 	selecting  map[*corev1.Pod][]*policyv1.PodDisruptionBudget
+	selected   map[*policyv1.PodDisruptionBudget][]*corev1.Pod
 	volumes    map[string]*corev1.PersistentVolume // by namespace/claim
 	namespaces *namespaces
 	free       map[string]corev1.ResourceList

@@ -35,6 +35,8 @@ var uncounted = map[string]string{
 	"cannot-count":  "cannot count its pods",
 	"not-yet":       "has not counted its pods since it was made or changed",
 	"no-controller": "counts only pods of a controller, and its pods have none",
+	"behind":        "still counts pods as not healthy that are ready",
+	"shared":        "still counts pods as not healthy that are ready, and another budget selects some of them too",
 }
 
 // Hints names a budget whose status is older than its last change. It allows no
@@ -47,9 +49,13 @@ func (a *Analyzer) Hints(obs []model.Observation) (out []model.EvidenceGap) {
 		}
 		done[o.Resource.String()] = true
 		age, _ := analyze.PayloadInt64(o.Payload, "age_seconds")
+		what, its := "PodDisruptionBudget "+o.Resource.Name+" was made or changed", "its pods"
+		if text(o, "state") == "behind" {
+			what, its = "the pods of PodDisruptionBudget "+o.Resource.Name+" became ready", "them"
+		}
 		out = append(out, model.EvidenceGap{Category: "too-early", Expected: "PodDisruptionBudget " + o.Resource.Name + ", which changed a moment ago",
-			Description: fmt.Sprintf("too early to judge: PodDisruptionBudget %s was made or changed %s ago, and Kubernetes has not counted its pods yet. Nobody knows whether it holds up the drain of node %s. Ask again in a minute",
-				o.Resource.Name, analyze.Moments(time.Duration(age)*time.Second), text(o, "node"))})
+			Description: fmt.Sprintf("too early to judge: %s %s ago, and Kubernetes has not counted %s yet. Nobody knows whether it holds up the drain of node %s. Ask again in a minute",
+				what, analyze.Moments(time.Duration(age)*time.Second), its, text(o, "node"))})
 	}
 	return out
 }

@@ -165,3 +165,22 @@ func TestDrainWithABudgetThatJustChanged(t *testing.T) {
 		})
 	}
 }
+
+// The status of a budget can be older than its pods.
+func TestDrainWithAPodThatJustGotReady(t *testing.T) {
+	ready := func(name string, d time.Duration) *corev1.Pod {
+		p := podOf("db", name)
+		p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue, LastTransitionTime: ago(d)}}
+		return p
+	}
+	old := budgetFor("db", "db", func(b *policyv1.PodDisruptionBudget) { b.Status.ExpectedPods, b.Status.CurrentHealthy = 2, 1 })
+	for age, want := range map[time.Duration]string{10 * time.Second: "", 10 * time.Minute: "deployment/prod/db 0/0 blocks the drain of node n1"} {
+		res := scanObjects(t, Options{}, cordonedNode("n1"), ready("db-1", time.Hour), ready("db-2", age), old)
+		if got := summary(res); got != want {
+			t.Errorf("%s: got %q, want %q", age, got, want)
+		}
+		if early := want == ""; early != (len(res.TooEarly) == 1 && strings.HasPrefix(res.TooEarly[0].Cause, "A pod of PodDisruptionBudget db became ready less than a minute ago")) {
+			t.Errorf("%s: %+v", age, res.TooEarly)
+		}
+	}
+}

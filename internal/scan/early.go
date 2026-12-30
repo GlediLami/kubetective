@@ -73,8 +73,12 @@ func earlyUpdate(f gitops.Failing, now time.Time) Item {
 // earlyBudget is about a budget that Kubernetes has not counted since it changed. Until
 // then it allows no eviction, whatever its rule says.
 func earlyBudget(w model.ResourceRef, d k8scollect.Drain, now time.Time) Item {
+	what := "PodDisruptionBudget " + d.Budget + " was made or changed"
+	if d.Ready {
+		what = "A pod of PodDisruptionBudget " + d.Budget + " became ready"
+	}
 	return early(TypeWorkload, w, d.Young, fmt.Sprintf("%s. Kubernetes has not counted the pods of this budget yet, so nobody knows whether it holds up the drain of node %s",
-		began("PodDisruptionBudget "+d.Budget+" was made or changed", d.Young, now), d.Pod.Spec.NodeName))
+		began(what, d.Young, now), d.Pod.Spec.NodeName))
 }
 
 // earlyCustom puts young objects with one reason in one line, like customItems.

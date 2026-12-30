@@ -324,7 +324,7 @@ too early to say, scan again in some minutes: 1
 | A pod that is not ready | 1 minute. A workload with a pod that fails already is a problem |
 | A pod whose startup probe still has time, or whose first readiness check is not due yet | Until that time is over |
 | A workload without pods, a load balancer without an address, an autoscaler without readings | A few minutes |
-| A disruption budget that changed, and whose pods Kubernetes has not counted since. Only when one of them is on a cordoned node | 2 minutes. After that the budget blocks the drain |
+| A disruption budget that changed, and whose pods Kubernetes has not counted since. Only when one of them is on a cordoned node | 2 minutes. After that the budget blocks the drain, and the platform has to look at kube-controller-manager |
 | A certificate that is not issued, or whose renewal is a little late | At least 10 minutes |
 | A Job with a failed pod and tries left | Until the Job is done or has no tries left |
 
@@ -692,9 +692,9 @@ something is lost, down or refused. `note` is good to know.
 | `budget-never` | blocks | A budget that needs all of its pods, such as `maxUnavailable: 0` |
 | `budget-broken` | blocks | A budget without room, because its pods are not healthy |
 | `budget-cannot-count` | blocks | A budget whose pods Kubernetes cannot count. With `maxUnavailable` or a percentage it counts the replicas of controllers, so pods without one can never be evicted |
-| `budget-not-counted` | blocks | A budget that was just made or changed. It allows nothing until Kubernetes has counted its pods |
+| `budget-not-counted` | blocks | A budget whose status is older than the budget or its pods. It allows nothing until Kubernetes has counted them. That takes seconds. After 2 minutes kube-controller-manager is the thing to look at, and not the workload |
 | `budget-full` | blocks | A budget that is used up right now, or that waits for pods that still start |
-| `budget-twice` | blocks | Two budgets for one pod. Kubernetes evicts no such pod |
+| `budget-twice` | blocks | Two budgets for one pod. Kubernetes evicts no such pod. It updates only one of the two, so the numbers of the other mean nothing and are not shown |
 | `budget-runs-out` | blocks | A budget that allows fewer evictions than it has pods that fit nowhere else |
 | `pod-does-not-end` | blocks | A pod that does not finish its deletion |
 | `node-not-ready` | blocks, hurts | A node that does not answer blocks. One that says it is not ready hurts |
@@ -724,6 +724,8 @@ something is lost, down or refused. `note` is good to know.
   budget needs at least one healthy pod and has enough of them, or when its
   `unhealthyPodEvictionPolicy` is `AlwaysAllow`. One replica that is not ready with
   `maxUnavailable: 1` therefore blocks the drain.
+- The check counts the ready pods of a budget itself. When its status says that pods are not healthy and
+  they are ready, the status is old, and no pod needs a repair.
 - When something that matters could not be read, the second line says that the answer is not complete.
   The same is true when a deadline ends the comparison of pods and nodes.
 - A pod fits on a node if the labels, the node affinity, the taints, the host ports, the required
@@ -1098,7 +1100,9 @@ NOT CHECKED: the log of the kubelet and the host
   drain. Two budgets for the same pod stop it too, even when both have room. Kubernetes evicts no pod
   that has more than one, so keep one of them. A scan and the report of the workload say the same.
 - A budget that was made or changed less than 2 minutes ago, and that Kubernetes has not counted since,
-  is no cause yet. The report names it under what was not checked.
+  is no cause yet. The report names it under what was not checked. The same is true when a pod became
+  ready less than 2 minutes ago and the budget does not know it yet. After that kube-controller-manager
+  does not count, and more pods do not help.
 - Pods that are not ready and younger than 60 seconds, pods within their startup probe or before their first
   readiness check, and volumes that detach for less than 6 minutes, are no fault yet. The report names them under what was not checked, so ask again a moment later.
 - Budgets and failing pods are read in at most 20 namespaces of a node, and at most 5000
@@ -1341,6 +1345,9 @@ The answer comes from the facts and not only from the kind of cause. Some exampl
 | A Job does not end because of its own sidecar | workload owner |
 | A Job does not end because of a sidecar that a webhook added | cluster setup |
 | The only nodes that fit do not report | platform |
+| A disruption budget lets no pod go from a cordoned node | cluster setup |
+| The same, and Kubernetes has not counted the pods of the budget for more than 2 minutes | platform |
+| Two disruption budgets select the same pods | workload owner |
 | A certificate is not issued or not renewed, because its ClusterIssuer does not work | cluster setup |
 | The ClusterIssuer that issued a certificate before is gone | cluster setup |
 | A certificate names an Issuer that is not in its namespace | workload owner |
