@@ -68,6 +68,13 @@ func namesFault(typ string) bool {
 	return len(words) > 0 && !slices.ContainsFunc(words, func(w string) bool { return passedWords[w] }) && faultWords[words[len(words)-1]]
 }
 
+// saysError reports a type with which an operator says that something went wrong.
+// Degraded and NotReady are often True for some minutes while an object starts.
+func saysError(typ string) bool {
+	key := strings.ToLower(typ)
+	return key == "invalidspec" || !strings.HasSuffix(key, "degraded") && (badStatus[key] == "True" && key != "notready" || namesFault(typ))
+}
+
 // pastState reports a condition that is an entry in a list of earlier states. Percona
 // adds one for each state, such as error and then ready, and never sets the old ones
 // to False. Only the one that status.state names is about now.
@@ -119,6 +126,9 @@ const (
 	// DefaultGrace is how long an object may be not ready.
 	DefaultGrace  = 10 * time.Minute
 	startingGrace = time.Hour
+	// errorGrace is for an operator that says error, and not only not ready. It is
+	// long enough for a conflict or a short outage that the next try gets over.
+	errorGrace = 3 * time.Minute
 )
 
 // Conditions decide which custom resources a scan reports.
@@ -245,6 +255,9 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 			began = u.GetCreationTimestamp().Time
 		}
 		grace := c.grace()
+		if c.Grace == 0 && strings.EqualFold(status, "True") && saysError(typ) {
+			grace = errorGrace
+		}
 		if startingRE.MatchString(f.reason) {
 			grace = max(grace, startingGrace)
 		}

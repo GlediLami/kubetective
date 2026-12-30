@@ -87,3 +87,31 @@ func TestIgnoreAFaultType(t *testing.T) {
 		}
 	}
 }
+
+// An operator that says error has tried and failed. One that only says not ready
+// can still be at work.
+func TestAnErrorDoesNotWaitAsLongAsNotReady(t *testing.T) {
+	for name, c := range map[string]struct {
+		typ, status, reason string
+		age                 time.Duration
+		cfg                 Conditions
+		want                verdictOf
+	}{
+		"error after 6 minutes":     {"error", "True", "ErrorReconcile", 6 * time.Minute, Conditions{}, bad},
+		"error after 2 minutes":     {"error", "True", "ErrorReconcile", 2 * time.Minute, Conditions{}, young},
+		"a type of the operator":    {"ReconcileError", "True", "", 4 * time.Minute, Conditions{}, bad},
+		"invalid spec":              {"InvalidSpec", "True", "", 4 * time.Minute, Conditions{}, bad},
+		"not ready after 6 minutes": {"Ready", "False", "NoLeader", 6 * time.Minute, Conditions{}, young},
+		"degraded while it starts":  {"Degraded", "True", "", 6 * time.Minute, Conditions{}, young},
+		"Strimzi, NotReady":         {"NotReady", "True", "", 6 * time.Minute, Conditions{}, young},
+		"still creating":            {"error", "True", "Creating", 6 * time.Minute, Conditions{}, young},
+		"a time of the user wins":   {"error", "True", "ErrorReconcile", 6 * time.Minute, Conditions{Grace: 15 * time.Minute}, young},
+	} {
+		u := &unstructured.Unstructured{Object: map[string]any{"kind": "Widget", "status": map[string]any{"conditions": []any{map[string]any{
+			"type": c.typ, "status": c.status, "reason": c.reason, "message": "x", "lastTransitionTime": now.Add(-c.age).Format(time.RFC3339),
+		}}}}}
+		if got, _ := c.cfg.judge(u, now); got != c.want {
+			t.Errorf("%s: got %v, want %v", name, got, c.want)
+		}
+	}
+}
