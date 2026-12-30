@@ -489,7 +489,9 @@ func TestChooseCluster(t *testing.T) {
 	}
 
 	// The kubeconfig follows the same order, and ~ works in the settings.
-	home := os.Getenv("HOME")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the same on Windows
 	other := filepath.Join(home, "other")
 	writeFile(t, other, `{"contexts":[{"name":"o","context":{"cluster":"o"}}],"clusters":[{"name":"o","cluster":{"server":"http://127.0.0.1:1"}}],"current-context":"o"}`)
 	useSettings(t, "kubeconfig: ~/other\n")
