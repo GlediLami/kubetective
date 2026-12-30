@@ -177,7 +177,7 @@ func TestDiagnoseQueueThatNeverAdmits(t *testing.T) {
 	const (
 		create  = "create the queue that the cause names"
 		correct = "correct what the cause names"
-		lower   = "lower the request of the Job, or raise the quota"
+		lower   = "lower the request of job/train, or raise the quota"
 		wait    = "wait for the queue"
 		tooBig  = "couldn't assign flavors to pod set main: insufficient quota for cpu in flavor default, previously considered podsets requests (0) + current podset request (500m) > maximum capacity (100m)"
 	)

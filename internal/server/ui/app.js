@@ -55,7 +55,7 @@ const STATUS = {
   NODEPRESSURE: "Node pressure", UNHEALTHY: "Probe failing", UPSTREAMDOWN: "Upstream down", EVICTED: "Evicted",
   MISSINGCONFIG: "Missing config", INITBLOCKED: "Init blocked", CPUTHROTTLED: "CPU throttled", NOENDPOINTS: "No endpoints",
   PVCUNBOUND: "Volume not bound", ROLLOUTHELD: "Rollout held", DRAINBLOCKED: "Drain blocked", WAITSFORRESOURCE: "Waits for a resource",
-  CREATEBLOCKED: "Pods refused", NOTREADY: "Not ready", NODENOTREADY: "Node not ready", JOBFAILED: "Job failed", SUSPENDED: "Suspended",
+  CREATEBLOCKED: "Pods refused", NOTREADY: "Not ready", NODENOTREADY: "Node not ready", JOBFAILED: "Job failed", JOBSTUCK: "Job does not end", SUSPENDED: "Suspended",
   LBPENDING: "No external address", ROUTEBROKEN: "Broken route", STARTERROR: "Cannot start", SANDBOXFAILED: "No pod network", CERTIFICATE: "Certificate problem",
   VOLUMEATTACH: "Volume not attached", NETPOLICY: "Blocked by a network policy", TERMINATING: "Stuck in deletion", CUSTOMRULE: "Your rule",
   UNKNOWN: "Cause unknown", NODATA: "No data", INVESTIGATED: "Nothing wrong found",

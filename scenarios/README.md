@@ -28,7 +28,7 @@ how many answers were right, unclear and wrong. An answer that is `unclear` wher
 side is allowed. A wrong side fails the gate, also in an advisory scenario:
 
 ```
-who acts:      85 right, 24 unclear, 0 wrong (only wrong ones fail the gate)
+who acts:      92 right, 24 unclear, 0 wrong (only wrong ones fail the gate)
 ```
 
 The mutation gate is the one worth explaining. A suite where every scenario
@@ -78,9 +78,9 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (109)
+## Current suite (116)
 
-**From a live cluster (68).** Recorded on real kind clusters with real kubelet
+**From a live cluster (75).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
 
 | Scenario | What it is | Engine 1.0 | Engine 1.1 |
@@ -180,6 +180,21 @@ of the first run.
 One is from the test of version 1.6.1 on a kind cluster: `live-restarted-once`. The container ended
 once with an error, and the pod is ready since then. The verdict was wrong at first, "something is
 broken".
+
+Seven are from the third [blind test](../hack/live/blind/third/results.md), for version 1.7. Four of
+them carry facts that were added by hand, because the version that recorded them did not read
+these. So they show that the rule works on such facts. They do not show that the facts are
+collected. Tests with a fake cluster do that.
+
+| Scenario | What is wrong | First run | Added by hand |
+|---|---|---|---|
+| `live-cronjob-run-never-ends` | A run waits for a lock, and `Forbid` skips the runs after it. | wrong | `cronjob.state` |
+| `live-volume-provisioner-down` | The provisioner of the volume is scaled to 0. | wrong | the provisioner and its Deployment |
+| `live-partner-times-out` | The connection to a partner times out, and the probe says nothing. | partly | |
+| `live-oom-at-a-default-limit` | The memory limit is the default of a LimitRange. | partly, with the wrong side | who set the limit |
+| `live-config-file-broken` | A value in the ConfigMap has the wrong type. | right, with the wrong next step | the mount of the ConfigMap |
+| `live-cluster-dns-down` | The cluster DNS does not start, and the probe says nothing. | wrong | |
+| `live-pending-on-dead-node` | The only node does not report, and the scheduler only names the taint. | partly | |
 
 Two are from a kind cluster with Kueue, made for version 1.6.1: `live-kueue-queue-missing` (the
 LocalQueue does not exist) and `live-kueue-exceeds-max-quota` (the Job asks for more than the whole

@@ -65,10 +65,13 @@ if the fact is only a hint.
 | `log.snippet` | `lines` |
 | `container.waiting` | `container`, `reason`, `message`, `last_reason`, `last_exit_code`, `restarts` |
 | `container.terminated` | `container`, `reason`, `message`, `exit_code`, `restarts` |
-| `container.spec` | `container`, `image`, `limits`, `requests` |
+| `container.spec` | `container`, `image`, `limits`, `requests`, `injected.field`, `injected.by_kind`, `config_mounts.object_name` |
 | `event.recorded` | `reason`, `message`, `type`, `count` |
 | `node.condition` | `type`, `status`, `reason`, `message` |
 | `pod.state` | `phase`, `reason`, `message`, `node`, `restarts` |
+| `pvc.state` | `phase`, `requested`, `provisioner`, `provisioner_workload`, `provisioner_problem` |
+| `cronjob.state` | `concurrency_policy`, `active_job`, `active_seconds`, `skipped`, `replaced` |
+| `dns.state` | `ready`, `total`, `failing_pod`, `failing_reason` |
 | `dependency.state` | `service`, `ready_endpoints`, `via`, `blocked_by` |
 | `git.commit` | `message`, `files`, `author`, `changes.field` |
 | `route.state` | `class`, `backends.service`, `backends.port` |

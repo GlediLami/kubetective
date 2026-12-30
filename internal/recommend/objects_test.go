@@ -50,7 +50,7 @@ func TestAdviceNamesTheObject(t *testing.T) {
 		"a name in the logs": {model.CatDNS, "x", label("log", "no such host"), "check the name that the log cannot resolve"},
 		"pods not ready":     {model.CatService, "Service x has no ready endpoints", nil, "fix the service selector"},
 		// The sentence is unknown, so the advice of the table stays.
-		"unknown sentence": {model.CatHPA, "something new", nil, "raise maxReplicas or fix the workload"},
+		"unknown sentence": {model.CatHPA, "something new", nil, "raise maxReplicas or fix pod/api-1"},
 	} {
 		res := result(tc.cat, tc.claim, tc.labels, on("node-1"))
 		recs := For(res)

@@ -42,7 +42,7 @@ FACTS:
   + pod back-abc12-x1 behind it is failing (NotReady)
   + this pod is configured to call it (env BACK_URL)
   + back in turn waits for service db, which is also down
-NEXT: look at service/prod/db first, not at this workload
+NEXT: look at service/prod/db first, not at deployment/front
 CHECK: kubectl get endpointslices -l kubernetes.io/service-name=db -n prod
 NOT CHECKED: nodes
 ```
@@ -121,7 +121,7 @@ error, such as a timeout. The areas that no scan looks at are always there.
 
 ```
   WARN  access
-       team-a: 18 of 25 reads allowed
+       team-a: 19 of 26 reads allowed
        nodes unreadable: node causes will be missing
        ingressclasses unreadable: ingress classes that do not exist will be missing
        networkpolicies unreadable: network policies that block traffic will be missing
@@ -551,15 +551,19 @@ the rights that are needed.
 
 ## What it detects
 
-There are 34 analyzers:
+There are 36 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
   readiness probes, applications that need longer to start than a probe allows (only when
-  the log stops in the middle of some work, else a closed port is named as the other reason), CPU
-  throttling, failed Jobs and CronJobs, Jobs that their queue can never admit. Some causes are named from the log: a denied
+  the log stops in the middle of some work, else a closed port is named as the other reason), a
+  config file from a ConfigMap that the program cannot read, a write to a read-only root file
+  system, CPU throttling, failed Jobs and CronJobs, Jobs that their queue can never admit. A run that
+  does not end, so that `Forbid` skips the runs after it or `Replace` stops each one, and a Job
+  that a sidecar keeps alive. Some causes are named from the log: a denied
   permission (RBAC), a program for another CPU, and a GPU that is missing or full.
 - **Pods that do not start:** image pulls, missing Secrets and ConfigMaps, blocked
-  init containers, scheduling, PVC binding, volumes that cannot be attached,
+  init containers, scheduling, PVC binding (with the provisioner that has to make the volume, and
+  whether it runs), volumes that cannot be attached,
   network setup (CNI), suspended Jobs, Jobs that wait in a Kueue queue, and pods refused by a quota, a policy or a webhook.
   For a pending pod it names the reason: a GPU that no node offers or that others
   use, a request larger than every node, a label, a taint, a cordoned node, a host port, a
@@ -573,7 +577,9 @@ There are 34 analyzers:
 - **Services:** selectors and ports that match nothing, load balancers without an
   address, broken upstream services, calls to a port the service does not have, services
   whose workload is scaled to 0 (and [who did that on purpose](#paused-on-purpose)), HPA limits, autoscalers that cannot read their
-  metric, readiness gates and DNS.
+  metric, readiness gates and DNS. When a probe fails without a message, the log can name the
+  connection that does not work. The report names its address then. When the log cannot resolve a
+  name, the pods of the cluster DNS are read too.
 - **Traffic from outside:** an Ingress, HTTPRoute or Gateway that points at a missing
   service, port or class, or that no controller accepts, and cert-manager certificates
   that expired, were never issued or are [not renewed](#risks).
@@ -740,12 +746,23 @@ The answer comes from the facts and not only from the kind of cause. Some exampl
 | The pod asks for more than the largest node has, and an autoscaler is at work | unclear |
 | Nodes have room, but they are full or tainted | unclear, or platform when a node is cordoned |
 | A container passed its memory limit | workload owner |
+| A container passed its memory limit, and the limit comes from a LimitRange or a webhook | [cluster setup](#values-that-the-workload-did-not-set) |
+| The program cannot read its config file from a ConfigMap, and the log says so | workload owner |
+| The program writes to its root file system, and the workload made that read-only | workload owner |
 | A pod was evicted because its node ran out of memory | unclear |
 | A crash whose log names a panic, a missing setting, a syntax error or a missing module | workload owner |
 | A crash whose log names a connection, a full disk or another thing outside of the process | unclear |
 | A crash whose log says nothing that the tool knows, or no error | unclear |
 | Nothing listens at the port of the probe, or the answer is 404 | workload owner |
 | A probe times out, or the answer is a 5xx | unclear |
+| A probe fails, and the log names a connection that does not work | unclear |
+| The log cannot resolve a name, and the cluster DNS has no ready pods | platform |
+| A claim waits for a provisioner that does not run | platform |
+| A claim waits for a provisioner that runs or was not found | unclear |
+| A run of a CronJob does not end, and the runs after it are skipped | unclear |
+| A Job does not end because of its own sidecar | workload owner |
+| A Job does not end because of a sidecar that a webhook added | cluster setup |
+| The only nodes that fit do not report | platform |
 | Any failed probe on a node with a bad condition | unclear |
 | An update asks for a chart version that does not exist | workload owner |
 | The manifests of an update cannot be built, and the message names the fault in them | workload owner |
@@ -781,6 +798,26 @@ field `not_visible` in the JSON always has it.
 The whole table, with a reason for each kind of cause, is in
 [`internal/who/rules.go`](../internal/who/rules.go). Your [own rules](rules.md) can set the
 answer with `who`.
+
+### Values that the workload did not set
+
+The cluster can change a pod after the workload made it. A LimitRange adds default limits, and a
+webhook or the VPA adds or changes limits, images and sidecars. KubeTective compares the pod with
+the template of its owner. When the cause rests on a value that only the pod has, the report says
+where the value comes from:
+
+```
+CAUSE: Memory exhaustion: container terminated with OOMKilled 1 time(s) (memory
+  limit 32Mi, set by LimitRange object-1 and not by the workload) - 5 restart(s)
+WHO ACTS: cluster setup. deployment/workload-1 does not set the memory limit. It
+  comes from LimitRange object-1.
+NEXT: set an own memory limit in deployment/workload-1, or raise the default in
+  limitrange/object-1
+```
+
+The name of the LimitRange needs the right to list `limitranges`. Without it the report says
+LimitRange without a name. When neither a LimitRange nor the VPA left a mark, the report says that
+something in the cluster set the value. If the template could not be read, nothing is said about it.
 
 ### The name of the owner
 
@@ -900,18 +937,27 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
   workload, for example "for deployment/prod/web: fix the probe". Use
   `kubetective scan -n <namespace>` to see all of them.
 
+- The connection that a log names is read, not tested. An address outside of the cluster cannot be
+  checked from the API.
+- A provisioner is found by the arguments and the name of its Deployment. One that runs as a
+  DaemonSet or outside of the cluster is not found, and then the report only names it.
+- A mounted ConfigMap is linked to a log line by the path of the file. A program that does not log
+  the path gives no link.
+- A CronJob with `Forbid` is reported from the second skipped run on, and only when the run takes
+  longer than each finished run that is still there.
+
 ## Benchmark
 
 The scenario suite runs on every commit:
 
 ```
-109/109 scenarios passed
-mutation gate: 85/85 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    109/109 verdicts held under 500 irrelevant observations
-calibration:   104 ground-truth points (0 incorrect), accuracy 100%
+116/116 scenarios passed
+mutation gate: 91/91 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    116/116 verdicts held under 500 irrelevant observations
+calibration:   111 ground-truth points (0 incorrect), accuracy 100%
 ```
 
-68 scenarios were recorded on a real cluster, with faults put there on purpose. The
+75 scenarios were recorded on a real cluster, with faults put there on purpose. The
 analyzers were written with the scenarios in view, so the 100% says that known bugs are
 fixed. It is not a measure of new incidents. For that there are four tests, where the
 engine saw the incidents for the first time:
@@ -926,7 +972,7 @@ engine saw the incidents for the first time:
 In the last three, the [answers](../hack/live/blind/answers.md) were written down
 [before the run](../hack/live/blind/second/answers.md), also for
 [1.7](../hack/live/blind/third/results.md), and "partly" means that the reader has to
-find the last step alone. The misses are fixed since then, so the same incidents say nothing new.
+find the last step alone. The misses were worked on after each test, so the same incidents say nothing new.
 The same person wrote the incidents and the rules. Your cluster will have others. If it gets
 one wrong, `kubetective report` helps you to send it. The
 [scenario notes](../scenarios/README.md) list every case and its limits.

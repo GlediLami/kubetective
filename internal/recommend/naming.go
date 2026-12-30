@@ -14,9 +14,12 @@ import (
 // not one.
 
 var (
-	vagueRE = regexp.MustCompile(` (in|at) (?:the|this) (?:workload|pods?)\b`)
+	vagueRE = regexp.MustCompile(` in the pods?\b| (?:the|this) workload\b`)
+	jobRE   = regexp.MustCompile(`\bthe Job\b`)
+	// openRE matches an advice that has a place for the name.
+	openRE = regexp.MustCompile(`^fix the image name or tag|^fix what the log|\bthe (?:(?:liveness|readiness|startup) )?probe\b`)
 	// namedRE matches kind/name, Kind name, and a command, which always has a name.
-	namedRE = regexp.MustCompile(`(?:^|[\s(])[a-z]+/[\w.-]+|\b(?:ConfigMap|Secret|Service|ServiceAccount|NetworkPolicy|Gateway|Certificate|StorageClass|PriorityClass|PodDisruptionBudget) [a-z0-9]|\b(?:kubectl|kubetective) `)
+	namedRE = regexp.MustCompile(`(?:^|\s)[a-z]+/[\w.-]+|\b(?:ConfigMap|Secret|Service|ServiceAccount|NetworkPolicy|Gateway|Certificate|StorageClass|PriorityClass|PodDisruptionBudget) [a-z0-9]|\b(?:kubectl|kubetective) `)
 )
 
 // nameObject puts the workload into an advice that does not have one. Causes in the node
@@ -36,7 +39,19 @@ func nameObject(res *api.InvestigationResult, h *model.Hypothesis, action string
 	if len(own) < len(action) {
 		quoted = `"` + quoted
 	}
-	action = vagueRE.ReplaceAllString(own, " $1 "+owner) + quoted
+	own = vagueRE.ReplaceAllStringFunc(own, func(s string) string {
+		if strings.HasPrefix(s, " in") {
+			return " in " + owner
+		}
+		return " " + owner
+	})
+	if at.Kind == "job" && !namedRE.MatchString(own) {
+		own = jobRE.ReplaceAllString(own, owner)
+	}
+	if at := openRE.FindStringIndex(own); at != nil && !namedRE.MatchString(own) {
+		own = own[:at[1]] + " of " + owner + own[at[1]:]
+	}
+	action = own + quoted
 	if namedRE.MatchString(own) || strings.Contains(action, owner) || strings.Contains(action, at.String()) {
 		return action
 	}

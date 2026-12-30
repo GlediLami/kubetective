@@ -32,7 +32,7 @@ func TestConcreteStep(t *testing.T) {
 		"a missing key":    {result(model.CatMissingConfig, `Missing key "LOG_LEVEL" in ConfigMap "pay-config": the pod references it`, nil), "add LOG_LEVEL to ConfigMap pay-config"},
 		"a missing object": {result(model.CatMissingSecret, `Missing Secret "stripe": the pod references it`, nil), "create Secret stripe, or fix the name in pod/api-1"},
 		"a log that names the error": {result(model.CatCrashLoop, "CrashLoopBackOff", map[string]string{"logs": `log: "panic: DB_URL is not set"`}),
-			`fix what the log names: "panic: DB_URL is not set"`},
+			`fix what the log of pod/api-1 names: "panic: DB_URL is not set"`},
 		"a log line that is no error": {result(model.CatCrashLoop, "CrashLoopBackOff", map[string]string{"logs": `log: "listening on 8080"`}),
 			"read why it exits: kubectl logs api-1 -n prod --previous. Then fix it"},
 		"nothing to name": {result(model.CatStorage, "The pod was evicted", nil), "raise the volume or ephemeral-storage limit"},
