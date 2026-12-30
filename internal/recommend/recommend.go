@@ -219,7 +219,8 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 }
 
 // onPurpose replaces the advice when the evidence says that a queue or a
-// controller holds the workload back. Starting it by hand is wrong then.
+// controller holds the workload back. Starting it by hand is wrong then. So is a
+// rollback when no change is known.
 func onPurpose(h *model.Hypothesis) (rule, bool) {
 	rules := []struct {
 		key string
@@ -239,6 +240,11 @@ func onPurpose(h *model.Hypothesis) (rule, bool) {
 			Action: "ask the controller named in spec.managedBy, and read its log. Do not change spec.suspend of the Job",
 			Risk:   model.RiskLow,
 			Reason: "that controller decides when the Job runs, and the one built into Kubernetes leaves the Job alone",
+		}},
+		{"hint", rule{
+			Action: "compare the workload with Git in the tool named in the cause, and read its last message",
+			Risk:   model.RiskLow,
+			Reason: "the two differ, and nothing shows that this came right before the failure",
 		}},
 		{"onpurpose", rule{
 			Action: "find out why the controller named in the cause scaled it to 0, and do not scale it up by hand",

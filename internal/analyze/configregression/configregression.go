@@ -72,6 +72,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	// Relevant changes: commits/GitOps state on the failing resources.
 	all := map[string][]model.Observation{}   // resource → its commits
 	gitops := map[string]model.Observation{}  // resource → gitops state
+	facts := map[string]*gitopsFact{}         // resource → what that says
 	changes := map[string]model.Observation{} // resource → newest deployment.state
 	for _, o := range in.Observations {
 		key := o.Resource.String()
@@ -81,8 +82,12 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		case "gitops.state":
 			// An app that only manages a Service or ConfigMap next to the
 			// workload is context. Its trouble is about something else.
-			if o.Payload["context"] != true {
-				gitops[key] = o
+			if o.Payload["context"] == true {
+				continue
+			}
+			fact := readGitOps(in.Observations, o)
+			if _, taken := gitops[key]; !taken || o.Payload["match"] == nil || better(fact, facts[key]) {
+				gitops[key], facts[key] = o, fact
 			}
 		case "deployment.state":
 			if cur, ok := changes[key]; !ok || o.Timestamp.After(cur.Timestamp) {
@@ -121,10 +126,6 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if o.Kind == "deployment.state" && o.Payload["context"] != true {
 			changedResources = append(changedResources, o.Resource)
 		}
-	}
-	facts := map[string]*gitopsFact{}
-	for k, g := range gitops {
-		facts[k] = readGitOps(in.Observations, g)
 	}
 	hasRelatedChange := func(r model.ResourceRef) bool {
 		// The collector says what the object manages. Records from before v1.6.1
@@ -225,8 +226,12 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 
 		// GitOps evidence (only when it shows a change).
 		if fact != nil {
+			part := "gitops"
+			if !fact.before {
+				part = "hint" // no change is known, so there is nothing to roll back
+			}
 			e := model.Evidence{
-				ID:     fmt.Sprintf("configregression.%s.gitops", resName(res)),
+				ID:     fmt.Sprintf("configregression.%s.%s", resName(res), part),
 				Claim:  "GitOps controller reports a change or a failed one",
 				Weight: fact.weight, Strength: 1.0,
 			}
@@ -239,7 +244,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		// Cluster-observed change on the workload itself (name-overlap
 		// tolerant: a gitops object may be named checkout-app while the
 		// deployment is checkout).
-		if _, ok := changes[key]; follows && (ok || hasRelatedChange(res)) {
+		if _, ok := changes[key]; follows && (ok || fact != nil && fact.proven || hasRelatedChange(res)) {
 			e := model.Evidence{
 				ID:     fmt.Sprintf("configregression.%s.change", resName(res)),
 				Claim:  "workload changed around the incident",

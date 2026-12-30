@@ -45,47 +45,75 @@ func (m match) payload(p map[string]any) map[string]any {
 
 func argocdMatch(app *unstructured.Unstructured, objects []*object) match {
 	listed, _, _ := unstructured.NestedSlice(app.Object, "status", "resources")
-	byList, byMark := match{by: "status.resources"}, match{by: "tracking"}
-	here := deploysHere(app)
+	m := match{by: "status.resources"}
+	if len(listed) == 0 {
+		m.by = "tracking"
+	}
 	for _, o := range objects {
-		marked := o.trackedBy(app)
-		if marked && len(listed) == 0 {
-			byMark.objects = append(byMark.objects, o)
-		}
-		// An app for another cluster can list a workload with the same name.
-		if !here && !marked {
-			continue
-		}
-		for _, x := range listed {
-			e, _ := x.(map[string]any)
-			if o.is(str(e, "group"), str(e, "kind"), str(e, "namespace"), str(e, "name")) {
-				byList.objects = append(byList.objects, o)
-				break
-			}
+		if o.app == appKey(app) || o.app == "" && deploysHere(app) && entryOf(listed, o) != nil {
+			m.objects = append(m.objects, o)
 		}
 	}
-	if len(byList.objects) > 0 {
-		return byList
-	}
-	return byMark
+	return m
 }
 
-// trackedBy reports whether Argo CD marked the object as part of the app. The
-// label app.kubernetes.io/instance does not count: Helm charts set it too, to a
-// release name. Where Argo CD tracks with it, status.resources has the answer.
-func (o *object) trackedBy(app *unstructured.Unstructured) bool {
-	names := func(v string) bool {
-		// Apps outside the namespace of Argo CD carry theirs in front.
-		return v != "" && (v == app.GetName() || v == app.GetNamespace()+"_"+app.GetName())
-	}
+func appKey(app *unstructured.Unstructured) string { return app.GetNamespace() + "/" + app.GetName() }
+
+// unclear is no key of an application, so an object with it matches none.
+const unclear = "?"
+
+// trackingApp finds the application that the mark of Argo CD on an object names,
+// or "" without one. The list of the application has to agree, if it has one: a
+// mark can be left over, or come from an Argo CD in another cluster.
+//
+// The label app.kubernetes.io/instance does not count: Helm charts set it too, to
+// a release name. Where Argo CD tracks with it, status.resources has the answer.
+func trackingApp(o *object, apps []unstructured.Unstructured) string {
+	name := o.labels[instanceLabel]
 	if id := strings.SplitN(o.annotations[trackingID], ":", 3); len(id) == 3 {
 		// <app>:<group>/<kind>:<namespace>/<name>. Operators copy annotations,
 		// so the id has to be about this very object.
 		group, kind, _ := strings.Cut(id[1], "/")
-		ns, name, _ := strings.Cut(id[2], "/")
-		return names(id[0]) && o.is(group, kind, ns, name)
+		ns, n, _ := strings.Cut(id[2], "/")
+		if name = id[0]; !o.is(group, kind, ns, n) {
+			return ""
+		}
 	}
-	return names(o.labels[instanceLabel])
+	var here, away []string
+	for i := range apps {
+		app := &apps[i]
+		listed, _, _ := unstructured.NestedSlice(app.Object, "status", "resources")
+		if !instanceNamed(app, name) || len(listed) > 0 && entryOf(listed, o) == nil {
+			continue
+		}
+		if deploysHere(app) {
+			here = append(here, appKey(app))
+		} else {
+			// This can be the outside address of this cluster.
+			away = append(away, appKey(app))
+		}
+	}
+	switch {
+	case len(here) == 1:
+		return here[0]
+	case len(here) == 0 && len(away) == 1:
+		return away[0]
+	case len(here)+len(away) > 0:
+		return unclear
+	}
+	return ""
+}
+
+// instanceNamed reports whether a mark can mean the app. An app in the namespace of
+// Argo CD has its plain name there. Others have their namespace in front:
+// team-b_shop. An old Argo CD does not say where it runs, and then a plain name
+// fits every app of that name.
+func instanceNamed(app *unstructured.Unstructured, mark string) bool {
+	home := nestedString(app, "status", "controllerNamespace")
+	if mark == app.GetName() {
+		return mark != "" && (home == "" || home == app.GetNamespace())
+	}
+	return mark == app.GetNamespace()+"_"+app.GetName()
 }
 
 func deploysHere(app *unstructured.Unstructured) bool {

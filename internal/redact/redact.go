@@ -504,7 +504,7 @@ func (r *Redactor) payloadString(key, val string) string {
 		return val
 	}
 	switch key {
-	case "in_namespace":
+	case "in_namespace", "app_namespace":
 		return r.namespaces.get(val)
 	case "similar":
 		return r.resourceString(val)

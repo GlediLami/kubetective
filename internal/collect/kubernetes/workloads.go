@@ -69,8 +69,15 @@ func (c *run) jobObservations(ctx context.Context, ns, name string, w api.Window
 	}
 	state := jobStateObservation(job, c.now)
 	out := []model.Observation{state}
+	before, changed := c.changedAfter[key]
+	if changed {
+		state.Payload["changed_after"] = before
+	}
 	if state.Payload["suspended"] == true {
 		c.pausedJob(ctx, job, state.Payload)
+		changed = true
+	}
+	if changed {
 		out[0] = collect.NewObservation(state.Kind, state.Source, state.Timestamp, state.Resource, state.Payload, 1.0)
 	}
 	if evs, err := c.eventsFor(ctx, ns, "Job", name, w); err == nil {
@@ -103,6 +110,7 @@ func jobStateObservation(job *batchv1.Job, now time.Time) model.Observation {
 		"active": job.Status.Active, "succeeded": job.Status.Succeeded, "failed": job.Status.Failed,
 		"backoff_limit": limit, "desired_replicas": desired, "failed_condition": false,
 		"suspended":   job.Spec.Suspend != nil && *job.Spec.Suspend,
+		"created":     job.CreationTimestamp.UTC().Format(time.RFC3339),
 		"age_seconds": secondsSince(job.CreationTimestamp.Time, now),
 	}
 	ts := job.CreationTimestamp.Time
@@ -145,6 +153,14 @@ func (c *run) collectCronJob(ctx context.Context, scope *collect.ScopePlan, ns, 
 		}
 	}
 	sort.Slice(runs, func(i, j int) bool { return runs[j].CreationTimestamp.Before(&runs[i].CreationTimestamp) })
+	// A run copies the pod template of the CronJob. When two runs differ, the
+	// CronJob was changed in between. Nothing on the CronJob itself says when:
+	// its generation has no time, and managedFields also move for a label.
+	for i := 0; i+1 < len(runs); i++ {
+		if len(manifest.TemplateDiff(&runs[i+1].Spec.Template, &runs[i].Spec.Template)) > 0 {
+			c.changedAfter[ns+"/"+runs[i].Name] = runs[i+1].CreationTimestamp.UTC().Format(time.RFC3339)
+		}
+	}
 	for i, job := range runs {
 		if i >= maxJobRuns || job.Status.Succeeded > 0 && JobFailure(job) == nil {
 			break

@@ -139,7 +139,7 @@ up. A similar name or the same namespace is not enough. One of these is needed:
 | Tool | Evidence |
 |---|---|
 | Argo CD | The Application lists the workload in `status.resources` |
-| Argo CD | The workload has the annotation `argocd.argoproj.io/tracking-id` or the label `argocd.argoproj.io/instance`, and the Application lists no resources yet |
+| Argo CD | The workload has the annotation `argocd.argoproj.io/tracking-id` or the label `argocd.argoproj.io/instance`, and the resource list of the Application does not disagree |
 | Flux | The workload has the labels `kustomize.toolkit.fluxcd.io/name` and `/namespace`, or the same two of `helm.toolkit.fluxcd.io` |
 | Flux | The Kustomization or HelmRelease lists the workload in `status.inventory` |
 | Flux | The workload belongs to the Helm release of the HelmRelease, by name and namespace |
@@ -152,13 +152,17 @@ up. A similar name or the same namespace is not enough. One of these is needed:
 - An app that manages only a Service of the workload or a ConfigMap it uses is listed, but not
   blamed.
 - For a namespace, only the apps of its broken workloads count.
+- Two Applications can have the same name in two namespaces. A plain name in the annotation or
+  label means the one in the namespace of Argo CD. An app that deploys to this cluster goes
+  first. If it is still not clear which one is meant, none of them counts.
 
 Bad health is not a cause. A workload that crashes makes its own app Degraded, and a health
 check of Flux fails for the same reason. The report blames a change, so it looks for one:
 
 | What the tool says about the workload | What it counts for |
 |---|---|
-| A sync or release ended at most 30 minutes before the failure, and a broken pod is newer than it | A cause |
+| A sync or release ended at most 30 minutes before the failure, and the workload shows that it changed then | A cause |
+| A sync or release ended at most 30 minutes before the failure, and nothing shows that the workload changed | A line under EVIDENCE GAPS, without advice to roll back |
 | It is `OutOfSync`, and a rollout came shortly before the failure | A cause |
 | It could not be applied | A hint, at most 70% |
 | It is `OutOfSync`, and nothing else | A hint, at most 60% |
@@ -166,6 +170,25 @@ check of Flux fails for the same reason. The report blames a change, so it looks
 
 - The times come from `status.operationState` and `status.history` of Argo CD, and from
   `status.history` of Flux. A sync that left the workload unchanged does not count.
+- A new pod is no proof of a change, because a drain or a scale-up makes one too. "Synced" is
+  none either: with server-side apply Argo CD says `serverside-applied` for every sync. The
+  proof has to come from the workload, and the broken pod has to run that version:
+
+| Workload | Proof |
+|---|---|
+| Deployment | Its current ReplicaSet was made during the deploy |
+| StatefulSet, DaemonSet | Its current ControllerRevision was made during the deploy |
+| CronJob | The failed run has another pod template than the run before it, and the deploy came between the two |
+| Job | The Job was made during the deploy |
+
+- These changes leave no proof, so the report only gives the hint: a rollback to an old
+  version, a changed ConfigMap or Secret, a CronJob with one run left, and ReplicaSets that may
+  not be read. The hint looks like this:
+
+```
+! a hint, not a proven cause: Argo CD application shop deployed revision 9f2c1a7d 2 minutes before the failure. Nothing shows that it changed a [unverified-deploy]
+```
+
 - The record keeps the state of the workload itself as `workload_sync` and `workload_health`.
   Argo CD 3 leaves the health out, unless `controller.resource.health.persist` is on. The
   verdict does not depend on it.
