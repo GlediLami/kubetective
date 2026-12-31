@@ -27,6 +27,12 @@ const (
 	Provisioner = "provisioner"
 	// Scheduler is the one that pods ask for, and that has looked at none of them.
 	Scheduler = "scheduler"
+	// ConfigMap and Secret are objects that pods need and that are not there, or that
+	// lack a key.
+	ConfigMap = "configmap"
+	Secret    = "secret"
+	// LimitRange is the one that gives pods a limit that their workloads do not set.
+	LimitRange = "limitrange"
 )
 
 // MinScore is how sure a verdict must be before others are compared with it.
@@ -45,6 +51,8 @@ type Cause struct {
 	Problem string `json:"-"`
 	// Pod is the scheduler pod that is not ready, as namespace/name.
 	Pod string `json:"-"`
+	// Lacks is the key that is missing in a ConfigMap or Secret, or empty when all of it is.
+	Lacks string `json:"-"`
 }
 
 // Key tells two causes apart.
@@ -55,8 +63,12 @@ var (
 	policyRE = regexp.MustCompile(`the admission policy (\S+) denied`)
 	quotaRE  = regexp.MustCompile(`the quota (\S+) is used up`)
 	nodeRE   = regexp.MustCompile(`^(?:nodenotready|nodepressure)\.(.+)$`)
-	diskRE   = regexp.MustCompile(`^The disk of node (\S+) is full`)
-	volumeRE = regexp.MustCompile(`^(?:The volume of|The storage behind) PersistentVolumeClaim (\S+)`)
+	// missingRE is the claim of the analyzer missingref. A key without the name of its
+	// object says too little.
+	missingRE = regexp.MustCompile(`^Missing (?:key "([^"]+)" in )?(ConfigMap|Secret) "([^"]+)"`)
+	givenRE   = regexp.MustCompile(`was evicted, set by LimitRange (\S+) and not by the workload`)
+	diskRE    = regexp.MustCompile(`^The disk of node (\S+) is full`)
+	volumeRE  = regexp.MustCompile(`^(?:The volume of|The storage behind) PersistentVolumeClaim (\S+)`)
 )
 
 // Of returns the object behind the verdict, or nil when the verdict is not sure,
@@ -82,9 +94,14 @@ func Of(res *api.InvestigationResult) *Cause {
 			return ofNode(g[1], sentence(top.Claim))
 		}
 	case model.CatStorage:
+		if c := givenLimit(top.Claim, who.Subject(res, top).Namespace); c != nil {
+			return c
+		}
 		return fullDisk(top.Claim, res.Incident.Target.Namespace)
 	case model.CatScheduling:
 		return scheduler(res.Observations)
+	case model.CatMissingConfig, model.CatMissingSecret:
+		return missing(top.Claim, who.Subject(res, top).Namespace)
 	case model.CatPVC:
 		return provisioner(res.Observations, top)
 	case model.CatCreateBlocked:
@@ -131,6 +148,76 @@ func fullDisk(claim, ns string) *Cause {
 			Next: "free space in it, or let it grow if its storage class allows that: kubectl describe pvc " + g[1] + " -n " + ns}
 	}
 	return nil
+}
+
+// givenLimit names the LimitRange behind the limit for which the kubelet evicts pods.
+func givenLimit(claim, ns string) *Cause {
+	g := givenRE.FindStringSubmatch(claim)
+	if g == nil || ns == "" {
+		return nil
+	}
+	return &Cause{Kind: LimitRange, Name: ns + "/" + g[1], Text: "their pods use more ephemeral storage than the limit that LimitRange " + g[1] + " of namespace " + ns + " gives them",
+		Next: "set own limits in the workloads, or raise the default: kubectl describe limitrange " + g[1] + " -n " + ns}
+}
+
+// NeedsObject reports a cause that is an object which pods wait for.
+func (c Cause) NeedsObject() bool { return c.Kind == ConfigMap || c.Kind == Secret }
+
+// Object is the name of a cause for people, without its namespace.
+func (c Cause) Object() string {
+	kind := "ConfigMap"
+	if c.Kind == Secret {
+		kind = "Secret"
+	}
+	return kind + " " + c.Name[strings.Index(c.Name, "/")+1:]
+}
+
+// missing names the object that the kubelet did not find. Nobody reads a Secret for it.
+// Another namespace can have an object with the same name.
+func missing(claim, ns string) *Cause {
+	g := missingRE.FindStringSubmatch(claim)
+	if g == nil || ns == "" {
+		return nil
+	}
+	c := Cause{Kind: strings.ToLower(g[2]), Name: ns + "/" + g[3], Lacks: g[1]}
+	return Join([]*Cause{&c})
+}
+
+// Join makes one answer of causes with the same key. Workloads can miss different keys of
+// one object, and one change to it repairs all of them.
+func Join(causes []*Cause) *Cause {
+	c := *causes[0]
+	if !c.NeedsObject() {
+		return &c
+	}
+	ns, _, _ := strings.Cut(c.Name, "/")
+	at, whole := c.Object()+" in namespace "+ns, false
+	var keys []string
+	for _, x := range causes {
+		if x.Lacks == "" {
+			whole = true
+		} else if !slices.Contains(keys, x.Lacks) {
+			keys = append(keys, x.Lacks)
+		}
+	}
+	slices.Sort(keys)
+	word := "key "
+	if len(keys) > 1 {
+		word = "keys "
+	}
+	lacks := word + strings.Join(keys, ", ")
+	switch {
+	case len(keys) == 0:
+		c.Text = c.Object() + " does not exist in namespace " + ns
+		c.Next = "create " + at + ", or correct the name in the workloads"
+	case !whole:
+		c.Text = at + " does not have the " + lacks
+		c.Next = "add the " + lacks + " to " + at + ", or correct the workloads"
+	default: // it was made between two tries of the kubelet
+		c.Text = at + " was missing for some of them, and does not have the " + lacks
+		c.Next = "check that " + at + " exists and has the " + lacks
+	}
+	return &c
 }
 
 // provisioner blames the program that makes the volumes only when it does not run. One

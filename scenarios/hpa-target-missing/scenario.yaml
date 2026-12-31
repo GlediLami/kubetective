@@ -1,0 +1,17 @@
+name: hpa-target-missing
+description: >-
+  A Deployment got a new name, and its autoscaler still names the old one. The pods are healthy and never scale.
+ground_truth:
+  root_cause: >-
+    The scaleTargetRef of the HorizontalPodAutoscaler names a Deployment that does not exist.
+  top_hypothesis_category: autoscaling-broken
+  min_score: 0.85
+  expected_finding_analyzers: [hpa]
+  expected_status: INVESTIGATED
+  who: workload
+mutations:
+  - name: without-the-autoscaler
+    reason: >-
+      Nothing else is wrong. Only the autoscaler names the Deployment.
+    remove_kinds: [hpa.state]
+    expect_category: "-"

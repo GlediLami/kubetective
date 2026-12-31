@@ -20,7 +20,8 @@ kubetective doctor                     # check kubeconfig, permissions, store an
 ```
 
 Supported targets are `pod`, `deployment`, `statefulset`, `daemonset`, `job`,
-`cronjob`, `service`, `ingress`, `httproute`, `gateway`, `certificate` and `namespace`. For
+`cronjob`, `service`, `ingress`, `httproute`, `gateway`, `certificate`,
+`hpa` and `namespace`. For
 [failed updates](#failed-updates) there are also `kustomization`, `helmrelease` and
 `application`, and the Flux sources `gitrepository`, `ocirepository`, `helmrepository`,
 `helmchart` and `bucket`.
@@ -264,7 +265,7 @@ There are two kinds of groups. The JSON calls them `basis`:
 
 | Basis | What it rests on |
 |---|---|
-| `verdict` | The facts of each workload name the same thing: a service that is down, a registry that does not answer, an image that does not exist, an admission webhook, a policy or a quota that refuses the pods, a volume that is full, a provisioner of volumes that does not run, a scheduler that looks at no pod, or a node that is not ready, is under pressure or has a full disk |
+| `verdict` | The facts of each workload name the same thing: a service that is down, a registry that does not answer, an image that does not exist, an admission webhook, a policy or a quota that refuses the pods, a volume that is full, a provisioner of volumes that does not run, a scheduler that looks at no pod, a ConfigMap or a Secret that does not exist or lacks a key, a LimitRange whose limit evicts the pods, or a node that is not ready, is under pressure or has a full disk |
 | `comparison` | The broken pods share something that the healthy ones do not have: a node, a node pool, a zone, a storage class, or a deploy of Flux or Argo CD shortly before. The report calls it a common trait, not a proven cause |
 
 A node is one group, whatever is wrong with it, and the next step is
@@ -277,7 +278,7 @@ A comparison needs at least three broken workloads. These rules keep a coinciden
   trait too, there is no group.
 - The trait must be far more common among broken pods, and the difference must be larger than
   chance explains. Ten pods of one Deployment count as one there.
-- A workload whose own facts name another reason, such as a missing ConfigMap, stays outside.
+- A workload whose own facts name another reason, such as a memory limit, stays outside.
   So does one that also fails on other nodes. A workload that
   loses one pod after the other counts as broken, also when only events tell about it. A full volume or a memory limit goes with the workload
   to the next node, so it is no reason to blame a node. A full disk of the node is one.
@@ -304,6 +305,52 @@ Zones come from the label `topology.kubernetes.io/zone`. Node pools come from th
 EKS, AKS, Karpenter, eksctl, Gardener, DigitalOcean, Scaleway, IBM Cloud and Cluster API.
 Workloads over the limit of `--max` count for a node, a zone, a pool, a storage class and a
 deploy. They have no verdict of their own, and the group says how many there are.
+
+#### Workloads that miss the same object
+
+Several workloads can wait for one ConfigMap or Secret. That is one problem with one step:
+
+```
+  A. 4 of 4 broken workloads need ConfigMap common-env, which does not exist
+     healthy workloads that use it are not counted, because a pod reads it only when it starts
+     4 workloads: deployment/prod/checkout, deployment/prod/returns, deployment/prod/shipping, deployment/prod/vouchers
+     who acts: workload owner
+     next: create ConfigMap common-env in namespace prod, or correct the name in the workloads
+```
+
+- The name comes from the message of the kubelet. KubeTective never reads a Secret.
+- The namespace is part of the name. The same name in two namespaces is two problems.
+- Different missing keys of one object are one group, and the group lists the keys.
+- When a failed update should bring the object, the group names that update, and it is the first step.
+- When all of them belong to a deploy that came shortly before, a line says so.
+- A workload can wait for the object and have a fault of its own. Then its entry has the line
+  `it has another fault too`. If its own fault is the surer one, it is not in the group.
+
+#### An autoscaler without its target
+
+A Deployment gets a new name, and its HorizontalPodAutoscaler still names the old one. The pods are
+healthy, so nobody notices that they never scale. A scan lists the autoscaler itself:
+
+```
+ 1. WARNING  hpa/prod/shop
+    HorizontalPodAutoscaler shop cannot scale: its target Deployment shop does not exist (92%)
+    who acts: workload owner
+    next: set scaleTargetRef of hpa/shop to a workload that exists, or bring Deployment shop back. deployment/shop-web has a similar name and no autoscaler
+    details: kubetective investigate hpa/shop -n prod
+```
+
+- The controller of the autoscaler reports the fault, and KubeTective reads the Deployment or
+  StatefulSet to confirm it. A target that was made less than 3 minutes ago is too early to say.
+- The last sentence of the step is a hint and no cause. It is there only when exactly one Deployment
+  or StatefulSet has a similar name and no other autoscaler scales it.
+- A `kind` or `apiVersion` that the cluster does not have is named too. So is a kind without a number of
+  replicas, such as a DaemonSet.
+- Other kinds, such as a Rollout, are not read. The report then says that the controller did not find the
+  target, and that nobody checked whether it exists. The same is true when the account may not read
+  Deployments.
+- `kubetective investigate deployment/shop` says that the Deployment does not exist, and names the
+  autoscaler that still points to it.
+- An autoscaler that only misses its metrics is listed under its workload, as before.
 
 #### Too early to say
 
@@ -1149,7 +1196,7 @@ There are 39 analyzers:
   nobody listens on, a name that no Service has (with a similar one and the setting that holds the
   name), services
   whose workload is scaled to 0 (and [who did that on purpose](#paused-on-purpose)), HPA limits, autoscalers that cannot read their
-  metric, readiness gates and DNS. When a probe fails without a message, the log can name the
+  metric or [have no target](#an-autoscaler-without-its-target), readiness gates and DNS. When a probe fails without a message, the log can name the
   connection that does not work. The report names its address then. When the log cannot resolve a
   name, the pods of the cluster DNS are read too. A pod with `hostNetwork: true` and `dnsPolicy: ClusterFirst`
   asks the DNS of its node. When it cannot resolve a Service that exists, the report says that, and the next
@@ -1454,6 +1501,8 @@ The answer comes from the facts and not only from the kind of cause. Some exampl
 | A container ends with 137, and nothing in Kubernetes did that: no OOM kill, no memory limit, no failed probe | unclear |
 | The same, and its node ran out of memory, was short of memory or restarted at that moment | platform |
 | Another service refuses the password | unclear |
+| An autoscaler names a target that does not exist | workload owner |
+| An autoscaler names a kind that an add-on brings, and the cluster does not have it | unclear |
 | No scheduler looked at the pod, and it asks for `default-scheduler` | platform |
 | No scheduler looked at the pod, and it asks for another one | unclear |
 | A Service sends traffic to a port that nobody listens on | workload owner |

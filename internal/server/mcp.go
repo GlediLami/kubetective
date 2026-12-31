@@ -158,7 +158,7 @@ func (m *MCPServer) tools() []toolSpec {
 				"Use it when you know which resource to look at. Use scan first when you do not, and replay for an incident that is already recorded. " +
 				"Reads pods, events, logs and owners from the live cluster, changes nothing and does not save the result.",
 			InputSchema: object(map[string]any{
-				"target":    str("Resource as kind/name or kind/namespace/name, e.g. deployment/checkout. Kinds: pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate, namespace, node, and for failed updates kustomization, helmrelease and application. Prefer the deployment or service over a single pod."),
+				"target":    str("Resource as kind/name or kind/namespace/name, e.g. deployment/checkout. Kinds: pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate, hpa, namespace, node, and for failed updates kustomization, helmrelease and application. Prefer the deployment or service over a single pod."),
 				"namespace": str("Namespace of the target, e.g. prod. Leave out if the target already contains it."),
 				"since":     str("How far back to look, as a duration such as 30m or 2h. Default 30m. Use a longer one if the failure started earlier."),
 				"detail":    map[string]any{"type": "string", "enum": []string{"compact", "full"}, "default": "compact", "description": "compact (default since v1.7.0) is the short answer. full is the complete result, as it was the default before."},

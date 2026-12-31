@@ -22,6 +22,7 @@ const maxSimilar = 3
 var targetKinds = map[string]string{
 	"pod": "pods", "deployment": "deployments", "statefulset": "statefulsets", "daemonset": "daemonsets", "service": "services",
 	"job": "jobs", "cronjob": "cronjobs", "ingress": "ingresses", "httproute": "httproutes", "gateway": "gateways", "certificate": "certificates", "namespace": "namespaces", "node": "nodes",
+	"hpa": "horizontalpodautoscalers",
 }
 
 // apiMissing reports a kind that the cluster does not have, which also is a 404.
@@ -38,6 +39,9 @@ func (c *run) missingTarget(ctx context.Context, t model.ResourceRef) model.Obse
 	} else if kind != "namespace" && t.Namespace != "" {
 		_, err := c.client.CoreV1().Namespaces().Get(ctx, t.Namespace, metav1.GetOptions{})
 		p["namespace_missing"] = apierrors.IsNotFound(err)
+	}
+	if l := c.scalersOf(ctx, kind, t); len(l) > 0 {
+		p["scaled_by"] = l
 	}
 	return collect.NewObservation("target.missing", model.SourceRef{System: "k8s", Query: "read the target"}, time.Time{},
 		model.ResourceRef{Kind: kind, Namespace: t.Namespace, Name: t.Name}, p, 1.0)
@@ -147,6 +151,11 @@ func (c *run) namesOf(ctx context.Context, kind, ns string) []string {
 			for i := range l.Items {
 				add(&l.Items[i])
 			}
+		}
+	case "hpa":
+		l, _ := c.autoscalers(ctx, ns)
+		for i := range l {
+			add(&l[i])
 		}
 	case "namespace":
 		if l, err := c.client.CoreV1().Namespaces().List(ctx, o); err == nil {

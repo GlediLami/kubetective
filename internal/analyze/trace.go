@@ -416,6 +416,8 @@ var traceRules = map[string]traceRule{
 
 	"hpa.inactive": {onSelf, kind("hpa.state")},
 	"hpa.replicas": {onSelf, kind("hpa.state")},
+	"hpa.target":   {onSelf, kind("hpa.state")},
+	"hpa.similar":  {onSelf, kind("hpa.state")},
 	"hpa.pods":     {anywhere, anyOf(failing, kind("container.running"))},
 
 	"service.scaled":       {onSelf, kind("service.state")},

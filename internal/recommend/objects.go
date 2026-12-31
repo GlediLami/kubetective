@@ -459,6 +459,37 @@ func route(at model.ResourceRef, labels map[string]string) string {
 	return ""
 }
 
+var scaleTargetRE = regexp.MustCompile(`(?:its|the) target (?:is )?((\S+) [^\s,]+?)(?:\.? |, |$)`)
+
+// scaleTarget repairs an autoscaler whose target is not there. A similar name is a hint
+// and stays behind the step.
+func scaleTarget(h *model.Hypothesis, at model.ResourceRef, labels map[string]string) string {
+	m := find(scaleTargetRE, h.Claim)
+	if labels["target"] == "" || m == nil {
+		return ""
+	}
+	out := ""
+	switch {
+	case strings.Contains(h.Claim, "was not checked"):
+		return fmt.Sprintf("check that %s exists in namespace %s, and correct scaleTargetRef of hpa/%s if it does not", m[1], at.Namespace, at.Name)
+	case strings.Contains(h.Claim, "has no scale"):
+		return fmt.Sprintf("point hpa/%s at a kind that has replicas, such as a Deployment, or remove it", at.Name)
+	case strings.Contains(h.Claim, "has no kind"):
+		out = fmt.Sprintf("set the correct kind and apiVersion in scaleTargetRef of hpa/%s", at.Name)
+		if thirdPartyRE.MatchString(h.Claim) {
+			out += ", or install the program that brings the kind " + m[2]
+		}
+	default:
+		out = fmt.Sprintf("set scaleTargetRef of hpa/%s to a workload that exists, or bring %s back", at.Name, m[1])
+	}
+	if s := labels["similar"]; s != "" {
+		out += ". " + s
+	}
+	return out
+}
+
+var thirdPartyRE = regexp.MustCompile(`in the API group \S+\.`)
+
 func metric(h *model.Hypothesis, at model.ResourceRef) string {
 	if m := find(adapterRE, h.Claim); m != nil {
 		return fmt.Sprintf("install a metrics adapter that serves %s in the %s metrics API, or use another metric in hpa/%s", m[1], m[2], at.Name)

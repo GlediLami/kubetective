@@ -85,6 +85,9 @@ type Item struct {
 	// AlsoFailing are updates and custom resources that fail because of this one.
 	// They have no item of their own.
 	AlsoFailing []string `json:"also_failing,omitempty"`
+	// OtherFault is the second fault of a workload that waits for a ConfigMap or Secret
+	// and is broken without that too.
+	OtherFault string `json:"other_fault,omitempty"`
 	// HookOf says which sync or release the failed object is a hook of.
 	HookOf  string   `json:"hook_of,omitempty"`
 	Objects *Objects `json:"objects,omitempty"` // for custom resources
@@ -263,6 +266,7 @@ func Run(ctx context.Context, client kubernetes.Interface, inv api.Investigator,
 	res.Notes = append(res.Notes, shareNode(slices.Concat(pointers(res.Items), pointers(res.Restarted)), common)...)
 	res.Notes = append(res.Notes, restartsOnNode(opt, res.Restarted, common, res.Notes)...)
 	res.Items = foldMissing(res.Items)
+	broughtBy(common, res.Items)
 	groups := customItems(foldNamed(res.Items, custom))
 	n := min(len(groups), opt.Max)
 	res.skip(groups[n:])
@@ -634,6 +638,7 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 		it.Confidence, it.Category = top.Score.Score, top.Category
 		it.Cause, it.noLog = redact.Scrub(top.Claim), redact.Scrub(top.WithoutLog())
 		it.setNext(res, top)
+		it.OtherFault = otherFault(res.Hypotheses, top)
 	}
 	if it.slow {
 		it.Severity = model.SevWarning
@@ -650,6 +655,28 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 			it.noLog += ". " + it.repeats
 		}
 	}
+}
+
+// otherFaults are causes that do not go away when a missing ConfigMap or Secret is made,
+// and that do not bring it.
+var otherFaults = []model.HypothesisCategory{
+	model.CatCrashLoop, model.CatMemory, model.CatImage, model.CatInit, model.CatUpstream, model.CatStorage, model.CatPVC, model.CatDNS,
+}
+
+func otherFault(all []model.Hypothesis, top *model.Hypothesis) string {
+	missing := []model.HypothesisCategory{model.CatMissingConfig, model.CatMissingSecret}
+	want := missing
+	if slices.Contains(missing, top.Category) {
+		want = otherFaults
+	} else if !slices.Contains(otherFaults, top.Category) {
+		return ""
+	}
+	for i := range all {
+		if h := &all[i]; h.ID != top.ID && h.Score != nil && h.Score.Score >= together.MinScore && slices.Contains(want, h.Category) {
+			return redact.Scrub(h.WithoutLog())
+		}
+	}
+	return ""
 }
 
 var severityRank = map[model.Severity]int{model.SevCritical: 3, model.SevHigh: 2, model.SevWarning: 1}
@@ -820,6 +847,9 @@ func (it Item) context(now time.Time) []string {
 	if len(it.Affects) > 0 {
 		out = append(out, "holds back: "+some(it.Affects, maxExamples))
 	}
+	if it.OtherFault != "" {
+		out = append(out, "it has another fault too: "+oneLine(it.OtherFault))
+	}
 	if len(it.AlsoFailing) > 0 {
 		out = append(out, "also failing because of it: "+some(it.AlsoFailing, maxExamples))
 	}
@@ -880,7 +910,7 @@ func (it Item) command() string {
 		return cmd
 	}
 	switch t.Kind {
-	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway", "certificate":
+	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway", "certificate", "hpa":
 	case "namespace":
 		return "kubetective investigate namespace/" + t.Name
 	default: // replica sets and custom controllers are investigated through a pod

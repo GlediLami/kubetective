@@ -74,8 +74,8 @@ verdict. Do not blame a change because of its time alone.
 
 Supported targets are `pod/<name>`, `deployment/<name>`, `statefulset/<name>`,
 `daemonset/<name>`, `job/<name>`, `cronjob/<name>`, `service/<name>`,
-`ingress/<name>`, `httproute/<name>`, `gateway/<name>` and `namespace/<name>`. Prefer a
-deployment or a service. Job and CronJob need version 1.3.0, the three route kinds 1.4.0.
+`ingress/<name>`, `httproute/<name>`, `gateway/<name>`, `hpa/<name>` and `namespace/<name>`. Prefer a
+deployment or a service. Job and CronJob need version 1.3.0, the three route kinds 1.4.0, `hpa` 1.8.1.
 
 From version 1.7.0 on, `kustomization/<name>`, `helmrelease/<name>` and `application/<name>` say
 why an update of Flux or Argo CD did not go in. A scan item with the `type` `custom-resource`
