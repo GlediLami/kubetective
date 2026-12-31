@@ -337,7 +337,7 @@ func refused(res *api.InvestigationResult, h *model.Hypothesis, at model.Resourc
 		return fmt.Sprintf("change what the admission %s %s refuses, or ask its owner", m[1], m[2])
 	} else if m := find(hookDownRE, h.Claim); m != nil {
 		if m[2] != "" {
-			return fmt.Sprintf("repair the certificate of the admission webhook %s", m[1])
+			return hookCertificate(res, h.Claim, m[1])
 		} else if a := behindHook(res, m[1]); a != "" {
 			return a + fmt.Sprintf(". The admission webhook %s needs it", m[1])
 		} else if s := find(hookSvcRE, h.Claim); s != nil {
@@ -357,6 +357,39 @@ func refused(res *api.InvestigationResult, h *model.Hypothesis, at model.Resourc
 		return fmt.Sprintf("create the PriorityClass %s, or fix its name in the workload", m[1])
 	}
 	return ""
+}
+
+var (
+	hookNameRE  = regexp.MustCompile(`is not made for the name (\S+)`)
+	hookTrustRE = regexp.MustCompile(`certificate of (?:its Service (\S+?)|its Service)(?:,|$| expired| is not)`)
+)
+
+// hookCertificate names both ends: the certificate of the server and the caBundle that
+// has to hold its CA.
+func hookCertificate(res *api.InvestigationResult, claim, hook string) string {
+	config, several := "its webhook configuration", ""
+	for _, o := range res.Observations {
+		if o.Kind != "webhook.state" || o.Payload["webhook"] != hook {
+			continue
+		}
+		ref := o.Resource.Kind + "/" + o.Resource.Name
+		if several != "" && several != ref {
+			config = "its webhook configuration"
+			break
+		}
+		config, several = ref, ref
+	}
+	server := "its server"
+	if m := find(hookTrustRE, claim); m != nil && m[1] != "" {
+		server = "service/" + m[1]
+	}
+	switch m := find(hookNameRE, claim); {
+	case m != nil:
+		return fmt.Sprintf("repair the certificate of the admission webhook %s: make one for the name %s, and check that the caBundle in %s holds its CA", hook, m[1], config)
+	case strings.Contains(claim, "expired") || strings.Contains(claim, "is not valid yet"):
+		return fmt.Sprintf("renew the certificate of the admission webhook %s, and check that the caBundle in %s holds the CA of the new one", hook, config)
+	}
+	return fmt.Sprintf("repair the certificate of the admission webhook %s: the caBundle in %s has to hold the CA that signed the certificate of %s", hook, config, server)
 }
 
 // behindHook is the advice for the workload that should answer for a webhook. Without

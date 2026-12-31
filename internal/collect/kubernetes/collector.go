@@ -1347,12 +1347,16 @@ func startAllowance(ctr *corev1.Container) (n int64) {
 func deploymentConditions(dep *appsv1.Deployment) []map[string]any {
 	var out []map[string]any
 	for _, c := range dep.Status.Conditions {
-		out = append(out, map[string]any{
+		m := map[string]any{
 			"type":    string(c.Type),
 			"status":  string(c.Status),
 			"reason":  c.Reason,
 			"message": c.Message,
-		})
+		}
+		if c.Type == appsv1.DeploymentReplicaFailure && !c.LastUpdateTime.IsZero() {
+			m["since"] = c.LastUpdateTime.UTC().Format(time.RFC3339) // it keeps its first message
+		}
+		out = append(out, m)
 	}
 	return out
 }
