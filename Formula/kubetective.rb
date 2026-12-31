@@ -11,8 +11,8 @@
 class Kubetective < Formula
   desc "Kubernetes incident investigation engine with explainable, calibrated scoring"
   homepage "https://github.com/GlediLami/kubetective"
-  url "https://github.com/GlediLami/kubetective/archive/refs/tags/v1.8.0.tar.gz"
-  sha256 "87a3cf045dc35937f3cbabd40c13ddba768e3c5df1445468ddacb44e9e09ccfc"
+  url "https://github.com/GlediLami/kubetective/archive/refs/tags/v1.8.1.tar.gz"
+  sha256 "b008f42116a341678892c893ae094ef2fcb3e15aa2bc326f80f0ea37699ec7d1"
   license "Apache-2.0"
 
   depends_on "go" => :build
