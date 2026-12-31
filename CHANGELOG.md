@@ -6,6 +6,8 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-31
+
 ### Action needed
 
 - **Apply `deploy/rbac.yaml` again.** The read role has new rights. Without them a report names what it could
