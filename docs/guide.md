@@ -1685,7 +1685,7 @@ calibration:   126 ground-truth points (0 incorrect), accuracy 100%
 
 75 scenarios were recorded on a real cluster, with faults put there on purpose. The
 analyzers were written with the scenarios in view, so the 100% says that known bugs are
-fixed. It is not a measure of new incidents. For that there are five tests, where the
+fixed. It is not a measure of new incidents. For that there are six tests, where the
 engine saw the incidents for the first time:
 
 | Version | New incidents | Right | Partly | Wrong |
@@ -1695,12 +1695,16 @@ engine saw the incidents for the first time:
 | 1.6 | 21, in the same areas | 15 | 4 | 2 |
 | 1.7 | 24, mostly in what is new in 1.7 | 13 | 4 | 7 |
 | 1.7, second test | 14, six of them in areas that failed before | 6 | 3 | 5 |
+| 1.8, workloads | 12, three of them healthy | 7 | 2 | 3 |
+| 1.8, what is new | 6, about nodes, upgrades, changes and shared causes | 5 | 1 | 0 |
 
-In the last four, the [answers](../hack/live/blind/answers.md) were written down
+In the last five, the [answers](../hack/live/blind/answers.md) were written down
 [before the run](../hack/live/blind/second/answers.md), also for
-[1.7](../hack/live/blind/third/results.md) and its
-[second test](../hack/live/blind/fourth/results.md), and "partly" means that the reader has to
-find the last step alone. The misses were worked on after each test, so the same incidents say nothing new.
+[1.7](../hack/live/blind/third/results.md), its
+[second test](../hack/live/blind/fourth/results.md) and
+[1.8](../hack/live/blind/fifth/results.md), and "partly" means that the reader has to
+find the last step alone. The misses of the tests before 1.8 were worked on, so the same incidents say nothing new.
+The author of the 1.8 test had read parts of this guide, so its second line is less blind than the first.
 The same person wrote the incidents and the rules. Your cluster will have others. If it gets
 one wrong, `kubetective report` helps you to send it. The
 [scenario notes](../scenarios/README.md) list every case and its limits.
