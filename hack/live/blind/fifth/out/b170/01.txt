@@ -1,0 +1,17 @@
+$ kubetective investigate deployment/signup -n signup --since=60m
+deployment/signup/signup: CREATEBLOCKED, high, 91%
+
+CAUSE: Pods of deployment/signup/signup cannot be created: the admission webhook
+  images.check.acme.example does not answer: its Service admission/image-check
+  refused the connection
+WHO ACTS: cluster setup. The admission webhook images.check.acme.example does
+  not answer. Whoever runs the webhook has to repair it.
+FACTS:
+  + the API server refuses to create the pods
+  + message: Internal error occurred: failed calling webhook … dial tcp
+    10.96.30.95:443: connect: connection refused
+NEXT: repair service/admission/image-check first. The admission webhook
+  images.check.acme.example needs it
+CHECK: kubectl rollout status deployment/signup -n signup
+RECORD: incident-1798681352-signup
+All the evidence: kubetective replay incident-1798681352-signup --details

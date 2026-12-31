@@ -1,0 +1,13 @@
+$ kubetective investigate deployment/collector -n edge-metrics --since=60m
+deployment/edge-metrics/collector: UNHEALTHY, high, 76%
+
+CAUSE: Probe failing: Readiness probe failed
+WHO ACTS: unclear. The probe fails, and the log names something outside of the
+  process. What is behind it was not recorded.
+FACTS:
+  + Unhealthy event ×1
+NEXT: fix the probe of deployment/collector (path/port/endpoint) or the
+  application endpoint it checks
+CHECK: kubectl rollout status deployment/collector -n edge-metrics
+RECORD: incident-1798681353-collector
+All the evidence: kubetective replay incident-1798681353-collector --details

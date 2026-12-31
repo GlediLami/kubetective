@@ -1,0 +1,19 @@
+$ kubetective investigate deployment/media -n media --since=60m
+deployment/media/media: PENDING, warning, 87%
+
+CAUSE: Pod cannot be scheduled: 0/5 nodes are available: 1 node(s) didn't match
+  PersistentVolume's node affinity, 2 node(s) didn't match Pod's node
+  affinity/selector, 2 node(s) had untolerated taint(s). no new claims to
+  deallocate, preemption: 0/5 nodes are available: 5 Preemption is not helpful
+  for scheduling.
+WHO ACTS: unclear. The scheduler refuses every node. The reason can be a rule of
+  the pod or the state of the nodes.
+FACTS:
+  + pod Pending (not scheduled)
+  + scheduler: 0/5 nodes are available: 1 node(s) didn't match
+    PersistentVolume's node affinity, 2 node(…
+NEXT: compare the node selector of deployment/media with the labels of the
+  nodes: kubectl get nodes --show-labels
+CHECK: kubectl rollout status deployment/media -n media
+RECORD: incident-1798681353-media
+All the evidence: kubetective replay incident-1798681353-media --details

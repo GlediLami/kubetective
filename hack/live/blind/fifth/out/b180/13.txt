@@ -1,0 +1,8 @@
+$ kubetective investigate node/kt-blind5-worker3 --since=60m
+node/kt-blind5-worker3: INVESTIGATED, info
+
+NOTE: node/kt-blind5-worker3 has the taint maintenance=ssd-swap:NoSchedule, so
+  only pods with a toleration for it run there. It is set by somebody in this
+  cluster. Kubernetes does not record who.
+RECORD: incident-1798681354-kt-blind5-worker3
+All the evidence: kubetective replay incident-1798681354-kt-blind5-worker3 --details

@@ -1,0 +1,28 @@
+$ kubetective scan -n commerce
+4 broken workload(s), 5 pods checked
+
+ 1. HIGH     deployment/commerce/checkout  (1/1 pods failing)
+    Missing ConfigMap "common-env": the pod references it and cannot start without it (91%)
+    who acts: workload owner
+    next: create ConfigMap common-env, or fix the name in deployment/checkout
+    details: kubetective investigate deployment/checkout -n commerce
+
+ 2. HIGH     deployment/commerce/returns  (1/1 pods failing)
+    Missing ConfigMap "common-env": the pod references it and cannot start without it (91%)
+    who acts: workload owner
+    next: create ConfigMap common-env, or fix the name in deployment/returns
+    details: kubetective investigate deployment/returns -n commerce
+
+ 3. HIGH     deployment/commerce/shipping  (1/1 pods failing)
+    Missing ConfigMap "common-env": the pod references it and cannot start without it (91%)
+    who acts: workload owner
+    next: create ConfigMap common-env, or fix the name in deployment/shipping
+    details: kubetective investigate deployment/shipping -n commerce
+
+ 4. HIGH     deployment/commerce/vouchers  (1/1 pods failing)
+    Missing ConfigMap "common-env": the pod references it and cannot start without it (91%)
+    who acts: workload owner
+    next: create ConfigMap common-env, or fix the name in deployment/vouchers
+    details: kubetective investigate deployment/vouchers -n commerce
+
+a scan never checks: Helm releases without Flux or Argo CD, volume usage, storage systems, TLS Secrets without cert-manager

@@ -1,0 +1,17 @@
+$ kubetective investigate namespace/feature-812 --since=60m
+namespace/feature-812: TERMINATING, warning, 94%
+
+CAUSE: namespace/feature-812 is stuck in Terminating: objects in it wait for a
+  finalizer
+WHO ACTS: unclear. The deletion waits for something. Who runs the controller for
+  it was not recorded.
+FACTS:
+  + namespace: Some content in the namespace has finalizers remaining:
+    messaging.acme.example/cleanup in 1 resource instances
+  + the deletion is overdue by 14m40s
+NEXT: find the controller for the finalizer messaging.acme.example/cleanup, and
+  read its log. Do not remove the finalizer by hand
+CHECK: kubectl get namespace feature-812
+NOT CHECKED: nodes, control plane
+RECORD: incident-1798681353-feature-812
+All the evidence: kubetective replay incident-1798681353-feature-812 --details

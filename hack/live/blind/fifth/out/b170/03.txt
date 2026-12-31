@@ -1,0 +1,19 @@
+$ kubetective investigate deployment/docs -n docs-site --since=60m
+deployment/docs-site/docs: CRASHLOOPBACKOFF, high, 96%
+
+CAUSE: Application crash loop: container exits repeatedly (exit codes [1]). Its
+  log says: "nginx: [emerg] open() \"/etc/nginx/mime.types\" failed (2: No such
+  file or directory) in /etc/nginx/nginx.conf:3". It needs the file
+  /etc/nginx/mime.types, and ConfigMap docs-nginx has no key mime.types
+WHO ACTS: workload owner. It needs the file /etc/nginx/mime.types, and ConfigMap
+  docs-nginx has no key mime.types. The node looks healthy.
+FACTS:
+  + CrashLoopBackOff state
+  + non-zero exit codes: [1]
+  + ConfigMap docs-nginx has no key mime.types
+  + reproduced after restart (×7)
+NEXT: add mime.types to ConfigMap docs-nginx in namespace docs-site, or fix the
+  path in deployment/docs
+CHECK: kubectl rollout status deployment/docs -n docs-site
+RECORD: incident-1798681352-docs
+All the evidence: kubetective replay incident-1798681352-docs --details

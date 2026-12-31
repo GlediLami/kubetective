@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: edge-metrics}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: metrics-store, namespace: edge-metrics}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: metrics-store}}
+  template:
+    metadata: {labels: {app: metrics-store}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: metrics-store, namespace: edge-metrics}
+spec: {selector: {app: metrics-store}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: collector, namespace: edge-metrics}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: collector}}
+  template:
+    metadata: {labels: {app: collector}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: general}
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          while true; do
+            if wget -q -T 3 -O /dev/null http://metrics-store/; then
+              touch /tmp/ok
+            else
+              echo "collector: push failed, 0 samples delivered"
+              rm -f /tmp/ok
+            fi
+            sleep 5
+          done
+        readinessProbe: {exec: {command: [test, -f, /tmp/ok]}, periodSeconds: 5}

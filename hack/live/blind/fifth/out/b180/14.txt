@@ -1,0 +1,20 @@
+$ kubetective investigate node/kt-blind5-worker4 --since=60m
+node/kt-blind5-worker4: NODENOTREADY, critical, 95%
+
+CAUSE: Node kt-blind5-worker4 is not ready: its container runtime does not
+  answer, since 2026-12-31 01:43 UTC
+WHO ACTS: platform. The kubelet itself says that its node is not ready.
+FACTS:
+  + node condition: Ready=False
+  + node: [container runtime is down, PLEG is not healthy: pleg was last seen
+    active 3m59.193288481s ago; threshold is 3m0s]
+  + the kubelet still renews its lease (0 seconds ago), so it runs and reaches
+    the API server
+  + ContainerGCFailed: rpc error: code = Unavailable desc = … Error while
+    dialing: dial unix /run/containerd/containerd.sock: connect: no such file…
+NEXT: check the container runtime on node kt-blind5-worker4. On the machine:
+  journalctl -u kubelet --since -1h
+CHECK: kubectl get node kt-blind5-worker4
+NOT CHECKED: the log of the kubelet and the host, control plane
+RECORD: incident-1798681633-kt-blind5-worker4
+All the evidence: kubetective replay incident-1798681633-kt-blind5-worker4 --details

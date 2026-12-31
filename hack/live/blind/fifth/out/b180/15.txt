@@ -1,0 +1,38 @@
+$ kubetective changes -n cart
+10 change(s) in namespace cart from 2026-12-30 22:42 to 2026-12-31 01:42 UTC, newest first
+This is a list and no verdict. A change before a failure is not always its cause.
+
+12-31 01:30  deployment/cart/recommendations
+             new version, revision 2: env MODEL of app (by kubectl-set)
+12-31 01:29  resourcequota/cart/team
+             created (by kubectl-create)
+12-31 01:29  deployment/cart/cart-worker
+             scaled from 1 to 3 replicas
+12-31 01:28  deployment/cart/cart
+             new version, revision 2: env REDIS_HOST of app (by kubectl-set)
+12-31 01:28  deployment/cart/prices
+             new version, revision 2: image of app: busybox:1.36.1 to busybox:1.36.0 (by kubectl-set)
+12-31 01:27  deployment/cart/cart-worker
+             created
+12-31 01:27  deployment/cart/prices
+             created
+12-31 01:27  deployment/cart/recommendations
+             created
+12-31 01:27  deployment/cart/cart
+             created
+12-31 01:27  deployment/cart/cart-redis
+             created (by kubectl-client-side-apply)
+
+nodes, webhooks and custom resource definitions belong to the whole cluster and are not in this list
+what this list cannot show:
+  - events live about one hour, and Kubernetes combines or drops them when an object has many, so scaling by hand, cordons and deletions before that can be missing
+  - changes of the values in ConfigMaps and Secrets are never read
+  - an update that leaves no new version, no event and no time is invisible, and so is an earlier one when the same manager changed the object again
+  - a deletion is only seen when an event names it
+  - Helm releases without Flux or Argo CD are not named, only the new versions of their workloads
+  - a workload keeps only its last versions, and Flux and Argo CD keep only their last syncs, so older ones can be missing
+  - a version keeps only its last number, so of several rollbacks to the same version only the last one is seen
+  - a scaling by hand during a rollout looks like a part of it, and is seldom shown
+  - between two versions, images, CPU and memory, variables, commands, probes, ports, volumes, container security, scheduling rules and the service account are compared. Other fields are not named
+  - of a node, only joining, leaving, restarts and cordons are read, not its labels, its other taints or its version
+  - other kinds are not read, such as Services, Ingresses, Jobs, CronJobs, PodDisruptionBudgets, RBAC, volumes, limit ranges, admission policies and namespaces

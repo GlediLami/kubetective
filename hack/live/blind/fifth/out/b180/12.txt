@@ -1,0 +1,6 @@
+$ kubetective investigate job/invoices-2025 -n backfill --since=60m
+job/backfill/invoices-2025: INVESTIGATED, info
+
+Nothing wrong was found.
+RECORD: incident-1798681354-invoices-2025
+All the evidence: kubetective replay incident-1798681354-invoices-2025 --details

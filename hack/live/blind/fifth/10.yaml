@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: media}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: originals, namespace: media}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 500Mi}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: media, namespace: media}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: media}}
+  template:
+    metadata: {labels: {app: media}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: general}
+      volumes: [{name: originals, persistentVolumeClaim: {claimName: originals}}]
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        volumeMounts: [{name: originals, mountPath: /originals}]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: media, namespace: media}
+spec: {selector: {app: media}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: thumbnails, namespace: media}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: thumbnails}}
+  template:
+    metadata: {labels: {app: thumbnails}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}

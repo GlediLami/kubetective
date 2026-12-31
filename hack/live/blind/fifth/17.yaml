@@ -1,0 +1,112 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: commerce}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: common-env, namespace: commerce}
+data: {REGION: eu-central, CURRENCY: EUR}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: checkout, namespace: commerce}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: checkout}}
+  template:
+    metadata: {labels: {app: checkout}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        envFrom: [{configMapRef: {name: common-env}}]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: shipping, namespace: commerce}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: shipping}}
+  template:
+    metadata: {labels: {app: shipping}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        envFrom: [{configMapRef: {name: common-env}}]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: returns, namespace: commerce}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: returns}}
+  template:
+    metadata: {labels: {app: returns}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        envFrom: [{configMapRef: {name: common-env}}]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: vouchers, namespace: commerce}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: vouchers}}
+  template:
+    metadata: {labels: {app: vouchers}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        envFrom: [{configMapRef: {name: common-env}}]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: banners, namespace: commerce}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: banners}}
+  template:
+    metadata: {labels: {app: banners}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}

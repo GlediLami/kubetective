@@ -106,9 +106,10 @@ or a binary (Linux, macOS, and Windows from 1.6.0 on), package or container imag
 
 ## How good is it
 
-Three tests used incidents that it had never seen. The answers were written down first: once for
-[1.6](hack/live/blind/second/answers.md), and for 1.7 [once](hack/live/blind/third/answers.md) and
-[once more](hack/live/blind/fourth/answers.md) after the misses of the first test were worked on.
+Four tests used incidents that it had never seen. The answers were written down first: once for
+[1.6](hack/live/blind/second/answers.md), for 1.7 [once](hack/live/blind/third/answers.md) and
+[once more](hack/live/blind/fourth/answers.md) after the misses of the first test were worked on,
+and once for [1.8](hack/live/blind/fifth/answers.md).
 
 | Version | New incidents | Right | Partly | Wrong |
 |---|---|---|---|---|
@@ -116,9 +117,15 @@ Three tests used incidents that it had never seen. The answers were written down
 | 1.7 | 24, mostly in what is new in 1.7 | 13 | 4 | 7 |
 | 1.7, second test | 14 others | 6 | 3 | 5 |
 | 1.6.1, for comparison | the same 14 | 3 | 4 | 7 |
+| 1.8, broken or healthy workloads | 12 | 7 | 2 | 3 |
+| 1.7.0, for comparison | the same 12 | 7 | 2 | 3 |
+| 1.8, what is new in it | 6 others | 5 | 1 | 0 |
 
-So 1.7 named the cause in 13 of 24, and then in 6 of 14. About half is the number to go by for hard
-incidents. It named the wrong side under WHO ACTS once in the first test and never in the second.
+About half is the number to go by for hard incidents. In the test of 1.8, nine of the 12 workloads were
+broken, and it named the cause of four. The three healthy ones raised no false alarm. For one
+workload, 1.8 gives the same answers as 1.7.0. What it adds is nodes, upgrades, changes and shared
+causes. It named the wrong side under WHO ACTS once in the first test of 1.7 and never since.
+The [results of 1.8](hack/live/blind/fifth/results.md) list what it got wrong.
 What was missed in the [first](hack/live/blind/third/results.md) and the
 [second](hack/live/blind/fourth/results.md) test was worked on afterwards, so these incidents cannot
 show whether it is better now.
