@@ -434,6 +434,7 @@ var identityKeys = map[string]string{
 	"missing_gateways":          "workload",
 	"cordoned_nodes":            "node",
 	"down_nodes":                "node",
+	"volume_nodes":              "node",
 	"active_job":                "workload",
 	"holders":                   "workload",
 	"refused_callers":           "workload",

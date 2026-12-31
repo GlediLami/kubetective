@@ -95,7 +95,7 @@ rules:
     resources: ["storageclasses"] # whether a claim that is full can grow, and whether a new one waits for the scheduler
     verbs: ["get"]
   - apiGroups: [""]
-    resources: ["persistentvolumes"] # for upgrade-check: volumes that exist on one node only
+    resources: ["persistentvolumes"] # volumes that exist on some nodes only, for upgrade-check and for a pod that fits no node
     verbs: ["list"]
   # upgrade-check can also name deprecated API versions that are still used. They
   # are in the metrics of the API server, which hold no objects. Add this if you

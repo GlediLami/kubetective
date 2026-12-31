@@ -559,6 +559,9 @@ func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		if sel, _ := o.Payload["selector"].(string); num("matching") == 0 && sel != "" {
 			return fmt.Sprintf("fix the node selector of the pod, or give a node the labels %s", sel)
 		}
+		if claim, where := analyze.VolumeElsewhere(o.Payload); claim != "" {
+			return fmt.Sprintf("change the node selector of %s so that it fits %s, where the volume is, or move the data of claim %s to a node with %s", analyze.Workload(res.Observations, at), where, claim, o.Payload["selector"])
+		}
 		for _, r := range analyze.PayloadMaps(o.Payload, "resources") {
 			if offered, _ := analyze.PayloadInt64(r, "offered_by"); r["too_large"] == true && offered > 0 {
 				name, _ := r["name"].(string)

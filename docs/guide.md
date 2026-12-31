@@ -127,7 +127,7 @@ always there.
        nodes unreadable: node causes will be missing
        leases and volumeattachments and csinodes unreadable: volumes that hang at a node, and its last sign of life will be missing
        storageclasses unreadable: whether a full volume claim can grow, and whether a new one waits for the scheduler will be missing
-       persistentvolumes unreadable: volumes that keep a pod on one node (only for upgrade-check) will be missing
+       persistentvolumes unreadable: volumes that keep a pod on one node will be missing
        ingressclasses unreadable: ingress classes that do not exist will be missing
        networkpolicies unreadable: network policies that block traffic will be missing
        apiservices unreadable: why an API that blocks a deletion is down will be missing

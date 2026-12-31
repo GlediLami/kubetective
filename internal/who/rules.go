@@ -723,6 +723,13 @@ func scheduling(v *view) answer {
 	if num("matching") == 0 {
 		return unclear("No node has the labels that the pod asks for. The selector can be wrong, or the label is missing on the nodes.")
 	}
+	if claim, where := analyze.VolumeElsewhere(p); claim != "" {
+		changes := analyze.PayloadMaps(analyze.NewVersion(v.res.Observations)[v.at.String()].Observation.Payload, "changes")
+		if slices.ContainsFunc(changes, func(c map[string]any) bool { return c["field"] == "scheduling rules" }) {
+			return workload("The last rollout changed on which nodes the pod may run, and its volume is on %s.", where)
+		}
+		return unclear("The pod asks for other nodes than the ones that have its volume. The selector, the labels of the nodes or the place of the volume can be wrong.")
+	}
 	autoscaled := slices.ContainsFunc(v.about("event.recorded"), ofTheAutoscaler)
 	for _, r := range analyze.PayloadMaps(p, "resources") {
 		name, _ := r["name"].(string)

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -292,4 +293,110 @@ func TestTheLineAfterAFailedCall(t *testing.T) {
 			t.Errorf("%q: %s", log, top.Claim)
 		}
 	}
+}
+
+const (
+	volumeElsewhere = "0/3 nodes are available: 1 node(s) didn't match PersistentVolume's node affinity, 2 node(s) didn't match Pod's node affinity/selector. preemption: 0/3 nodes are available: 3 Preemption is not helpful for scheduling."
+	noRoomNoVolume  = "0/3 nodes are available: 1 Insufficient cpu, 2 node(s) didn't match Pod's node affinity/selector."
+)
+
+// boundTo is a claim whose volume exists on the nodes with one of the values of the label.
+func boundTo(claim, label string, values ...string) []runtime.Object {
+	pv := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "pv-" + claim}}
+	if label != "" {
+		pv.Spec.NodeAffinity = &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{
+			{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: label, Operator: corev1.NodeSelectorOpIn, Values: values}}}}}}
+	}
+	return []runtime.Object{pv, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: claim, Namespace: "prod", CreationTimestamp: ago(48 * time.Hour)},
+		Spec: corev1.PersistentVolumeClaimSpec{VolumeName: "pv-" + claim}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}}}
+}
+
+// gallery has no node. It uses the claim pictures and asks for the pool fast. Node a and
+// b are in the pool general, and c is in the pool fast.
+func gallery(msg string, change func(*corev1.PodSpec)) []runtime.Object {
+	w := healthy("gallery")
+	w.age = 5 * time.Minute
+	w.spec.NodeSelector = map[string]string{"pool": "fast"}
+	w.spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "pictures"}}}}
+	if change != nil {
+		change(&w.spec)
+	}
+	w.status = corev1.PodStatus{Phase: corev1.PodPending, Conditions: []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: msg}}}
+	objs := adds(w, func(p *corev1.Pod) { p.Spec.NodeName, p.Status.StartTime = "", nil })
+	for name, pool := range map[string]string{"a": "general", "b": "general", "c": "fast"} {
+		objs = append(objs, worker(name, func(n *corev1.Node) { n.Labels["pool"] = pool }))
+	}
+	return append(objs, event("gallery-abc12-x1", "FailedScheduling", msg, 3))
+}
+
+func TestVolumeOnOtherNodesThanThePodAsksFor(t *testing.T) {
+	const host = "kubernetes.io/hostname"
+	run := func(objs ...runtime.Object) *api.InvestigationResult {
+		return said(t, objs, nil, "deployment", "gallery")
+	}
+	const claim = "claim pictures lives on node a, and the pod asks for a node with pool=fast, so no node fits both"
+	res := run(append(gallery(volumeElsewhere, nil), boundTo("pictures", host, "a")...)...)
+	wantTop(t, res, model.CatScheduling, claim)
+	wantNext(t, res, "node selector of deployment/gallery", "node a", "move the data of claim pictures")
+	notNext(t, res, "--show-labels", "add a node")
+	wantWho(t, res.Who, model.SideUnclear, "volume")
+
+	t.Run("the words of older clusters, and a zone", func(t *testing.T) {
+		old := strings.Replace(volumeElsewhere, "didn't match PersistentVolume's node affinity", "had volume node affinity conflict", 1)
+		res := run(append(gallery(old, nil), boundTo("pictures", "pool", "general")...)...)
+		wantTop(t, res, model.CatScheduling, "claim pictures lives on nodes a, b, and the pod asks for a node with pool=fast")
+	})
+	t.Run("an affinity", func(t *testing.T) {
+		res := run(append(gallery(volumeElsewhere, func(s *corev1.PodSpec) {
+			s.NodeSelector = nil
+			s.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{
+				{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "pool", Operator: corev1.NodeSelectorOpNotIn, Values: []string{"general"}}}}}}}}
+		}), boundTo("pictures", host, "a")...)...)
+		wantTop(t, res, model.CatScheduling, "claim pictures lives on node a, and the pod asks for a node with pool NotIn general")
+	})
+	t.Run("the last rollout changed the selector", func(t *testing.T) {
+		objs := released(append(gallery(volumeElsewhere, nil), boundTo("pictures", host, "a")...), func(s *corev1.PodSpec) { s.NodeSelector = map[string]string{"pool": "general"} })
+		res := run(objs...)
+		wantTop(t, res, model.CatScheduling, claim)
+		wantWho(t, res.Who, model.SideWorkload, "last rollout")
+	})
+
+	for name, objs := range map[string][]runtime.Object{
+		"the volume is on the node that it asks for":       append(gallery(noRoomNoVolume, nil), boundTo("pictures", host, "c")...),
+		"one of the places of the volume fits":             append(gallery(volumeElsewhere, nil), boundTo("pictures", host, "a", "c")...),
+		"a volume that can go anywhere":                    append(gallery(noRoomNoVolume, nil), boundTo("pictures", "")...),
+		"the pod asks for no node":                         append(gallery(volumeElsewhere, func(s *corev1.PodSpec) { s.NodeSelector = nil }), boundTo("pictures", host, "a")...),
+		"no node has the label":                            append(gallery(volumeElsewhere, func(s *corev1.PodSpec) { s.NodeSelector["pool"] = "none" }), boundTo("pictures", host, "a")...),
+		"the node of the volume is gone":                   append(gallery(volumeElsewhere, nil), boundTo("pictures", host, "gone")...),
+		"the scheduler says nothing about it (no message)": append(gallery(noRoomNoVolume, nil), boundTo("pictures", host, "a")...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := run(objs...)
+			if top := topHypothesis(res); top == nil || strings.Contains(top.Claim, "so no node fits both") {
+				t.Errorf("top = %+v", top)
+			}
+		})
+	}
+}
+
+func TestVolumeThatMayNotBeRead(t *testing.T) {
+	for _, kind := range []string{"persistentvolumes", "nodes"} {
+		c := fake.NewSimpleClientset(append(gallery(volumeElsewhere, nil), boundTo("pictures", "kubernetes.io/hostname", "a")...)...)
+		refuse(c, func(verb, resource, _ string) bool { return resource == kind })
+		res := diagnoseWith(t, c, extensions{}, "deployment", "gallery")
+		wantTop(t, res, model.CatScheduling, "Pod cannot be scheduled: 0/3 nodes are available: 1 node(s) didn't match PersistentVolume's node affinity")
+		if b, _ := json.Marshal(res.EvidenceGaps); !strings.Contains(string(b), kind) {
+			t.Errorf("no gap for %s: %s", kind, b)
+		}
+	}
+	// Nobody needs the volumes when the scheduler does not speak of them, and get is no
+	// right that KubeTective asks for.
+	c := fake.NewSimpleClientset(append(gallery(noRoomNoVolume, nil), boundTo("pictures", "kubernetes.io/hostname", "a")...)...)
+	refuse(c, func(_, resource, _ string) bool { return resource == "persistentvolumes" })
+	if b, _ := json.Marshal(diagnoseWith(t, c, extensions{}, "deployment", "gallery").EvidenceGaps); strings.Contains(string(b), "persistentvolumes") {
+		t.Errorf("gaps = %s", b)
+	}
+	c = fake.NewSimpleClientset(append(gallery(volumeElsewhere, nil), boundTo("pictures", "kubernetes.io/hostname", "a")...)...)
+	refuse(c, func(verb, resource, _ string) bool { return resource == "persistentvolumes" && verb != "list" })
+	wantTop(t, diagnoseWith(t, c, extensions{}, "deployment", "gallery"), model.CatScheduling, "so no node fits both")
 }
