@@ -1,0 +1,199 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: backoffice}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: pdf-license, namespace: backoffice}
+stringData: {license: example-only}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: quotes-pdf, namespace: backoffice}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: quotes-pdf}}
+  template:
+    metadata: {labels: {app: quotes-pdf}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: storage}
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        env: [{name: LICENSE, valueFrom: {secretKeyRef: {name: pdf-license, key: license}}}]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: invoice-pdf, namespace: backoffice}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: invoice-pdf}}
+  template:
+    metadata: {labels: {app: invoice-pdf}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: storage}
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        env: [{name: LICENSE, valueFrom: {secretKeyRef: {name: pdf-license, key: license}}}]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: smtp-relay, namespace: backoffice}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: smtp-relay}}
+  template:
+    metadata: {labels: {app: smtp-relay}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: storage}
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: smtp-relay, namespace: backoffice}
+spec: {selector: {app: smtp-relay}, ports: [{port: 25, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mailer, namespace: backoffice}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: mailer}}
+  template:
+    metadata: {labels: {app: mailer}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: storage}
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          while true; do
+            if wget -q -T 3 -O /dev/null http://smtp-relay:25/; then
+              touch /tmp/ok
+            else
+              echo "mailer: smtp-relay does not accept mail"
+              rm -f /tmp/ok
+            fi
+            sleep 5
+          done
+        readinessProbe: {exec: {command: [test, -f, /tmp/ok]}, periodSeconds: 5}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: digest, namespace: backoffice}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: digest}}
+  template:
+    metadata: {labels: {app: digest}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: storage}
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          while true; do
+            if wget -q -T 3 -O /dev/null http://smtp-relay:25/; then
+              touch /tmp/ok
+            else
+              echo "digest: smtp-relay does not accept mail"
+              rm -f /tmp/ok
+            fi
+            sleep 5
+          done
+        readinessProbe: {exec: {command: [test, -f, /tmp/ok]}, periodSeconds: 5}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: admin-ui, namespace: backoffice}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: admin-ui}}
+  template:
+    metadata: {labels: {app: admin-ui}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: general}
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: audit-view, namespace: backoffice}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: audit-view}}
+  template:
+    metadata: {labels: {app: audit-view}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: general}
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: exports, namespace: backoffice}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: exports}}
+  template:
+    metadata: {labels: {app: exports}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {pool: general}
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}

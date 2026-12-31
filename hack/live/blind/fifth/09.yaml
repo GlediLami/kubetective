@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: ledger}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: signing-key, namespace: ledger}
+stringData: {signing.key: example-only}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ledger, namespace: ledger}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: ledger}}
+  template:
+    metadata: {labels: {app: ledger}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      volumes: [{name: keys, secret: {secretName: signing-key, defaultMode: 0400}}]
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          if ! cat /keys/signing.key >/dev/null; then
+            echo "ledger: cannot load the signing key, exiting" >&2
+            exit 1
+          fi
+          mkdir -p /tmp/w
+          echo ok >/tmp/w/index.html
+          echo listening on 8080
+          exec httpd -f -p 8080 -h /tmp/w
+        volumeMounts: [{name: keys, mountPath: /keys, readOnly: true}]
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: ledger, namespace: ledger}
+spec: {selector: {app: ledger}, ports: [{port: 80, targetPort: 8080}]}

@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: chat}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: chat-ws, namespace: chat}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: chat-ws}}
+  template:
+    metadata: {labels: {app: chat-ws}}
+    spec:
+      terminationGracePeriodSeconds: 1800
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          trap 'echo closing, waiting for 14 open sessions' TERM
+          mkdir -p /w; echo ok >/w/index.html
+          httpd -p 8080 -h /w
+          echo listening on 8080
+          while true; do sleep 5; done
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: chat-ws, namespace: chat}
+spec: {selector: {app: chat-ws}, ports: [{port: 80, targetPort: 8080}]}

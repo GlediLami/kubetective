@@ -1,0 +1,61 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: basket}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: basket-api, namespace: basket}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: basket-api}}
+  template:
+    metadata: {labels: {app: basket-api}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: basket-api, namespace: basket}
+spec: {minAvailable: 3, selector: {matchLabels: {app: basket-api}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: search-ui, namespace: basket}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: search-ui}}
+  template:
+    metadata: {labels: {app: search-ui}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      topologySpreadConstraints: [{maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: search-ui}}}]
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: search-ui, namespace: basket}
+spec: {minAvailable: 1, selector: {matchLabels: {app: search-ui}}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: import-fix, namespace: basket}
+spec:
+  terminationGracePeriodSeconds: 1
+  containers: [{name: app, image: "busybox:1.36.1", command: [sh, -c, "echo repairing imports; sleep 36000"]}]

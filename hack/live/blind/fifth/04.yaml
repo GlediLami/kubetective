@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: landing}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: landing-web, namespace: landing}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: landing-web}}
+  template:
+    metadata: {labels: {app: landing-web}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        resources: {requests: {cpu: 10m}}
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: landing-web, namespace: landing}
+spec: {selector: {app: landing-web}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: landing, namespace: landing}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: landing}
+  minReplicas: 2
+  maxReplicas: 8
+  metrics: [{type: Resource, resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}}]

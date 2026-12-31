@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: tax}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tax-api, namespace: tax}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: tax-api}}
+  template:
+    metadata: {labels: {app: tax-api}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: app
+        image: busybox:1.36.1
+        command:
+        - sh
+        - -c
+        - |
+          mkdir -p /w; echo ok >/w/index.html; echo listening on 8080; exec httpd -f -p 8080 -h /w
+        readinessProbe: {httpGet: {path: /, port: 8080}, periodSeconds: 3}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tax-api, namespace: tax}
+spec: {selector: {app: tax-api}, ports: [{port: 80, targetPort: 8080}]}
