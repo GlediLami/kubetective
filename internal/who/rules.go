@@ -809,8 +809,19 @@ func terminating(v *view) answer {
 	return answer{side: model.SideUnclear}
 }
 
+var noKindRE = regexp.MustCompile(`the cluster has no kind (\S+) in the API group \S+\.`)
+
 func autoscaling(v *view) answer {
 	_, why, _ := strings.Cut(v.h.Claim, ": ")
+	if v.has("target") {
+		switch g := noKindRE.FindStringSubmatch(why); {
+		case strings.Contains(why, "was not checked"):
+			return unclear("The autoscaler controller did not find the target, and nobody else looked for it.")
+		case g != nil:
+			return unclear("The scaleTargetRef names the kind %s. It can be wrong, or the program that brings this kind is not installed.", g[1])
+		}
+		return workload("The scaleTargetRef of the HorizontalPodAutoscaler leads nowhere, and its owner sets it.")
+	}
 	switch {
 	case v.has("pods"):
 		return unclear("The autoscaler gets no metric, and pods of the workload are broken. Look at the pods first.")

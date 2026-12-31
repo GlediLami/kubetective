@@ -115,7 +115,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			groups[key] = g
 			order = append(order, key)
 		}
-		g.last = o
+		// A pod can wait for one object after the other. The state of the container is
+		// what it waits for now, and of two events the later one.
+		if now := o.Kind == "container.waiting"; now || !g.waiting && !o.Timestamp.Before(g.last.Timestamp) {
+			g.what, g.last = what, o
+		}
 		if o.Kind == "event.recorded" {
 			g.event = true
 			if n, ok := analyze.PayloadInt64(o.Payload, "count"); ok {

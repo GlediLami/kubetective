@@ -49,6 +49,14 @@ func TestOf(t *testing.T) {
 		// A bug of its own looks the same in two workloads, and is not shared.
 		"crash":  {result(model.CatCrashLoop, "x", "Container app crashes", 0.95), ""},
 		"config": {result(model.CatMissingConfig, "x", "Missing ConfigMap settings", 0.95), ""},
+		// An object that is not there is missing for everybody who needs it.
+		"missing ConfigMap":     {result(model.CatMissingConfig, "x", `Missing ConfigMap "env": the pod references it and cannot start without it`, 0.9), "configmap/prod/env"},
+		"missing Secret":        {result(model.CatMissingSecret, "x", `Missing Secret "env": the pod references it and cannot start without it`, 0.9), "secret/prod/env"},
+		"missing key":           {result(model.CatMissingSecret, "x", `Missing key "a" in Secret "env": the pod references it and cannot start without it`, 0.9), "secret/prod/env"},
+		"key of an unnamed one": {result(model.CatMissingSecret, "x", `Missing key "a" in a mounted Secret: the pod references it and cannot start without it`, 0.9), ""},
+		"limit of a LimitRange": {result(model.CatStorage, "x", "the pod used more ephemeral storage than its limit and was evicted, set by LimitRange small and not by the workload", 0.9), "limitrange/prod/small"},
+		"limit of its own":      {result(model.CatStorage, "x", "the pod used more ephemeral storage than its limit and was evicted", 0.9), ""},
+		"missing, not sure":     {result(model.CatMissingConfig, "x", `Missing ConfigMap "env": the pod references it and cannot start without it`, 0.6), ""},
 	} {
 		got := ""
 		if cause := Of(c.res); cause != nil {
@@ -90,6 +98,26 @@ func TestWhoOfAGroup(t *testing.T) {
 	} {
 		if got := Who(c.members); got.Side != c.want {
 			t.Errorf("%s: %s, want %s", name, got.Side, c.want)
+		}
+	}
+}
+
+func TestJoinKeysOfOneObject(t *testing.T) {
+	lacks := func(key string) *Cause { return &Cause{Kind: ConfigMap, Name: "prod/env", Lacks: key} }
+	for _, c := range []struct {
+		keys       []string
+		text, next string
+	}{
+		{[]string{"", ""}, "ConfigMap env does not exist in namespace prod", "create ConfigMap env in namespace prod, or correct the name in the workloads"},
+		{[]string{"b", "a", "b"}, "ConfigMap env in namespace prod does not have the keys a, b", "add the keys a, b to ConfigMap env in namespace prod, or correct the workloads"},
+		{[]string{"a", ""}, "ConfigMap env in namespace prod was missing for some of them, and does not have the key a", "check that ConfigMap env in namespace prod exists and has the key a"},
+	} {
+		var in []*Cause
+		for _, k := range c.keys {
+			in = append(in, lacks(k))
+		}
+		if got := Join(in); got.Text != c.text || got.Next != c.next {
+			t.Errorf("%v: %q, %q", c.keys, got.Text, got.Next)
 		}
 	}
 }

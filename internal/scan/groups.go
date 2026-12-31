@@ -63,7 +63,7 @@ const (
 // Group is what several broken workloads have in common.
 type Group struct {
 	ID    string `json:"id"`   // kind/name
-	Kind  string `json:"kind"` // service | registry | image | admission | volume | provisioner | scheduler | node | zone | node-pool | storage-class | deploy
+	Kind  string `json:"kind"` // service | registry | image | admission | volume | provisioner | scheduler | configmap | secret | limitrange | node | zone | node-pool | storage-class | deploy
 	Name  string `json:"name"`
 	Basis string `json:"basis"` // verdict | comparison
 	Text  string `json:"text"`
@@ -71,7 +71,8 @@ type Group struct {
 	Facts     []string `json:"facts,omitempty"`
 	Counts    *Counts  `json:"counts,omitempty"`
 	Workloads []string `json:"workloads"`
-	// Root is the broken workload behind a service, if the scan found it.
+	// Root is the broken workload behind a service, or the failed update that should bring
+	// a missing object, if the scan found it.
 	Root string `json:"root,omitempty"`
 	// NotInvestigated are members that were over the limit of the scan.
 	NotInvestigated int `json:"not_investigated,omitempty"`
@@ -317,12 +318,13 @@ func (g *grouping) hasNodeVerdict() bool {
 // byVerdict puts together the workloads whose own facts name the same object. The
 // nodes come later, where they are compared with zones and pools.
 func (g *grouping) byVerdict(opt Options) []Group {
-	causes, members := map[string]*together.Cause{}, map[string][]string{}
-	for w, it := range g.verdict {
+	causes, members := map[string][]*together.Cause{}, map[string][]string{}
+	for _, w := range g.order {
+		it := g.verdict[w]
 		if it.shared == nil || it.shared.Kind == together.Node {
 			continue
 		}
-		causes[it.shared.Key()] = it.shared
+		causes[it.shared.Key()] = append(causes[it.shared.Key()], it.shared)
 		members[it.shared.Key()] = append(members[it.shared.Key()], w)
 	}
 	var out []Group
@@ -330,11 +332,17 @@ func (g *grouping) byVerdict(opt Options) []Group {
 		if len(list) < groupVerdict {
 			continue
 		}
-		c := causes[key]
+		c := together.Join(causes[key])
 		sort.Strings(list)
 		x := Group{ID: key, Kind: c.Kind, Name: c.Name, Basis: BasisVerdict, Workloads: list, Next: c.Next, Who: g.who(list)}
 		x.Text = fmt.Sprintf("%d of %d broken workloads fail because %s", len(list), len(g.broken), c.Text)
 		switch c.Kind {
+		case together.ConfigMap, together.Secret:
+			if what := c.Object(); !slices.ContainsFunc(causes[key], func(c *together.Cause) bool { return c.Lacks != "" }) {
+				x.Text = fmt.Sprintf("%d of %d broken workloads need %s, which does not exist", len(list), len(g.broken), what)
+			}
+			x.Facts = append(x.Facts, "healthy workloads that use it are not counted, because a pod reads it only when it starts")
+			x.Facts = append(x.Facts, g.deployOf(opt, taken(members, key), list)...)
 		case together.Service:
 			if x.Root = g.behind(c.Name); x.Root != "" {
 				x.Facts = append(x.Facts, "behind it is "+x.Root+", which is broken too")
@@ -353,6 +361,8 @@ func (g *grouping) byVerdict(opt Options) []Group {
 			x.Facts = append(x.Facts, "healthy pods are not counted, because they have their node already")
 		case together.Volume:
 			x.Facts = append(x.Facts, "healthy workloads that mount it are not counted, because they may only read")
+		case together.LimitRange:
+			x.Facts = append(x.Facts, "healthy workloads with the same limit are not counted, because they stay below it")
 		case together.Admission:
 			x.Facts = append(x.Facts, "pods that already run are not counted, because the rule applies to new ones")
 		default:
@@ -372,6 +382,28 @@ func (g *grouping) byVerdict(opt Options) []Group {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// taken are the workloads of the other groups.
+func taken(members map[string][]string, but string) map[string]bool {
+	out := map[string]bool{}
+	for key, list := range members {
+		for _, w := range list {
+			out[w] = key != but && len(list) >= groupVerdict
+		}
+	}
+	return out
+}
+
+// deployOf names the deploy that came shortly before all of these workloads broke. It can
+// be the one that took away what they need.
+func (g *grouping) deployOf(opt Options, taken map[string]bool, list []string) []string {
+	for _, d := range g.byDeploy(opt, taken) {
+		if !slices.ContainsFunc(list, func(w string) bool { return !slices.Contains(d.Workloads, w) }) {
+			return []string{"all of them belong to " + d.Name + ", and " + strings.Replace(d.Facts[0], "it was", "that was", 1)}
+		}
+	}
+	return nil
 }
 
 // behind is the broken workload that serves a service, or "" when none does.

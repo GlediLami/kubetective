@@ -192,6 +192,19 @@ func TestUpdateThatFailedToBringWhatThePodWaitsFor(t *testing.T) {
 	}
 }
 
+// The workloads are one group, and the update that should bring the object stands behind it.
+func TestGroupBehindAFailedUpdate(t *testing.T) {
+	refused := "ConfigMap/prod/env dry-run failed (Forbidden): configmaps \"env\" is forbidden: User \"system:serviceaccount:prod:x\" cannot patch resource"
+	res := newWorld(t, []runtime.Object{pod("a", of("a"), crashing), pod("b", of("b"), crashing)}, kustomization("api", "ReconciliationFailed", refused)).
+		scan(t, &verdicts{byPod: map[string]*api.InvestigationResult{"a": missesConfig("prod", "env"), "b": missesConfig("prod", "env")}}, Options{})
+	if got := groupsOf(res); got != "configmap/prod/env verdict a,b" || res.Groups[0].Root != "kustomization/flux-system/api" || !strings.HasPrefix(res.Groups[0].Next, "repair kustomization/flux-system/api first: ") {
+		t.Errorf("got %s %+v", got, res.Groups)
+	}
+	if text := textOf(res); strings.Contains(text, "belong to none of these") {
+		t.Errorf("text = %s", text)
+	}
+}
+
 func TestDegradedAppIsOnlyANote(t *testing.T) {
 	res := newWorld(t, nil, application("web", "Degraded")).scan(t, &verdicts{}, Options{})
 	if text := textOf(res); len(res.Items) > 0 || !strings.Contains(text, "nothing is broken") || !strings.Contains(text, "application/argocd/web") {

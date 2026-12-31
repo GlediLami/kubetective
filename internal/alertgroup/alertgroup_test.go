@@ -119,11 +119,22 @@ func TestOneAnswerForManyAlerts(t *testing.T) {
 	missing := result(model.CatMissingConfig, "x", "Missing ConfigMap settings", 0.95)
 	gone := &api.InvestigationResult{Incident: &model.IncidentSummary{Status: model.StatusNoData}}
 	unknown := &api.InvestigationResult{Incident: &model.IncidentSummary{Status: "BROKEN", Unexplained: []string{"not ready"}}}
+	env := func(key string) *api.InvestigationResult {
+		return result(model.CatMissingConfig, "x", "Missing "+key+`ConfigMap "env": the pod references it and cannot start without it`, 0.9)
+	}
 	for name, c := range map[string]struct {
 		results map[string]*api.InvestigationResult
 		alerts  []alert.Single
 		want    string
 	}{
+		"the same missing object": {
+			map[string]*api.InvestigationResult{"a": env(""), "b": env("")},
+			[]alert.Single{{Name: notReady, Target: dep("a")}, {Name: notReady, Target: dep("b")}, {Name: cpu, Target: dep("b")}},
+			"cause configmap/prod/env\nexplains KubePodNotReady a\nexplains KubePodNotReady b\npossible CPUThrottlingHigh b: the alert is about something else"},
+		"the same name in two namespaces": {
+			map[string]*api.InvestigationResult{"a": env(""), "b": env("")},
+			[]alert.Single{{Name: notReady, Target: dep("a")}, {Name: notReady, Target: model.ResourceRef{Kind: "deployment", Namespace: "test", Name: "b"}}},
+			"not KubePodNotReady a: another cause was found: Missing ConfigMap \"env\": the pod references it and cannot start without it (90%)\nnot KubePodNotReady deployment/test/b: another cause was found: Missing ConfigMap \"env\": the pod references it and cannot start without it (90%)"},
 		"one cause, and what it does not explain": {
 			map[string]*api.InvestigationResult{"a": nodeDown("node-7"), "b": nodeDown("node-7"), "c": missing, "d": noFault(), "e": gone, "g": unknown},
 			[]alert.Single{{Name: notReady, Target: dep("a")}, {Name: notReady, Target: dep("b")}, {Name: "OurOwnAlert", Target: dep("b")}, {Name: cpu, Target: dep("a")},

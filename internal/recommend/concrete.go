@@ -277,6 +277,9 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		}
 		return route(at, labels)
 	case model.CatAutoscaling:
+		if a := scaleTarget(h, at, labels); a != "" {
+			return a
+		}
 		if m := find(requestRE, h.Claim); m != nil {
 			return fmt.Sprintf("add a %s request to container %s", m[2], m[1])
 		}
@@ -335,7 +338,7 @@ func lookAt(ref, group string) string {
 // investigates reports a kind that can be the target of an investigation.
 func investigates(kind string) bool {
 	switch kind {
-	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway", "certificate":
+	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway", "certificate", "hpa":
 		return true
 	}
 	return model.IsUpdateKind(kind)

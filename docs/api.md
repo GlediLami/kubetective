@@ -71,6 +71,9 @@ Each item has a `type`:
 `since` is when an update or a custom resource began to fail. `also_failing` lists updates and
 custom resources that fail because of the item. They have no item of their own.
 
+`other_fault` is the second fault of a workload that waits for a ConfigMap or Secret and is broken
+without that too.
+
 A risk has a `kind` (`webhook` or `certificate`), an `urgency` (`high`, `low` or `note`), the
 `target`, a `text`, a `detail`, [who acts](#who-acts) in `who`, the `next` step and a `check` command. `webhook` is the name
 inside of the webhook configuration. `blocks` counts the items of the same scan that the webhook

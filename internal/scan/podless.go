@@ -146,6 +146,16 @@ func withoutPods(ctx context.Context, client kubernetes.Interface, opt Options, 
 		}, func(obj runtime.Object) {
 			h := obj.(*autoscalingv2.HorizontalPodAutoscaler)
 			ref := model.ResourceRef{Kind: strings.ToLower(h.Spec.ScaleTargetRef.Kind), Namespace: h.Namespace, Name: h.Spec.ScaleTargetRef.Name}
+			hpa := model.ResourceRef{Kind: "hpa", Namespace: h.Namespace, Name: h.Name}
+			switch lost, _ := k8scollect.FindLostTarget(ctx, client, h, opt.Now); {
+			case lost == nil:
+			case lost.Problem == k8scollect.TargetJustMade:
+				young = append(young, early(TypeWorkload, hpa, lost.Made, began("its target "+ref.String()+" was made", lost.Made, opt.Now)+". The autoscaler has not looked at it since"))
+				return
+			default: // the investigation says what is wrong with it
+				add(hpa, "it cannot find its target", hpa)
+				return
+			}
 			switch ref.Kind {
 			case "deployment", "statefulset":
 				if k8scollect.HPAProblem(h, opt.Now) != nil {

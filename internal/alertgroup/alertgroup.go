@@ -181,7 +181,11 @@ func group(p *alert.Payload, units []*unit) *model.AlertGroup {
 		}
 	}
 	for key, list := range members {
-		c := list[0].cause
+		all := make([]*together.Cause, len(list))
+		for i, u := range list {
+			all[i] = u.cause
+		}
+		c := together.Join(all)
 		if c.Kind == together.Service {
 			behind[key] = serving(units, c.Name)
 		}
