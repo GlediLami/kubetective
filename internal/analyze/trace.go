@@ -158,6 +158,12 @@ var traceRules = map[string]traceRule{
 	"crashloop.upstream":  {onSelf, dependencyNamed},
 
 	"crashloop.dnspolicy":   {onSelf, kind("network.dns")},
+	"crashloop.hostdns":     {onSelf, kind("network.hostdns")},
+	"initblocked.hostdns":   {onSelf, kind("network.hostdns")},
+	"probe.hostdns":         {onSelf, kind("network.hostdns")},
+	"hostdns.network":       {onSelf, kind("network.hostdns")},
+	"hostdns.log":           {onSelf, kind("log.snippet")},
+	"hostdns.broken":        {onSelf, anyOf(kind("pod.state"), waiting)},
 	"initblocked.dnspolicy": {onSelf, kind("network.dns")},
 	"crashloop.netpolicy":   {onSelf, dependencyNamed},
 	"initblocked.netpolicy": {onSelf, dependencyNamed},

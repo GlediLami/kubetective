@@ -126,6 +126,7 @@ function say(o) {
     case "resource.owner": return `Owned by ${p.owner_kind} ${p.owner_name}`;
     case "service.state": return `${p.ready_endpoints} of ${p.total_endpoints} endpoints ready`;
     case "dependency.state": return `Calls service ${p.service} (${p.via}): ${p.exists === false ? "it does not exist" : `${p.ready_endpoints} of ${p.total_endpoints} endpoints ready`}${(p.blocked_by || []).length ? `, blocked by policy ${p.blocked_by.join(", ")}` : ""}`;
+    case "network.hostdns": return `The DNS of the node does not know ${p.service || "a service"}`;
     case "network.dns": return `Policy ${(p.blocked_by || []).join(", ")} blocks DNS`;
     case "route.state": {
       const to = (p.backends || []).map((b) => `${b.service}${b.port ? `:${b.port}` : ""}${b.exists === false ? " (does not exist)" : b.port_exists === false ? " (no such port)" : ""}`).join(", ");
@@ -159,7 +160,7 @@ function roleOf(o) {
     case "event.recorded": return p.reason === "ScalingReplicaSet" ? "changed" : BAD_EVENTS.test(p.reason) || p.type === "Warning" ? "broke" : "";
     case "node.condition": return p.status === "True" && p.type !== "Ready" ? "broke" : "";
     case "pod.state": return p.phase === "Failed" ? "broke" : "";
-    case "network.dns": return "broke";
+    case "network.dns": case "network.hostdns": return "broke";
     case "route.state": return (p.backends || []).some((b) => b.exists === false || b.port_exists === false) || (p.class_exists === false && !p.has_address) ? "broke" : "";
     case "gateway.state": return (p.conditions || []).length ? "broke" : "";
     case "certificate.state": return p.ready ? "" : "broke";

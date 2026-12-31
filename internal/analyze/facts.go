@@ -402,6 +402,23 @@ func ZeroKey(idle bool) string {
 	return "onpurpose"
 }
 
+// HostDNS is a pod on the network of its node that asks the DNS of the node for a Service.
+type HostDNS struct {
+	Service, Namespace string
+	Fact               string
+}
+
+// HostDNSes returns them per pod.
+func HostDNSes(obs []model.Observation) map[string]HostDNS {
+	out := map[string]HostDNS{}
+	for _, o := range obs {
+		if o.Kind == "network.hostdns" {
+			out[o.Resource.String()] = HostDNS{Service: str(o.Payload, "service"), Namespace: str(o.Payload, "in_namespace"), Fact: o.ID}
+		}
+	}
+	return out
+}
+
 // BlockedDependencies returns, per pod, the services it calls that a
 // NetworkPolicy keeps it from.
 func BlockedDependencies(obs []model.Observation) map[string][]Blocked {

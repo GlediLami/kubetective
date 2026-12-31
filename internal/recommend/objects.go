@@ -581,7 +581,10 @@ func terminating(h *model.Hypothesis, labels map[string]string) string {
 func nameLookup(res *api.InvestigationResult, h *model.Hypothesis) []model.Recommendation {
 	r := rule{Action: "check the name that the log cannot resolve, and the DNS settings of the pod", Risk: model.RiskLow,
 		Reason: "the cluster DNS was not seen to be down"}
-	if labelsOf(h)["coredns"] != "" {
+	if strings.HasPrefix(h.ID, "hostdns.") {
+		r.Action = fmt.Sprintf("set dnsPolicy to ClusterFirstWithHostNet in %s, or turn hostNetwork off", analyze.Workload(res.Observations, who.Subject(res, h)))
+		r.Reason = "with hostNetwork, dnsPolicy ClusterFirst means the DNS of the node, and that one does not know the services of the cluster"
+	} else if labelsOf(h)["coredns"] != "" {
 		action := "repair the cluster DNS: kubectl get pods -n kube-system -l k8s-app=kube-dns"
 		if d := analyze.DNSState(res.Observations); d.Zero {
 			action = fmt.Sprintf("scale %s in %s up again. Nothing answers name lookups without it", d.Workload, d.Namespace)

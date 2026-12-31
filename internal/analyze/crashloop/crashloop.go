@@ -103,7 +103,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	}
 	dead := analyze.DeadDependencies(in.Observations)
 	kills := analyze.ProbeKills(in.Observations)
-	noDNS := analyze.DNSBlocked(in.Observations)
+	noDNS, hostDNS := analyze.DNSBlocked(in.Observations), analyze.HostDNSes(in.Observations)
 	version := analyze.NewVersion(in.Observations)
 	faults := analyze.SpecFaults(in.Observations)
 	outside := analyze.KilledFromOutside(in.Observations)
@@ -242,7 +242,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, eDNS)
 			terms = append(terms, score.EvidenceTerm{ID: eDNS.ID, Label: "contradicting: NetworkPolicy " + p + " keeps this pod from DNS, and a lookup failed", Weight: weightUpstream, Strength: 1.0, Polarity: -1})
 		}
-		if u, ok := calls[key]; ok && u.Lookup && noNames {
+		if d, ok := hostDNS[key]; ok {
+			e := model.Evidence{ID: fmt.Sprintf("crashloop.%s.hostdns", res.Name), Claim: "a lookup failed, and the pod asks the DNS of its node", Weight: weightUpstream, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "contradicting: the pod asks the DNS of its node, which does not know service " + d.Service, Weight: weightUpstream, Strength: 1.0, Polarity: -1})
+		} else if u, ok := calls[key]; ok && u.Lookup && noNames {
 			e := model.Evidence{ID: fmt.Sprintf("crashloop.%s.dnsdown", res.Name), Claim: "a lookup failed, and the cluster DNS is down", Weight: weightUpstream, Strength: 1.0}
 			evs = append(evs, e)
 			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "contradicting: a lookup failed, and the cluster DNS has no ready pods", Weight: weightUpstream, Strength: 1.0, Polarity: -1})

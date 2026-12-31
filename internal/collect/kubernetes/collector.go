@@ -357,6 +357,7 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 		logs := c.logSnippets(ctx, scope, pod, res, refs[0])
 		obs = append(obs, logs...)
 		obs = append(obs, c.mountObservations(ctx, pod, res, refs[0], logs)...)
+		obs = append(obs, c.hostDNS(ctx, pod, res, refs[0], obs)...)
 		obs = append(obs, c.absentName(ctx, pod, res, refs[0], logs, obs)...)
 	}
 	return obs, refs, nil

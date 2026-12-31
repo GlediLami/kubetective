@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/pkg/api"
 )
 
 // The fifth blind test, by version 1.8.0. The names here are others than in the test.
@@ -204,4 +205,91 @@ func TestTimeoutAfterTheProbeChanged(t *testing.T) {
 	other := func(s *corev1.PodSpec) { s.Containers[0].ReadinessProbe.HTTPGet.Path = "/old" }
 	res = said(t, released(killedByProbe("stock", liveKill, nil, liveTimeout), other), nil, "deployment", "stock")
 	wantWho(t, res.Who, model.SideUnclear, "no answer in time")
+}
+
+// onHostNetwork is a workload that calls the Service metrics-store, which is healthy.
+func onHostNetwork(w workload, change func(*corev1.PodSpec), more ...runtime.Object) []runtime.Object {
+	w.spec.HostNetwork, w.spec.DNSPolicy = true, corev1.DNSClusterFirst
+	if change != nil {
+		change(&w.spec)
+	}
+	return append(append(adds(w, func(*corev1.Pod) {}), healthy("metrics-store").objects()...), more...)
+}
+
+func TestHostNetworkWithoutItsDNSPolicy(t *testing.T) {
+	const loop = "wget: bad address 'metrics-store'\ncollector: push failed, 0 samples delivered\n"
+	logs := func(s string) map[string]string { return map[string]string{"prod/app": s} }
+	unhealthy := event("collector-abc12-x1", "Unhealthy", "Readiness probe failed: ", 9)
+	const claim = "uses the network of its node (hostNetwork). With dnsPolicy ClusterFirst it then asks the DNS of the node, which does not know service prod/metrics-store"
+	right := func(t *testing.T, res *api.InvestigationResult) {
+		t.Helper()
+		wantTop(t, res, model.CatDNS, claim)
+		wantNext(t, res, "set dnsPolicy to ClusterFirstWithHostNet in deployment/collector")
+		wantWho(t, res.Who, model.SideWorkload, "dnsPolicy")
+	}
+	t.Run("not ready, and the log goes on after the lookup", func(t *testing.T) {
+		right(t, said(t, onHostNetwork(notReady("collector", nil), nil, unhealthy), logs(strings.Repeat(loop, 4)), "deployment", "collector"))
+	})
+	t.Run("in a crash loop", func(t *testing.T) {
+		right(t, said(t, onHostNetwork(crashing("collector"), nil), logs("starting\ndial tcp: lookup metrics-store.prod.svc.cluster.local: no such host\n"), "deployment", "collector"))
+	})
+	t.Run("the probe command says it", func(t *testing.T) {
+		w := notReady("collector", []string{"wget", "http://metrics-store:8080/"})
+		right(t, said(t, onHostNetwork(w, nil, event("collector-abc12-x1", "Unhealthy", "Readiness probe failed: wget: bad address 'metrics-store'", 9)), nil, "deployment", "collector"))
+	})
+	t.Run("dnsPolicy left out", func(t *testing.T) {
+		right(t, said(t, onHostNetwork(notReady("collector", nil), func(s *corev1.PodSpec) { s.DNSPolicy = "" }, unhealthy), logs(strings.Repeat(loop, 4)), "deployment", "collector"))
+	})
+
+	for name, c := range map[string]struct {
+		change func(*corev1.PodSpec)
+		log    string
+		probe  string
+	}{
+		"a name outside of the cluster": {nil, strings.ReplaceAll(strings.Repeat(loop, 4), "metrics-store", "push.partner.example.com"), ""},
+		"no Service of that name":       {nil, strings.ReplaceAll(strings.Repeat(loop, 4), "metrics-store", "metrics-stroe"), ""},
+		"no failed lookup":              {nil, "collector started\npushing to metrics-store\n", ""},
+		"the Service refuses":           {nil, strings.Repeat("dial tcp 10.0.0.8:80: connect: connection refused\n", 4), ""},
+		"it only waits for the port":    {nil, "waiting for metrics-store:8080\n", ""},
+		"the right policy":              {func(s *corev1.PodSpec) { s.DNSPolicy = corev1.DNSClusterFirstWithHostNet }, strings.Repeat(loop, 4), ""},
+		"policy Default":                {func(s *corev1.PodSpec) { s.HostNetwork, s.DNSPolicy = false, corev1.DNSDefault }, strings.Repeat(loop, 4), ""},
+		"no hostNetwork":                {func(s *corev1.PodSpec) { s.HostNetwork = false }, strings.Repeat(loop, 4), ""},
+		"its own name server":           {func(s *corev1.PodSpec) { s.DNSConfig = &corev1.PodDNSConfig{Nameservers: []string{"10.96.0.10"}} }, strings.Repeat(loop, 4), ""},
+		"another error at the end":      {nil, strings.Repeat(loop, 4) + "fatal: config key interval is invalid\n", ""},
+		// The kubelet asks an HTTP probe from the node, whatever the pod has set.
+		"an HTTP probe": {func(s *corev1.PodSpec) {
+			s.Containers[0].ReadinessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Host: "metrics-store", Port: intstr.FromInt32(80)}}}
+		}, "", `Readiness probe failed: Get "http://metrics-store/": dial tcp: lookup metrics-store: no such host`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ev := unhealthy
+			if c.probe != "" {
+				ev = event("collector-abc12-x1", "Unhealthy", c.probe, 9)
+			}
+			res := said(t, onHostNetwork(notReady("collector", nil), c.change, ev), logs(c.log), "deployment", "collector")
+			for _, h := range res.Hypotheses {
+				if strings.Contains(h.Claim, "hostNetwork") {
+					t.Errorf("claim = %s", h.Claim)
+				}
+			}
+			notNext(t, res, "ClusterFirstWithHostNet")
+		})
+	}
+}
+
+// What a failed call leads to is no other error. That holds for every pod.
+func TestTheLineAfterAFailedCall(t *testing.T) {
+	unhealthy := event("collector-abc12-x1", "Unhealthy", "Readiness probe failed: ", 9)
+	run := func(log string) *api.InvestigationResult {
+		return said(t, append(adds(notReady("collector", nil), func(*corev1.Pod) {}), unhealthy), map[string]string{"prod/app": log}, "deployment", "collector")
+	}
+	wantTop(t, run(strings.Repeat("dial tcp 10.9.0.7:5432: connect: connection refused\npush failed, 3 samples lost\n", 3)), model.CatUpstream, "10.9.0.7:5432")
+	for _, log := range []string{
+		"dial tcp 10.9.0.7:5432: connect: connection refused\ndisk quota is invalid\n",
+		strings.Repeat("dial tcp 10.9.0.7:5432: connect: connection refused\nretry in 5 s\n", 2) + strings.Repeat("schema version 7 is invalid\n", 2),
+	} {
+		if top := topHypothesis(run(log)); top != nil && top.Category == model.CatUpstream {
+			t.Errorf("%q: %s", log, top.Claim)
+		}
+	}
 }

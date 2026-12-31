@@ -245,7 +245,7 @@ func (c *run) limitsEgress(ctx context.Context, pod *corev1.Pod) bool {
 // dnsBlocked reports policies that keep a pod from asking the cluster DNS. It is
 // the usual surprise of the first egress policy in a namespace.
 func (c *run) dnsBlocked(ctx context.Context, pod *corev1.Pod, res model.ResourceRef, ref model.SourceRef) []model.Observation {
-	if p := pod.Spec.DNSPolicy; (p != "" && p != corev1.DNSClusterFirst) || len(c.policiesIn(ctx, pod.Namespace)) == 0 {
+	if p := pod.Spec.DNSPolicy; asksTheNode(pod) || (p != "" && p != corev1.DNSClusterFirst) || len(c.policiesIn(ctx, pod.Namespace)) == 0 {
 		return nil
 	}
 	pods, err := c.listPods(ctx, "kube-system")

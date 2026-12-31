@@ -32,6 +32,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	crashed := crashing(obs)
 	dead, blocked, ports, noDNS := analyze.DeadDependencies(obs), analyze.BlockedDependencies(obs), analyze.WrongPorts(obs), analyze.DNSBlocked(obs)
 	dns, oom := analyze.DNSState(obs), analyze.OOMKilled(obs)
+	hostDNS := analyze.HostDNSes(obs)
 	probes, ages := map[string]bool{}, map[string]int64{}
 	for _, o := range obs {
 		if reason, _ := o.Payload["reason"].(string); o.Kind == "event.recorded" && reason == "Unhealthy" {
@@ -51,7 +52,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		u, ok := calls[key]
 		_, wrong := ports[key]
 		// Other rules know more about a service that is down, a policy and the DNS.
-		if !ok || u.Fact != o.ID || crashed[key] || oom[key] || wrong || len(dead[key]) > 0 || len(blocked[key]) > 0 || noDNS[key] != "" || u.Lookup && dns.Down {
+		if !ok || u.Fact != o.ID || crashed[key] || oom[key] || wrong || len(dead[key]) > 0 || len(blocked[key]) > 0 || noDNS[key] != "" || hostDNS[key].Service != "" || u.Lookup && dns.Down {
 			continue
 		}
 		claim := fmt.Sprintf("%s is not ready, and its log names a connection that fails", o.Resource)

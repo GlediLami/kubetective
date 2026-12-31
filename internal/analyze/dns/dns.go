@@ -81,6 +81,37 @@ func messageOf(o model.Observation) string {
 }
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
+	fs, hs, evs := clusterDNS(in)
+	moreF, moreH, moreE := hostDNS(in.Observations)
+	return append(fs, moreF...), append(hs, moreH...), append(evs, moreE...), nil
+}
+
+// hostDNS finds the pods with hostNetwork whose dnsPolicy is still ClusterFirst. The
+// kubelet gives them the resolv.conf of the node then, and no name of the cluster is in it.
+func hostDNS(obs []model.Observation) (findings []model.Finding, hypotheses []model.Hypothesis, evidence []model.Evidence) {
+	calls, hosts := analyze.UnreachedCalls(obs), analyze.HostDNSes(obs)
+	for _, o := range obs {
+		d, ok := hosts[o.Resource.String()]
+		if !ok || d.Fact != o.ID {
+			continue
+		}
+		claim := fmt.Sprintf("%s uses the network of its node (hostNetwork). With dnsPolicy ClusterFirst it then asks the DNS of the node, which does not know service %s/%s", o.Resource, d.Namespace, d.Service)
+		via, _ := o.Payload["via"].(string)
+		c := analyze.NewCase("hostdns", o.Resource.Name)
+		c.For("network", fmt.Sprintf("service %s exists, and its name cannot be resolved here (%s)", d.Service, via), score.WeightDecisive)
+		c.For("broken", "the pod is not ready", score.WeightStrong)
+		if u := calls[o.Resource.String()]; u.Lookup {
+			c.For("log", fmt.Sprintf("log: %q", analyze.CleanLine(u.Line)), weightDNSEvents)
+			c.HasLog()
+		}
+		hypotheses = append(hypotheses, c.Hypothesis(claim, model.CatDNS))
+		evidence = append(evidence, c.Evidence()...)
+		findings = append(findings, model.Finding{ID: "hostdns." + o.Resource.Name, Analyzer: "dns", Severity: model.SevHigh, Title: "The pod does not ask the DNS of the cluster", Description: claim, Timestamp: o.Timestamp})
+	}
+	return findings, hypotheses, evidence
+}
+
+func clusterDNS(in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence) {
 	var (
 		dnsEvents []model.Observation
 		symptom   bool
@@ -100,7 +131,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	state := analyze.DNSState(in.Observations)
 	lookups := failedLookups(in.Observations)
 	if len(dnsEvents) == 0 && len(coredns) == 0 && !state.Down {
-		return nil, nil, nil, nil
+		return nil, nil, nil
 	}
 	// The claim is about the workload whose events we saw; fall back to the
 	// first affected resource.
@@ -124,7 +155,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	// hypothesis here made "DNS resolution failure (0 DNS errors)" the top
 	// cause for healthy workloads and whole namespaces.
 	if !down && len(dnsEvents) == 0 {
-		return nil, nil, nil, nil
+		return nil, nil, nil
 	}
 
 	var evs []model.Evidence
@@ -181,7 +212,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	}
 	finding := model.Finding{
 		ID:          fmt.Sprintf("dns.%s", res.Name),
-		Analyzer:    a.ID(),
+		Analyzer:    "dns",
 		Severity:    severity,
 		Title:       "DNS resolution failure",
 		Description: fmt.Sprintf("Workload %s cannot resolve names: coreDNS %v, %d DNS-flavored event(s), crash symptom %v", res.Name, map[bool]string{true: "DOWN", false: "up"}[down], len(dnsEvents), symptom),
@@ -204,15 +235,15 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		h.Claim = fmt.Sprintf("DNS resolution failure: %s cannot resolve %s, and %s", res, name, state.Text(true))
 		h.ClaimNoLog = fmt.Sprintf("DNS resolution failure: %s cannot resolve names, and %s", res, state.Text(false))
 	}
-	return []model.Finding{finding}, []model.Hypothesis{h}, evs, nil
+	return []model.Finding{finding}, []model.Hypothesis{h}, evs
 }
 
 // failedLookups are the pods whose log ends with a name that could not be resolved.
 func failedLookups(obs []model.Observation) []analyze.Unreached {
-	calls := analyze.UnreachedCalls(obs)
+	calls, hosts := analyze.UnreachedCalls(obs), analyze.HostDNSes(obs)
 	var out []analyze.Unreached
 	for _, o := range obs {
-		if u, ok := calls[o.Resource.String()]; ok && u.Lookup && o.ID == u.Fact {
+		if u, ok := calls[o.Resource.String()]; ok && u.Lookup && o.ID == u.Fact && hosts[o.Resource.String()].Fact == "" {
 			out = append(out, u)
 		}
 	}

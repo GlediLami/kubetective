@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"cmp"
 	"context"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -18,7 +19,7 @@ import (
 // Service has it, that is a dependency which does not exist, and the settings of the pod
 // can show where the name comes from.
 func (c *run) absentName(ctx context.Context, pod *corev1.Pod, res model.ResourceRef, ref model.SourceRef, logs, known []model.Observation) []model.Observation {
-	if podReady(pod) || pod.Spec.HostNetwork && pod.Spec.DNSPolicy != corev1.DNSClusterFirstWithHostNet {
+	if podReady(pod) || asksTheNode(pod) {
 		return nil // the node resolves its names, and not the cluster
 	}
 	for _, l := range logs {
@@ -49,6 +50,64 @@ func (c *run) absentName(ctx context.Context, pod *corev1.Pod, res model.Resourc
 		return []model.Observation{collect.NewObservation("dependency.state", ref, pod.CreationTimestamp.Time, res, p, 1.0)}
 	}
 	return nil
+}
+
+// asksTheNode reports a pod with hostNetwork and without the dnsPolicy for it. ClusterFirst
+// means the DNS of the node there.
+func asksTheNode(pod *corev1.Pod) bool {
+	return pod.Spec.HostNetwork && pod.Spec.DNSPolicy != corev1.DNSClusterFirstWithHostNet
+}
+
+var probeOfRE = regexp.MustCompile(`^(Liveness|Readiness|Startup) probe failed: `)
+
+// hostDNS reports a Service that such a pod cannot resolve, although it exists. known has
+// the log and the events of the pod.
+func (c *run) hostDNS(ctx context.Context, pod *corev1.Pod, res model.ResourceRef, ref model.SourceRef, known []model.Observation) []model.Observation {
+	p := pod.Spec.DNSPolicy
+	if podReady(pod) || !asksTheNode(pod) || p != "" && p != corev1.DNSClusterFirst || pod.Spec.DNSConfig != nil && len(pod.Spec.DNSConfig.Nameservers) > 0 {
+		return nil
+	}
+	for _, o := range known {
+		host, kind, via := "", "log", ""
+		switch msg, _ := o.Payload["message"].(string); {
+		case o.Resource != res:
+			continue
+		case o.Kind == "log.snippet":
+			container, _ := o.Payload["container"].(string)
+			host, via = analyze.FailedLookup(analyze.PayloadStrings(o.Payload, "lines")), "log of container "+container
+		case o.Kind == "event.recorded" && o.Payload["reason"] == "Unhealthy":
+			m := probeOfRE.FindStringSubmatch(msg)
+			if m == nil || !onlyCommands(pod, m[1]) {
+				continue // the kubelet resolves the host of every other probe itself
+			}
+			host, kind, via = analyze.FailedLookup(strings.Split(msg, "\n")), "probe", strings.ToLower(m[1])+" probe"
+		}
+		name, ns, ok := c.serviceHost(ctx, host, pod.Namespace)
+		if !ok || slices.ContainsFunc(pod.Spec.HostAliases, func(a corev1.HostAlias) bool { return slices.Contains(a.Hostnames, host) }) {
+			continue
+		}
+		services, err := c.servicesInNamespace(ctx, ns)
+		if err != nil || !slices.ContainsFunc(services, func(s corev1.Service) bool { return s.Name == name }) {
+			continue
+		}
+		return []model.Observation{collect.NewObservation("network.hostdns", ref, pod.CreationTimestamp.Time, res,
+			map[string]any{"service": name, "in_namespace": ns, "via_kind": kind, "via": via}, 1.0)}
+	}
+	return nil
+}
+
+// onlyCommands reports that every probe of that type runs a command in its container.
+func onlyCommands(pod *corev1.Pod, kind string) bool {
+	found := false
+	for i := range pod.Spec.Containers {
+		ctr := &pod.Spec.Containers[i]
+		p := map[string]*corev1.Probe{"Liveness": ctr.LivenessProbe, "Readiness": ctr.ReadinessProbe, "Startup": ctr.StartupProbe}[kind]
+		if p != nil && p.Exec == nil {
+			return false
+		}
+		found = found || p != nil
+	}
+	return found
 }
 
 // whereNamed adds the setting behind a name that does not exist, and the names like it.

@@ -159,7 +159,7 @@ func BrokenNow(obs []model.Observation) []Symptom {
 
 // aroundKinds are facts about something else than the container. When a verdict rests
 // on one of them, what made the container crash can still be there.
-var aroundKinds = []string{"dependency.state", "service.state", "node.condition", "node.capacity", "node.state", "node.pods", "volume.usage", "network.dns", "pvc.state", "hpa.state",
+var aroundKinds = []string{"dependency.state", "service.state", "node.condition", "node.capacity", "node.state", "node.pods", "volume.usage", "network.dns", "network.hostdns", "pvc.state", "hpa.state",
 	"webhook.state", "certificate.state", "route.state", "customresource.state", "gitops.state", "gitops.update"}
 
 // OnlyPast reports whether a verdict is about such a crash and nothing else.

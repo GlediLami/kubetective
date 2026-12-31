@@ -82,6 +82,37 @@ func AwaitedHost(lines []string) string {
 	return ""
 }
 
+// FailedLookup is the name that a log cannot resolve at its end, or "".
+func FailedLookup(lines []string) string {
+	if line, lookup := lastUnreached(lines); lookup {
+		return targetOf(line, true)
+	}
+	return ""
+}
+
+// consequence reports a line that comes again and again, and each time directly after a
+// failed call: "push failed, 0 samples delivered". An error of its own comes alone too.
+func consequence(lines []string, line string) bool {
+	line = digitsRE.ReplaceAllString(line, "0")
+	n, before := 0, ""
+	for _, l := range lines {
+		l = strings.TrimSpace(escapedQuoteRE.ReplaceAllString(l, `"`))
+		if l == "" {
+			continue
+		}
+		if digitsRE.ReplaceAllString(l, "0") == line {
+			if before != "" && !unresolvedRE.MatchString(before) && !unreachedRE.MatchString(before) {
+				return false
+			}
+			n++
+		}
+		before = l
+	}
+	return n > 1
+}
+
+var digitsRE = regexp.MustCompile(`\d+`)
+
 func lastUnreached(lines []string) (line string, lookup bool) {
 	after := 0 // lines about something else that came later
 	defer func() {
@@ -105,7 +136,7 @@ func lastUnreached(lines []string) (line string, lookup bool) {
 			return l, false
 		case workedRE.MatchString(l) && !notYetRE.MatchString(l) && !errorRE.MatchString(l):
 			return "", false
-		case errorRE.MatchString(l) && !followsRE.MatchString(l):
+		case errorRE.MatchString(l) && !followsRE.MatchString(l) && !consequence(lines, l):
 			return "", false // what it says last is something else
 		case !errorRE.MatchString(l):
 			after++

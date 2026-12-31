@@ -89,6 +89,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	ports := analyze.WrongPorts(in.Observations)
 	version := analyze.NewVersion(in.Observations)
 	custom := analyze.WaitsForCustom(in.Observations)
+	hostDNS := analyze.HostDNSes(in.Observations)
 	unreached := analyze.UnreachedCalls(in.Observations)
 	slowStart := analyze.SlowStarts(in.Observations)
 	for _, o := range in.Observations {
@@ -229,7 +230,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if r, ok := custom[key]; ok {
 			against("custom", fmt.Sprintf("this pod waits for %s, which is not ready", r.Name()), weightExplained)
 		}
-		if has(unreached, key) && len(dead[key]) == 0 && len(blocked[key]) == 0 {
+		if d, ok := hostDNS[key]; ok {
+			against("hostdns", "the pod asks the DNS of its node, which does not know service "+d.Service, weightExplained)
+		} else if has(unreached, key) && len(dead[key]) == 0 && len(blocked[key]) == 0 {
 			against("unreached", "the log names a call that failed", weightExplained)
 		}
 		if code, ok := alone[key]; ok {

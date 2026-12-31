@@ -669,6 +669,9 @@ func network(v *view) answer {
 }
 
 func dns(v *view) answer {
+	if strings.HasPrefix(v.h.ID, "hostdns.") {
+		return workload("The pod spec sets hostNetwork without the dnsPolicy that goes with it.")
+	}
 	if v.has("coredns") {
 		return platform("The cluster DNS has no ready pods.")
 	}
