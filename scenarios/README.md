@@ -78,7 +78,7 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (133)
+## Current suite (137)
 
 **From a live cluster (75).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
@@ -256,6 +256,12 @@ Four come from `TestScanWithFluxAndOperators` in `internal/cli/scan_updates_test
 `flux-chart-version-missing`, `flux-webhook-denies`, `flux-health-check` and
 `flux-dependency-waits` are updates that Flux could not bring in. The messages are written
 after those in the source of the Flux controllers.
+
+Four come from `internal/cli/blind5_test.go`, after the misses of the blind test of 1.8.
+`webhook-certificate-of-another-ca` is a webhook that refused the connection first and has the wrong
+certificate now. In `liveness-timeout-behind-readiness` the liveness probe kills, and the newest event is
+one of the readiness probe. `host-network-dns` is a pod with `hostNetwork` that asks the DNS of its node.
+In `volume-on-another-node` the volume is on another node than the ones that the pod asks for.
 
 `unexplained-not-ready` checks that the engine says `UNKNOWN` when nothing in the
 record names a cause.

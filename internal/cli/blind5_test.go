@@ -331,11 +331,11 @@ func gallery(msg string, change func(*corev1.PodSpec)) []runtime.Object {
 
 func TestVolumeOnOtherNodesThanThePodAsksFor(t *testing.T) {
 	const host = "kubernetes.io/hostname"
-	run := func(objs ...runtime.Object) *api.InvestigationResult {
+	run := func(t *testing.T, objs ...runtime.Object) *api.InvestigationResult {
 		return said(t, objs, nil, "deployment", "gallery")
 	}
 	const claim = "claim pictures lives on node a, and the pod asks for a node with pool=fast, so no node fits both"
-	res := run(append(gallery(volumeElsewhere, nil), boundTo("pictures", host, "a")...)...)
+	res := run(t, append(gallery(volumeElsewhere, nil), boundTo("pictures", host, "a")...)...)
 	wantTop(t, res, model.CatScheduling, claim)
 	wantNext(t, res, "node selector of deployment/gallery", "node a", "move the data of claim pictures")
 	notNext(t, res, "--show-labels", "add a node")
@@ -343,11 +343,11 @@ func TestVolumeOnOtherNodesThanThePodAsksFor(t *testing.T) {
 
 	t.Run("the words of older clusters, and a zone", func(t *testing.T) {
 		old := strings.Replace(volumeElsewhere, "didn't match PersistentVolume's node affinity", "had volume node affinity conflict", 1)
-		res := run(append(gallery(old, nil), boundTo("pictures", "pool", "general")...)...)
+		res := run(t, append(gallery(old, nil), boundTo("pictures", "pool", "general")...)...)
 		wantTop(t, res, model.CatScheduling, "claim pictures lives on nodes a, b, and the pod asks for a node with pool=fast")
 	})
 	t.Run("an affinity", func(t *testing.T) {
-		res := run(append(gallery(volumeElsewhere, func(s *corev1.PodSpec) {
+		res := run(t, append(gallery(volumeElsewhere, func(s *corev1.PodSpec) {
 			s.NodeSelector = nil
 			s.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{
 				{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "pool", Operator: corev1.NodeSelectorOpNotIn, Values: []string{"general"}}}}}}}}
@@ -356,7 +356,7 @@ func TestVolumeOnOtherNodesThanThePodAsksFor(t *testing.T) {
 	})
 	t.Run("the last rollout changed the selector", func(t *testing.T) {
 		objs := released(append(gallery(volumeElsewhere, nil), boundTo("pictures", host, "a")...), func(s *corev1.PodSpec) { s.NodeSelector = map[string]string{"pool": "general"} })
-		res := run(objs...)
+		res := run(t, objs...)
 		wantTop(t, res, model.CatScheduling, claim)
 		wantWho(t, res.Who, model.SideWorkload, "last rollout")
 	})
@@ -371,7 +371,7 @@ func TestVolumeOnOtherNodesThanThePodAsksFor(t *testing.T) {
 		"the scheduler says nothing about it (no message)": append(gallery(noRoomNoVolume, nil), boundTo("pictures", host, "a")...),
 	} {
 		t.Run(name, func(t *testing.T) {
-			res := run(objs...)
+			res := run(t, objs...)
 			if top := topHypothesis(res); top == nil || strings.Contains(top.Claim, "so no node fits both") {
 				t.Errorf("top = %+v", top)
 			}

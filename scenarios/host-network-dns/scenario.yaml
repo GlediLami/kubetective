@@ -1,0 +1,21 @@
+name: host-network-dns
+description: >-
+  The pod sets hostNetwork and keeps dnsPolicy ClusterFirst, so it asks the DNS of its
+  node. Its log cannot resolve a Service that exists and is healthy. Recorded from the
+  fake cluster in internal/cli/blind5_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    With hostNetwork, dnsPolicy ClusterFirst means the DNS of the node, and that one does
+    not know the services of the cluster.
+  top_hypothesis_category: dns
+  min_score: 0.8
+  expected_finding_analyzers: [dns, probe]
+  expected_status: UNHEALTHY
+  who: workload
+  names: hostNetwork
+mutations:
+  - name: without-the-network-of-the-node
+    reason: >-
+      Without the setting of the pod, the log only names a host that cannot be resolved.
+    remove_kinds: [network.hostdns]
+    expect_category: upstream-dependency
