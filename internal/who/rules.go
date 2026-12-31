@@ -326,6 +326,8 @@ func probe(v *view) answer {
 		return unclear("The probe fails, and the log names something outside of the process. What is behind it was not recorded.")
 	case v.has("budget"):
 		return workload("The application needs longer to start than its own probe allows.")
+	case analyze.TimedOut(text) && onlyItsProbe(v):
+		return workload("The last rollout changed nothing but its probes, and since then the probe gets no answer in time.")
 	case analyze.TimedOut(text):
 		return unclear("The probe gets no answer in time. The application can be slow, or its node, or something that it waits for.")
 	case status == "5":
@@ -336,6 +338,13 @@ func probe(v *view) answer {
 		return workload("Nothing listens at the port that the probe asks.")
 	}
 	return unclear("The probe fails, and its message does not say why.")
+}
+
+// onlyItsProbe reports that the last rollout changed the probe that kills, and nothing else.
+func onlyItsProbe(v *view) bool {
+	key := v.at.String()
+	probe, ok := analyze.NewVersion(v.res.Observations)[key].OnlyProbes()
+	return ok && v.has("rollout") && probe != "" && probe == analyze.LastProbeKills(v.res.Observations)[key].Probe
 }
 
 func cpu(v *view) answer {

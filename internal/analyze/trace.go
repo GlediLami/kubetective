@@ -401,6 +401,7 @@ var traceRules = map[string]traceRule{
 	"upstream.port":     {onSelf, dependencyNamed},
 	"upstream.portcall": {onSelf, dependencyNamed},
 	"upstream.scaled":   {onSelf, dependencyNamed},
+	"probe.timeout":     {onSelf, kind("container.spec")},
 	"probe.budget":      {onSelf, anyOf(kind("container.spec"), kind("log.snippet"))},
 
 	"scheduling.unseen":  {onSelf, kind("scheduling.none")},

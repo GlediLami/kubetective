@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/GlediLami/kubetective/internal/model"
@@ -89,4 +91,117 @@ func TestNewestAnswerOfAWebhookWins(t *testing.T) {
 			}
 		})
 	}
+}
+
+const (
+	readyRefused = `Readiness probe failed: Get "http://10.0.0.1:8080/": dial tcp 10.0.0.1:8080: connect: connection refused`
+	liveTimeout  = `Liveness probe failed: Get "http://10.0.0.1:8080/deep": context deadline exceeded (Client.Timeout exceeded while awaiting headers)`
+	liveKill     = "Container app failed liveness probe, will be restarted"
+)
+
+// killedByProbe crashes in a loop, because the kubelet kills it. Each event is newer than
+// the one before.
+func killedByProbe(name, kill string, change func(*corev1.Container), msgs ...string) []runtime.Object {
+	w := crashing(name)
+	w.status.ContainerStatuses[0].LastTerminationState.Terminated.ExitCode = 137
+	get := func(path string, timeout int32) *corev1.Probe {
+		return &corev1.Probe{TimeoutSeconds: timeout, PeriodSeconds: 5, FailureThreshold: 2,
+			ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: path, Port: intstr.FromInt32(8080)}}}
+	}
+	c := &w.spec.Containers[0]
+	c.LivenessProbe, c.ReadinessProbe = get("/deep", 0), get("/", 7)
+	if change != nil {
+		change(c)
+	}
+	objs := adds(w, func(*corev1.Pod) {})
+	k := event(name+"-abc12-x1", "Killing", kill, 6)
+	objs = append(objs, k)
+	for i, m := range msgs {
+		e := event(name+"-abc12-x1", "Unhealthy", m, 4)
+		e.Name, e.LastTimestamp = fmt.Sprintf("%s.%d", name, i), ago(time.Duration(5*(len(msgs)-i))*time.Second)
+		objs = append(objs, e)
+	}
+	return objs
+}
+
+func TestTheProbeThatKillsIsQuoted(t *testing.T) {
+	logs := map[string]string{"prod/app": "stock listening on 8080"}
+	for name, msgs := range map[string][]string{"readiness last": {liveTimeout, readyRefused}, "readiness first": {readyRefused, liveTimeout}} {
+		t.Run(name, func(t *testing.T) {
+			res := said(t, killedByProbe("stock", liveKill, nil, msgs...), logs, "deployment", "stock")
+			wantTop(t, res, model.CatProbe, "The kubelet keeps killing the container because its probe fails: Liveness probe failed")
+			if top := topHypothesis(res); strings.Contains(top.Claim, "Readiness") || !strings.Contains(top.Claim, "The probe allows 1 s for an answer") {
+				t.Errorf("claim = %s", top.Claim)
+			}
+			for _, e := range res.Evidence {
+				if strings.Contains(e.Claim, "Readiness") {
+					t.Errorf("evidence %s", e.Claim)
+				}
+			}
+			wantNext(t, res, "liveness probe", "1 s", "timeoutSeconds", "deployment/stock", "path")
+			notNext(t, res, "readiness", "fix the port")
+			wantWho(t, res.Who, model.SideUnclear, "no answer in time")
+		})
+	}
+
+	t.Run("startup", func(t *testing.T) {
+		objs := killedByProbe("stock", "Container app failed startup probe, will be restarted", func(c *corev1.Container) {
+			c.StartupProbe = c.LivenessProbe.DeepCopy()
+			c.StartupProbe.TimeoutSeconds = 3
+		}, strings.Replace(liveTimeout, "Liveness", "Startup", 1), readyRefused)
+		res := said(t, objs, logs, "deployment", "stock")
+		wantTop(t, res, model.CatProbe, "The probe allows 3 s for an answer")
+		wantNext(t, res, "startup probe", "3 s")
+	})
+
+	t.Run("only the readiness event is left", func(t *testing.T) {
+		res := said(t, killedByProbe("stock", liveKill, nil, readyRefused), logs, "deployment", "stock")
+		wantTop(t, res, model.CatProbe, "because its liveness probe fails. The message of that probe was not seen")
+		if top := topHypothesis(res); strings.Contains(top.Claim, "Readiness") || strings.Contains(top.Claim, "refused") {
+			t.Errorf("claim = %s", top.Claim)
+		}
+		wantNext(t, res, "liveness probe", "kubectl")
+		notNext(t, res, "readiness", "fix the port")
+		wantWho(t, res.Who, model.SideUnclear, "")
+	})
+
+	t.Run("a liveness probe that is refused", func(t *testing.T) {
+		res := said(t, killedByProbe("stock", liveKill, nil, strings.Replace(readyRefused, "Readiness", "Liveness", 1)), logs, "deployment", "stock")
+		if top := topHypothesis(res); strings.Contains(top.Claim, "allows 1 s for an answer") {
+			t.Errorf("claim = %s", top.Claim)
+		}
+		notNext(t, res, "timeoutSeconds")
+	})
+
+	t.Run("a startup probe that passed since", func(t *testing.T) {
+		res := said(t, killedByProbe("stock", liveKill, nil, strings.Replace(readyRefused, "Readiness", "Startup", 1), liveTimeout), logs, "deployment", "stock")
+		wantTop(t, res, model.CatProbe, "Liveness probe failed")
+		if strings.Contains(topHypothesis(res).Claim, "Nothing answers") {
+			t.Errorf("claim = %s", topHypothesis(res).Claim)
+		}
+	})
+
+	t.Run("no kill", func(t *testing.T) {
+		w := notReady("stock", nil)
+		res := said(t, append(adds(w, func(*corev1.Pod) {}), event("stock-abc12-x1", "Unhealthy", readyRefused, 9)), logs, "deployment", "stock")
+		wantTop(t, res, model.CatProbe, "Probe failing: Readiness probe failed")
+		wantNext(t, res, "fix the port of the readiness probe")
+	})
+}
+
+func TestTimeoutAfterTheProbeChanged(t *testing.T) {
+	old := func(s *corev1.PodSpec) { s.Containers[0].LivenessProbe.HTTPGet.Path = "/" }
+	res := said(t, released(killedByProbe("stock", liveKill, nil, liveTimeout, readyRefused), old), nil, "deployment", "stock")
+	wantTop(t, res, model.CatProbe, "It came with the last rollout, which changed probes of app")
+	wantWho(t, res.Who, model.SideWorkload, "changed nothing but its probes")
+
+	// With another change next to it, nobody knows which one makes it slow.
+	both := func(s *corev1.PodSpec) { old(s); s.Containers[0].Image = "stock:0" }
+	res = said(t, released(killedByProbe("stock", liveKill, nil, liveTimeout), both), nil, "deployment", "stock")
+	wantWho(t, res.Who, model.SideUnclear, "no answer in time")
+
+	// Only the readiness probe changed, and the liveness probe kills.
+	other := func(s *corev1.PodSpec) { s.Containers[0].ReadinessProbe.HTTPGet.Path = "/old" }
+	res = said(t, released(killedByProbe("stock", liveKill, nil, liveTimeout), other), nil, "deployment", "stock")
+	wantWho(t, res.Who, model.SideUnclear, "no answer in time")
 }

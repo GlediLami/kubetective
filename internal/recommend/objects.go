@@ -17,6 +17,8 @@ import (
 
 var (
 	probeRE     = regexp.MustCompile(`(Liveness|Readiness|Startup) probe failed`)
+	unseenRE    = regexp.MustCompile(`because its (liveness|startup) probe fails\. The message of that probe was not seen`)
+	allowsRE    = regexp.MustCompile(`The probe allows (\d+) s for an answer`)
 	statusRE    = regexp.MustCompile(`statuscode: (\d+)`)
 	hookDenyRE  = regexp.MustCompile(`the admission (webhook|policy) (\S+) denied the pod`)
 	hookDownRE  = regexp.MustCompile(`the admission webhook ([^\s:]+) does not answer(: (?:the CA certificate|the certificate|its Certificate|the API server does not trust))?`)
@@ -203,6 +205,9 @@ func read(what, verb string, at model.ResourceRef) string {
 }
 
 func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
+	if m := find(unseenRE, h.Claim); m != nil && at.Kind == "pod" {
+		return read(fmt.Sprintf("read what the %s probe says", m[1]), "describe pod", at)
+	}
 	m := find(probeRE, h.Claim)
 	if m == nil {
 		return ""
@@ -217,6 +222,9 @@ func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			slow = "raise failureThreshold of its startup probe"
 		}
 		return fmt.Sprintf("fix the port of the %s, or make the application listen on it. If it starts slowly, %s", name, slow)
+	}
+	if s := find(allowsRE, h.Claim); s != nil {
+		return fmt.Sprintf("find out why the %s gets no answer within %s s. If that check only needs longer, raise timeoutSeconds of the probe in %s, or let it ask a cheaper path or command", name, s[1], analyze.Workload(res.Observations, at))
 	}
 	if node := nodeOf(res, at); analyze.TimedOut(h.Claim) && safeRE.MatchString(node) {
 		return fmt.Sprintf("find out why the %s gets no answer in time: the application is slow, or its node is. Look at the node: %s", name, Command(model.ResourceRef{Kind: "node", Name: node}))

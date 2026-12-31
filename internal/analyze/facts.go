@@ -205,6 +205,52 @@ func ProbeKills(obs []model.Observation) map[string]int64 {
 	return out
 }
 
+// ProbeKill is the last time that the kubelet killed a container for its probe.
+type ProbeKill struct {
+	Container, Probe string
+	Message          model.Observation // the newest failure of that probe, empty when none was seen
+	Failures         int               // events of that probe
+	Timeout          int64             // seconds that the probe waits for an answer, 0 when not recorded
+}
+
+var killedRE = regexp.MustCompile(`(?i)(?:container (\S+) )?failed (liveness|startup) probe`)
+
+// LastProbeKills returns them per pod. A readiness probe never kills a container, so what
+// it says explains no kill.
+func LastProbeKills(obs []model.Observation) map[string]ProbeKill {
+	at, out := map[string]time.Time{}, map[string]ProbeKill{}
+	for _, o := range obs {
+		key := o.Resource.String()
+		if m := killedRE.FindStringSubmatch(str(o.Payload, "message")); probeKill(o) && m != nil && !o.Timestamp.Before(at[key]) {
+			at[key], out[key] = o.Timestamp, ProbeKill{Container: m[1], Probe: strings.ToLower(m[2])}
+		}
+	}
+	for _, o := range obs {
+		k, ok := out[o.Resource.String()]
+		if !ok {
+			continue
+		}
+		switch o.Kind {
+		case "event.recorded":
+			if !strings.HasPrefix(strings.ToLower(str(o.Payload, "message")), k.Probe+" probe ") {
+				continue
+			}
+			k.Failures++
+			if k.Message.ID == "" || !o.Timestamp.Before(k.Message.Timestamp) {
+				k.Message = o
+			}
+		case "container.spec":
+			for _, p := range PayloadMaps(o.Payload, "probes") {
+				if n, _ := PayloadInt64(p, "timeout_seconds"); str(p, "type") == k.Probe && str(o.Payload, "container") == k.Container {
+					k.Timeout = n
+				}
+			}
+		}
+		out[o.Resource.String()] = k
+	}
+	return out
+}
+
 func probeKill(o model.Observation) bool {
 	return o.Kind == "event.recorded" && str(o.Payload, "reason") == "Killing" && probeKillRE.MatchString(str(o.Payload, "message"))
 }

@@ -1154,7 +1154,7 @@ func probeFacts(ctr *corev1.Container) []map[string]any {
 		if failures == 0 {
 			failures = 3
 		}
-		out = append(out, map[string]any{"type": p.kind, "budget_seconds": p.probe.InitialDelaySeconds + period*failures})
+		out = append(out, map[string]any{"type": p.kind, "budget_seconds": p.probe.InitialDelaySeconds + period*failures, "timeout_seconds": max(p.probe.TimeoutSeconds, 1)})
 	}
 	// Of the readiness probe only the delay counts, because it never kills a container.
 	if r := ctr.ReadinessProbe; r != nil && r.InitialDelaySeconds > 0 {

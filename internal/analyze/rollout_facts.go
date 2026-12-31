@@ -196,6 +196,17 @@ func (r Rollout) Note() string {
 	return s
 }
 
+// OnlyProbes reports a rollout that changed nothing but probes, and which of them when
+// that is known.
+func (r Rollout) OnlyProbes() (probe string, ok bool) {
+	c := PayloadMaps(r.Observation.Payload, "changes")
+	if len(c) != 1 || str(c[0], "field") != "probes" {
+		return "", false
+	}
+	probe, _, _ = strings.Cut(str(c[0], "to"), " ")
+	return probe, true
+}
+
 // Custom is a custom resource that a pod waits for.
 type Custom struct {
 	Pod                       model.ResourceRef
@@ -296,9 +307,10 @@ func SlowStarts(obs []model.Observation) map[string]SlowStart {
 		msg := str(o.Payload, "message")
 		switch o.Kind {
 		case "event.recorded":
-			if refusedRE.MatchString(msg) {
-				refused[key] = true
-				answers[key] = answers[key] || strings.Contains(strings.ToLower(msg), "statuscode")
+			if m := refusedRE.FindStringSubmatch(msg); m != nil {
+				of := key + strings.ToLower(m[1])
+				refused[of] = true
+				answers[of] = answers[of] || strings.Contains(strings.ToLower(msg), "statuscode")
 			}
 			if m := probeKindRE.FindStringSubmatch(msg); probeKill(o) && m != nil {
 				killed[key] = strings.ToLower(m[1])
@@ -318,10 +330,10 @@ func SlowStarts(obs []model.Observation) map[string]SlowStart {
 	out := map[string]SlowStart{}
 	for key, probe := range killed {
 		b := budget[key+probe]
-		if _, exited := alone[key]; !refused[key] || bad[key] || exited || b == 0 || line[key] == "" {
+		if _, exited := alone[key]; !refused[key+probe] || bad[key] || exited || b == 0 || line[key] == "" {
 			continue
 		}
-		out[key] = SlowStart{Probe: probe, Budget: b, Line: line[key], Kills: kills[key], Working: workingRE.MatchString(line[key]), Answers: answers[key]}
+		out[key] = SlowStart{Probe: probe, Budget: b, Line: line[key], Kills: kills[key], Working: workingRE.MatchString(line[key]), Answers: answers[key+probe]}
 	}
 	return out
 }
