@@ -8,11 +8,11 @@
     "source": "github"
   },
   "websiteUrl": "https://gledilami.github.io/kubetective/",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/gledilami/kubetective:1.7.1",
+      "identifier": "ghcr.io/gledilami/kubetective:1.8.0",
       "transport": {
         "type": "stdio"
       },

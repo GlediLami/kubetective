@@ -36,7 +36,7 @@ var ErrNoCollectors = errors.New("engine: no collectors registered")
 // Build metadata is stamped at release time with -ldflags. Empty values
 // identify a local development build.
 var (
-	Version   = "v1.7.1"
+	Version   = "v1.8.0"
 	Commit    string
 	BuildDate string
 )
