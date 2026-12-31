@@ -1,0 +1,18 @@
+$ kubetective investigate deployment/label-printer -n labels --since=60m
+deployment/labels/label-printer: STARTERROR, high, 95%
+
+CAUSE: Container app cannot start: the command "/app/bin/label-server" does not
+  exist in the image
+WHO ACTS: workload owner. The command "/app/bin/label-server" does not exist in
+  the image. The node looks healthy.
+FACTS:
+  + container state: StartError
+  + runtime: failed to create containerd task: failed to create … exec:
+    "/app/bin/label-server": stat /app/bin/label-server: no such file or
+    directory
+  + the same after 7 restarts
+NEXT: fix the command "/app/bin/label-server", or use an image that has it. It
+  is about deployment/label-printer
+CHECK: kubectl rollout status deployment/label-printer -n labels
+RECORD: incident-1798681353-label-printer
+All the evidence: kubetective replay incident-1798681353-label-printer --details

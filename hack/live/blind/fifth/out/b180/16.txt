@@ -1,0 +1,35 @@
+$ kubetective upgrade-check
+cluster: 5 node(s), and 9 pod(s) that a drain moves. Kubernetes v1.36.1, checked for an upgrade to 1.37
+1 thing(s) will stop a drain, and 2 more will hurt
+
+BLOCKS: the drain waits until somebody acts
+
+ 1. pdb/basket/basket-api  [budget-never]
+    Budget basket-api never allows an eviction: minAvailable 3 needs 3 of 3 pods.
+    on: kt-blind5-worker, kt-blind5-worker2, kt-blind5-worker4
+    who acts: workload owner
+    next: run one more replica than the budget needs, or let the budget allow one pod to go
+    check: kubectl get pdb basket-api -n basket
+
+HURTS: the drain goes on, and something is lost, down or refused
+
+ 2. deployment/kube-system/coredns  [all-on-one-node]
+    All 2 ready pods of deployment/kube-system/coredns are on node kt-blind5-control-plane, and no budget holds them. The drain takes them together, and it is down until a new one is ready.
+    on: kt-blind5-control-plane
+    who acts: unclear
+    next: give it a budget that keeps one pod, and spread its pods over the nodes
+    check: kubectl get pods -n kube-system -o wide
+
+ 3. pod/basket/import-fix  [no-controller]
+    Pod import-fix has no controller, so nothing makes it again. kubectl drain stops at it, and with --force it is lost.
+    on: kt-blind5-worker
+    who acts: workload owner
+    next: make it a Deployment, or note how to start it again
+    check: kubectl get pod import-fix -n basket
+
+NOTES
+  - The version v1 of endpoints is deprecated, and Kubernetes itself asks for endpoints in it. No release removes it
+  - deployment/local-path-storage/local-path-provisioner runs one pod and has no budget, so it is down until the new pod is ready
+
+assumed: one node is drained at a time, and it is back before the next one
+never checked: pod affinity and topology spread constraints, whether a cluster autoscaler adds a node, webhooks that call a URL or a Service without a selector, what your provider does when a drain takes too long, manifests in Git or Helm that name an old API version, custom resources and their operators, deprecated API versions that nobody asked for since the start of the API server that answered

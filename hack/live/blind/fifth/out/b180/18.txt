@@ -1,0 +1,48 @@
+$ kubetective scan -n backoffice
+5 broken workload(s), 8 pods checked
+
+What the broken workloads have in common:
+
+  A. 2 of 5 broken workloads fail because service/backoffice/smtp-relay is down
+     behind it is deployment/backoffice/smtp-relay, which is broken too
+     healthy workloads that call it are not counted, because a scan does not look into them
+     2 workloads: deployment/backoffice/digest, deployment/backoffice/mailer
+     who acts: unclear
+     next: look at service/backoffice/smtp-relay first: kubetective investigate service/smtp-relay -n backoffice
+
+  2 problem(s) below belong to none of these
+
+ 1. HIGH     deployment/backoffice/smtp-relay  (1/1 pods failing)
+    Application crash loop: container exits repeatedly (exit codes [2]). The last line of its log: "smtp-relay: unknown option --tls-mode=strickt". It came with the last rollout, which changed command or arguments of app (95%)
+    who acts: workload owner
+    2 workload(s) call it
+    next: check the last rollout of deployment/smtp-relay, which changed command or arguments of app
+    details: kubetective investigate deployment/smtp-relay -n backoffice
+
+ 2. HIGH     deployment/backoffice/invoice-pdf  (1/1 pods failing)
+    Missing Secret "pdf-license": the pod references it and cannot start without it (91%)
+    who acts: workload owner
+    next: create Secret pdf-license, or fix the name in deployment/invoice-pdf
+    details: kubetective investigate deployment/invoice-pdf -n backoffice
+
+ 3. HIGH     deployment/backoffice/quotes-pdf  (1/1 pods failing)
+    Missing Secret "pdf-license": the pod references it and cannot start without it (91%)
+    who acts: workload owner
+    next: create Secret pdf-license, or fix the name in deployment/quotes-pdf
+    details: kubetective investigate deployment/quotes-pdf -n backoffice
+
+ 4. HIGH     deployment/backoffice/digest  (1/1 pods failing)
+    Upstream dependency: service smtp-relay has no ready endpoints (pod smtp-relay-5bd695dff5-lh9dc: CrashLoopBackOff) (92%)
+    who acts: unclear
+    belongs to: A
+    next: look at service/backoffice/smtp-relay first, not at deployment/digest
+    details: kubetective investigate deployment/digest -n backoffice
+
+ 5. HIGH     deployment/backoffice/mailer  (1/1 pods failing)
+    Upstream dependency: service smtp-relay has no ready endpoints (pod smtp-relay-5bd695dff5-lh9dc: CrashLoopBackOff) (92%)
+    who acts: unclear
+    belongs to: A
+    next: look at service/backoffice/smtp-relay first, not at deployment/mailer
+    details: kubetective investigate deployment/mailer -n backoffice
+
+a scan never checks: Helm releases without Flux or Argo CD, volume usage, storage systems, TLS Secrets without cert-manager

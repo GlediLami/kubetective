@@ -1,0 +1,21 @@
+$ kubetective investigate deployment/stock-api -n stock --since=60m
+deployment/stock/stock-api: CRASHLOOPBACKOFF, high, 96%
+
+CAUSE: The kubelet keeps killing the container because its probe fails:
+  Readiness probe failed: Get "http://10.244.1.14:8080/": dial tcp
+  10.244.1.14:8080: connect: connection refused. It came with the last rollout,
+  which changed probes of app: liveness /:8080 to liveness /cgi-bin/deep:8080
+WHO ACTS: unclear. The probe gets no answer in time. The application can be
+  slow, or its node, or something that it waits for.
+FACTS:
+  + Unhealthy event ×2
+  + the kubelet killed the container because of it (×6)
+  + probe: Readiness probe failed: Get "http://10.244.1.14:8080/": dial tcp
+    10.244.1.14:8080: connect: connection refused
+  + this pod came with the last rollout, which changed probes of app: liveness
+    /:8080 to liveness /cgi-bin/deep:8080
+NEXT: fix the port of the readiness probe of deployment/stock-api, or make the
+  application listen on it. If it starts slowly, add a startup probe
+CHECK: kubectl rollout status deployment/stock-api -n stock
+RECORD: incident-1798681353-stock-api
+All the evidence: kubetective replay incident-1798681353-stock-api --details

@@ -1,0 +1,6 @@
+$ kubetective investigate deployment/chat-ws -n chat --since=60m
+deployment/chat/chat-ws: INVESTIGATED, info
+
+Nothing wrong was found.
+RECORD: incident-1798681352-chat-ws
+All the evidence: kubetective replay incident-1798681352-chat-ws --details

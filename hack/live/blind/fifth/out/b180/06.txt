@@ -1,0 +1,6 @@
+$ kubetective investigate deployment/tax-api -n tax --since=60m
+deployment/tax/tax-api: INVESTIGATED, info
+
+Nothing wrong was found.
+RECORD: incident-1798681353-tax-api
+All the evidence: kubetective replay incident-1798681353-tax-api --details

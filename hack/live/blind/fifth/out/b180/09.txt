@@ -1,0 +1,21 @@
+$ kubetective investigate deployment/ledger -n ledger --since=60m
+deployment/ledger/ledger: CRASHLOOPBACKOFF, high, 96%
+
+CAUSE: Application crash loop: container exits repeatedly (exit codes [1]). Its
+  log says: "ledger: cannot load the signing key, exiting". The last rollout
+  changed the security context (runAsUser, runAsNonRoot), and the process may
+  not use a file since then
+WHO ACTS: workload owner. The last rollout changed the security context
+  (runAsUser, runAsNonRoot), and the process may not use a file since then. The
+  node looks healthy.
+FACTS:
+  + CrashLoopBackOff state
+  + non-zero exit codes: [1]
+  + The last rollout changed the security context (runAsUser, runAsNonRoot), and
+    the process may not use a file since then
+  + reproduced after restart (×7)
+NEXT: give the process the right to use /keys/signing.key, or take the change of
+  the security context back in deployment/ledger
+CHECK: kubectl rollout status deployment/ledger -n ledger
+RECORD: incident-1798681353-ledger
+All the evidence: kubetective replay incident-1798681353-ledger --details

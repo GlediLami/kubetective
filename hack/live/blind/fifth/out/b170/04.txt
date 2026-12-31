@@ -1,0 +1,9 @@
+$ kubetective scan -n landing
+1 broken workload(s), 2 pods checked
+
+ 1. HIGH     deployment/landing/landing
+    unknown (autoscaling does not work)
+    who acts: unclear
+    details: kubetective investigate deployment/landing -n landing
+
+a scan never checks: Helm releases without Flux or Argo CD, volume usage, storage systems, TLS Secrets without cert-manager
