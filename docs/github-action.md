@@ -38,7 +38,7 @@ jobs:
       - name: Deploy
         run: kubectl apply -n prod -f k8s/
 
-      - uses: GlediLami/kubetective@v1.8.0
+      - uses: GlediLami/kubetective@v1.8.1
         with:
           namespace: prod
           target: |
@@ -73,7 +73,7 @@ needs more than that.
 | `namespace` | `default` | Namespace of the targets. |
 | `timeout` | `5m` | How long to wait for all targets together. |
 | `since` | `30m` | How far back to look. If `timeout` plus 10 minutes is longer, that is the default. |
-| `version` | `v1.8.0` | KubeTective release to download. |
+| `version` | `v1.8.1` | KubeTective release to download. |
 | `context` | current context | Kubeconfig context. |
 | `git-repo` | the workspace | Git checkout with your manifests. |
 | `comment` | `true` | Set `false` to write only the job summary. |
