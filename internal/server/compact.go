@@ -65,6 +65,9 @@ func compactResult(res *api.InvestigationResult) compact {
 	switch top := score.Top(res.Hypotheses); {
 	case top != nil:
 		out.Cause = top.Claim
+		if inc.Note != "" {
+			out.Note = strings.TrimSuffix(inc.Note, ".") + "."
+		}
 	case report.NotFound(res) != "":
 		out.Note = report.NotFound(res)
 	case len(inc.Unexplained) > 0:

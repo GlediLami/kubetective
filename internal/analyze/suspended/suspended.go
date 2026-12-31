@@ -61,6 +61,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		} else {
 			c.For("flag", "spec.suspend is true", score.WeightDecisive)
 			title, claim = suspendedBy(o, c)
+			if n, _ := analyze.PayloadInt64(o.Payload, "failed"); n > 0 {
+				c.For("failed", fmt.Sprintf("%d of its pods failed before that", n), score.WeightContextual)
+			}
 		}
 		hypotheses = append(hypotheses, c.Hypothesis(claim, cat))
 		evidence = append(evidence, c.Evidence()...)

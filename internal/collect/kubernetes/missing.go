@@ -21,7 +21,7 @@ const maxSimilar = 3
 // targetKinds are the resources behind the kinds that can be investigated.
 var targetKinds = map[string]string{
 	"pod": "pods", "deployment": "deployments", "statefulset": "statefulsets", "daemonset": "daemonsets", "service": "services",
-	"job": "jobs", "cronjob": "cronjobs", "ingress": "ingresses", "httproute": "httproutes", "gateway": "gateways", "certificate": "certificates", "namespace": "namespaces",
+	"job": "jobs", "cronjob": "cronjobs", "ingress": "ingresses", "httproute": "httproutes", "gateway": "gateways", "certificate": "certificates", "namespace": "namespaces", "node": "nodes",
 }
 
 // apiMissing reports a kind that the cluster does not have, which also is a 404.
@@ -153,6 +153,11 @@ func (c *run) namesOf(ctx context.Context, kind, ns string) []string {
 			for i := range l.Items {
 				add(&l.Items[i])
 			}
+		}
+	case "node":
+		nodes, _ := c.allNodes(ctx)
+		for i := range nodes {
+			add(&nodes[i])
 		}
 	case "httproute", "gateway", "certificate":
 		gvr := map[string]schema.GroupVersionResource{"httproute": httpRouteGVR, "gateway": gatewayGVR, "certificate": certificateGVR}[kind]

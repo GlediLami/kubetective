@@ -5,6 +5,7 @@ package job
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -29,6 +30,9 @@ func (a *Analyzer) Explain(f model.Finding) string { return f.Title + ": " + f.D
 func (a *Analyzer) Supports(o model.Observation) bool {
 	failed, _ := analyze.PayloadInt64(o.Payload, "failed")
 	succeeded, _ := analyze.PayloadInt64(o.Payload, "succeeded")
+	if o.Payload["none_wanted"] == true {
+		return false // it is suspended, and the rule about that says so
+	}
 	// A Job that can still finish its work is not broken yet.
 	return o.Kind == "job.state" && (o.Payload["failed_condition"] == true || o.Payload["in_vain"] == true || failed > 0 && succeeded == 0 && o.Payload["trying"] != true)
 }
@@ -55,20 +59,20 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			}
 		}
 		var fault *analyze.SpecFault
-		for p := range pods {
-			if f, ok := faults[p]; ok {
-				fault = &f
-			}
-		}
 		code, exited, line := int64(0), false, ""
+		var last time.Time
 		for _, p := range in.Observations {
 			if !pods[p.Resource.String()] {
 				continue
 			}
+			if f, ok := faults[p.Resource.String()]; ok && fault == nil {
+				fault = &f
+			}
 			switch p.Kind {
 			case "container.terminated":
-				if n, ok := analyze.PayloadInt64(p.Payload, "exit_code"); ok && n != 0 {
-					code, exited = n, true
+				// The latest one counts, wherever it is in the list.
+				if n, ok := analyze.PayloadInt64(p.Payload, "exit_code"); ok && n != 0 && !p.Timestamp.Before(last) {
+					code, exited, last = n, true, p.Timestamp
 				}
 			case "log.snippet":
 				if l, ok := analyze.ErrorLine(p); ok {

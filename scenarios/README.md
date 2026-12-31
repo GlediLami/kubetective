@@ -28,7 +28,7 @@ how many answers were right, unclear and wrong. An answer that is `unclear` wher
 side is allowed. A wrong side fails the gate, also in an advisory scenario:
 
 ```
-who acts:      92 right, 24 unclear, 0 wrong (only wrong ones fail the gate)
+who acts:      109 right, 24 unclear, 0 wrong (only wrong ones fail the gate)
 ```
 
 The mutation gate is the one worth explaining. A suite where every scenario
@@ -78,7 +78,7 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (116)
+## Current suite (133)
 
 **From a live cluster (75).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:
@@ -230,6 +230,17 @@ Eight more come from `TestWorkloadScenarios` in
 `sandbox-cni-failure`, `command-not-found`, `failed-job` and `namespace-terminating`.
 The messages in them are written after real ones. `hack/smoke-container.sh` makes the
 quota, load balancer, command, Job and namespace cases happen in a real kind cluster.
+
+Ten come from `internal/cli/diagnose_disk_test.go`, about "no space left on device":
+`disk-claim-full`, `disk-memory-volume-full`, `disk-node-full`, `disk-etcd-quota`,
+`disk-of-another-database`, `disk-file-watches`, `disk-full-then-cannot-save`, and
+`disk-line-of-a-healthy-pod`, where nothing is wrong. In `disk-full-then-a-setting` and
+`disk-volume-with-room` the disk must not be blamed: a later error names another reason, or
+Prometheus measured a volume with room.
+
+Seven come from `internal/cli/diagnose_nodes_test.go`. Their target is a node:
+`node-runtime-down`, `node-cordoned`, `node-gpu-gone`, `node-gpu-not-listed`,
+`node-volume-does-not-detach`, `node-pods-fail-here-only`, and `node-of-the-control-plane`, where nothing is wrong.
 
 Two come from `TestPausedScenarios` in `internal/cli/diagnose_paused_test.go`.
 `suspended-kueue` is a Job that waits for quota in a Kueue queue, and

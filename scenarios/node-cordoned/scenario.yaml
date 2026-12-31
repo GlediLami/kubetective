@@ -1,0 +1,19 @@
+name: node-cordoned
+description: >-
+  A node takes no new pods, because somebody cordoned it. Everything on it still runs.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_nodes_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The node was cordoned by hand and not uncordoned.
+  top_hypothesis_category: node-unusable
+  min_score: 0.8
+  expected_finding_analyzers: [nodeunusable]
+  expected_status: NODENOTUSABLE
+  who: platform
+mutations:
+  - name: without-the-node-state
+    reason: >-
+      The cordon is in the spec of the node.
+    remove_kinds: [node.state]
+    expect_category: "-"

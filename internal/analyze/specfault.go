@@ -46,8 +46,8 @@ var (
 	// brokenRE is the part of unreadableRE that no program uses when the file is fine, as in
 	// "parsing config file" or "syntax is ok".
 	brokenRE = regexp.MustCompile(`(?i)unexpected|invalid|unknown \w+|not valid|malformed|mapping values|did not find expected|duplicate|unrecogni[sz]ed|illegal|bad (?:value|format)|cannot be cast|wrong type`)
-	// otherRE matches a reason that is not in a file, although the words are the same.
-	otherRE = regexp.MustCompile(`(?i)unexpected status|status(?: code)?:? \d{3}|constraint|at or near|relation "|migration|licen[cs]e|in JSON at position|unexpected EOF`)
+	// otherFileRE matches a reason that is not in a file, although the words are the same.
+	otherFileRE = regexp.MustCompile(`(?i)unexpected status|status(?: code)?:? \d{3}|constraint|at or near|relation "|migration|licen[cs]e|in JSON at position|unexpected EOF`)
 	// passedRE matches a file that the program can do without.
 	passedRE  = regexp.MustCompile(`(?i)ignor|skipp|using (?:the )?defaults?|fall(?:ing|s)? ?back|optional|continuing`)
 	readingRE = regexp.MustCompile(`(?i)load|read|open|pars|decod|unmarshal|process|valid`)
@@ -125,7 +125,7 @@ var escapedQuoteRE = regexp.MustCompile(`\\+"`)
 
 // unreadable reports a line that says itself that a file is not valid.
 func unreadable(line string) bool {
-	if otherRE.MatchString(line) || !unreadableRE.MatchString(line) {
+	if otherFileRE.MatchString(line) || !unreadableRE.MatchString(line) {
 		return false
 	}
 	return errorRE.MatchString(line) || brokenRE.MatchString(line)
@@ -139,7 +139,7 @@ func brokenFile(lines []string, i int) bool {
 	if unreadable(line) {
 		return true
 	}
-	if otherRE.MatchString(line) {
+	if otherFileRE.MatchString(line) {
 		return false
 	}
 	if placeRE.MatchString(line) && strings.HasPrefix(line, " ") { // in "/etc/app/app.yaml", line 3, column 5

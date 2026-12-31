@@ -34,6 +34,9 @@ func (r Read) Name() string {
 	return r.Resource
 }
 
+// lostNode is one text, so that a list of missing rights has one line for them.
+const lostNode = "volumes that hang at a node, and its last sign of life"
+
 // Reads is everything the collectors read. deploy/rbac.yaml grants the same, and
 // deploy/rbac-namespace.yaml what one namespace can have. A test compares them. Secrets are never read.
 var Reads = []Read{
@@ -42,7 +45,8 @@ var Reads = []Read{
 	{Resource: "events", Verbs: []string{"list"}, Lost: "reasons that only an event names (scheduling, images, volumes)"},
 	{Resource: "nodes", Verbs: []string{"get", "list"}, Lost: "node causes", Cluster: true},
 	{Resource: "namespaces", Verbs: []string{"get", "list"}, Lost: "namespaces that do not finish deleting"},
-	{Resource: "persistentvolumeclaims", Verbs: []string{"get"}, Lost: "volume claims that are not bound"},
+	{Resource: "persistentvolumeclaims", Verbs: []string{"get", "list"}, Lost: "volume claims that are not bound, and broken pods with the same storage class"},
+	{Resource: "resourcequotas", Verbs: []string{"list"}, Lost: "new and changed quotas in the list of changes"},
 	{Resource: "services", Verbs: []string{"get", "list"}, Lost: "service problems and causes in another workload"},
 	{Resource: "endpoints", Verbs: []string{"get"}, Lost: "the endpoints of services (the state of their pods is used instead)"},
 	{Resource: "limitranges", Verbs: []string{"list"}, Lost: "which LimitRange set a limit that the workload does not have"},
@@ -56,6 +60,11 @@ var Reads = []Read{
 	{Group: "batch", Resource: "cronjobs", Verbs: []string{"get", "list"}, Lost: "CronJobs"},
 	{Group: "autoscaling", Resource: "horizontalpodautoscalers", Verbs: []string{"list"}, Lost: "autoscaling problems"},
 	{Group: "policy", Resource: "poddisruptionbudgets", Verbs: []string{"list"}, Lost: "budgets that block the drain of a node"},
+	{Group: "coordination.k8s.io", Resource: "leases", Verbs: []string{"get"}, Lost: lostNode, Cluster: true},
+	{Group: "storage.k8s.io", Resource: "volumeattachments", Verbs: []string{"list"}, Lost: lostNode, Cluster: true},
+	{Group: "storage.k8s.io", Resource: "csinodes", Verbs: []string{"get"}, Lost: lostNode, Cluster: true},
+	{Group: "storage.k8s.io", Resource: "storageclasses", Verbs: []string{"get"}, Lost: "whether a full volume claim can grow, and whether a new one waits for the scheduler", Cluster: true},
+	{Resource: "persistentvolumes", Verbs: []string{"list"}, Lost: "volumes that keep a pod on one node (only for upgrade-check)", Cluster: true},
 	{Group: "networking.k8s.io", Resource: "ingresses", Verbs: []string{"get", "list"}, Lost: "Ingress problems"},
 	{Group: "networking.k8s.io", Resource: "ingressclasses", Verbs: []string{"list"}, Lost: "ingress classes that do not exist", Cluster: true},
 	{Group: "networking.k8s.io", Resource: "networkpolicies", Verbs: []string{"list"}, Lost: "network policies that block traffic"},

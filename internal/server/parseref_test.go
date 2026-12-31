@@ -25,6 +25,8 @@ func TestParseRefForms(t *testing.T) {
 		{"flux-system/kustomization/apps", "", model.ResourceRef{Kind: "kustomization", Namespace: "flux-system", Name: "apps"}},
 		{"app/deployment/web", "", model.ResourceRef{Kind: "deployment", Namespace: "app", Name: "web"}},
 		{"app/argocd/web", "", model.ResourceRef{Kind: "app", Namespace: "argocd", Name: "web"}},
+		{"node/worker-1", "prod", model.ResourceRef{Kind: "node", Name: "worker-1"}},
+		{"no/worker-1", "", model.ResourceRef{Kind: "node", Name: "worker-1"}},
 		{"deployment//checkout", "prod", model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "checkout"}},
 	}
 	for _, c := range cases {

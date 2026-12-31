@@ -1,0 +1,10 @@
+name: node-of-the-control-plane
+description: >-
+  Negative control: a node of the control plane with its usual taint. It takes no normal pods, and that is right.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_nodes_test.go, not from a live one.
+ground_truth:
+  root_cause: ""
+  expect_no_findings: true
+  expected_status: INVESTIGATED
+  who: none

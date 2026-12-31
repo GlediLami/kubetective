@@ -55,3 +55,6 @@ func displayName(s string) string {
 	}
 	return string(out)
 }
+
+// Display is the name of an alert, safe to repeat in a chat.
+func (s Single) Display() string { return displayName(s.Name) }

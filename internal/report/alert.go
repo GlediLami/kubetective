@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/GlediLami/kubetective/internal/alert"
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/score"
@@ -56,6 +57,10 @@ var alertCauses = map[string][]model.HypothesisCategory{
 	"KubeJobFailed":                     jobCauses,
 	"KubeJobNotCompleted":               jobCauses,
 	"KubeHpaMaxedOut":                   {model.CatHPA, model.CatAutoscaling},
+	"KubeNodeNotReady":                  {model.CatNodeDown},
+	"KubeNodeUnreachable":               {model.CatNodeDown},
+	"KubeNodeReadinessFlapping":         {model.CatNodeDown},
+	"KubeNodePressure":                  {model.CatNode},
 	"CPUThrottlingHigh":                 {model.CatCPU},
 }
 
@@ -105,6 +110,28 @@ func foundWhere(res *api.InvestigationResult, top *model.Hypothesis) string {
 	return "found on the same " + where
 }
 
+// OtherMatter is the reason when an alert is known to be about something else.
+const OtherMatter = "the alert is about something else"
+
+// Explains reports whether the top cause explains an alert. If not, reason says
+// why that stays open.
+func Explains(name string, res *api.InvestigationResult) (ok bool, reason string) {
+	top := score.Top(res.Hypotheses)
+	if top == nil {
+		return false, "no cause was found"
+	}
+	if place(res.Incident.Target) == "namespace" {
+		return false, "the alert names only the namespace"
+	}
+	switch relate(name, top.Category) {
+	case fits:
+		return true, ""
+	case doesNotFit:
+		return false, OtherMatter
+	}
+	return false, "the meaning of this alert is not known"
+}
+
 func place(ref model.ResourceRef) string {
 	switch ref.Kind {
 	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob":
@@ -132,6 +159,16 @@ func Failed(a *model.FiringAlert, target model.ResourceRef) string {
 		return Firing(a) + "\n" + text
 	}
 	return text
+}
+
+// Unplaced says that alerts about a node were not investigated, and why. It is empty
+// for none.
+func Unplaced(alerts []alert.Single) string {
+	var lines []string
+	for _, a := range alerts {
+		lines = append(lines, clean(a.Display()+" is firing. It was not investigated: "+a.Why+"."))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // AlertLines says what the investigation means for the alert, or returns nil
@@ -168,7 +205,13 @@ const maxNotChecked = 3
 // answer. The report has the full evidence gaps. When an alert fires and
 // nothing was found, it also names what was never going to be read.
 func NotChecked(res *api.InvestigationResult) string {
-	open := res.Alert != nil && quiet(res)
+	return notChecked(res, res.Alert != nil && quiet(res))
+}
+
+// Gaps is NotChecked without the sources that nobody set up.
+func Gaps(res *api.InvestigationResult) string { return notChecked(res, false) }
+
+func notChecked(res *api.InvestigationResult, open bool) string {
 	var items []string
 	add := func(s string) {
 		if s != "" && !slices.Contains(items, s) {
@@ -345,6 +388,9 @@ func shortGap(g model.EvidenceGap, open bool) string {
 	}
 	if g.Category == model.GapPermission && g.Expected != "" {
 		return clean(kindName(g.Expected) + " (access denied)")
+	}
+	if g.Category == model.GapReadFailed && strings.Contains(g.Expected, " in full") {
+		return clean(g.Expected) // nothing failed, it is a limit
 	}
 	if g.Category == model.GapReadFailed && g.Expected != "" {
 		return clean(kindName(g.Expected) + " (" + failure(g.Description) + ")")

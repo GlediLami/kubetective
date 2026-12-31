@@ -63,6 +63,15 @@ An empty list is not proof that all is well. Tell the user what `too_early`, `no
 `unchecked` and `not_covered` say. `too_early` lists what began to fail a moment ago. Scan again after
 some minutes.
 
+Before a node is drained or a cluster is upgraded, use `kubetective upgrade-check --format=json` (1.8.0
+or later). `blocks` stops the drain, `hurts` loses something. Tell the user what `unchecked` and
+`not_covered` say.
+
+From version 1.8.0 on, `groups` says what several broken workloads have in common. Start with
+the object that it names. If its `basis` is `comparison`, call it a common trait and not the cause.
+`kubetective changes --format=json` lists what changed in the last hours. It is a list and no
+verdict. Do not blame a change because of its time alone.
+
 Supported targets are `pod/<name>`, `deployment/<name>`, `statefulset/<name>`,
 `daemonset/<name>`, `job/<name>`, `cronjob/<name>`, `service/<name>`,
 `ingress/<name>`, `httproute/<name>`, `gateway/<name>` and `namespace/<name>`. Prefer a
@@ -71,6 +80,9 @@ deployment or a service. Job and CronJob need version 1.3.0, the three route kin
 From version 1.7.0 on, `kustomization/<name>`, `helmrelease/<name>` and `application/<name>` say
 why an update of Flux or Argo CD did not go in. A scan item with the `type` `custom-resource`
 cannot be investigated. Look at it with `kubectl describe`.
+
+From version 1.8.0 on, `node/<name>` says why a node is not ready or takes no pods. A node has no
+namespace.
 
 ```sh
 kubetective investigate deployment/<name> -n <namespace> --since=30m --format=json
@@ -89,8 +101,8 @@ gaps:
 Without a cluster you can show how it works: `kubetective demo`.
 
 If the user has the MCP server configured (`kubetective mcp`), you can call
-the `investigate`, `scan`, `replay`, `list_incidents`, `read_incident` and
-`action_preview` tools instead of the CLI. All of them are read-only. Since v1.7.0
+the `investigate`, `scan`, `upgrade_check`, `changes`, `replay`, `list_incidents`,
+`read_incident` and `action_preview` tools instead of the CLI. All of them are read-only. Since v1.7.0
 `investigate` returns a short answer. Set `detail` to `full` when you need the other causes,
 the timeline or the points.
 

@@ -275,8 +275,16 @@ func matchesRule(rules []admissionv1.RuleWithOperations, op admissionv1.Operatio
 		return (r.Scope == nil || *r.Scope != admissionv1.ClusterScope) &&
 			(slices.Contains(r.Operations, op) || slices.Contains(r.Operations, admissionv1.OperationAll)) &&
 			(slices.Contains(r.APIGroups, group) || slices.Contains(r.APIGroups, "*")) &&
-			(slices.Contains(r.Resources, resource) || slices.Contains(r.Resources, "*") || slices.Contains(r.Resources, "*/*"))
+			slices.ContainsFunc(r.Resources, func(rule string) bool { return matchesResource(rule, resource) })
 	})
+}
+
+// matchesResource compares like the API server: a rule without a slash is not asked
+// for a subresource, and "pods/*" is asked for pods too.
+func matchesResource(rule, resource string) bool {
+	name, sub := splitSubresource(resource)
+	ruleName, ruleSub := splitSubresource(rule)
+	return (ruleName == "*" || ruleName == name) && (ruleSub == "*" || ruleSub == sub)
 }
 
 // ownPodsMatch needs a pod to look at when there is an objectSelector.

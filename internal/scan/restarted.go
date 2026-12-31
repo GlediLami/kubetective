@@ -119,15 +119,18 @@ func (it *Item) inPast(res *api.InvestigationResult) {
 	it.Cause, it.noLog = text(true, it.Cause), text(false, it.noLog)
 }
 
-// moveBroken makes items of the restarted workloads whose cause is still there.
-func (r *Result) moveBroken() {
+// moveBroken makes items of the restarted workloads whose cause is still there, and
+// returns them.
+func (r *Result) moveBroken() (moved []Item) {
 	still := func(it Item) bool { return it.key == "" }
 	for _, it := range r.Restarted {
 		if still(it) {
-			r.Items = append(r.Items, it)
+			moved = append(moved, it)
 		}
 	}
+	r.Items = append(r.Items, moved...)
 	r.Restarted = slices.DeleteFunc(r.Restarted, still)
+	return moved
 }
 
 func (r *Result) restarted(w io.Writer) {

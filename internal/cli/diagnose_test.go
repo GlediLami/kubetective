@@ -47,7 +47,9 @@ func (w workload) objects() []runtime.Object {
 	if w.status.StartTime == nil {
 		w.status.StartTime = &created
 	}
-	w.spec.NodeName = "node-a"
+	if w.spec.NodeName == "" {
+		w.spec.NodeName = "node-a"
+	}
 	ready := w.status.Phase == corev1.PodRunning && len(w.status.ContainerStatuses) > 0 && w.status.ContainerStatuses[0].Ready
 	addr := []corev1.EndpointAddress{{IP: "10.0.0.1"}}
 	subset := corev1.EndpointSubset{NotReadyAddresses: addr}

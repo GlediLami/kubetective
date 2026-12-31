@@ -306,7 +306,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			e := model.Evidence{ID: fmt.Sprintf("crashloop.%s.killed", res.Name), Claim: "SIGKILL, and Kubernetes did not send it", Weight: weightFault, Strength: 1.0}
 			evs = append(evs, e)
 			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "exit code 137 without OOMKilled, without a memory limit and without a failed probe", Weight: weightFault, Strength: 1.0, Polarity: +1})
-			if v, ok := version[key]; ok && v.Explains("", false) {
+			if k.Why != "" {
+				e := model.Evidence{ID: fmt.Sprintf("crashloop.%s.killnode", res.Name), Claim: "the node says why", Weight: weightFault, Strength: 1.0}
+				evs = append(evs, e)
+				terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: k.Says, Weight: weightFault, Strength: 1.0, Polarity: +1})
+			} else if v, ok := version[key]; ok && v.Explains("", false) {
 				note = v.Note()
 			}
 		}

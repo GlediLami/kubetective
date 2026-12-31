@@ -35,6 +35,7 @@ type Lost struct {
 	analyze.Loss
 	// Reason and Message are those of the kubelet, or empty.
 	Reason, Message string
+	Node            string // that the last one was on, or empty
 }
 
 // LostPods reads that out of events. after is when the current version of the workload
@@ -59,7 +60,7 @@ func LostPods(events []corev1.Event, kind, ns, name string, after, now time.Time
 				slot = e.Source.Host
 			}
 			evicted[slot] = append(evicted[slot], spread(e, after, now)...)
-			if last == nil || eventTime(last).Before(eventTime(e)) {
+			if last == nil || EventTime(last).Before(EventTime(e)) {
 				last = e
 			}
 			continue
@@ -94,17 +95,28 @@ func LostPods(events []corev1.Event, kind, ns, name string, after, now time.Time
 		fails = append(fails, inARow(ago)...)
 	}
 	if l, yes := analyze.KeepsFailing(fails); yes {
-		return &Lost{l, ReasonEvicted, last.Message}
+		return &Lost{l, ReasonEvicted, last.Message, HostOf(last)}
 	}
 	// Without the reason, only the same pod or node counts. Three nodes that are shut
 	// down are three failed pods too.
 	var worst *Lost
-	for _, ago := range bySlot {
+	for slot, ago := range bySlot {
 		if l, yes := analyze.KeepsFailing(inARow(ago)); yes && (worst == nil || l.N > worst.N) {
 			worst = &Lost{Loss: l}
+			if kind == "DaemonSet" {
+				worst.Node = slot
+			}
 		}
 	}
 	return worst
+}
+
+// HostOf is the node whose kubelet wrote the event.
+func HostOf(e *corev1.Event) string {
+	if e.Source.Host != "" {
+		return e.Source.Host
+	}
+	return e.ReportingInstance
 }
 
 // inARow are the failures of one pod of a StatefulSet, or of the pods of a DaemonSet on
@@ -145,7 +157,7 @@ const maxSpread = 1000
 
 // spread turns an event with a count into that many times between the first and the last.
 func spread(e *corev1.Event, after, now time.Time) (ago []time.Duration) {
-	n, last := int(e.Count), eventTime(e)
+	n, last := int(e.Count), EventTime(e)
 	first := e.FirstTimestamp.Time
 	if e.Series != nil {
 		n, last = int(e.Series.Count), e.Series.LastObservedTime.Time

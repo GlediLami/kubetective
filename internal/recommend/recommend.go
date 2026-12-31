@@ -92,7 +92,7 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 		model.CatStorage: {
 			Action: "raise the volume or ephemeral-storage limit, or make the application write less",
 			Risk:   model.RiskLow,
-			Reason: "every replacement pod fills the same limit and is evicted again",
+			Reason: "a new pod fills the same space again",
 		},
 		model.CatCPU: {
 			Action: "raise or remove the CPU limit, then check the probe timeout",
@@ -105,7 +105,7 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Reason: "the failure starts in the dependency - restarting or rolling back this workload does not help",
 		},
 		model.CatCreateBlocked: {
-			Action: "fix what refuses the pods (quota, policy, webhook or service account), named in the cause",
+			Action: "fix what refuses the pods (quota, LimitRange, policy, webhook or service account), named in the cause",
 			Risk:   model.RiskLow,
 			Reason: "the API server rejects the pods - the controller creates them on its own once it is allowed to",
 		},
@@ -113,6 +113,11 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 			Action: "check the node: machine, kubelet and network, then bring it back or remove it from the cluster",
 			Risk:   model.RiskHigh,
 			Reason: "the node stopped reporting - restarting or rolling back the workload does not help",
+		},
+		model.CatNodeUnusable: {
+			Action: "look at what the cause names on this node, then make it usable again or replace it",
+			Risk:   model.RiskMedium,
+			Reason: "the node takes no new pods, or lets them fail - the workloads on it cannot change that",
 		},
 		model.CatLoadBalancer: {
 			Action: "check the load balancer controller and its events, or install one (MetalLB on bare metal)",
@@ -218,6 +223,10 @@ func ForTop(h *model.Hypothesis, target model.ResourceRef) []model.Recommendatio
 	r, ok := table[h.Category]
 	if p, paused := onPurpose(h); paused {
 		r, ok = p, true
+	}
+	if h.Category == model.CatDrain && overlapRE.MatchString(h.Claim) {
+		r = rule{Action: "keep one of the PodDisruptionBudgets for these pods. Delete the others, or change their selectors",
+			Risk: model.RiskLow, Reason: "Kubernetes evicts no pod that has more than one budget - more replicas do not help"}
 	}
 	if h.Action != "" { // a custom rule brings its own
 		r, ok = rule{Action: h.Action, Risk: model.RiskMedium, Reason: "from your rule for this cause"}, true

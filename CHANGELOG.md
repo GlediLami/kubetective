@@ -6,6 +6,96 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-31
+
+### Action needed
+
+- **Apply `deploy/rbac.yaml` again.** The read role has new rights. Without them a report names what it could
+  not read. They are:
+  - `get` on `leases` in `coordination.k8s.io`, `list` on `volumeattachments` and `get` on `csinodes`, for
+    `investigate node/NAME`
+  - `get` on `storageclasses`, to say whether a full claim can grow, and whether a new one waits for the scheduler
+  - `list` on `persistentvolumes`, for `upgrade-check`
+  - `list` on `resourcequotas`, for `changes`. This one is in `deploy/rbac-namespace.yaml` too
+- `upgrade-check` can also read which old API versions are still used. That needs `get` on the path `/metrics`.
+  The rule is a comment in `deploy/rbac.yaml`, so it is off until you want it.
+- **Alerts:** a notification of Alertmanager or Grafana gets one answer for all of its alerts. If a script reads
+  the JSON of `kubetective alert`, look at the new field `alert_group`. The rest is still about the first target.
+- `serve` logs its warnings to stderr without a setting.
+
+### Added
+
+- **Nodes:** `kubetective investigate node/worker-1` says why a node is not ready or takes no pods. Examples are a
+  silent kubelet, a cordon, a taint, a GPU that is gone, no room, and a volume that does not detach.
+- **Before an upgrade:** `kubetective upgrade-check` lists what stops a drain and what gets lost. It looks at
+  budgets, webhooks, volumes, single pods and the room on other nodes. It drains nothing. `--exit-code` is for pipelines.
+- **What changed:** `kubetective changes` lists new versions, rollbacks, syncs, scaling, nodes, webhooks and policies
+  in a time window. It says what it cannot see. It blames nothing.
+- **What they have in common:** when many workloads are broken, `scan` names what they share. That can be a node, a
+  zone, a node pool, a storage class, a service, a registry, a provisioner of volumes or a deploy. It gives the
+  numbers of the healthy pods too.
+- **Many alerts, one answer:** the answer names the common cause, the alerts that it explains, and the ones that it
+  does not explain. For 15 minutes after that, an alert with the same cause gets a short answer.
+- **The disk that is full:** the report says which one it is. It can be a claim, a volume in memory, the disk of the
+  node, a quota, or no disk at all. It says whether the claim can grow.
+- Alerts about a node lead to the node, also those of the node exporter.
+- **Two budgets for one pod:** `scan` and `investigate` say that they stop the drain of a cordoned node, and name
+  them. Kubernetes evicts no such pod, even when both budgets have room.
+- The console has pages for the upgrade check and for the changes. The API has `/v1/upgrade-check` and
+  `/v1/changes`. MCP has the tools `upgrade_check` and `changes`.
+- **One cause for pods that no scheduler looked at:** `scan` and an answer to many alerts name the scheduler once,
+  and not each pod.
+- A process that SIGKILL ended has a reason when its node has one: it ran out of memory, was short of memory, or
+  restarted at that moment.
+- A scan names a node that ended pods and is still not ready or under pressure, also when the workloads run
+  elsewhere by now.
+- A pod that filled its node, or that crossed its own limit, keeps its own cause on a node under pressure. A pod
+  that was only evicted goes with the node.
+- When a dead node is the cause, a note says that the workload also keeps failing by its own limit.
+
+### Changed
+
+- The next step for a workload on a bad node is `kubetective investigate node/NAME`, and no longer
+  `kubectl describe node`.
+- When many workloads share a problem, each of them has the answer and the next step of the group.
+- An eviction because of a storage limit names the LimitRange that set the limit.
+- Pods that a LimitRange refuses have its numbers in the cause and in the next step, also in a scan.
+
+### Fixed
+
+- `serve` looked only at the first alert of a notification. Now it looks at every target, at most ten for one answer.
+- A second alert on the same target was ignored for ten minutes. Now it is looked at when it is another alert, when
+  its severity went up, or when it was resolved in between.
+- An alert about a machine led to the pod of the exporter that reported it.
+- A workload that is ready elsewhere got the status `NODEPRESSURE` or `EVICTED` when its old pod had ended with exit
+  code 0 at the eviction.
+- A workload whose pods are evicted again and again was healthy in `scan` when its program ends with exit code 0
+  at each eviction.
+- The status could be `NODEPRESSURE` while the cause was a limit of the pod. Now both are about the same problem.
+- **Blocked drains that nobody saw:** a scan was silent when it could not read the pods behind a disruption
+  budget. Now it names them as not checked. It also finds a blocked drain in a namespace with more than 1000 pods,
+  and `investigate` finds one in a cluster with more than 2000 nodes.
+- A disruption budget that was just made or changed was reported as blocking a drain, before Kubernetes had
+  counted its pods. For 2 minutes it is now too early to say.
+- The next step for a blocked drain was one more pod for every budget. That does not help when the budget lets no
+  pod go, cannot count its pods, or is not counted at all. Now each of these has its own step.
+- After about ten similar events Kubernetes puts words before their message. Rules that read how a message begins
+  missed those.
+- A workload that runs again elsewhere was still blamed on the node that had ended its old pod. Now `investigate`
+  finds no fault, and a note names the old pods and the node.
+- In the first minute after a node died, a scan said that its pods "began to start" and that it was too early to
+  say. Now they are a problem at once.
+- "Two causes are close" could name the same thing twice, for two drains of one node. Now it names the budgets.
+- `investigate` took 20 seconds and more for a workload with 80 failed pods, such as evicted ones. It asked the API
+  server about each pod again. Now it reads what the pods share once, and only the newest 3 failed pods and the
+  oldest one in full.
+- Alerts that waited when `serve` stopped were lost without a word. Now it answers them first, for up to 25 seconds,
+  and logs the rest. The log also says when it is not known whether an answer was posted.
+- A workload that was scaled to 0 or deleted, or a Job that was suspended, was still reported because of its old
+  failed pods. For a workload at 0, the report even said that the next pod can fail. Now `scan` is quiet about it, and
+  `investigate` says that it is scaled to 0 or suspended.
+- Ages under one minute read "0 minutes". Now they read "less than a minute".
+
 ## [1.7.1] - 2026-12-30
 
 ### Fixed

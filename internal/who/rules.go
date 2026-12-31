@@ -56,7 +56,8 @@ var rules = map[model.HypothesisCategory]rule{
 	model.CatRouting:       {side: model.SideWorkload, why: "The backend of a route belongs to the application. The class and the controller do not.", decide: routing},
 
 	// What the cluster itself has to provide.
-	model.CatNodeDown:     {side: model.SidePlatform, why: "The node does not answer.", control: true},
+	model.CatNodeDown:     {side: model.SidePlatform, why: "The node does not answer.", control: true, decide: nodeDown},
+	model.CatNodeUnusable: {side: model.SidePlatform, why: "The state of a node belongs to whoever runs the cluster.", decide: nodeUnusable},
 	model.CatNetwork:      {side: model.SidePlatform, why: "The node cannot give the pod a network.", decide: network},
 	model.CatDNS:          {side: model.SidePlatform, why: "The cluster DNS has no ready pods.", decide: dns},
 	model.CatLoadBalancer: {side: model.SidePlatform, why: "The load balancer controller reports an error.", control: true, decide: loadBalancer},
@@ -126,6 +127,9 @@ func FaultOf(res *api.InvestigationResult, h *model.Hypothesis) (analyze.SpecFau
 func crash(v *view) answer {
 	if a, ok := ofTheSpec(v); ok {
 		return a
+	}
+	if k := analyze.KilledFromOutside(v.res.Observations)[v.at.String()]; v.has("killed") && k.Why != "" {
+		return platform("%s.", k.Why)
 	}
 	if v.has("killed") {
 		return unclear("Something outside of the container most likely kills the process. The node shows what, and the API does not.")
@@ -402,10 +406,38 @@ func node(v *view) answer {
 }
 
 func storage(v *view) answer {
+	if strings.HasPrefix(v.h.ID, "diskfull.") {
+		return diskFull(v)
+	}
 	if !v.has("limit") {
 		return unclear("The kubelet evicted the pod, and the reason was not recorded.")
 	}
 	return workload("The pod wrote more than its own storage limit allows.")
+}
+
+// diskFull names a side only when the pod itself sets the size.
+func diskFull(v *view) answer {
+	switch {
+	case strings.Contains(v.labels["memorydir"], "no sizeLimit"):
+		return unclear("The volume has no size of its own. The memory limit of the pod or the memory of the node bounds it.")
+	case v.has("memorydir"):
+		return workload("The pod sets the sizeLimit of this volume, and the volume is full.")
+	case v.has("shm"):
+		return workload("The pod mounts nothing at /dev/shm, so it has the default size.")
+	case v.has("fixedsize"):
+		return unclear("The owner can free space. Only whoever runs the storage can let the claim grow.")
+	case v.has("claim"):
+		return unclear("The claim can be too small, or the application can keep more than it should.")
+	case v.has("dbquota"):
+		return unclear("The database can need compaction, or its limit can be too low. Who runs it was not recorded.")
+	case v.has("watches"):
+		return unclear("Any pod on the node can use up the watches, and the node sets the limit.")
+	case v.has("elsewhere"):
+		return unclear("The database server is somewhere else. Who runs it was not recorded.")
+	case v.has("nodedir"), v.has("rootfs"), v.has("node"):
+		return unclear("This pod or any other one on the node can have filled the disk.")
+	}
+	return unclear("The log does not say which volume is full.")
 }
 
 var serviceRE = regexp.MustCompile(`service (\S+?)[,.]? (?:has no ready endpoints|does not exist|, which)`)
@@ -540,14 +572,27 @@ func createBlocked(v *view) answer {
 		return setup("%s. Whoever runs the webhook has to repair it.", sentenceStart(why))
 	case strings.HasPrefix(why, "the quota"), strings.HasPrefix(why, "the admission "), strings.HasPrefix(why, "the pod "):
 		why, _, _ = strings.Cut(why, " (")
+		if strings.HasPrefix(why, "the pod is outside") {
+			why, _, _ = strings.Cut(why, ": ")
+		}
 		return setup("%s. The rule has to change, or the pod has to fit it.", sentenceStart(why))
 	}
 	return unclear("The API server refuses the pods with a message that no rule knows.")
 }
 
 func drain(v *view) answer {
+	if v.has("several") && strings.HasPrefix(v.at.Namespace, "kube-") {
+		return unclear("The budgets are in a namespace of Kubernetes. The platform or an add-on can own them.")
+	} else if v.has("several") {
+		return workload("The budgets belong to the workload, and only one of them may select its pods.")
+	}
 	if v.has("unhealthy") {
 		return unclear("The budget has no room because some of its pods are not healthy. Look at those pods first.")
+	}
+	if strings.Contains(v.h.Claim, "another budget selects") {
+		return workload("The budgets belong to the workload, and only one of them may select its pods.")
+	} else if strings.Contains(v.h.Claim, "has not counted its pods") || strings.Contains(v.h.Claim, "still counts pods") {
+		return platform("The disruption controller of kube-controller-manager does not count the pods of PodDisruptionBudget %s.", v.at.Name)
 	}
 	return setup("The PodDisruptionBudget %s allows no eviction, so the drain cannot finish.", v.at.Name)
 }
@@ -726,6 +771,35 @@ func (v *view) schedulerSays() string {
 		}
 	}
 	return out
+}
+
+func nodeDown(v *view) answer {
+	if strings.Contains(v.labels["condition"], "Ready=False") {
+		return platform("The kubelet itself says that its node is not ready.")
+	}
+	return platform("")
+}
+
+// nodeUnusable gives the node to the platform only for what the owner of a pod
+// cannot cause.
+func nodeUnusable(v *view) answer {
+	kind, _, _ := strings.Cut(v.h.ID, ".")
+	switch kind {
+	case "nodecordon":
+		return platform("Only an account that may change nodes can cordon one. Kubernetes does not record the reason.")
+	case "nodetaint":
+		return platform("The taint is about the node itself and not about one workload.")
+	case "nodedevice":
+		if v.has("gone") {
+			return platform("The node says which devices it has, and no pod can change that.")
+		}
+		return platform("The device, its driver and its plugin belong to the node.")
+	case "nodeversion":
+		return platform("Whoever updates the cluster sets both versions.")
+	case "nodefull":
+		return unclear("The node has no fault. The cluster can be too small, or its pods can ask for too much.")
+	}
+	return unclear("Several pods fail only there. What is different on this node was not recorded.")
 }
 
 func terminating(v *view) answer {

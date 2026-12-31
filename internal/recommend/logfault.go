@@ -14,6 +14,9 @@ import (
 func logFault(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef, owner string) string {
 	labels := labelsOf(h)
 	if k, ok := analyze.KilledFromOutside(res.Observations)[at.String()]; ok && labels["killed"] != "" {
+		if k.Why != "" && safeRE.MatchString(k.Node) {
+			return "look at the node: kubetective investigate node/" + k.Node
+		}
 		node := "the node"
 		see := ""
 		if safeRE.MatchString(k.Node) {

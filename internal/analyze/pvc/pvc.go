@@ -85,6 +85,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 
 	for _, key := range order {
 		c := claims[key]
+		if p, _ := analyze.ProvisionerOf(c.state); c.state.Payload["waits_for_scheduler"] == true && p.Problem == "" {
+			continue // the pod comes first, and no scheduler has looked at it
+		}
 		res := c.state.Resource
 		phase, _ := c.state.Payload["phase"].(string)
 		msg := ""

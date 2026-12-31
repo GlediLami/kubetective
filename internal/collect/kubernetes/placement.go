@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/klog/v2"
 
@@ -34,6 +36,7 @@ const (
 type nodeList struct {
 	items []corev1.Node
 	ok    bool
+	many  bool // too many to list
 }
 
 // allNodes lists the nodes once per collection. ok is false when they cannot be
@@ -49,9 +52,22 @@ func (c *run) allNodes(ctx context.Context) ([]corev1.Node, bool) {
 			l.items, l.ok = slices.Clone(list.Items), true // the list can be shared
 			sort.Slice(l.items, func(i, j int) bool { return l.items[i].Name < l.items[j].Name })
 		}
+		l.many = err == nil && list.Continue != ""
 		c.nodes = l
 	}
 	return c.nodes.items, c.nodes.ok
+}
+
+// AllNodes lists the nodes for a scan, which shares the answer with its
+// investigations. ok is false when they cannot be listed or are too many.
+func AllNodes(ctx context.Context, client kubernetes.Interface) ([]corev1.Node, bool) {
+	list, err := collect.List(ctx, "nodes", func() (*corev1.NodeList, error) {
+		return client.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: nodeCap})
+	})
+	if err != nil || list.Continue != "" {
+		return nil, false
+	}
+	return list.Items, true
 }
 
 // placementObservation compares a pod that has no node with every node. A
@@ -391,28 +407,45 @@ func tolerates(pod *corev1.Pod, t *corev1.Taint) bool {
 	return false
 }
 
-// budgetObservations reports a PodDisruptionBudget that keeps the pod on a node
+// budgetObservations reports the PodDisruptionBudgets that keep the pod on a node
 // that was cordoned, so a drain of that node cannot finish. A budget without
 // room is normal for one replica, and only matters then.
 func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.Observation {
 	if pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil {
 		return nil
 	}
-	budgets, ok := c.budgets[pod.Namespace]
+	l, ok := c.budgets[pod.Namespace]
 	if !ok {
-		if list, err := collect.List(ctx, "poddisruptionbudgets/"+pod.Namespace, func() (*policyv1.PodDisruptionBudgetList, error) {
+		list, err := collect.List(ctx, "poddisruptionbudgets/"+pod.Namespace, func() (*policyv1.PodDisruptionBudgetList, error) {
 			return c.client.PolicyV1().PodDisruptionBudgets(pod.Namespace).List(ctx, metav1.ListOptions{})
-		}); err == nil {
-			budgets = list.Items
-		} else if c.cordoned(ctx, pod.Spec.NodeName) { // a budget matters for nothing else
-			c.unread(err, "poddisruptionbudgets", pod.Namespace)
+		})
+		if l.err = err; err == nil {
+			l.items = list.Items
 		}
-		c.budgets[pod.Namespace] = budgets
+		c.budgets[pod.Namespace] = l
+	}
+	if !c.cordoned(ctx, pod.Spec.NodeName) {
+		return nil // a budget matters for nothing else
+	}
+	c.unread(l.err, "poddisruptionbudgets", pod.Namespace)
+	ref := model.SourceRef{System: "k8s", Query: "list poddisruptionbudgets"}
+	selecting := Selecting(l.items, pod)
+	full, several := HoldBack(selecting, pod)
+	if several {
+		return []model.Observation{collect.NewObservation("pdb.overlap", ref, time.Time{}, WorkloadOf(pod), map[string]any{
+			"node": pod.Spec.NodeName, "pod": pod.Name, "budgets": BudgetNames(selecting)}, 1.0)}
 	}
 	var out []model.Observation
-	for i := range budgets {
-		b := &budgets[i]
-		if !BudgetFull(b) || !guards(b, pod) || !c.cordoned(ctx, pod.Spec.NodeName) {
+	for _, b := range full {
+		var its []*corev1.Pod
+		shared := false
+		if pods, err := c.listPods(ctx, pod.Namespace); err == nil && c.pods[pod.Namespace].next == "" {
+			its, shared = selectedBy(b, l.items, pods)
+		}
+		count := CountBudget(b, its, shared, c.now)
+		if count.Young {
+			out = append(out, collect.NewObservation("pdb.uncounted", ref, count.Since, model.ResourceRef{Kind: "pdb", Namespace: b.Namespace, Name: b.Name},
+				map[string]any{"node": pod.Spec.NodeName, "pod": pod.Name, "age_seconds": secondsSince(count.Since, c.now), "state": count.State}, 1.0))
 			continue
 		}
 		rule := ""
@@ -421,39 +454,194 @@ func (c *run) budgetObservations(ctx context.Context, pod *corev1.Pod) []model.O
 		} else if v := b.Spec.MaxUnavailable; v != nil {
 			rule = "maxUnavailable " + v.String()
 		}
-		out = append(out, collect.NewObservation("pdb.blocking", model.SourceRef{System: "k8s", Query: "list poddisruptionbudgets"}, b.CreationTimestamp.Time,
+		out = append(out, collect.NewObservation("pdb.blocking", ref, b.CreationTimestamp.Time,
 			model.ResourceRef{Kind: "pdb", Namespace: b.Namespace, Name: b.Name}, map[string]any{
 				"node": pod.Spec.NodeName, "pod": pod.Name, "rule": rule,
-				"healthy": b.Status.CurrentHealthy, "desired_healthy": b.Status.DesiredHealthy, "expected": b.Status.ExpectedPods,
+				"healthy": count.Healthy, "desired_healthy": b.Status.DesiredHealthy, "expected": b.Status.ExpectedPods,
+				"state": count.State, "message": count.Message,
 			}, 1.0))
 	}
 	return out
 }
 
-// BudgetFull reports a budget that allows no eviction right now.
+// BudgetFull reports a budget that allows no eviction right now. It is worth a word
+// only when it guards a pod: a budget without pods allows none either.
 func BudgetFull(b *policyv1.PodDisruptionBudget) bool {
-	return b.Status.DisruptionsAllowed == 0 && b.Status.ExpectedPods > 0 && b.Status.ObservedGeneration >= b.Generation
+	return b.Status.DisruptionsAllowed <= 0 || b.Status.ObservedGeneration < b.Generation
 }
 
-// guards reports whether a budget without room keeps a drain from evicting a pod.
-func guards(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
-	if pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != "" {
-		return false // the eviction API ignores the budget for these
+// budgetGrace is far more than the disruption controller needs to count.
+const budgetGrace = 2 * time.Minute
+
+// BudgetYoung reports a budget that was made or changed at a moment that is not long
+// ago, and whose status is still the one from before. It allows no eviction yet, and
+// that says nothing about the next one.
+func BudgetYoung(b *policyv1.PodDisruptionBudget, now time.Time) (at time.Time, young bool) {
+	if b.Status.ObservedGeneration >= b.Generation {
+		return at, false
 	}
-	for _, o := range pod.OwnerReferences {
-		if o.Kind == "DaemonSet" || o.Kind == "Node" {
-			return false // a drain leaves them where they are
+	if _, at = lastSetBy(b.ManagedFields, "f:spec"); at.IsZero() {
+		at = b.CreationTimestamp.Time
+	}
+	return at, now.Sub(at) < budgetGrace
+}
+
+// Why a budget that guards a pod has no room.
+const (
+	BudgetCannotCount  = "cannot-count"  // the controller gave up, its message says why
+	BudgetNotYet       = "not-yet"       // the controller has not counted the pods yet
+	BudgetNoController = "no-controller" // it counts replicas, and its pods have no controller
+	BudgetNever        = "never"         // it needs all of its pods
+	BudgetBroken       = "broken"        // pods that are not healthy use it up
+	BudgetUsed         = "used"          // evictions that go on use it up
+	BudgetBehind       = "behind"        // its pods are ready, and the status does not know it
+	BudgetShared       = "shared"        // the same, because another budget has some of its pods too
+)
+
+// BudgetState returns the reason, and the message of the controller if there is one.
+func BudgetState(b *policyv1.PodDisruptionBudget) (state, message string) {
+	s, byScale := b.Status, b.Spec.MinAvailable == nil || b.Spec.MinAvailable.Type == intstr.String
+	for _, cond := range s.Conditions {
+		if cond.Type == policyv1.DisruptionAllowedCondition && cond.Reason == policyv1.SyncFailedReason && cond.Status == metav1.ConditionFalse {
+			return BudgetCannotCount, cond.Message
 		}
 	}
-	for _, cond := range pod.Status.Conditions {
-		if cond.Type == corev1.PodReady && cond.Status != corev1.ConditionTrue {
-			policy := b.Spec.UnhealthyPodEvictionPolicy
-			if policy != nil && *policy == policyv1.AlwaysAllow || b.Status.CurrentHealthy >= b.Status.DesiredHealthy {
-				return false
+	switch {
+	case s.ObservedGeneration < b.Generation, s.ExpectedPods <= 0 && !byScale:
+		return BudgetNotYet, ""
+	case s.ExpectedPods <= 0:
+		return BudgetNoController, ""
+	case s.DesiredHealthy >= s.ExpectedPods:
+		return BudgetNever, ""
+	case s.CurrentHealthy < s.ExpectedPods:
+		return BudgetBroken, ""
+	}
+	return BudgetUsed, ""
+}
+
+// BudgetCount is why a budget has no room, after its status was held against its pods.
+type BudgetCount struct {
+	State, Message string
+	Healthy        int32     // of the pods as they are now
+	Since          time.Time // when the status fell behind
+	Young          bool      // that is not long ago, so nobody is to blame yet
+}
+
+// CountBudget does not trust a status that its own pods contradict. pods are the ones
+// that the budget selects, or none when they were not read. shared says that another
+// budget selects some of them too: Kubernetes updates only one budget of a pod.
+func CountBudget(b *policyv1.PodDisruptionBudget, pods []*corev1.Pod, shared bool, now time.Time) BudgetCount {
+	c := BudgetCount{Healthy: b.Status.CurrentHealthy}
+	c.State, c.Message = BudgetState(b)
+	c.Since, c.Young = BudgetYoung(b, now)
+	if len(pods) == 0 || c.Young || c.State != BudgetBroken && c.State != BudgetNotYet || b.Status.ObservedGeneration < b.Generation {
+		return c
+	}
+	var made, ready time.Time // the newest of each
+	c.Healthy = 0
+	for _, p := range pods {
+		if p.CreationTimestamp.After(made) {
+			made = p.CreationTimestamp.Time
+		}
+		if at, ok := countsAsHealthy(b, p, now); ok {
+			c.Healthy++
+			if at.After(ready) {
+				ready = at
 			}
 		}
 	}
-	return budgetSelects(b, pod)
+	switch {
+	case c.State == BudgetNotYet:
+		c.Since = made
+	case c.Healthy <= b.Status.DesiredHealthy:
+		return c
+	case shared:
+		c.State = BudgetShared
+		return c
+	default:
+		c.State, c.Since = BudgetBehind, ready
+	}
+	c.Young = now.Sub(c.Since) < budgetGrace
+	return c
+}
+
+// disruptedFor is how long Kubernetes leaves a pod out after its eviction was allowed.
+const disruptedFor = 2 * time.Minute
+
+// countsAsHealthy follows countHealthyPods of the disruption controller.
+func countsAsHealthy(b *policyv1.PodDisruptionBudget, p *corev1.Pod, now time.Time) (since time.Time, ok bool) {
+	if at, evicted := b.Status.DisruptedPods[p.Name]; p.DeletionTimestamp != nil || evicted && now.Sub(at.Time) < disruptedFor {
+		return since, false
+	}
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
+			return c.LastTransitionTime.Time, true
+		}
+	}
+	return since, false
+}
+
+// selectedBy are the pods of a budget, and whether another budget has one of them too.
+func selectedBy(b *policyv1.PodDisruptionBudget, budgets []policyv1.PodDisruptionBudget, pods []corev1.Pod) (out []*corev1.Pod, shared bool) {
+	for i := range pods {
+		if !ended(&pods[i]) && budgetSelects(b, &pods[i]) {
+			out = append(out, &pods[i])
+			shared = shared || len(Selecting(budgets, &pods[i])) > 1
+		}
+	}
+	return out, shared
+}
+
+// HoldBack says which of the budgets that select a pod keep a drain from evicting it.
+// With several nothing else counts: the API refuses such a pod before it looks at the
+// numbers. It follows the eviction API (pkg/registry/core/pod/storage/eviction.go).
+func HoldBack(selecting []*policyv1.PodDisruptionBudget, pod *corev1.Pod) (full []*policyv1.PodDisruptionBudget, several bool) {
+	if !AsksBudgets(pod) {
+		return nil, false
+	}
+	for _, b := range selecting {
+		if BudgetFull(b) && !GoesUnready(b, pod) {
+			full = append(full, b)
+		}
+	}
+	return full, len(selecting) > 1
+}
+
+// Selecting are the budgets of the namespace of a pod that select it.
+func Selecting(budgets []policyv1.PodDisruptionBudget, pod *corev1.Pod) (out []*policyv1.PodDisruptionBudget) {
+	for i := range budgets {
+		if budgetSelects(&budgets[i], pod) {
+			out = append(out, &budgets[i])
+		}
+	}
+	return out
+}
+
+// BudgetNames are sorted, so that every pod of a workload gives the same text.
+func BudgetNames(budgets []*policyv1.PodDisruptionBudget) (out []string) {
+	for _, b := range budgets {
+		out = append(out, b.Name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// AsksBudgets reports whether a drain evicts the pod and the API looks at its budgets.
+func AsksBudgets(pod *corev1.Pod) bool {
+	if pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil || ended(pod) || pod.Status.Phase == corev1.PodPending {
+		return false
+	}
+	return !slices.ContainsFunc(pod.OwnerReferences, func(o metav1.OwnerReference) bool { return o.Kind == "DaemonSet" || o.Kind == "Node" })
+}
+
+// GoesUnready reports a pod that is not ready and that the budget lets go without
+// counting it. With 0 healthy pods needed it does not, unless its policy says so.
+func GoesUnready(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
+	if podReady(pod) {
+		return false
+	}
+	policy := b.Spec.UnhealthyPodEvictionPolicy
+	return policy != nil && *policy == policyv1.AlwaysAllow || b.Status.CurrentHealthy >= b.Status.DesiredHealthy && b.Status.DesiredHealthy > 0
 }
 
 func budgetSelects(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
@@ -462,38 +650,111 @@ func budgetSelects(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
 }
 
 func (c *run) cordoned(ctx context.Context, name string) bool {
+	if set, known := c.cordons[name]; known {
+		return set
+	}
 	nodes, _ := c.allNodes(ctx)
 	for i := range nodes {
 		if nodes[i].Name == name {
 			return nodes[i].Spec.Unschedulable
 		}
 	}
-	return false
+	if !c.nodes.many {
+		return false
+	}
+	n, err := c.client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
+	c.unread(err, "nodes", "")
+	c.cordons[name] = err == nil && n.Spec.Unschedulable
+	return c.cordons[name]
 }
 
-// DrainBlocked returns one pod per budget that has no room and guards a pod on a
-// cordoned node. ok is false when the nodes cannot be read.
-func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []*policyv1.PodDisruptionBudget) (out []*corev1.Pod, ok bool) {
-	if len(budgets) == 0 {
-		return nil, true
+// Drain is a pod that a cordoned node cannot get rid of now.
+type Drain struct {
+	Pod    *corev1.Pod
+	Budget string    // the only one, or "" when the pod has several
+	Young  time.Time // set when it is too early to say, because the budget changed then
+	Ready  bool      // it was not the budget that changed then, its pods became ready
+}
+
+// DrainBlocked returns a pod on a cordoned node for each budget that holds one there
+// because it has no room, and for each workload whose pods have several budgets.
+// missed names what could not be read, so that nobody takes an empty answer for a free
+// way.
+func DrainBlocked(ctx context.Context, client kubernetes.Interface, budgets []policyv1.PodDisruptionBudget, now time.Time) (out []Drain, missed []string) {
+	in := map[string][]policyv1.PodDisruptionBudget{}
+	for _, b := range budgets {
+		in[b.Namespace] = append(in[b.Namespace], b)
+	}
+	maps.DeleteFunc(in, func(_ string, l []policyv1.PodDisruptionBudget) bool { return len(l) == 1 && !BudgetFull(&l[0]) })
+	if len(in) == 0 {
+		return nil, nil
 	}
 	c := New(client).newRun(time.Time{})
 	nodes, ok := c.allNodes(ctx)
-	any := false
-	for i := range nodes {
-		any = any || nodes[i].Spec.Unschedulable
+	if !ok {
+		return nil, []string{"nodes"}
 	}
-	if !any {
-		return nil, ok
+	if !slices.ContainsFunc(nodes, func(n corev1.Node) bool { return n.Spec.Unschedulable }) {
+		return nil, nil
 	}
-	for _, b := range budgets {
-		pods, _ := c.podsInNamespace(ctx, b.Namespace)
+	for _, ns := range slices.Sorted(maps.Keys(in)) {
+		pods, err := c.allPods(ctx, ns)
+		if err != nil {
+			missed = append(missed, "pods in "+ns)
+		}
+		whole := pods
+		if err != nil {
+			whole = nil
+		}
+		seen := map[model.ResourceRef]bool{}
 		for i := range pods {
-			if p := &pods[i]; guards(b, p) && c.cordoned(ctx, p.Spec.NodeName) {
-				out = append(out, p)
-				break
+			p := &pods[i]
+			if !c.cordoned(ctx, p.Spec.NodeName) {
+				continue
+			}
+			for _, d := range drains(in[ns], p, whole, now) {
+				by := model.ResourceRef{Kind: "pdb", Name: d.Budget}
+				if d.Budget == "" {
+					by = WorkloadOf(p)
+				}
+				if !seen[by] {
+					seen[by] = true
+					out = append(out, d)
+				}
 			}
 		}
 	}
-	return out, ok
+	return out, missed
+}
+
+// drains needs all pods of the namespace to check the numbers of a budget.
+func drains(budgets []policyv1.PodDisruptionBudget, pod *corev1.Pod, pods []corev1.Pod, now time.Time) (out []Drain) {
+	full, several := HoldBack(Selecting(budgets, pod), pod)
+	if several {
+		return []Drain{{Pod: pod}}
+	}
+	for _, b := range full {
+		d := Drain{Pod: pod, Budget: b.Name}
+		its, shared := selectedBy(b, budgets, pods)
+		if n := CountBudget(b, its, shared, now); n.Young {
+			d.Young, d.Ready = n.Since, n.State == BudgetBehind
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// allPods is listPods without its limit.
+func (c *run) allPods(ctx context.Context, ns string) ([]corev1.Pod, error) {
+	pods, err := c.listPods(ctx, ns)
+	l := c.pods[ns]
+	for err == nil && l.next != "" {
+		var more *corev1.PodList
+		if more, err = c.client.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{Limit: podListCap, Continue: l.next}); err == nil {
+			l.items, l.next = append(l.items, more.Items...), more.Continue
+			c.pods[ns] = l
+			pods = l.items
+		}
+	}
+	return pods, err
 }

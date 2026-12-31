@@ -95,6 +95,9 @@ type InvestigationResult struct {
 	Who *model.Who `json:"who,omitempty"`
 	// Alert is set when an alert asked for the investigation.
 	Alert *model.FiringAlert `json:"alert,omitempty"`
+	// AlertGroup is set when the notification had alerts about several targets.
+	// The rest of the result is about the first of them.
+	AlertGroup *model.AlertGroup `json:"alert_group,omitempty"`
 	// Dependents is the blast radius: workloads that call the target.
 	Dependents []model.Dependent `json:"dependents,omitempty"`
 	// SeenBefore lists earlier incidents with the same cause, newest first.

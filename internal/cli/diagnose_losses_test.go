@@ -41,7 +41,7 @@ func TestAWorkloadThatIsEvictedByItsNodeAgainAndAgain(t *testing.T) {
 		"mostly its own":      {append(evictedAt(ownLimit, time.Minute, 2*time.Minute), evictedAt(nodeLow, 3*time.Minute)...), model.CatStorage, model.SideWorkload, []string{"Storage limit exceeded", "3 pods"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			res := diagnose(t, fake.NewSimpleClientset(loses(1, c.pods...)...), "deployment", "own")
+			res := diagnoseMany(t, loses(1, c.pods...), "deployment")
 			top := topHypothesis(res)
 			for _, w := range c.want {
 				if top == nil || top.Category != c.cat || !strings.Contains(top.Claim, w) {
@@ -93,7 +93,7 @@ func TestReplicasThatAreEvictedTogether(t *testing.T) {
 		"a wave every hour, five hours": {waves(nodeLow, 3, hourly...), model.SevWarning},
 	} {
 		t.Run(name, func(t *testing.T) {
-			res := diagnose(t, fake.NewSimpleClientset(loses(1, c.pods...)...), "deployment", "own")
+			res := diagnoseMany(t, loses(1, c.pods...), "deployment")
 			r, text := scanText(t, loses(1, c.pods...))
 			if res.Incident.Severity != c.want {
 				t.Errorf("%+v", res.Incident)
@@ -111,7 +111,7 @@ func TestReplicasThatAreEvictedTogether(t *testing.T) {
 
 func TestAWorkloadThatLosesAPodNowAndThen(t *testing.T) {
 	pods := evictedAt(ownLimit, every(16*time.Minute, 2*time.Minute, 90)...)
-	res := diagnose(t, fake.NewSimpleClientset(loses(1, pods...)...), "deployment", "own")
+	res := diagnoseMany(t, loses(1, pods...), "deployment")
 	wantTop(t, res, model.CatStorage, "90 pods of deployment/prod/own failed like this in the last 23 hours")
 	if res.Incident.Severity != model.SevWarning {
 		t.Errorf("severity %s", res.Incident.Severity)

@@ -36,6 +36,12 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	var findings []model.Finding
 	var hypotheses []model.Hypothesis
 	var evidence []model.Evidence
+	neverRan := map[string]bool{}
+	for _, o := range in.Observations {
+		if o.Kind == "container.waiting" && analyze.NeverRan(fmt.Sprint(o.Payload["reason"])) {
+			neverRan[o.Resource.String()] = true
+		}
+	}
 	done := map[string]bool{}
 	calls := analyze.UnansweredProbeCalls(in.Observations)
 	ports := analyze.WrongPorts(in.Observations)
@@ -103,6 +109,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		}
 		if d.RootService != "" {
 			c.For("root", fmt.Sprintf("%s in turn waits for service %s, which is also down", d.Service, d.RootService), score.WeightContextual)
+		}
+		if d.ViaKind != "init" && neverRan[key] {
+			c.Against("neverran", "the container never started, so it did not call the service", score.WeightCorroborating)
 		}
 		if oom[key] {
 			c.Against("oom", "OOMKilled present (this pod has a problem of its own)", score.WeightCorroborating)

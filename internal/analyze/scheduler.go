@@ -49,15 +49,36 @@ func UnseenPod(obs []model.Observation, pod model.ResourceRef) (Unseen, bool) {
 // Claim says it in words.
 func (u Unseen) Claim() string {
 	s := fmt.Sprintf("No scheduler has looked at the pod. It asks for the scheduler %s, and that one has not reacted for %s", u.Scheduler, Age(u.Waiting))
-	switch {
-	case u.Gone:
-		s += ". The control plane runs in kube-system, and no pod of kube-scheduler is there"
-	case u.Pod != "" && u.Reason != "":
-		s += fmt.Sprintf(". Its pod %s in kube-system is not ready (%s)", u.Pod, u.Reason)
-	case u.Pod != "":
-		s += fmt.Sprintf(". Its pod %s in kube-system is not ready", u.Pod)
-	case u.Runs:
-		s += ". Its pod in kube-system is ready all the same"
+	if state := u.State(); state != "" {
+		s += ". " + state
 	}
 	return s
+}
+
+// State is what the pods of kube-scheduler show, or "".
+func (u Unseen) State() string {
+	switch {
+	case u.Gone:
+		return "The control plane runs in kube-system, and no pod of kube-scheduler is there"
+	case u.Pod != "" && u.Reason != "":
+		return fmt.Sprintf("Its pod %s in kube-system is not ready (%s)", u.Pod, u.Reason)
+	case u.Pod != "":
+		return fmt.Sprintf("Its pod %s in kube-system is not ready", u.Pod)
+	case u.Runs:
+		return "Its pod in kube-system is ready all the same"
+	}
+	return ""
+}
+
+// Next is what to do first. owner has the name of the scheduler in its pods.
+func (u Unseen) Next(owner string) string {
+	switch {
+	case u.Own:
+		return fmt.Sprintf("check that the scheduler %s runs, or correct schedulerName in %s", u.Scheduler, owner)
+	case u.Gone:
+		return "start kube-scheduler again on the node of the control plane. Its manifest is usually /etc/kubernetes/manifests/kube-scheduler.yaml"
+	case u.Pod != "" || u.Runs:
+		return "find out why kube-scheduler does not work: kubectl logs -n kube-system -l component=kube-scheduler"
+	}
+	return "ask who runs the control plane why default-scheduler places no pods. Its own pods are not visible in this cluster"
 }

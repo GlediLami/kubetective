@@ -55,7 +55,7 @@ func (c *run) templateOf(ctx context.Context, pod *corev1.Pod) *corev1.PodTempla
 	case "ReplicaSet":
 		if i := slices.IndexFunc(c.sets[ns], func(rs appsv1.ReplicaSet) bool { return rs.Name == o.Name }); i >= 0 {
 			t = &c.sets[ns][i].Spec.Template
-		} else if rs, err := c.client.AppsV1().ReplicaSets(ns).Get(ctx, o.Name, metav1.GetOptions{}); err == nil {
+		} else if rs, err := c.replicaSet(ctx, ns, o.Name); err == nil {
 			t = &rs.Spec.Template
 		}
 	case "Job":

@@ -83,7 +83,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 
 	// Stage 2 - initial collection.
 	observations, gaps, sources := e.collectAll(ctx, scopePlan)
-	observations, leftover, again := analyze.WithoutLeftovers(req.Target, dedup(observations))
+	observations, leftover, again := analyze.WithoutPast(req.Target, dedup(observations))
 
 	// Stage 3–5 - build + analyze + score.
 	events, changes, g := e.buildStage(observations, req)
@@ -101,7 +101,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		scopePlan.EvidenceRequests = requests
 		newObs, ngaps, _ := e.collectAll(ctx, scopePlan)
 		gaps = append(gaps, ngaps...)
-		merged, _, _ := analyze.WithoutLeftovers(req.Target, dedup(append(observations, newObs...)))
+		merged, _, _ := analyze.WithoutPast(req.Target, dedup(append(observations, newObs...)))
 		if len(merged) == len(observations) {
 			break // nothing new arrived; re-requesting would spin
 		}
@@ -200,7 +200,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 			// or a missing permission reads as "nothing found".
 			summary.Status = model.StatusNoData
 		} else {
-			if summary.Note = analyze.AtZero(req.Target, observations); summary.Note == "" {
+			if summary.Note = analyze.Note(req.Target, observations); summary.Note == "" {
 				if summary.Note = analyze.StartNote(observations); summary.Note != "" {
 					summary.Status, summary.Severity = analyze.StatusStarting, model.SevInfo
 				}
@@ -217,6 +217,9 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		}
 	} else {
 		summary.Confidence = top.Score.Score
+		if own := storyOf(top, hypotheses, findings); e.statusFromFindings(own) != noStatus {
+			summary.Status, summary.Severity = e.statusFromFindings(own), severityFromFindings(own)
+		}
 		if more := aboutAgain(top, evidence, observations, again); more.Text != "" {
 			top.AddToClaim(more.Text)
 			if more.Slow {
@@ -226,6 +229,9 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		if analyze.OnlyPast(top, evidence, observations) {
 			summary.Severity = model.SevWarning
 			summary.Note, _ = analyze.RestartNote(observations, false)
+		}
+		if summary.Note == "" {
+			summary.Note = analyze.AlsoFails(top, observations)
 		}
 	}
 	home := req.Target.Namespace
@@ -441,7 +447,7 @@ func (e *Engine) statusFromFindings(fs []model.Finding) string {
 	for _, a := range e.analyzers.All() {
 		byID[a.ID()] = a
 	}
-	best, bestRank := "INVESTIGATED", 0
+	best, bestRank := noStatus, 0
 	for _, f := range fs {
 		a, ok := byID[f.Analyzer]
 		if !ok {
@@ -453,6 +459,23 @@ func (e *Engine) statusFromFindings(fs []model.Finding) string {
 		}
 	}
 	return best
+}
+
+const noStatus = "INVESTIGATED"
+
+// storyOf are the findings that can be next to the cause. A symptom of the pod can give the
+// status, such as a crash loop because of a missing service. But a problem of the node is
+// not the status of a pod that has a cause of its own, and the other way round.
+func storyOf(top *model.Hypothesis, hs []model.Hypothesis, fs []model.Finding) []model.Finding {
+	ofNode := func(h *model.Hypothesis) bool { return h.Category == model.CatNode || h.Category == model.CatNodeDown }
+	node := map[string]bool{}
+	for i := range hs {
+		node[hs[i].ID] = ofNode(&hs[i])
+	}
+	return slices.DeleteFunc(slices.Clone(fs), func(f model.Finding) bool {
+		is, known := node[f.ID]
+		return known && is != ofNode(top)
+	})
 }
 
 func severityFromFindings(fs []model.Finding) model.Severity {

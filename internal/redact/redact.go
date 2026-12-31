@@ -446,9 +446,12 @@ var identityKeys = map[string]string{
 	"operator":                  "workload",
 	"link":                      "workload",
 	"cr_name":                   "workload",
+	"claim":                     "workload",
+	"volume":                    "workload",
 	"by_name":                   "workload",
 	"object_name":               "workload",
 	"workloads":                 "workload",
+	"budgets":                   "workload",
 	"pull_secrets":              "workload",
 	"failing_pull_secrets":      "workload",
 	"root_failing_pull_secrets": "workload",
@@ -462,7 +465,7 @@ var structuralKeys = map[string]bool{
 	"health": true, "sync": true, "controller": true, "workload_health": true, "workload_sync": true,
 	"via_kind": true, "link_kind": true, "strategy": true, "failing_reason": true, "root_failing_reason": true, "field": true, "blocked_direction": true,
 	"queue_state": true, "queue_reason": true, "held_by_kind": true, "held_by_group": true, "object_group": true, "by_kind": true, "object_kind": true, "backend_kind": true, "workload_kind": true, "unset_resources": true, "scaled_down_by": true, "scaled_down_until": true,
-	"resource": true, "lost": true, "need": true, "state": true, "issuer_state": true,
+	"resource": true, "lost": true, "need": true, "state": true, "backing": true, "issuer_state": true,
 }
 
 // refInText is how messages of Flux name an object: Deployment/prod/api,
@@ -588,6 +591,11 @@ func (r *Redactor) revision(val string) string {
 	return fmt.Sprintf("%07d", n)
 }
 
+var (
+	commonTaintRE = regexp.MustCompile(`^(?:[a-z.-]*\.)?kubernetes\.io/|^karpenter\.sh/|^(?:nvidia|amd)\.com/|^(?:ToBeDeletedBy|DeletionCandidateOf)ClusterAutoscaler\b`)
+	agentTaintRE  = regexp.MustCompile(`/agent-not-ready\b`)
+)
+
 func (r *Redactor) payloadString(key, val string) string {
 	if structuralKeys[key] {
 		return val
@@ -614,6 +622,13 @@ func (r *Redactor) payloadString(key, val string) string {
 			return r.workloads.get(val)
 		}
 		return r.resourceString(val)
+	case "taint_key", "node_taint": // a taint of your own can name a team
+		if commonTaintRE.MatchString(val) {
+			return val
+		} else if agentTaintRE.MatchString(val) {
+			return "<redacted>/agent-not-ready"
+		}
+		return "<redacted>"
 	case "queue_message": // names ClusterQueues, flavors and checks, which nothing else holds
 		if val == "" || r.opts.KeepMessages {
 			return val

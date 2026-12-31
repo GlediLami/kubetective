@@ -340,12 +340,27 @@ kubetective scan -n prod</code></pre>
       <p>It investigates one pod per broken workload and ranks the results. A workload that fails
       because of another one is ranked below it. It also lists updates of Flux and Argo CD that did not
       go in, and custom resources that are not ready.</p>
+      <p>When many workloads fail at once, it says above the list what they have in common, such as a
+      node, a zone or a service that is down. It gives the numbers of the healthy pods too (v1.8.0 or
+      later).</p>
       <p>To hear only about new problems, let it remember what it reported. This also posts them to
       Slack:</p>
       <pre><code>kubetective scan --state ~/.kubetective/prod-scan.json --slack</code></pre>
       <p>The file
       <a href="https://github.com/GlediLami/kubetective/blob/main/deploy/scheduled-scan.yaml">scheduled-scan.yaml</a>
       runs this every ten minutes inside the cluster.</p>
+
+      <h3>Check before an upgrade</h3>
+      <pre><code>kubetective upgrade-check                        # every node
+kubetective upgrade-check --selector pool=general</code></pre>
+      <p>It lists what stops a drain, such as a disruption budget that never lets a pod go, and what
+      it hurts, such as a pod that fits on no other node. It drains nothing.</p>
+
+      <h3>List what changed</h3>
+      <pre><code>kubetective changes -n prod --since=6h
+kubetective changes --around=14:05</code></pre>
+      <p>New versions, syncs of Flux and Argo CD, scaling, nodes, webhooks and policies in one list
+      (v1.8.0 or later). It is no verdict, and it says what it cannot show.</p>
 
       <h3>Link the failure to a commit</h3>
       <p>Point it at the Git checkout of your manifests. Then it can name the commit that came
@@ -547,6 +562,8 @@ kubetective alert grafana --file alert.json</code></pre>
   | kubetective alert pagerduty</code></pre>
 
       <h3>Answer in the Slack thread</h3>
+      <p>One notification can hold many alerts. The answer names the common cause, the alerts that it
+      explains, and the ones that it does not explain (v1.8.0 or later).</p>
       <p>With <code>--reply</code>, the verdict is posted in the Slack thread of the alert, or as a
       note on the PagerDuty incident. <code>kubetective serve</code> can also receive the webhooks
       directly. The tokens and the setup are in the
@@ -583,8 +600,8 @@ open http://localhost:8080/                  # web console</code></pre>
 
       <h3>MCP server (for AI assistants)</h3>
       <p>Lets an assistant such as Claude call KubeTective. The tools are
-      <code>investigate</code>, <code>scan</code>, <code>replay</code>, <code>list_incidents</code>,
-      <code>read_incident</code> and <code>action_preview</code>. None of them changes the
+      <code>investigate</code>, <code>scan</code>, <code>upgrade_check</code>, <code>changes</code>,
+      <code>replay</code>, <code>list_incidents</code>, <code>read_incident</code> and <code>action_preview</code>. None of them changes the
       cluster.</p>
       <pre><code># Claude Code
 claude mcp add kubetective -- kubetective mcp</code></pre>
@@ -678,7 +695,7 @@ kubectl -n kubetective port-forward deployment/kubetective 8080:8080</code></pre
         <li>Without Prometheus, CPU throttling is a guess from a very small CPU limit and probe
         timeouts. The score stays below 80% then.</li>
       </ul>
-      <p>The engine is tested on 116 incidents on every commit. 75 were recorded on a real cluster
+      <p>The engine is tested on 133 incidents on every commit. 75 were recorded on a real cluster
       with faults put there on purpose. The others are written by hand or recorded from a fake one.
       All pass, but the rules were written with them in view, so this number does not predict how
       it does on your cluster. On 21 incidents it had never seen, version 1.6 named the cause of

@@ -11,10 +11,14 @@
 package alert
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,6 +54,212 @@ type Payload struct {
 	SourceID    string        // provider-side alert identifier, if any
 	AlertName   string        // name of the alert rule, to find its message in a channel
 	ResponseURL string        // where a Slack slash command wants its answer
+	// Alerts are all firing alerts of the notification, each name and target
+	// once. Target is the one of these that comes first.
+	Alerts []Single
+	// Truncated counts alerts that the sender left out of the notification.
+	Truncated int
+	// Before counts alerts that were taken out, because they were investigated a
+	// moment ago.
+	Before int
+	// Print tells the alerts of a payload without a list apart.
+	Print string
+}
+
+// Single is one alert of a notification. Its target is empty when it names none.
+type Single struct {
+	Name   string
+	Target model.ResourceRef
+	// Host is set for an alert about a machine whose node the labels do not name.
+	// Until the cluster was asked, Target has only what the labels say.
+	Host Host
+	// Why says why an alert about a node has no target.
+	Why string
+	// Severity is the label of that name in lower case, and can be anything.
+	Severity string
+	// Since is when the last of them began to fire. It is zero when the sender does
+	// not say it.
+	Since time.Time
+	// Series are the alerts with this name and target, such as one for each disk of a
+	// node.
+	Series []Series
+}
+
+// Series is one alert of the sender, with labels of its own.
+type Series struct {
+	ID string // the same for the same labels, or "" when it is not known
+	// Since is when it began to fire. For the same series, a later time than before
+	// means that it was resolved in between.
+	Since time.Time
+	About string // the label that tells it from the others, cleaned for display
+}
+
+// All are the series, at least one.
+func (s Single) All() []Series {
+	if len(s.Series) == 0 {
+		return []Series{{Since: s.Since}}
+	}
+	return s.Series
+}
+
+// About names what the series are about, such as the disks.
+func (s Single) About() string {
+	var out []string
+	for _, x := range s.Series {
+		if x.About != "" && !slices.Contains(out, x.About) {
+			out = append(out, x.About)
+		}
+	}
+	if more := len(out) - maxAbout; more > 0 {
+		out = append(out[:maxAbout], fmt.Sprintf("%d more", more))
+	}
+	return strings.Join(out, ", ")
+}
+
+const maxAbout = 8
+
+// aboutOf has the labels that tell the alerts about one target apart for a reader.
+// The container of an alert about a node is the exporter.
+func aboutOf(labels map[string]any, node bool) string {
+	var out []string
+	add := func(name string, keys ...string) {
+		for _, k := range keys {
+			if v, _ := labels[k].(string); v != "" {
+				if !strings.Contains(v, "kube-state-metrics") {
+					out = append(out, name+" "+displayName(v))
+				}
+				return
+			}
+		}
+	}
+	if !node {
+		add("container", "exported_container", "container")
+		add("claim", "persistentvolumeclaim")
+	}
+	add("mountpoint", "mountpoint")
+	add("device", "device")
+	return strings.Join(out, " and ")
+}
+
+// identity is a hash of the labels, for every sender the same way. A label that can
+// change while the alert goes on is left out: the severity, the replica of Prometheus,
+// and the address of a kube-state-metrics that restarted.
+func identity(labels map[string]any) string {
+	text := func(k string) string { s, _ := labels[k].(string); return s }
+	exporter := strings.Contains(text("job")+text("pod"), "kube-state-metrics")
+	h := sha256.New()
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
+		switch {
+		case k == "severity", k == "prometheus", k == "prometheus_replica",
+			exporter && (k == "instance" || k == "pod" && strings.Contains(text(k), "kube-state-metrics")):
+			continue
+		}
+		fmt.Fprintf(h, "%q=%q\n", k, fmt.Sprint(labels[k]))
+	}
+	return hex.EncodeToString(h.Sum(nil)[:12])
+}
+
+// merge adds a series, and keeps the highest severity.
+func (s *Single) merge(a labelAlert, node bool) {
+	sev, _ := a.Labels["severity"].(string)
+	if sev = strings.ToLower(strings.TrimSpace(sev)); s.Severity == "" || Higher(sev, s.Severity) {
+		s.Severity = sev
+	}
+	x := Series{ID: identity(a.Labels), About: aboutOf(a.Labels, node)}
+	// A time that cannot be read is like none.
+	if t, err := time.Parse(time.RFC3339, a.StartsAt); err == nil {
+		x.Since = t
+	}
+	if x.Since.After(s.Since) {
+		s.Since = x.Since
+	}
+	i := slices.IndexFunc(s.Series, func(o Series) bool { return o.ID == x.ID })
+	if i < 0 {
+		s.Series = append(s.Series, x)
+	} else if x.Since.After(s.Series[i].Since) {
+		s.Series[i].Since = x.Since
+	}
+}
+
+var severities = map[string]int{"none": 1, "info": 1, "warn": 2, "warning": 2, "high": 3, "error": 3, "critical": 4, "page": 4}
+
+// Higher reports whether a severity label is above the ones before. A label that
+// nobody can place counts as higher when it is new.
+func Higher(now string, before ...string) bool {
+	if now == "" || slices.Contains(before, now) {
+		return false
+	}
+	return severities[now] == 0 || !slices.ContainsFunc(before, func(b string) bool { return severities[b] >= severities[now] })
+}
+
+// Left are the targets of a notification that was answered without them, because
+// one answer has a limit. They should be looked at when the alert repeats.
+type Left []model.ResourceRef
+
+func (l Left) Error() string {
+	return fmt.Sprintf("%d target(s) of the notification were not looked at", len(l))
+}
+
+// Unsure is an answer that was sent, and whose receipt never came, such as when the
+// server stops at that moment. Nobody here knows whether it was posted.
+type Unsure struct{ Err error }
+
+func (u Unsure) Error() string { return u.Err.Error() }
+func (u Unsure) Unwrap() error { return u.Err }
+
+// Targets returns every target once, a workload before a bare namespace.
+func (p *Payload) Targets() []model.ResourceRef {
+	if len(p.Alerts) == 0 {
+		return []model.ResourceRef{p.Target}
+	}
+	var out, wide []model.ResourceRef
+	seen := map[model.ResourceRef]bool{}
+	for _, a := range p.Alerts {
+		switch {
+		case a.Target.Name == "" || seen[a.Target]:
+		case a.Target.Kind == "namespace":
+			wide = append(wide, a.Target)
+		default:
+			out = append(out, a.Target)
+		}
+		seen[a.Target] = true
+	}
+	if out = append(out, wide...); len(out) == 0 {
+		return []model.ResourceRef{p.Target} // it came from the title
+	}
+	return out
+}
+
+// Without takes out the alerts that are old. It changes nothing and returns false
+// when no alert with a target would be left.
+func (p *Payload) Without(old func(Single) bool) bool {
+	var left []Single
+	for _, a := range p.Alerts {
+		if !old(a) {
+			left = append(left, a)
+		}
+	}
+	if !slices.ContainsFunc(left, func(a Single) bool { return a.Target.Name != "" }) {
+		return false
+	}
+	if len(left) == len(p.Alerts) {
+		return true
+	}
+	p.Before += len(p.Alerts) - len(left)
+	p.Alerts = left
+	p.pick()
+	return true
+}
+
+// pick takes the first target and the name of its alert.
+func (p *Payload) pick() {
+	p.Target = p.Targets()[0]
+	for _, a := range p.Alerts {
+		if a.Target == p.Target {
+			p.AlertName = a.Name
+			return
+		}
+	}
 }
 
 // Parse extracts an investigation seed from a provider webhook payload.
@@ -82,7 +292,10 @@ func Parse(kind Kind, body []byte) (*Payload, error) {
 }
 
 func (p *Payload) validate() error {
-	if !isName(p.Target.Name) || p.Target.Namespace != "" && !isName(p.Target.Namespace) {
+	if why := p.lost(); why != "" && p.Target.Name == "" {
+		return fmt.Errorf("%w: %s", ErrNoTarget, why)
+	}
+	if !isName(p.Target.Name) && !isHost(p.Target) || p.Target.Namespace != "" && !isName(p.Target.Namespace) {
 		return ErrNoTarget
 	}
 	return nil
@@ -95,12 +308,13 @@ func isName(s string) bool { return nameRE.MatchString(s) }
 // --- Alertmanager -----------------------------------------------------------
 //
 // Supported: the webhook_configs payload, version 4. One notification can hold
-// a whole group of alerts. The first firing one with a Kubernetes target is
-// investigated.
+// a whole group of alerts. Target is the first firing one with a Kubernetes
+// target, and Alerts has all of them.
 
 type alertmanagerWebhook struct {
 	Version      string         `json:"version"`
 	GroupKey     string         `json:"groupKey"`
+	Truncated    int            `json:"truncatedAlerts"`
 	Status       string         `json:"status"`
 	CommonLabels map[string]any `json:"commonLabels"`
 	Alerts       []labelAlert   `json:"alerts"`
@@ -113,6 +327,7 @@ type labelAlert struct {
 	Labels      map[string]any `json:"labels"`
 	Annotations map[string]any `json:"annotations"`
 	Fingerprint string         `json:"fingerprint"`
+	StartsAt    string         `json:"startsAt"`
 }
 
 func parseAlertmanager(body []byte) (*Payload, error) {
@@ -124,7 +339,7 @@ func parseAlertmanager(body []byte) (*Payload, error) {
 	if len(w.Alerts) == 0 {
 		return nil, errors.New("alertmanager payload: no alerts[] found")
 	}
-	p.SourceID = w.GroupKey
+	p.SourceID, p.Truncated = w.GroupKey, max(w.Truncated, 0)
 	if err := p.fromAlerts(w.Alerts); err != nil {
 		return nil, err
 	}
@@ -135,13 +350,30 @@ func parseAlertmanager(body []byte) (*Payload, error) {
 // fromAlerts fills the payload from the first firing alert that names a
 // target, a workload before a bare namespace.
 func (p *Payload) fromAlerts(alerts []labelAlert) error {
-	firing := false
+	type kind struct {
+		name   string
+		target model.ResourceRef
+		host   Host
+		why    string
+	}
+	firing, seen := false, map[kind]int{}
 	for _, a := range alerts {
 		if strings.EqualFold(a.Status, "resolved") {
 			continue
 		}
 		firing = true
 		ref, ok := targetFromLabels(a.Labels)
+		m := machineOf(a.Labels)
+		one := Single{Target: ref, Host: m.host, Why: m.why}
+		one.Name, _ = a.Labels["alertname"].(string)
+		same := kind{one.Name, one.Target, one.Host, one.Why}
+		i, dup := seen[same]
+		if !dup {
+			i = len(p.Alerts)
+			seen[same] = i
+			p.Alerts = append(p.Alerts, one)
+		}
+		p.Alerts[i].merge(a, ref.Kind == "node" || m.about)
 		if ok && (p.Target.Name == "" || (p.Target.Kind == "namespace" && ref.Kind != "namespace")) {
 			p.Target = ref
 			p.AlertName, _ = a.Labels["alertname"].(string)
@@ -242,7 +474,7 @@ func parsePagerDuty(body []byte) (*Payload, error) {
 		var ev pdEventV2
 		if err := json.Unmarshal(body, &ev); err == nil {
 			p.SourceID = firstNonEmpty(p.SourceID, ev.Event.ID)
-			p.Target, _ = targetFromLabels(ev.Event.Data.Details)
+			p.fromLabels(ev.Event.Data.Details)
 		}
 	}
 
@@ -259,7 +491,7 @@ func parsePagerDuty(body []byte) (*Payload, error) {
 	if s, ok := w.Data.Incident.TriggerSummaryData["subject"].(string); ok && s != "" {
 		candidates = append(candidates, s)
 	}
-	if (p.Target == model.ResourceRef{}) {
+	if (p.Target == model.ResourceRef{}) && p.lost() == "" {
 		for _, c := range candidates {
 			if ref, ok := targetFromText(c); ok {
 				p.Target = ref
@@ -296,11 +528,12 @@ type grafanaLegacy struct {
 }
 
 type grafanaUnified struct {
-	Title   string       `json:"title"`
-	State   string       `json:"state"`
-	Message string       `json:"message"`
-	RuleID  any          `json:"ruleId"` // a number in the legacy webhook
-	Alerts  []labelAlert `json:"alerts"`
+	Title     string       `json:"title"`
+	State     string       `json:"state"`
+	Message   string       `json:"message"`
+	RuleID    any          `json:"ruleId"` // a number in the legacy webhook
+	Truncated int          `json:"truncatedAlerts"`
+	Alerts    []labelAlert `json:"alerts"`
 }
 
 func parseGrafana(body []byte) (*Payload, error) {
@@ -312,14 +545,18 @@ func parseGrafana(body []byte) (*Payload, error) {
 	if len(un.Alerts) > 0 {
 		p.Title = strings.TrimSpace(un.Title)
 		p.SourceID, _ = un.RuleID.(string)
+		p.Truncated = max(un.Truncated, 0)
 		if err := p.fromAlerts(un.Alerts); err != nil {
 			return nil, err
 		}
 		p.Description = firstNonEmpty(strings.TrimSpace(un.Message), p.Description)
-		if (p.Target == model.ResourceRef{}) {
+		if (p.Target == model.ResourceRef{}) && p.lost() == "" {
 			for _, c := range []string{un.Title, un.Message} {
 				if ref, ok := targetFromText(c); ok {
 					p.Target = ref
+					for i := range p.Alerts {
+						p.Alerts[i].Target = ref
+					}
 					break
 				}
 			}
@@ -339,13 +576,22 @@ func parseGrafana(body []byte) (*Payload, error) {
 	p.Title = strings.TrimSpace(lg.Title)
 	p.AlertName = firstNonEmpty(lg.RuleName, p.Title)
 	p.Description = strings.TrimSpace(lg.Message)
-	for _, m := range lg.EvalMatches {
-		if ref, ok := targetFromLabels(m.Tags); ok {
-			p.Target = ref
-			break
+	if len(lg.EvalMatches) == 1 {
+		p.fromLabels(lg.EvalMatches[0].Tags)
+	} else if len(lg.EvalMatches) > 1 {
+		var list []labelAlert
+		for _, m := range lg.EvalMatches {
+			labels := map[string]any{"alertname": p.AlertName}
+			maps.Copy(labels, m.Tags)
+			list = append(list, labelAlert{Labels: labels})
 		}
+		about := p.Description
+		if err := p.fromAlerts(list); err != nil {
+			return nil, err
+		}
+		p.Description = about
 	}
-	if (p.Target == model.ResourceRef{}) {
+	if (p.Target == model.ResourceRef{}) && p.lost() == "" {
 		for _, c := range []string{lg.Title, lg.Message, lg.RuleName} {
 			if ref, ok := targetFromText(c); ok {
 				p.Target = ref
@@ -443,6 +689,9 @@ var labelKeys = []labelHint{
 // when Prometheus had to rename the namespace of the metric, and for the
 // controller metrics of kube-state-metrics, which have no pod of their own.
 func targetFromLabels(labels map[string]any) (model.ResourceRef, bool) {
+	if m := machineOf(labels); m.about {
+		return m.target()
+	}
 	ns := ""
 	for _, k := range []string{"exported_namespace", "kubernetes_namespace_name", "namespace"} {
 		if ns == "" {
@@ -481,7 +730,8 @@ func targetFromLabels(labels map[string]any) (model.ResourceRef, bool) {
 var (
 	kindNsSlashRE = regexp.MustCompile(`(?:^|\s|\()((?i:deployment|pod|daemonset|statefulset|cronjob|job|service|pvc|hpa))/([a-z0-9][a-z0-9-]{0,62})/([a-z0-9][a-z0-9.-]{0,63})`)
 	nsTextRE      = regexp.MustCompile(`(?:^|\s)(?:namespace|ns)\s*=\s*([a-z0-9][a-z0-9-]{0,62})|(?:^|\s)(?:-n|--namespace)\s+([a-z0-9][a-z0-9-]{0,62})|\sin\s+namespace\s+([a-z0-9][a-z0-9-]{0,62})`)
-	kindSlashRE   = regexp.MustCompile(`(?:^|\s|\()((?i:deployment|pod|daemonset|statefulset|cronjob|job|service|pvc|hpa))/([a-z0-9][a-z0-9.-]{0,63})`)
+	kindSlashRE   = regexp.MustCompile(`(?:^|\s|\()((?i:deployment|pod|daemonset|statefulset|cronjob|job|service|pvc|hpa|node))/([a-z0-9][a-z0-9.-]{0,252})`)
+	nodeSpaceRE   = regexp.MustCompile(`(?:^|\s|\()(?i:node)\s+([a-z0-9][a-z0-9.-]{0,252})`)
 	kindSpaceRE   = regexp.MustCompile(`(?:^|\s|\()((?i:deployment|pod|daemonset|statefulset|service))\s+([a-z0-9][a-z0-9.-]{0,63})`)
 	barePodRE     = regexp.MustCompile(`(?:^|\s|\()([a-z0-9][a-z0-9.-]{0,63})`)
 	nameRE        = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
@@ -503,7 +753,7 @@ var notNames = map[string]bool{
 // single token, see parseSlack.
 func targetFromText(text string) (model.ResourceRef, bool) {
 	ref, ok := targetFromTextNoNS(text)
-	if ok && ref.Namespace == "" {
+	if ok && ref.Namespace == "" && ref.Kind != "node" {
 		ref.Namespace = namespaceFromText(text)
 	}
 	return ref, ok
@@ -529,6 +779,10 @@ func targetFromTextNoNS(text string) (model.ResourceRef, bool) {
 	}
 	if g := kindSlashRE.FindStringSubmatch(text); len(g) == 3 {
 		return model.ResourceRef{Kind: strings.ToLower(g[1]), Name: clean(g[2])}, true
+	}
+	// A word after "node" is a name only when it looks like one ("node exporter").
+	if g := nodeSpaceRE.FindStringSubmatch(text); g != nil && strings.ContainsAny(clean(g[1]), "-.0123456789") {
+		return model.ResourceRef{Kind: "node", Name: clean(g[1])}, true
 	}
 	for _, g := range kindSpaceRE.FindAllStringSubmatch(text, -1) {
 		if name := clean(g[2]); !notNames[name] {

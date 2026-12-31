@@ -19,7 +19,8 @@
 # What it reads:
 #   pods + logs, nodes, events, pvcs, services, endpoints, hpas,
 #   ingresses, ingress classes and network policies, ConfigMaps, limit ranges,
-#   disruption budgets, API services, custom resource definitions,
+#   disruption budgets, leases of nodes, volume attachments, CSI nodes, volumes, storage classes,
+#   API services, custom resource definitions,
 #   validating and mutating webhook configurations,
 #   deployments/replicasets/statefulsets/daemonsets, jobs/cronjobs,
 #   plus CRDs: Flux Kustomization/HelmRelease and the Flux sources, ArgoCD
@@ -64,7 +65,7 @@ rules:
       ["events", "persistentvolumeclaims", "services", "endpoints"]
     verbs: ["get", "list"]
   - apiGroups: [""]
-    resources: ["limitranges"] # which one set a limit that the workload does not have
+    resources: ["limitranges", "resourcequotas"] # which one set a limit that the workload does not have, and for kubetective changes
     verbs: ["list"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
@@ -81,6 +82,26 @@ rules:
   - apiGroups: ["policy"]
     resources: ["poddisruptionbudgets"]
     verbs: ["list"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"] # the last sign of life of a node, in kube-node-lease
+    verbs: ["get"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments"] # volumes that do not get to a node or away from it
+    verbs: ["list"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["csinodes"] # how many volumes a node can hold
+    verbs: ["get"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"] # whether a claim that is full can grow, and whether a new one waits for the scheduler
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["persistentvolumes"] # for upgrade-check: volumes that exist on one node only
+    verbs: ["list"]
+  # upgrade-check can also name deprecated API versions that are still used. They
+  # are in the metrics of the API server, which hold no objects. Add this if you
+  # want it. Without it the check says that it did not look.
+  # - nonResourceURLs: ["/metrics"]
+  #   verbs: ["get"]
   - apiGroups: ["apiregistration.k8s.io"]
     resources: ["apiservices"]
     verbs: ["get"]

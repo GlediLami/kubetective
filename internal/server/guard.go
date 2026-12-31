@@ -48,7 +48,7 @@ func open(r *http.Request) bool {
 	case r.Method != http.MethodGet && r.Method != http.MethodHead:
 		return false
 	}
-	return p == "/" || p == "/scan" || strings.HasPrefix(p, "/ui/") || strings.HasPrefix(p, "/incidents/")
+	return p == "/" || p == "/scan" || p == "/upgrade" || p == "/changes" || strings.HasPrefix(p, "/ui/") || strings.HasPrefix(p, "/incidents/")
 }
 
 // Wrap puts the guard in front of next.

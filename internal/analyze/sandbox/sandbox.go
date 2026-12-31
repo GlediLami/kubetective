@@ -44,7 +44,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	var order []string
 	for _, o := range in.Observations {
 		key := o.Resource.String()
-		if !a.Supports(o) || !waiting[key] {
+		if !a.Supports(o) || !waiting[key] || analyze.KubeletDiskFull(o) { // a full disk is no network problem
 			continue
 		}
 		if _, ok := last[key]; !ok {

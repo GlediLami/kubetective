@@ -117,6 +117,7 @@ func (r *run) lastWarning(ctx context.Context, ref model.ResourceRef) string {
 			newest, message = t, nestedString(e, "message")
 		}
 	}
+	message, _ = collect.EventMessage(message)
 	return message
 }
 

@@ -19,6 +19,7 @@ func TestParseResourceRefForms(t *testing.T) {
 		// the replay/action path must round-trip it (regression: restart-pod
 		// applied with Name="prod/name", breaking the delete).
 		{raw: "pod/prod/checkout-7f84c9", namespace: "", want: model.ResourceRef{Kind: "pod", Namespace: "prod", Name: "checkout-7f84c9"}},
+		{raw: "node/worker-1", namespace: "prod", want: model.ResourceRef{Kind: "node", Name: "worker-1"}},
 		{raw: "deployment/prod/checkout", namespace: "ignored", want: model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "checkout"}},
 	}
 	for _, tc := range tests {

@@ -115,14 +115,19 @@ like a quiet cluster.
 
 The last lines of a scan name what it did not check. A kind that could not be read is
 on a line of its own, because your account may not read it or because the API server gave an
-error, such as a timeout. The areas that no scan looks at are always there.
+error, such as a timeout. `pods in prod` on that line means that a node is cordoned, and that nobody
+knows whether a disruption budget in `prod` holds up its drain. The areas that no scan looks at are
+always there.
 
 `kubetective doctor` asks the API server what your account may read. This changes nothing.
 
 ```
   WARN  access
-       team-a: 19 of 26 reads allowed
+       team-a: 20 of 32 reads allowed
        nodes unreadable: node causes will be missing
+       leases and volumeattachments and csinodes unreadable: volumes that hang at a node, and its last sign of life will be missing
+       storageclasses unreadable: whether a full volume claim can grow, and whether a new one waits for the scheduler will be missing
+       persistentvolumes unreadable: volumes that keep a pod on one node (only for upgrade-check) will be missing
        ingressclasses unreadable: ingress classes that do not exist will be missing
        networkpolicies unreadable: network policies that block traffic will be missing
        apiservices unreadable: why an API that blocks a deletion is down will be missing
@@ -167,6 +172,9 @@ deployment/wbe does not exist in namespace team-a. Did you mean deployment/web?
 Each file has the namespace `prod` or `kubetective` in it. The comments at the top say what to
 replace. A Role cannot give the right to read nodes, webhook configurations and other things
 without a namespace. The comments list them, and a report names what it could not read.
+
+Since v1.8.0 the roles also list `resourcequotas`. Only `kubetective changes` reads them. With an
+older role it names them as not checked, and the rest of the list is there.
 
 **When you update from v1.6 or older.** `deploy/rbac.yaml` had the write role
 `kubetective-actions` in the namespace `prod`. Now it is in its own file.
@@ -222,6 +230,81 @@ the pods of the Deployment `web` cannot start. So it is listed with the Deployme
 
 `next` is the first step of the investigation. `details` is the command for the rest.
 
+#### What broken workloads have in common
+
+One thing can break many workloads. When a scan finds something that they share, it says so
+above the list. In this example a node is gone, a database is down, and `report` has nothing
+to do with either:
+
+```
+$ kubetective scan
+8 broken workload(s), 28 pods checked
+
+What the broken workloads have in common:
+
+  A. 3 of 8 broken workloads fail because service/prod/db is down
+     behind it is deployment/prod/db, which is broken too
+     healthy workloads that call it are not counted, because a scan does not look into them
+     3 workloads: deployment/prod/billing, deployment/prod/invoices, deployment/prod/orders
+     who acts: unclear
+     next: look at service/prod/db first: kubetective investigate service/db -n prod
+
+  B. 3 of 8 broken pods run on node node-4, and 0 of 20 healthy ones
+     the node is not ready since 2026-12-30 14:48 UTC
+     the facts of 3 of these workloads say: node node-4 is not ready: its kubelet stopped answering
+     3 workloads: deployment/prod/cart, deployment/prod/mail, deployment/prod/search
+     who acts: platform
+     next: look at the node: kubetective investigate node/node-4
+
+  1 problem(s) below belong to none of these
+...
+```
+
+There are two kinds of groups. The JSON calls them `basis`:
+
+| Basis | What it rests on |
+|---|---|
+| `verdict` | The facts of each workload name the same thing: a service that is down, a registry that does not answer, an image that does not exist, an admission webhook, a policy or a quota that refuses the pods, a volume that is full, a provisioner of volumes that does not run, a scheduler that looks at no pod, or a node that is not ready, is under pressure or has a full disk |
+| `comparison` | The broken pods share something that the healthy ones do not have: a node, a node pool, a zone, a storage class, or a deploy of Flux or Argo CD shortly before. The report calls it a common trait, not a proven cause |
+
+A node is one group, whatever is wrong with it, and the next step is
+[`kubetective investigate node/NAME`](#nodes). If only some of its workloads name the problem, the
+group is a comparison, and a line says how many of them do.
+
+A comparison needs at least three broken workloads. These rules keep a coincidence out:
+
+- The numbers are always given for both sides. If more than half of the healthy pods have the
+  trait too, there is no group.
+- The trait must be far more common among broken pods, and the difference must be larger than
+  chance explains. Ten pods of one Deployment count as one there.
+- A workload whose own facts name another reason, such as a missing ConfigMap, stays outside.
+  So does one that also fails on other nodes. A workload that
+  loses one pod after the other counts as broken, also when only events tell about it. A full volume or a memory limit goes with the workload
+  to the next node, so it is no reason to blame a node. A full disk of the node is one.
+- A workload that failed by itself before its node did stays outside too, and keeps its own cause. It
+  needs a fault that it has on every node: settings that keep its container from starting, an image that
+  does not exist, a crash loop with exit codes, or its own limit. A pod that the kubelet names as the big consumer of its node
+  is one too, and a pod that was only evicted is not. A pod that is only not ready stays with
+  the node, however long ago that began. A node can break its pods first and stop to report later, and
+  then its condition has the later time. An exit by SIGKILL or SIGTERM is no such fault either.
+- The kubelet needs some minutes to notice a broken node. So the fault counts as earlier when it began 5
+  minutes before that of the node. A container that never started because of its own settings needs no such
+  margin. A crash loop makes a pod ready for a moment at each restart. So its age comes from its
+  restarts, and from how long the kubelet waits before the next one.
+- If the same pods share a node pool and a zone, the group names both. The numbers cannot tell
+  them apart.
+- Two different images that are missing in one registry are two problems.
+- Pods that wait for the same scheduler, and that it has not looked at, are one problem. Pods for which it finds
+  no room are not, because each of them can ask for something else.
+- A failed pod whose [work is done](#pods-that-failed-earlier) is in none of the numbers.
+- What is [too early to say](#too-early-to-say) counts for neither side. The group names it, because
+  it may belong there a minute later.
+
+Zones come from the label `topology.kubernetes.io/zone`. Node pools come from the labels of GKE,
+EKS, AKS, Karpenter, eksctl, Gardener, DigitalOcean, Scaleway, IBM Cloud and Cluster API.
+Workloads over the limit of `--max` count for a node, a zone, a pool, a storage class and a
+deploy. They have no verdict of their own, and the group says how many there are.
+
 #### Too early to say
 
 Much of what fails right after a deploy passes by itself. A scan waits a while before it calls
@@ -245,9 +328,10 @@ too early to say, scan again in some minutes: 1
 | An update that is going in | Until Flux or Argo CD ends it. A sync of Argo CD that waits for something for 30 minutes is a problem |
 | A custom resource that is not ready | 10 minutes, or one hour while its reason says that it starts |
 | A custom resource whose operator reports an error, such as `Error`, `Failed` or `ReconcileError` | 3 minutes |
-| A pod that is not ready | 1 minute. A workload with a pod that fails already is a problem |
+| A pod that is not ready | 1 minute. A workload with a pod that fails already is a problem, and so is a pod on a node that is not ready, unless the node joined less than 2 minutes ago |
 | A pod whose startup probe still has time, or whose first readiness check is not due yet | Until that time is over |
 | A workload without pods, a load balancer without an address, an autoscaler without readings | A few minutes |
+| A disruption budget that changed, and whose pods Kubernetes has not counted since. Only when one of them is on a cordoned node | 2 minutes. After that the budget blocks the drain, and the platform has to look at kube-controller-manager |
 | A certificate that is not issued, or whose renewal is a little late | At least 10 minutes |
 | A Job with a failed pod and tries left | Until 3 of its pods failed, or until 10 minutes after the first failure, whichever comes first. See [a Job that tries again](#pods-that-failed-earlier) |
 
@@ -258,6 +342,8 @@ too early to say, scan again in some minutes: 1
   the same thing later reports it as a new problem.
 - The list does not change the exit code. The text shows ten, and `--format=json` has all of them
   in `too_early`.
+- A [group](#what-broken-workloads-have-in-common) does not count these workloads. It names the ones
+  that share its node, its registry or its deploy.
 - A pod that is shutting down, a Job that waits in a queue and a new route are not in the list.
 
 `investigate` does the same. A pod within its startup probe has the status `STARTING` and no owner.
@@ -282,6 +368,41 @@ problem only while its work is missing.
 This covers pods that were evicted or preempted, and pods of a node that was shut down.
 `investigate` on the Job or the workload says the same, with a note that names the failed pods.
 Investigate the pod itself to see why it failed.
+
+Of the failed pods of one workload, `investigate` reads the newest 3 and the oldest in full, with
+their logs. The oldest one often has the cause, such as the first worker of a Job that ran out of memory.
+Of the others it takes the exit codes, the reasons and the limits, and all of them count. When something is
+broken, the report says so, for example `NOT CHECKED: 83 of 87 failed pods in full`.
+
+When a node ended the pod, and the node is still not ready or still under pressure, a scan keeps the
+node in the report. The workload runs elsewhere, but the next pod can fail in the same way:
+
+```
+$ kubetective scan
+no workload is broken, but 1 node(s) have a problem (3 pods checked)
+node node-a reports DiskPressure now, and pods of 1 workload(s) ended there: deployment/prod/web. Their work is done or goes on without these pods. Next: kubetective investigate node/node-a
+...
+```
+
+`investigate` on the workload says that it has no fault, and names the failed pods and the node in its
+note. `investigate node/node-a` has the cause. Only pods that the node ended stand there: it was short
+of something, it shut down, or it was lost. A pod that went over its own limit is not one of them, and
+neither is one that was preempted or drained.
+
+When the node is well again, both say nothing about it. There is one exception. When a node evicted pods of 3 or
+more workloads in the last 30 minutes (`--since`), `scan` still has a line about that node.
+
+A workload that nobody wants to run has no next pod. So failed pods are no problem when the workload is scaled
+to 0 or deleted, or when its Job is suspended. `investigate` says that it is scaled to 0 or suspended.
+
+A program that ends with exit code 0 when its node evicts it leaves the phase `Succeeded`. Such a pod is
+treated like a failed one, but not when it belongs to a Job. So several of them, one after the other, are a
+problem, and a single one is a leftover. Often only the event `Evicted` says why such a pod ended. A cluster keeps
+events for one hour by default, so an older one does not count.
+
+When a live pod of a workload is on a dead node, the node is the cause. If other pods of it were evicted one after
+the other because of their own limit, a line `NOTE` says so, and `scan` adds it to the cause. That goes on when the
+node is back.
 
 **A Job that tries again.** `backoffLimit` can be 100, and the pause between two tries grows to 6
 minutes. So a scan does not wait for the last try:
@@ -334,7 +455,8 @@ one minute. When the next ones work, that is over, and only `investigate` mentio
 goes for a second round, because the next node can be full too.
 
 When one node evicted pods of 3 workloads or more in the window of the scan, a note names the node and the
-workloads.
+workloads. Each node has one line. If the node still has its problem, that line says so too. If the node is
+what [broken workloads have in common](#what-broken-workloads-have-in-common), the evictions stand there.
 
 **StatefulSets and DaemonSets.** Their controllers delete a failed pod before they make the next one.
 Only events tell about it: `RecreatingFailedPod`, `FailedDaemonPod` and `Evicted`. The rules above are
@@ -491,13 +613,18 @@ nothing fails right now, but 2 workload(s) crashed more than once and can fail a
 - When the containers of a node end at the same time, the node or its container runtime restarted.
   All pods that crashed within 5 minutes of it and are ready again are one line. A crash for lack of
   memory keeps its own line. One pod is enough when the node says that it was not ready then.
+  `investigate node/NAME` says the same in a NOTE, and `changes` lists a new boot that the kubelet
+  reported.
 
 ```
-node node-a, or only its container runtime, restarted at 2026-12-30 16:39 UTC (9 minutes ago). It is ready again since 16:40 UTC. 2 workload(s) on it restarted with it and are ready again: deployment/prod/dns, deployment/prod/kindnet
+node node-a, or only its container runtime, restarted at 2026-12-30 16:39 UTC (9 minutes ago). It is ready again since 16:40 UTC. 2 workload(s) on it restarted with it and are ready again: deployment/prod/dns, deployment/prod/kindnet. Next: kubetective investigate node/node-a
 ```
 
 - If something around it is still broken, it is a problem with the severity WARNING. An example is
   a service that it needs and that has no endpoints.
+- They are no members of a [group](#what-broken-workloads-have-in-common), and they do not count as
+  healthy pods in its numbers. A group about a node says how many workloads there restarted and are
+  ready again. If many of them ran on one node and few elsewhere, a note names that node.
 - The scan investigates and shows five of these workloads. It posts to Slack only for
   one that restarts again and again. With `--state` a crash loop that pauses is not new after that.
 - `investigate` says the same in a NOTE. When it knows the cause, such as an OOM kill, it names the
@@ -608,6 +735,232 @@ certificate, with the message of cert-manager and with the Ingresses and Gateway
 
 A TLS Secret that cert-manager does not manage is not checked. Its expiry is only in the Secret, and
 KubeTective never reads Secrets.
+
+### Before an upgrade
+
+`kubetective upgrade-check` says what will happen when the nodes are drained one after the other, as
+an upgrade does. It drains and evicts nothing.
+
+```
+$ kubetective upgrade-check
+cluster: 3 node(s), and 6 pod(s) that a drain moves. Kubernetes v1.34.2, checked for an upgrade to 1.35
+1 thing(s) will stop a drain, and 2 more will hurt
+
+BLOCKS: the drain waits until somebody acts
+
+ 1. pdb/prod/web  [budget-never]
+    Budget web never allows an eviction: minAvailable 2 needs 2 of 2 pods.
+    on: node-a, node-b
+    who acts: workload owner
+    next: run one more replica than the budget needs, or let the budget allow one pod to go
+    check: kubectl get pdb web -n prod
+
+HURTS: the drain goes on, and something is lost, down or refused
+
+ 2. deployment/prod/search  [no-other-node]
+    Pod search-6d4cf56db6-aaaaa fits on none of the 2 other node(s): other labels than it asks for (2). It waits until its node is back or a new one comes.
+    on: node-c
+    who acts: unclear
+    next: add a node that has what the pod asks for, or change its rules
+    check: kubectl get pod search-6d4cf56db6-aaaaa -n prod -o wide
+
+ 3. validatingwebhookconfiguration/guard  [webhook-one-node]
+    Webhook check.guard.io has one pod behind Service prod/guard. While it moves, the new pods that the webhook matches are refused, because its failurePolicy is Fail.
+    on: node-a
+    who acts: cluster setup
+    next: run a second replica on another node before the upgrade
+    check: kubectl get endpointslices -l kubernetes.io/service-name=guard -n prod
+
+NOTES
+  - 2 workload(s) lose the content of an emptyDir: deployment/prod/api, deployment/prod/web
+  - All 2 ready pods of deployment/prod/api are on nodes that are drained, and no budget holds them. Nothing waits until a moved pod is ready, so all of them can be down at once
+  - 2 workload(s) with one pod that no budget holds are down while it moves: deployment/prod/guard, deployment/prod/search
+
+NOT CHECKED
+  ! metrics of the API server (they were not read): deprecated API versions that are still used
+
+assumed: one node is drained at a time, and it is back before the next one
+never checked: pod affinity and topology spread constraints, whether a cluster autoscaler adds a node, webhooks that call a URL or a Service without a selector, what your provider does when a drain takes too long, manifests in Git or Helm that name an old API version, custom resources and their operators
+```
+
+`kubetective upgrade-check node/worker-1` checks one node, and `--selector pool=general` checks a
+pool. `--to 1.36` names the version after the upgrade. Without it that is the next minor version.
+
+`blocks` means that the drain waits until somebody acts. `hurts` means that it goes on, and that
+something is lost, down or refused. `note` is good to know.
+
+| Kind | Level | What it finds |
+|---|---|---|
+| `budget-never` | blocks | A budget that needs all of its pods, such as `maxUnavailable: 0` |
+| `budget-broken` | blocks | A budget without room, because its pods are not healthy |
+| `budget-cannot-count` | blocks | A budget whose pods Kubernetes cannot count. With `maxUnavailable` or a percentage it counts the replicas of controllers, so pods without one can never be evicted |
+| `budget-not-counted` | blocks | A budget whose status is older than the budget or its pods. It allows nothing until Kubernetes has counted them. That takes seconds. After 2 minutes kube-controller-manager is the thing to look at, and not the workload |
+| `budget-full` | blocks | A budget that is used up right now, or that waits for pods that still start |
+| `budget-twice` | blocks | Two budgets for one pod. Kubernetes evicts no such pod. It updates only one of the two, so the numbers of the other mean nothing and are not shown |
+| `budget-runs-out` | blocks | A budget that allows fewer evictions than it has pods that fit nowhere else |
+| `pod-does-not-end` | blocks | A pod that does not finish its deletion |
+| `node-not-ready` | blocks, hurts | A node that does not answer blocks. One that says it is not ready hurts |
+| `webhook-down` | blocks, hurts | A webhook that refuses when it does not answer, and that has no ready pod or no Service. It blocks when it is asked for evictions. It hurts when it is asked for new pods, because evicted pods do not come back |
+| `webhook-one-node` | hurts | The same webhook, when it runs and all of its pods are on one node |
+| `all-on-one-node` | hurts | All ready pods of a workload are on one node, and no budget holds them. Left out when `only-node` says it for the whole node |
+| `no-controller` | hurts | Pods that nothing makes again |
+| `no-other-node` | hurts, note | A pod that fits on no other node. A note when it can push out a pod with a lower priority |
+| `not-enough-room` | hurts | The pods of a node ask for more than the other nodes have left |
+| `only-node` | hurts | No other node is ready and open |
+| `local-volume` | hurts | Volumes that exist on one node only |
+| `host-path` | hurts | Directories of the node that a pod can write to |
+| `volume-stuck` | hurts | A volume that does not attach or detach |
+| `kubelet-too-old` | hurts | A kubelet that is too old for the next API server. Virtual nodes do not count |
+| `long-termination` | hurts, note | A termination time of an hour or more. A note from 10 minutes on |
+| `deprecated-api` | hurts, note | Somebody asks for an API version that goes. A note when it stays for this upgrade. `endpoints` in v1 is there on every cluster since 1.33, because Kubernetes asks for it too. Nothing is to do for it |
+| `deprecated-api-hint` | note | A client wrote an object in such a version |
+| `single-replica` | note | One pod that no budget holds |
+| `no-budget` | note | Several pods on nodes that are drained, and no budget. Nothing waits until a moved pod is ready |
+| `empty-dir` | note | An emptyDir, which is lost with its pod |
+| `host-path-read` | note | Files of the node that a pod reads |
+| `pod-finalizer` | note | Finalizers of pods |
+| `volumes-move` | note | Volumes that have to detach and attach again |
+| `node-cordoned` | note | A node that is cordoned already |
+
+- A pod that is not ready has a rule of its own. Kubernetes lets it go past a full budget only when the
+  budget needs at least one healthy pod and has enough of them, or when its
+  `unhealthyPodEvictionPolicy` is `AlwaysAllow`. One replica that is not ready with
+  `maxUnavailable: 1` therefore blocks the drain.
+- The check counts the ready pods of a budget itself. When its status says that pods are not healthy and
+  they are ready, the status is old, and no pod needs a repair.
+- When something that matters could not be read, the second line says that the answer is not complete.
+  The same is true when a deadline ends the comparison of pods and nodes.
+- A pod fits on a node if the labels, the node affinity, the taints, the host ports, the required
+  anti-affinity, the zone of its volume and the free requests allow it. The check compares each pod
+  alone. For all pods of a node it only compares the sums of CPU and memory.
+- It does not play the upgrade through. The last line of the answer lists what it never checks. No
+  finding is no promise.
+- `who acts` is `unclear` more often than in an investigation, because nothing is broken yet.
+- `who acts` names the workload owner only for what is in the objects of the workload, such as the
+  numbers of its budget or a missing controller.
+- The commands in the text carry `--context` or `--kubeconfig` when a plain one would ask another
+  cluster. JSON and Markdown keep the plain commands.
+- Two levels stand in full in the text. The notes are one line for each kind, and `--format=json`
+  has all of them.
+
+**API versions that go away.** The API server counts requests for deprecated versions in its
+metric `apiserver_requested_deprecated_apis`. The check reads it when the account may `get` the path
+`/metrics`. [deploy/rbac.yaml](../deploy/rbac.yaml) has that rule as a comment, because it is not
+needed for anything else. The metric does not name the client. It starts at zero with each API
+server, so an empty list proves little. Without the metric the check says that it did not look. On a
+cluster older than 1.26 it then gives a hint: the version in which a client last wrote a budget, an
+HPA or a CronJob.
+
+**In a pipeline.** `--exit-code` returns 2 when something blocks, and `--exit-code=hurts` also when
+something hurts. It returns 3 when the check failed, or when it could not read something that can
+reach that level. A missing right to read the metrics of the API server does not count. Without the
+flag the exit code is 0.
+
+The check reads the whole cluster: nodes, pods, budgets, persistent volumes, volume attachments,
+webhook configurations and their Services, and the labels of namespaces when a webhook selects by them. An account for one namespace cannot use it.
+
+### What changed
+
+`kubetective changes` lists what changed in the cluster in the last three hours, the newest first:
+
+```
+$ kubetective changes
+7 change(s) in the cluster from 2026-10-01 09:00 to 2026-10-01 12:00 UTC, newest first
+This is a list and no verdict. A change before a failure is not always its cause.
+
+10-01 11:46  node/node-1
+             cordoned, so no new pods go there
+10-01 11:38  deployment/prod/orders
+             scaled from 3 to 1 replicas
+10-01 11:34  networkpolicy/prod/default-deny
+             created (by kubectl-client-side-apply)
+10-01 11:30  application/argocd/shop
+             synced revision 9f2c1a7d
+10-01 11:30  deployment/prod/web
+             new version, revision 3: image of app: registry.example.com/web:2 to registry.example.com/web:3, env DB_URL of app (by argocd-controller)
+10-01 11:05  statefulset/prod/db
+             hint: went back to an older version, now revision 3: image of app: db:16.5 to db:16.4. The time is that of the last write to this version, so it was then or before (by kubectl)
+10-01 10:25  validatingwebhookconfiguration/policy
+             hint: edited, and what changed is not recorded (by cainjector)
+
+changes that may belong here, but the time is not known:
+  - daemonset/prod/agent
+    went back to an older version, now revision 7: image of app: agent:1.9 to agent:1.8. When is not known, only that it was after 2026-09-30 12:00 UTC
+
+what this list cannot show:
+  - events live about one hour, and Kubernetes combines or drops them when an object has many, so scaling by hand, cordons and deletions before that can be missing
+  - changes of the values in ConfigMaps and Secrets are never read
+  - an update that leaves no new version, no event and no time is invisible, and so is an earlier one when the same manager changed the object again
+  - a deletion is only seen when an event names it
+  - Helm releases without Flux or Argo CD are not named, only the new versions of their workloads
+  - a workload keeps only its last versions, and Flux and Argo CD keep only their last syncs, so older ones can be missing
+  - a version keeps only its last number, so of several rollbacks to the same version only the last one is seen
+  - a scaling by hand during a rollout looks like a part of it, and is seldom shown
+  - between two versions, images, CPU and memory, variables, commands, probes, ports, volumes, container security, scheduling rules and the service account are compared. Other fields are not named
+  - of a node, only joining, leaving, restarts and cordons are read, not its labels, its other taints or its version
+  - other kinds are not read, such as Services, Ingresses, Jobs, CronJobs, PodDisruptionBudgets, RBAC, volumes, limit ranges, admission policies and namespaces
+```
+
+`--since=24h` looks further back, up to 30 days. `-n prod` lists one namespace. `--around=11:36 --since=3m`
+lists what changed before and after a time, from old to new:
+
+```
+2 change(s) in the cluster from 2026-10-01 11:33 to 2026-10-01 11:39 UTC, oldest first
+This is a list and no verdict. A change before a failure is not always its cause.
+
+10-01 11:34  networkpolicy/prod/default-deny
+             created (by kubectl-client-side-apply)
+10-01 11:36  ---- the time you asked for ----
+10-01 11:38  deployment/prod/orders
+             scaled from 3 to 1 replicas
+...
+```
+
+| What | Where it comes from |
+|---|---|
+| New versions of Deployments, StatefulSets and DaemonSets, and what differs | ReplicaSets and ControllerRevisions. A variable is named without its value |
+| A Deployment that went back to an old version | The scale event, because the old ReplicaSet keeps its age |
+| A StatefulSet or DaemonSet that went back to an old version | The ControllerRevision in use is older than the one before it. The time is that of the last write to it |
+| Syncs of Flux and Argo CD | Their status. The revision is there only when it is certain |
+| Scaling | Events, and the last scale time of a HorizontalPodAutoscaler |
+| Nodes that joined, left, restarted or were cordoned | Creation time, events and the time of the taint |
+| Webhooks, network policies, quotas, custom resource definitions | Creation time and the times of the field managers |
+| Deleted workloads | An event about an object that is not there any more |
+
+- **A hint** is not certain. Kubernetes keeps the last time at which each field manager changed an
+  object, and not what changed.
+- **`by`** is a field manager. It is named only when it owns the part that changed, for example the pod
+  template, and when no other manager can have done it. Without that proof the name is missing.
+  A scaling mostly has no name. Kubernetes notes that `kubectl scale` set the number of pods, but in
+  current versions not when (seen with 1.36).
+- **A field manager can have the name of a person.** The terminal and `--format=json` show every name on
+  your machine. Slack, Markdown, the REST API, the web console and the MCP tool name only known tools
+  such as `kubectl`, `helm` and Argo CD. For all others they say `a manager that is not named here`.
+- **Scaling** means the size of the whole Deployment. An event about one ReplicaSet during a rollout is
+  not shown as scaling.
+- **What differs** is the difference to the version with the next lower number. When that version is
+  gone, the line says that the change is not known.
+- When a kind could not be read, or when no change was found, a sentence above the list says that this
+  proves nothing.
+- **Many events of one object.** After about ten different events, Kubernetes combines the later ones. It
+  keeps the text and the time of the last one, and counts the others. The list has the last one. Below the
+  list it says how many are lost, and between which times they were.
+- **A rollout that began before the window** has a line when it still went on or ended in the window. That
+  also comes from the status of the Deployment, so it does not need an event.
+- **A scaling soon after a rollout** can be a part of it. When nothing proves one or the other, the line is
+  a hint and says so. With the strategy `Recreate`, the step to 0 pods before a new version belongs to that
+  version.
+- **A rollback without a time** is not in the list of changes. It comes below it, with the limits that
+  are known. It can be older than the window. One that is certainly outside of the window is left out.
+- Nodes, webhooks and custom resource definitions belong to the whole cluster. A list of one
+  namespace does not have them.
+- All times are UTC. `--around` also takes `"2026-10-01 11:36"` or a time with a zone.
+- A page has 50 changes. `--limit` goes up to 500, and `--page` shows the next page with the same window.
+- 20000 objects of a kind are read at most. The list says so when there are more.
+- A kind that your account may not read is named, and the rest of the list is still there.
+- `--slack` also posts the list to the channel of the [alerts](alerts.md).
+
+Use `investigate` for a cause. It compares the changes with the facts of the failure.
 
 ### In CI and in alerts
 
@@ -757,7 +1110,7 @@ the rights that are needed.
 
 ## What it detects
 
-There are 37 analyzers:
+There are 39 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
   readiness probes, applications that need longer to start than a probe allows (only when
@@ -774,13 +1127,18 @@ There are 37 analyzers:
   For a pending pod it names the reason: a GPU that no node offers or that others
   use, a request larger than every node, a label, a taint, a cordoned node, a host port, a
   scheduling gate. When no scheduler has said anything about the pod for a minute, it says that,
-  names `spec.schedulerName`, and looks at the pods of kube-scheduler.
+  names `spec.schedulerName`, and looks at the pods of kube-scheduler. A volume claim that waits for the
+  first pod that uses it (`WaitForFirstConsumer`) is no cause of its own then.
 - **Rollouts:** a rollout that is paused, held by a partition or by the strategy `OnDelete`,
   or stopped by its first broken pod, for Deployments, StatefulSets and DaemonSets.
 - **Drains:** a PodDisruptionBudget that lets no pod go from a cordoned node.
 - **Operators:** a custom resource that is not ready, and the workload that waits for
   it. If the operator is down, it says so.
-- **Nodes:** pressure, evictions, and nodes that stopped answering.
+- **Nodes:** pressure, evictions, and nodes that stopped answering. For [one node](#nodes) also a
+  cordon, a taint, a missing device, no room, versions that do not fit, volumes that hang at it, and
+  pods that fail only there.
+- **Disks:** [which disk is full](#disk-full): a claim, a volume in memory, the disk of the node, a
+  quota, or none at all.
 - **Services:** selectors and ports that match nothing, load balancers without an
   address, broken upstream services, calls to a port the service does not have, a `targetPort` that
   nobody listens on, a name that no Service has (with a similar one and the setting that holds the
@@ -816,6 +1174,130 @@ Evidence comes from Kubernetes, Prometheus, Loki, Git, Flux and Argo CD.
 KubeTective runs as a CLI, a `kubectl` plugin, a web console with a REST API (`serve`) or an MCP
 server (`mcp`). Every investigation is saved as a JSONL record under
 `~/.kubetective/incidents`, so it can be replayed or turned into a test case.
+
+### Nodes
+
+`kubetective investigate node/NAME` says why a node is not ready, or why it takes no pods although
+it is ready. A node has no namespace, so `-n` does not matter.
+
+```
+$ kubetective investigate node/node-a
+node/node-a: NODENOTUSABLE, high, 73%
+
+CAUSE: Node node-a offers only 7 of its 8 nvidia.com/gpu
+WHO ACTS: platform. The device, its driver and its plugin belong to the node.
+FACTS:
+  + nvidia.com/gpu: capacity 8, allocatable 7
+  + the kubelet counts a device as allocatable only while its plugin calls it
+    healthy
+NEXT: check the device plugin for nvidia.com/gpu and the driver on node node-a:
+  kubectl get pods -A --field-selector spec.nodeName=node-a
+CHECK: kubectl get node node-a
+NOT CHECKED: the log of the kubelet and the host
+```
+
+| What it finds | From what | Who acts |
+|---|---|---|
+| Not ready: the kubelet is silent, or the container runtime, the network plugin or the pod list (PLEG) fails | The condition `Ready`, the age of the lease, and events | platform |
+| Pressure, or the kernel ended a process because the node had no memory | Conditions, and the event `SystemOOM` | unclear |
+| Cordoned | `spec.unschedulable`, and which client set it when | platform |
+| Being removed, or not set up yet | Taints of the cloud controller, the cluster autoscaler, Karpenter and agents | platform |
+| A device is gone | Capacity against allocatable, for devices such as GPUs | platform |
+| A device that the node does not list | Running pods on the node ask for it, and its capacity is 0 or it is not in the list | platform |
+| Versions that do not fit | The kubelet is newer than the API server, or more than 3 minor versions older (2 before v1.25) | platform |
+| Full | 98% of the CPU or memory is asked for, the most pods, or the most volumes that a driver allows | unclear |
+| A volume that cannot be attached, or that does not detach for more than 6 minutes | VolumeAttachments | unclear |
+| Pods that fail only on this node | At least two workloads fail here, and pods of the same version are ready on other nodes. For a DaemonSet one is enough | unclear |
+
+- When a budget keeps pods on a cordoned node, the report names the budget, because it stops the
+  drain. Two budgets for the same pod stop it too, even when both have room. Kubernetes evicts no pod
+  that has more than one, so keep one of them. A scan and the report of the workload say the same.
+- A budget that was made or changed less than 2 minutes ago, and that Kubernetes has not counted since,
+  is no cause yet. The report names it under what was not checked. The same is true when a pod became
+  ready less than 2 minutes ago and the budget does not know it yet. After that kube-controller-manager
+  does not count, and more pods do not help.
+- Pods that are not ready and younger than 60 seconds, pods within their startup probe or before their first
+  readiness check, and volumes that detach for less than 6 minutes, are no fault yet. The report names them under what was not checked, so ask again a moment later.
+- For 5 minutes after a node became ready, no pod on it is a reason to blame the node. Its pods can still
+  be down because of the time before. The report names them under what was not checked.
+- Budgets and failing pods are read in at most 20 namespaces of a node, and at most 5000
+  VolumeAttachments of the cluster. The report says so when there are more.
+- A taint that somebody set for a pool of nodes is no fault. It is a note, with who sets it when
+  that is known:
+
+```
+NOTE: node/node-a has the taint
+  node-role.kubernetes.io/control-plane:NoSchedule, so only pods with a
+  toleration for it run there. It is set by the installer of the cluster, to
+  keep workloads off the control plane.
+```
+
+- When a node lost a device from its capacity too, the API does not say what was there before. Only
+  the pods that still ask for it show the difference. Without such a pod this is not detected. The
+  report states the fact and gives no reason, because the API has none.
+- A lease that looks old on a ready node is no cause. The clock of your machine can be wrong.
+- The log of the kubelet and the host are not in the API of Kubernetes. The report says so, and the
+  next step is `journalctl -u kubelet` on the machine. KubeTective never asks for `nodes/proxy`,
+  because that right allows far more than reading.
+- If a pod is broken because of its node, the next step of its report names this command.
+
+It needs to read nodes, pods in all namespaces, leases, VolumeAttachments and CSINodes. An account
+for one namespace cannot read a node, and the report says that.
+
+### Disk full
+
+A program that finds no space ends, and the pod is in a crash loop. The report names the disk and
+not the crash loop. The path in the log line is compared with the mounts of the container:
+
+```
+$ kubetective investigate deployment/store -n prod
+deployment/prod/store: CRASHLOOPBACKOFF, high, 87%
+
+CAUSE: The volume of PersistentVolumeClaim store-data (10Gi) is full
+WHO ACTS: unclear. The claim can be too small, or the application can keep more
+  than it should.
+FACTS:
+  + log: "Error: ENOSPC: no space left on device, write '/data/db/0001.log'"
+  + the container ends with exit code 1
+  + /data is the PersistentVolumeClaim store-data (10Gi)
+  + its StorageClass fast allows a claim to grow
+NEXT: delete what is not needed in PersistentVolumeClaim store-data, or raise
+  its spec.resources.requests.storage. StorageClass fast allows that
+CHECK: kubectl rollout status deployment/store -n prod
+```
+
+| What the log says | What the report names |
+|---|---|
+| A path on a claim | The PersistentVolumeClaim with its size |
+| A path on an emptyDir in memory | That volume, with its `sizeLimit` |
+| A path on another emptyDir, on a hostPath or on no volume | The disk of the node |
+| `disk quota exceeded` | A quota, not a full disk |
+| The error of a PostgreSQL or MySQL server, in the log of the server | The only claim that the container mounts |
+| The same error in the log of another program | The database server that it uses, not this pod |
+| `could not resize shared memory segment` | `/dev/shm`, which has 64 MiB by default |
+| `mvcc: database space exceeded` | The size limit of etcd. A larger disk does not help |
+| `ENOSPC` for a file watch | The inotify limit of the node. No disk is full |
+| No path, or paths on two volumes | That the volume is not known |
+
+- The advice to enlarge a claim comes only when `allowVolumeExpansion` of its storage class allows
+  it. If the class does not allow it, the report says so.
+- The kubelet can be the one without space, while it pulls an image or makes the sandbox of a pod.
+  Then the report names the disk of the node, and not the registry or the network.
+- `who acts` is the workload owner only when the pod sets the size itself: an emptyDir in memory with
+  a `sizeLimit`, or no volume at `/dev/shm`. For a claim or the disk of a node it is unclear.
+- If a later error in the log names another reason, such as a setting or a connection, the disk is
+  not the cause any more. The report shows the crash loop then, and `--details` has both. An error
+  that only follows, such as "failed to save state", does not change the answer. A later line without
+  a word like "error" or "failed" is not noticed.
+- With `--prometheus-url` the report also says how full the claim was. It asks for
+  `kubelet_volume_stats_used_bytes`, `kubelet_volume_stats_inodes_used` and their limits, only for
+  the claims that the log is about. A volume without inodes has too many files. If less than
+  90% of the space and of the inodes was used, the volume is not named as the cause, and
+  `--details` shows the measured values. If the inodes are not known, it stays the cause with a lower
+  score.
+- Without the log there is no such cause. With logs from Loki only, the volume is not named.
+- Other limits of the kernel, such as semaphores and eBPF maps, give the same error. They are not
+  reported as a full disk.
 
 ### Paused on purpose
 
@@ -963,6 +1445,7 @@ The answer comes from the facts and not only from the kind of cause. Some exampl
 | A crash whose log names a connection, a full disk or another thing outside of the process | unclear |
 | A crash whose log says nothing that the tool knows, or no error | unclear |
 | A container ends with 137, and nothing in Kubernetes did that: no OOM kill, no memory limit, no failed probe | unclear |
+| The same, and its node ran out of memory, was short of memory or restarted at that moment | platform |
 | Another service refuses the password | unclear |
 | No scheduler looked at the pod, and it asks for `default-scheduler` | platform |
 | No scheduler looked at the pod, and it asks for another one | unclear |
@@ -977,6 +1460,9 @@ The answer comes from the facts and not only from the kind of cause. Some exampl
 | A Job does not end because of its own sidecar | workload owner |
 | A Job does not end because of a sidecar that a webhook added | cluster setup |
 | The only nodes that fit do not report | platform |
+| A disruption budget lets no pod go from a cordoned node | cluster setup |
+| The same, and Kubernetes has not counted the pods of the budget for more than 2 minutes | platform |
+| Two disruption budgets select the same pods | workload owner |
 | A certificate is not issued or not renewed, because its ClusterIssuer does not work | cluster setup |
 | The ClusterIssuer that issued a certificate before is gone | cluster setup |
 | A certificate names an Issuer that is not in its namespace | workload owner |
@@ -1005,8 +1491,11 @@ If another service is down, its owner is the answer only when an investigation o
 would say so too. A pod in `CrashLoopBackOff` alone does not say why. NEXT still names the service.
 
 If several workloads on one node have the same symptom, a [scan](#what-a-scan-finds) gives none of
-them to its owner. The reason and a note under the list name the node. Workloads that restarted
-and are ready again count for that note too.
+them to its owner. If they are in a [group](#what-broken-workloads-have-in-common), such as a node or
+a zone, each of them has the answer of the group, and the group is the only place that says where to
+look. Two of them are too few for a comparison. Then a note under the list names the node. Workloads
+that restarted and are ready again count for that note too. A workload whose own facts name
+another cause keeps its answer.
 
 **Not visible** lists what the answer could not take into account. No collector reads the control
 plane. The report says so only when the answer is platform or unclear and the control plane could
@@ -1121,7 +1610,9 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
   specs name them. It never reads the Secret, so it cannot say which side is wrong. It names a service
   of the cluster only when the log names it, or when it is the only one the pod calls that is this kind
   of server, by its image or its name. When the log names another host, no service is named.
-- What sends a SIGKILL from outside of a container is not in the API. The report names the node.
+- What sends a SIGKILL from outside of a container is not in the API. The report names the node. It names a
+  reason only when the node has one at that moment: an event `SystemOOM`, the condition `MemoryPressure`, or
+  a restart. Events are kept for one hour in most clusters.
 - A commit is linked by time and by what it changed. That is strong evidence, not proof.
   The report shows both, and you decide.
 - If somebody changes a workload by hand while a sync runs, the sync is blamed.
@@ -1186,10 +1677,10 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 The scenario suite runs on every commit:
 
 ```
-116/116 scenarios passed
-mutation gate: 91/91 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    116/116 verdicts held under 500 irrelevant observations
-calibration:   111 ground-truth points (0 incorrect), accuracy 100%
+133/133 scenarios passed
+mutation gate: 106/106 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    133/133 verdicts held under 500 irrelevant observations
+calibration:   126 ground-truth points (0 incorrect), accuracy 100%
 ```
 
 75 scenarios were recorded on a real cluster, with faults put there on purpose. The

@@ -245,7 +245,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items, risks, pods_scanned, not_covered]
+                required: [items, groups, risks, pods_scanned, not_covered]
                 properties:
                   items:
                     type: array
@@ -257,6 +257,7 @@ paths:
                         type: { type: string, enum: [workload, update, custom-resource], description: 'A broken workload, a failed update of Flux or Argo CD, or custom resources that are not ready.' }
                         target: { type: object, properties: { kind: { type: string }, namespace: { type: string }, name: { type: string } }, description: What to investigate. For custom resources the one that broke first. }
                         who: { $ref: '#/components/schemas/Who' }
+                        group: { type: string, description: The id of the group that this workload belongs to. }
                         next: { type: string, description: What to do now. The first step of the investigation. }
                         hook_of: { type: string, description: 'The update that failed because this workload is its hook, such as `PreSync hook of application/argocd/billing`.' }
                         since: { type: string, format: date-time, description: When an update or a custom resource began to fail. Missing when nothing says so. }
@@ -282,6 +283,35 @@ paths:
                     type: array
                     description: What can break soon or can stop other things. It is not counted as broken.
                     items: { $ref: '#/components/schemas/ScanRisk' }
+                  groups:
+                    type: array
+                    description: What several broken workloads have in common. Empty when nothing was found.
+                    items:
+                      type: object
+                      required: [id, kind, name, basis, text, workloads, who, next]
+                      properties:
+                        id: { type: string, description: 'The kind and the name, such as node/node-7. Items name it in `group`.' }
+                        kind: { type: string, enum: [service, registry, image, admission, volume, provisioner, scheduler, node, zone, node-pool, storage-class, deploy] }
+                        name: { type: string }
+                        basis: { type: string, enum: [verdict, comparison], description: 'verdict means that the facts of each workload name the same object. comparison means that the broken pods share a trait that the healthy ones do not have. That is no proof of a cause.' }
+                        text: { type: string }
+                        facts: { type: array, items: { type: string } }
+                        counts:
+                          type: object
+                          description: The numbers for both sides. Missing when the healthy side cannot be counted.
+                          properties:
+                            of: { type: string, enum: [pods, workloads] }
+                            broken: { type: integer, description: 'Broken, with the trait, and in the group.' }
+                            broken_total: { type: integer }
+                            other_reason: { type: integer, description: 'Broken with the trait, but outside of the group, because their facts name another reason or they fail elsewhere too.' }
+                            healthy: { type: integer, description: Healthy ones with the trait. }
+                            healthy_total: { type: integer }
+                        workloads: { type: array, items: { type: string }, description: As kind/namespace/name. }
+                        root: { type: string, description: 'The broken workload behind a service, if the scan found it.' }
+                        not_investigated: { type: integer, description: Members that were over the limit of the scan. }
+                        also: { type: array, items: { type: string }, description: Other traits that exactly the same pods share. }
+                        who: { $ref: '#/components/schemas/Who' }
+                        next: { type: string }
                   pods_scanned: { type: integer }
                   skipped: { type: integer, description: Problems over the limit. They are not in the list. }
                   too_early:
@@ -339,6 +369,128 @@ paths:
         '401': { $ref: '#/components/responses/NoToken' }
         '429': { $ref: '#/components/responses/TooMany' }
 
+  /v1/upgrade-check:
+    post:
+      tags: [investigate]
+      summary: Say what will block or hurt when nodes are drained for an upgrade
+      operationId: upgradeCheck
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                node: { type: string, description: Only this node. Empty means every node. }
+                selector: { type: string, description: Only nodes with these labels., examples: [pool=general] }
+                to: { type: string, description: The Kubernetes version after the upgrade. By default the next minor version., examples: ['1.36'] }
+      responses:
+        '200':
+          description: What was found, worst first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UpgradeCheck' }
+        '400':
+          description: 'Malformed JSON, a node that does not exist, or a selector or version that is not valid.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415':
+          description: The content type is not `application/json`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '501':
+          description: This server has no cluster.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: The cluster could not be read.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/NoToken' }
+        '429': { $ref: '#/components/responses/TooMany' }
+
+  /v1/changes:
+    post:
+      tags: [investigate]
+      summary: List what changed in the cluster or a namespace
+      description: A list and no verdict. `not_visible` says what it cannot show.
+      operationId: listChanges
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                namespace: { type: string, description: 'Empty means the whole cluster, with nodes, webhooks and CRDs.' }
+                since: { type: string, description: 'How far back, at most 720h. The default is 3h. With `around` it is how far to both sides, and the default is 1h.', examples: [6h] }
+                around: { type: string, description: 'A time to list the changes around, oldest first. Without a zone it is UTC.', examples: ['2026-10-01T14:05:00Z'] }
+                limit: { type: integer, minimum: 1, maximum: 500, default: 50 }
+                page: { type: string, description: The value of `next` from the answer before. It brings its own window. }
+      responses:
+        '200':
+          description: One page of changes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from, to, order, changes, total, offset, not_visible]
+                properties:
+                  from: { type: string, format: date-time }
+                  to: { type: string, format: date-time }
+                  around: { type: string, format: date-time }
+                  namespace: { type: string }
+                  order: { type: string, enum: [newest-first, oldest-first] }
+                  total: { type: integer }
+                  offset: { type: integer }
+                  next: { type: string, description: The cursor of the next page. Missing on the last one. }
+                  changes:
+                    type: array
+                    items:
+                      type: object
+                      required: [at, kind, object, text, source]
+                      properties:
+                        at: { type: string, format: date-time }
+                        kind: { type: string, enum: [rollout, sync, scale, node, workload, policy, crd] }
+                        object: { type: string, description: As kind/namespace/name. }
+                        text: { type: string }
+                        by: { type: string, description: 'The field manager, if it is certain and a known tool. Another one can have the name of a person, so it is not named.' }
+                        source: { type: string, enum: [creation-time, event, status, managed-fields], description: Where the time comes from. }
+                        hint: { type: boolean, description: True when the time or the kind of change is not certain. }
+                  undated:
+                    type: array
+                    description: 'Rollbacks, and events that Kubernetes combined, which can be in the window, but whose time is not known. They are not in `changes` and not in `total`. Every page has the same ones, 50 at most.'
+                    items:
+                      type: object
+                      required: [object, text]
+                      properties:
+                        object: { type: string, description: As kind/namespace/name. }
+                        text: { type: string }
+                        after: { type: string, format: date-time, description: It was after this time. }
+                        before: { type: string, format: date-time, description: 'It was not after this time. Missing when nothing says it.' }
+                  notice: { type: string, description: Set when only one namespace could be read. }
+                  unchecked: { type: array, items: { type: string }, description: Kinds that could not be read. }
+                  limits: { type: array, items: { type: string }, description: Kinds with more objects than were read. }
+                  not_visible: { type: array, items: { type: string }, description: What no list can show. }
+        '400':
+          description: A wrong duration, time, limit or page.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401': { $ref: '#/components/responses/NoToken' }
+        '415':
+          description: The content type is not `application/json`.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429': { $ref: '#/components/responses/TooMany' }
+        '501':
+          description: This server has no cluster.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '502':
+          description: The cluster could not be read.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
   /v1/server:
     get:
       tags: [ops]
@@ -379,7 +531,16 @@ paths:
           application/x-www-form-urlencoded: { schema: { type: object } }
       responses:
         '200': { description: 'Ignored: resolved, repeated, or without a Kubernetes target. Slack commands always get 200.' }
-        '202': { description: Accepted. }
+        '202':
+          description: Accepted. The answer comes in the channel of the alert.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: accepted }
+                  target: { type: string, description: The first target. }
+                  targets: { type: integer, description: 'How many targets the notification names, without the ones that were investigated a moment ago. One answer covers up to 10.' }
         '400': { description: Malformed payload or unknown provider. }
         '401': { description: Missing or wrong token or signature. }
         '503': { description: Too many alerts are waiting. }
@@ -500,8 +661,8 @@ components:
           type: string
           description: |
             `kind/name` or `namespace/kind/name`. A `namespace` field overrides
-            the two-part form.
-          examples: [deployment/checkout, prod/pod/checkout-7f84c9]
+            the two-part form. A node has no namespace: `node/worker-1`.
+          examples: [deployment/checkout, prod/pod/checkout-7f84c9, node/worker-1]
         namespace:
           type: string
           description: Namespace for the `kind/name` form.
@@ -646,6 +807,36 @@ components:
         who: { $ref: '#/components/schemas/Who' }
         next: { type: string }
         check: { type: string, description: A command that only reads. }
+    UpgradeCheck:
+      type: object
+      required: [target, nodes, pods_moved, counts, findings, unchecked, not_covered]
+      properties:
+        target: { type: string, examples: [cluster, node/worker-1] }
+        server_version: { type: string }
+        to_version: { type: string }
+        nodes: { type: array, items: { type: string } }
+        pods_moved: { type: integer, description: Pods that a drain takes from these nodes. }
+        counts: { type: object, properties: { blocks: { type: integer }, hurts: { type: integer }, notes: { type: integer } } }
+        findings:
+          type: array
+          items:
+            type: object
+            required: [kind, level, target, text, who, next]
+            properties:
+              kind: { type: string, enum: [budget-never, budget-full, budget-broken, budget-cannot-count, budget-not-counted, budget-twice, budget-runs-out, pod-does-not-end, node-not-ready, no-controller, host-path, host-path-read, local-volume, no-other-node, not-enough-room, only-node, long-termination, webhook-down, webhook-one-node, volume-stuck, volumes-move, kubelet-too-old, node-cordoned, single-replica, all-on-one-node, no-budget, empty-dir, pod-finalizer, deprecated-api, deprecated-api-hint] }
+              level: { type: string, enum: [blocks, hurts, note], description: 'blocks: the drain waits until somebody acts. hurts: something is lost, down or refused.' }
+              target: { $ref: '#/components/schemas/ResourceRef' }
+              nodes: { type: array, items: { type: string } }
+              pods: { type: array, items: { type: string }, description: As namespace/name. }
+              text: { type: string }
+              who: { $ref: '#/components/schemas/Who' }
+              next: { type: string }
+              check: { type: string, description: A command that only reads. }
+        unchecked:
+          type: array
+          items: { type: object, properties: { resource: { type: string }, reason: { type: string }, missing: { type: string } } }
+          description: What could not be read. Nothing is said about it.
+        not_covered: { type: array, items: { type: string }, description: What this check never looks at. }
     Who:
       type: object
       description: |
@@ -674,7 +865,7 @@ components:
 
     HypothesisCategory:
       type: string
-      enum: [memory, scheduling, image, config-regression, crashloop, node, probe, service, pvc, dns, hpa]
+      enum: [memory, scheduling, image, config-regression, crashloop, node, probe, hpa, pvc, service, network, dns, unknown, missing-secret, missing-config, init-dependency, storage-exhaustion, cpu-throttling, upstream-dependency, network-policy, routing, certificate, custom-rule, pod-creation-blocked, node-not-ready, load-balancer, volume-attach, container-start, job-failure, stuck-terminating, rollout-held, drain-blocked, autoscaling-broken, scaled-to-zero, custom-resource, permission-denied, gpu, suspended, readiness-gate, failed-update, update-waiting, node-unusable]
 
     HypothesisStatus:
       type: string
@@ -762,6 +953,43 @@ components:
         category: { type: string, examples: [permission, not-found, read-failed, collector-down, no-metrics, analyzer-error], description: "permission: `expected` names what may not be read. not-found: the target does not exist." }
         expected: { type: string, description: 'What was not checked, in a few words.' }
 
+    AlertGroup:
+      type: object
+      description: One answer for a notification with alerts about several targets. Only in the JSON of `kubetective alert`.
+      required: [alerts, targets, causes, not_explained]
+      properties:
+        alerts: { type: integer }
+        targets: { type: integer }
+        answered_before: { type: integer, description: Alerts whose target was investigated a moment ago. }
+        truncated: { type: integer, description: Alerts that the sender left out. }
+        not_investigated: { type: integer, description: Alerts with a target that nobody looked at. The reason is in `not_explained`. }
+        not_explained: { type: array, items: { $ref: '#/components/schemas/GroupedAlert' } }
+        causes:
+          type: array
+          items:
+            type: object
+            required: [id, kind, name, text, confidence, who, next, explains, possible]
+            properties:
+              id: { type: string }
+              kind: { type: string, enum: [service, registry, image, admission, volume, provisioner, scheduler, node] }
+              name: { type: string }
+              text: { type: string }
+              confidence: { type: number, description: The lowest of the verdicts. }
+              who: { $ref: '#/components/schemas/Who' }
+              next: { type: string }
+              behind: { type: string, description: 'The alerting workload that serves the service.' }
+              behind_cause: { type: string }
+              explains: { type: array, items: { $ref: '#/components/schemas/GroupedAlert' } }
+              possible: { type: array, items: { $ref: '#/components/schemas/GroupedAlert' }, description: 'The target has this cause, but the alert can mean something else.' }
+              record: { type: string }
+    GroupedAlert:
+      type: object
+      properties:
+        alert: { type: string }
+        about: { type: string, description: 'What the alerts of this name are about, for example `mountpoint /, mountpoint /data`.' }
+        target: { type: string }
+        reason: { type: string }
+        record: { type: string }
     FiringAlert:
       type: object
       description: >-
@@ -829,6 +1057,7 @@ components:
         check: { type: string, description: A read-only command that shows whether a fix worked., examples: [kubectl rollout status deployment/checkout -n prod] }
         evidence_gaps: { type: array, items: { $ref: '#/components/schemas/EvidenceGap' } }
         alert: { $ref: '#/components/schemas/FiringAlert' }
+        alert_group: { $ref: '#/components/schemas/AlertGroup' }
         dependents:
           type: array
           description: Workloads that call the target.

@@ -3,7 +3,6 @@ package cli
 import (
 	"bufio"
 	contextPkg "context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,7 +21,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/GlediLami/kubetective/internal/action"
-	"github.com/GlediLami/kubetective/internal/alert"
+	"github.com/GlediLami/kubetective/internal/changes"
 	"github.com/GlediLami/kubetective/internal/collect"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/config"
@@ -30,7 +29,6 @@ import (
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/record"
 	"github.com/GlediLami/kubetective/internal/reply"
-	"github.com/GlediLami/kubetective/internal/report"
 	"github.com/GlediLami/kubetective/internal/scan"
 	"github.com/GlediLami/kubetective/internal/server"
 	"github.com/GlediLami/kubetective/pkg/api"
@@ -120,7 +118,12 @@ debugging - only enable when you need a profile).`,
 				rest.Scan = func(ctx contextPkg.Context, namespace string) (any, error) {
 					return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), CertPercent: certPercentOf(collectors), Namespace: namespace, Fallback: choice.homeNamespace(), Since: 30 * time.Minute, Custom: custom})
 				}
-				if rest.Alerts, err = alertEndpoint(ctx, kubeconfig, kubeCtx); err != nil {
+				rest.UpgradeCheck = upgradeChecker(client)
+				rest.Changes = func(ctx contextPkg.Context, opt changes.Options) (*changes.Result, error) {
+					opt.Dynamic, opt.Fallback = dynamicOf(collectors), choice.homeNamespace()
+					return changes.List(ctx, client, opt)
+				}
+				if rest.Alerts, err = alertEndpoint(contextPkg.WithoutCancel(ctx), kubeconfig, kubeCtx); err != nil {
 					return err
 				}
 			}
@@ -151,14 +154,10 @@ debugging - only enable when you need a profile).`,
 				return err
 			case <-ctx.Done():
 			}
+			stop() // a second Ctrl-C ends it at once
 			slog.Info("shutting down (SIGINT/SIGTERM)")
 			fmt.Fprintln(textOut(cmd), "shutting down gracefully (SIGINT/SIGTERM) ...")
-			shutCtx, cancel := contextPkg.WithTimeout(contextPkg.Background(), 10*time.Second)
-			defer cancel()
-			if err := srv.Shutdown(shutCtx); err != nil {
-				return fmt.Errorf("graceful shutdown: %w", err)
-			}
-			return nil
+			return shutDown(srv, rest.Alerts)
 		},
 	}
 	cmd.Flags().StringVar(&listen, "listen", ":8080", "listen address")
@@ -171,6 +170,28 @@ debugging - only enable when you need a profile).`,
 	cmd.MarkFlagsMutuallyExclusive("auth-token", "no-auth")
 	cmd.Flags().BoolVar(&enablePprof, "pprof", false, "expose pprof profiling endpoints on /debug/pprof/")
 	return cmd
+}
+
+// drainTime is for the alerts that wait. Kubernetes gives a pod 30 seconds.
+const drainTime = 25 * time.Second
+
+// shutDown lets the open requests end and works off the alerts that wait.
+func shutDown(srv *http.Server, alerts *server.Alerts) error {
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		ctx, cancel := contextPkg.WithTimeout(contextPkg.Background(), drainTime)
+		defer cancel()
+		alerts.Drain(ctx)
+	}()
+	ctx, cancel := contextPkg.WithTimeout(contextPkg.Background(), 10*time.Second)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	<-drained
+	if err != nil {
+		return fmt.Errorf("graceful shutdown: %w", err)
+	}
+	return nil
 }
 
 // serverGuard reads who may use the server.
@@ -230,35 +251,7 @@ func alertEndpoint(ctx contextPkg.Context, kubeconfig, kubeCtx string) (*server.
 	a := &server.Alerts{
 		Token:              secrets.Token,
 		SlackSigningSecret: secrets.SlackSigningSecret,
-		Handle: func(ctx contextPkg.Context, p *alert.Payload) error {
-			window := p.Window
-			if window == 0 {
-				window = 30 * time.Minute
-				if d, err := time.ParseDuration(st.Since); err == nil && d > 0 {
-					window = d
-				}
-			}
-			res, err := runInvestigationPipeline(ctx, p.Target, window, investigateOptions{kubeconfig: kubeconfig, context: kubeCtx, alert: p.Firing()})
-			if err != nil {
-				// The person or channel that asked should not wait for nothing.
-				// The investigation may have failed because its time ran out.
-				rctx, cancel := contextPkg.WithTimeout(contextPkg.WithoutCancel(ctx), 30*time.Second)
-				defer cancel()
-				if _, rerr := answers.Send(rctx, p, report.Failed(p.Firing(), p.Target)); rerr != nil && !errors.Is(rerr, reply.ErrNowhere) {
-					slog.Warn("reply not sent", "error", rerr)
-				}
-				return err
-			}
-			where, err := answers.SendWithLink(ctx, p, report.Plain(res), report.Link(baseURL, res))
-			if errors.Is(err, reply.ErrNowhere) {
-				slog.Info("alert investigated, no reply channel configured", "target", p.Target.String())
-				return nil
-			}
-			if err == nil {
-				slog.Info("alert answered", "target", p.Target.String(), "where", where)
-			}
-			return err
-		},
+		Handle:             newAnswerer(answers, st, baseURL, kubeconfig, kubeCtx).handle,
 	}
 	if !a.Enabled() {
 		return nil, nil
@@ -278,12 +271,12 @@ func newMCPCmd() *cobra.Command {
 		Use:   "mcp",
 		Short: "Run the MCP server over stdio (Model Context Protocol)",
 		Long: `Runs a minimal MCP server (JSON-RPC 2.0 over stdio) exposing
-read-only tools: investigate, scan, replay, list_incidents, read_incident,
-action_preview. Remediation stays human-gated in the CLI - there is
+read-only tools: investigate, scan, upgrade_check, changes, replay,
+list_incidents, read_incident, action_preview. Remediation stays human-gated in the CLI - there is
 deliberately no apply tool.
 
-It starts without a cluster too. investigate and scan connect when they are
-called and say what is missing if they cannot.`,
+It starts without a cluster too. investigate, scan, upgrade_check and changes connect
+when they are called and say what is missing if they cannot.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			mcp := newMCPServer(kubeconfig, kubeCtx)
 			sc := bufio.NewScanner(os.Stdin)
@@ -368,6 +361,19 @@ func newMCPServer(kubeconfig, kubeCtx string) *server.MCPServer {
 			return nil, err
 		}
 		return scan.Run(ctx, client, live, scan.Options{Dynamic: dynamicOf(collectors), Namespace: namespace, Fallback: fallback, Since: 30 * time.Minute, Custom: custom})
+	}
+	mcp.UpgradeCheck = func(ctx contextPkg.Context, req server.UpgradeRequest) (any, error) {
+		if err := connect(); err != nil {
+			return nil, err
+		}
+		return upgradeChecker(client)(ctx, req)
+	}
+	mcp.Changes = func(ctx contextPkg.Context, opt changes.Options) (*changes.Result, error) {
+		if err := connect(); err != nil {
+			return nil, err
+		}
+		opt.Dynamic, opt.Fallback = dynamicOf(collectors), fallback
+		return changes.List(ctx, client, opt)
 	}
 	return mcp
 }

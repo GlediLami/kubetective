@@ -134,7 +134,7 @@ func TestProbeTimeoutOnABadNode(t *testing.T) {
 		w, ev := timesOut("api")
 		res := diagnose(t, cluster([]runtime.Object{node(corev1.ConditionTrue), ev}, w), "deployment", "api")
 		wantWho(t, res.Who, model.SideUnclear, "no answer in time")
-		if a := advice(t, res); !strings.Contains(a, "kubectl describe node node-a") {
+		if a := advice(t, res); !strings.Contains(a, "kubetective investigate node/node-a") {
 			t.Errorf("next = %s", a)
 		}
 	})

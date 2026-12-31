@@ -75,7 +75,8 @@ func jobTries(obs []model.Observation) ([]model.Observation, map[string]Tries) {
 }
 
 // WithoutLeftovers takes out the facts about pods in phase Failed that are no fault
-// now: their Job is done or tries again, or their workload has all replicas ready.
+// now: their Job is done or tries again, or their workload has all replicas ready
+// or wants none.
 // A Job that tries again in vain is no Job that is still at work, see Tries.
 // A workload that loses one pod after the other keeps its latest ones, see
 // KeepsFailing, and again says so for each of them.
@@ -97,10 +98,18 @@ func WithoutLeftovers(target model.ResourceRef, obs []model.Observation) (kept [
 			state[me] = "and the Job finished its work"
 		case o.Kind == "job.state" && o.Payload["trying"] == true && !tries[me].InVain():
 			state[me] = "and the Job still has tries left. It is " + tooEarly
+		case o.Kind == "job.state" && o.Payload["none_wanted"] == true:
+			state[me] = "and the Job is suspended, so it makes no other one"
+		case (o.Kind == "deployment.state" || o.Kind == "workload.state") && o.Payload["none_wanted"] == true:
+			state[me] = noneWanted
 		case (o.Kind == "deployment.state" || o.Kind == "workload.state") && o.Payload["all_ready"] == true:
 			state[me] = allReady
 		}
 	}
+	// Only events tell about these pods, and there is no next one.
+	obs = slices.DeleteFunc(slices.Clone(obs), func(o model.Observation) bool {
+		return o.Kind == "pods.lost" && state[o.Resource.String()] == noneWanted
+	})
 	workload := func(o model.Observation) string {
 		up := key(str(o.Payload, "owner_kind"), o.Resource.Namespace, o.Payload["owner_name"])
 		if p := parent[up]; p != "" {
@@ -109,7 +118,7 @@ func WithoutLeftovers(target model.ResourceRef, obs []model.Observation) (kept [
 		return up
 	}
 	for _, o := range obs {
-		if h := str(o.Payload, "revision_hash"); o.Kind == "pod.state" && str(o.Payload, "phase") != "Failed" && h != "" {
+		if h := str(o.Payload, "revision_hash"); o.Kind == "pod.state" && !isOver(o) && h != "" {
 			running[workload(o)] = append(running[workload(o)], h)
 		}
 	}
@@ -143,8 +152,9 @@ func WithoutLeftovers(target model.ResourceRef, obs []model.Observation) (kept [
 	type owned struct{ name, why, reason string }
 	gone := map[string]bool{}
 	var first owned
+	what := "failed"
 	for _, o := range obs {
-		if o.Kind != "pod.state" || str(o.Payload, "phase") != "Failed" || o.Resource == target {
+		if !isOver(o) || o.Resource == target {
 			continue
 		}
 		up := workload(o)
@@ -153,6 +163,9 @@ func WithoutLeftovers(target model.ResourceRef, obs []model.Observation) (kept [
 		}
 		if len(gone) == 0 {
 			first = owned{up, state[up], str(o.Payload, "reason")}
+		}
+		if str(o.Payload, "phase") != "Failed" || str(o.Payload, "api_phase") != "" {
+			what = "ended"
 		}
 		gone[o.Resource.String()] = true
 	}
@@ -167,10 +180,27 @@ func WithoutLeftovers(target model.ResourceRef, obs []model.Observation) (kept [
 	if first.reason != "" {
 		first.reason = " (" + first.reason + ")"
 	}
-	return kept, fmt.Sprintf("%d pod(s) failed%s, such as one of %s, %s", len(gone), first.reason, first.name, first.why), again
+	return kept, fmt.Sprintf("%d pod(s) %s%s, such as one of %s, %s", len(gone), what, first.reason, first.name, first.why), again
+}
+
+// isOver reports a pod that does no work any more and whose controller makes another one.
+// For a Job, the phase Succeeded is the work done.
+func isOver(o model.Observation) bool {
+	if o.Kind != "pod.state" {
+		return false
+	}
+	switch str(o.Payload, "phase") {
+	case "Failed":
+		return true
+	case "Succeeded":
+		k := str(o.Payload, "owner_kind")
+		return k != "" && k != "Job"
+	}
+	return false
 }
 
 const (
-	tooEarly = "too early to say whether it works"
-	allReady = "and all replicas are ready without it"
+	tooEarly   = "too early to say whether it works"
+	noneWanted = "and it is scaled to 0, so no other one takes its place"
+	allReady   = "and all replicas are ready without it"
 )

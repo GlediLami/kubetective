@@ -20,6 +20,7 @@ const (
 	weightMessage = score.WeightCorroborating
 	weightRequest = score.WeightContextual
 	weightNodes   = score.WeightStrong        // the reason, found by comparing the pod with every node
+	weightUnseen  = score.WeightDecisive      // it explains every pod that waits, whatever that pod asks for
 	weightDown    = score.WeightDecisive      // contradiction: the node is down, and the taint only says so
 	weightPVC     = score.WeightCorroborating // contradiction: an unbound claim is the more specific reason to be Pending
 )
@@ -176,9 +177,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		unseen, isUnseen := analyze.UnseenPod(in.Observations, res)
 		if isUnseen {
 			g.placement = nil // nobody has compared it with the nodes yet
-			e := model.Evidence{ID: fmt.Sprintf("scheduling.%s.unseen", res.Name), Claim: "no scheduler has looked at the pod", Weight: weightNodes, Strength: 1.0}
+			e := model.Evidence{ID: fmt.Sprintf("scheduling.%s.unseen", res.Name), Claim: "no scheduler has looked at the pod", Weight: weightUnseen, Strength: 1.0}
 			evs = append(evs, e)
-			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "the pod has no condition PodScheduled, which every scheduler sets", Weight: weightNodes, Strength: 1.0, Polarity: +1})
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "the pod has no condition PodScheduled, which every scheduler sets", Weight: weightUnseen, Strength: 1.0, Polarity: +1})
 		}
 		why, label := cause(g.placement, msg)
 		if why != "" {

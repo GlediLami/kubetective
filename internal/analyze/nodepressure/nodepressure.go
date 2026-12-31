@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -121,6 +122,14 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: fmt.Sprintf("kubelet: %s", truncate(msg, 80)), Weight: weightMessage, Strength: 1.0, Polarity: +1})
 		}
 
+		if pod, lead, before := analyze.FailedBefore(in.Observations, res.Name, first(n.conditions)); before {
+			label := analyze.BeforeNode(pod, lead)
+			e := model.Evidence{ID: fmt.Sprintf("nodepressure.%s.before", res.Name), Claim: label, Weight: weightCondition, Strength: 1.0}
+			evs = append(evs, e)
+			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: "contradicting: " + label, Weight: weightCondition, Strength: 1.0, Polarity: -1})
+			findings = findings[:len(findings)-1] // the status of the target is the one of its own fault
+		}
+
 		h := model.Hypothesis{
 			ID:       fmt.Sprintf("nodepressure.%s", res.Name),
 			Claim:    fmt.Sprintf("Node %s is under pressure (%s)", res.Name, strings.Join(types, ", ")),
@@ -135,6 +144,17 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		evidence = append(evidence, evs...)
 	}
 	return findings, hypotheses, evidence, nil
+}
+
+// first is when the node got its first problem. One without a time leaves that open.
+func first(conditions []model.Observation) time.Time {
+	at := conditions[0].Timestamp
+	for _, c := range conditions[1:] {
+		if c.Timestamp.Before(at) {
+			at = c.Timestamp
+		}
+	}
+	return at
 }
 
 func isPressure(typ string) bool {

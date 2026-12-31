@@ -42,6 +42,11 @@ func (c *run) unreadFor(err error, resource, ns, lost, need string) {
 	c.blind.note(err, resource, ns, lost, need)
 }
 
+// capped notes what was left out, because there is too much of it.
+func (c *run) capped(resource, lost, limit string) {
+	c.blind = append(c.blind, blindSpot{resource: resource, lost: lost, reason: limit})
+}
+
 // Note adds a read that failed, with what the Reads list says about its kind.
 func (u *Unread) Note(err error, gvr schema.GroupVersionResource, ns string) {
 	u.NoteFor(err, gvr, ns, lost(nameOf(gvr)))

@@ -58,6 +58,9 @@ func (c *run) ownedState(ctx context.Context, kind, ns, name string, w api.Windo
 			if StatefulSetReady(o) {
 				payload["all_ready"] = true
 			}
+			if NoneWanted(o) {
+				payload["none_wanted"] = true
+			}
 			if desired == 0 {
 				c.onPurpose(ctx, lower, ns, name, o.Annotations).record(payload)
 			}
@@ -78,6 +81,9 @@ func (c *run) ownedState(ctx context.Context, kind, ns, name string, w api.Windo
 			payload["desired_replicas"], payload["replicas"] = o.Status.DesiredNumberScheduled, o.Status.CurrentNumberScheduled
 			if DaemonSetReady(o) {
 				payload["all_ready"] = true
+			}
+			if NoneWanted(o) {
+				payload["none_wanted"] = true
 			}
 			if o.Spec.UpdateStrategy.Type == appsv1.OnDeleteDaemonSetStrategyType {
 				payload["on_delete"] = true
@@ -182,7 +188,7 @@ func recordVersion(payload map[string]any, created metav1.Time, hash string) {
 	payload["version_created"], payload["revision_hash"] = created.UTC().Format(time.RFC3339), hash
 }
 
-// revisionHash tells which version of its workload a pod is.
+// RevisionHash tells which version of its workload a pod is.
 func RevisionHash(pod *corev1.Pod) string {
 	if h := pod.Labels["pod-template-hash"]; h != "" {
 		return h

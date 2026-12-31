@@ -21,6 +21,7 @@ var (
 	hookDenyRE  = regexp.MustCompile(`the admission (webhook|policy) (\S+) denied the pod`)
 	hookDownRE  = regexp.MustCompile(`the admission webhook ([^\s:]+) does not answer(: (?:the CA certificate|the certificate|its Certificate|the API server does not trust))?`)
 	hookSvcRE   = regexp.MustCompile(`[iI]ts Service (\S+/\S+) `)
+	rangeRE     = regexp.MustCompile(`outside the LimitRange of the namespace: (.+?)(?:, and the workload sets no .*)?$`)
 	levelRE     = regexp.MustCompile(`breaks the Pod Security level "([^"]+)"`)
 	priorityRE  = regexp.MustCompile(`the priority class (\S+) does not exist`)
 	noGatewayRE = regexp.MustCompile(`^it attaches to Gateway (.+), which does not exist`)
@@ -36,7 +37,9 @@ var (
 	initRE      = regexp.MustCompile(`init container (\S+) has not finished`)
 	crRE        = regexp.MustCompile(`^(\S+) (\S+) (is not ready|has no status)`)
 	operatorRE  = regexp.MustCompile(`^(.+), which looks like its operator, is down`)
+	noneGoesRE  = regexp.MustCompile(`\((?:maxUnavailable 0%?|minAvailable 100%), `)
 	drainRE     = regexp.MustCompile(`^The drain of node (\S+) cannot finish`)
+	overlapRE   = regexp.MustCompile(`the PodDisruptionBudgets (.+) select the same pods`)
 	partitionRE = regexp.MustCompile(`^partition (\d+)`)
 	gateRE      = regexp.MustCompile(`readiness gate (\S+)`)
 	apiRE       = regexp.MustCompile(`APIService (\S+) does not work`)
@@ -69,7 +72,9 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		}
 		return read("read why the claim "+at.Name+" does not bind", "describe pvc", at)
 	case model.CatVolumeAttach:
-		if m := find(attachedRE, h.Claim); m != nil {
+		if at.Kind == "node" {
+			return nodeVolume(h, at.Name)
+		} else if m := find(attachedRE, h.Claim); m != nil {
 			return fmt.Sprintf("find the node that still holds volume %s: kubectl get volumeattachments", m[1])
 		} else if m := find(mountRE, h.Claim); m != nil {
 			return read("read why volume "+m[1]+" cannot be mounted", "describe pod", at)
@@ -103,10 +108,12 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 	case model.CatRollout:
 		return rollout(at, labels["held"])
 	case model.CatDrain:
-		if m := find(drainRE, h.Claim); m != nil && labels["unhealthy"] != "" {
+		if m := find(overlapRE, h.Claim); m != nil {
+			return fmt.Sprintf("keep one of the PodDisruptionBudgets %s for these pods. Delete the others, or change their selectors", m[1])
+		} else if m := find(drainRE, h.Claim); m != nil && labels["unhealthy"] != "" {
 			return fmt.Sprintf("repair the pods of PodDisruptionBudget %s that are not healthy, then drain node %s again", at.Name, m[1])
 		} else if m != nil {
-			return fmt.Sprintf("run one more pod behind PodDisruptionBudget %s, wait until it is ready, then drain node %s again", at.Name, m[1])
+			return budgetStep(h.Claim, at.Name) + fmt.Sprintf(", then drain node %s again", m[1])
 		}
 	case model.CatReadinessGate:
 		if m := find(gateRE, h.Claim); m != nil {
@@ -115,6 +122,9 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 	case model.CatTerminating:
 		return terminating(h, labels)
 	case model.CatStorage:
+		if strings.HasPrefix(h.ID, "diskfull.") {
+			return diskFull(res, at, labels)
+		}
 		if m := find(volumeRE, h.Claim); m != nil {
 			return fmt.Sprintf("raise the sizeLimit of volume %s above %s, or make the application write less", m[2], m[1])
 		} else if h.Claim == "The kubelet evicted the pod" {
@@ -124,11 +134,13 @@ func other(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		if m := find(eaterRE, h.Claim); m != nil {
 			return fmt.Sprintf("find out why container %s uses %s, and give it a %s request and limit that fit (its request is %s)", m[2], m[3], m[1], m[4])
 		}
-		if m := find(pressureRE, h.Claim); m != nil {
-			return fmt.Sprintf("find what fills node %s (%s), and move it or add a node", m[1], m[2])
+		if strings.HasPrefix(h.ID, "nodeoom.") {
+			return fmt.Sprintf("give the pods on node %s memory requests that fit, or add a node. The kernel log of the node names the process", at.Name)
+		} else if m := find(pressureRE, h.Claim); m != nil {
+			return fmt.Sprintf("find what fills node %s (%s), and move it or add a node", m[1], m[2]) + closer(res, m[1])
 		} else if m := find(evictedRE, h.Claim); m != nil {
 			if n := nodeOf(res, at); n != "" {
-				return fmt.Sprintf("find what uses the %s of node %s, and move it or add a node", m[1], n)
+				return fmt.Sprintf("find what uses the %s of node %s, and move it or add a node", m[1], n) + closer(res, n)
 			}
 		}
 	case model.CatNetwork:
@@ -207,7 +219,7 @@ func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		return fmt.Sprintf("fix the port of the %s, or make the application listen on it. If it starts slowly, %s", name, slow)
 	}
 	if node := nodeOf(res, at); analyze.TimedOut(h.Claim) && safeRE.MatchString(node) {
-		return fmt.Sprintf("find out why the %s gets no answer in time: the application is slow, or its node is. Look at the node: kubectl describe node %s", name, node)
+		return fmt.Sprintf("find out why the %s gets no answer in time: the application is slow, or its node is. Look at the node: %s", name, Command(model.ResourceRef{Kind: "node", Name: node}))
 	}
 	return ""
 }
@@ -302,6 +314,24 @@ func ownValue(res *api.InvestigationResult, at model.ResourceRef, i analyze.Inje
 	return out
 }
 
+// budgetStep is the way out for a budget that allows no eviction. More pods help only one
+// that is counted and that needs a number of them.
+func budgetStep(claim, name string) string {
+	switch {
+	case strings.Contains(claim, "another budget selects"):
+		return fmt.Sprintf("keep one budget for each pod of PodDisruptionBudget %s", name)
+	case strings.Contains(claim, "has not counted its pods"), strings.Contains(claim, "still counts pods"):
+		return fmt.Sprintf("find out why kube-controller-manager does not count the pods of PodDisruptionBudget %s. More pods do not help. Its log says more: kubectl logs -n kube-system -l component=kube-controller-manager. A managed cluster hides it, so ask its provider", name)
+	case strings.Contains(claim, "cannot count its pods"):
+		return fmt.Sprintf("repair the selector of PodDisruptionBudget %s", name)
+	case strings.Contains(claim, "counts only pods of a controller"):
+		return fmt.Sprintf("give PodDisruptionBudget %s a whole number as minAvailable, or run the pods with a controller such as a Deployment", name)
+	case noneGoesRE.MatchString(claim):
+		return fmt.Sprintf("let PodDisruptionBudget %s allow one pod to go, such as maxUnavailable 1. More pods do not help. Wait until it is counted", name)
+	}
+	return fmt.Sprintf("run one more pod behind PodDisruptionBudget %s, wait until it is ready", name)
+}
+
 func refused(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
 	if m := find(hookDenyRE, h.Claim); m != nil {
 		return fmt.Sprintf("change what the admission %s %s refuses, or ask its owner", m[1], m[2])
@@ -316,6 +346,13 @@ func refused(res *api.InvestigationResult, h *model.Hypothesis, at model.Resourc
 		return fmt.Sprintf("repair the service behind the admission webhook %s", m[1])
 	} else if m := find(levelRE, h.Claim); m != nil {
 		return fmt.Sprintf("make the pod fit the Pod Security level %s in %s, or ask for another level on the namespace", m[1], analyze.Workload(res.Observations, workloadOf(res, at)))
+	} else if m := find(rangeRE, h.Claim); m != nil {
+		w := analyze.Workload(res.Observations, workloadOf(res, at))
+		how := fmt.Sprintf("make the pods of %s fit the LimitRange of namespace %s (%s), or change it", w, at.Namespace, m[1])
+		if d := find(defaultRE, h.Claim); d != nil {
+			how = fmt.Sprintf("set an own %s in %s that fits the LimitRange of namespace %s (%s), or change its default", d[1], w, at.Namespace, m[1])
+		}
+		return how + ": kubectl describe limitranges" + in(at.Namespace)
 	} else if m := find(priorityRE, h.Claim); m != nil {
 		return fmt.Sprintf("create the PriorityClass %s, or fix its name in the workload", m[1])
 	}

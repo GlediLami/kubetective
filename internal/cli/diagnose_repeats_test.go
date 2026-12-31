@@ -14,6 +14,7 @@ import (
 
 	"github.com/GlediLami/kubetective/internal/model"
 	"github.com/GlediLami/kubetective/internal/scan"
+	"github.com/GlediLami/kubetective/pkg/api"
 )
 
 // The messages are those of the kubelet in the live run of v1.7.0.
@@ -87,6 +88,19 @@ func scanText(t *testing.T, objs []runtime.Object) (*scan.Result, string) {
 	return res, b.String()
 }
 
+// diagnoseMany is diagnose with one gap allowed: of many failed pods only the newest are
+// read in full.
+func diagnoseMany(t *testing.T, objs []runtime.Object, kind string) *api.InvestigationResult {
+	t.Helper()
+	res := investigateTarget(t, answerLogs(fake.NewSimpleClientset(objs...)), model.ResourceRef{Kind: kind, Namespace: "prod", Name: "own"})
+	for _, g := range res.EvidenceGaps {
+		if !strings.Contains(g.Description, "failed pods are read in full") {
+			t.Fatalf("collector gap: %s", g.Description)
+		}
+	}
+	return res
+}
+
 // v1.7.0 called this healthy: each new pod is ready at once, and is evicted seconds
 // later. The times are those of deployment/disk/own in the live run.
 func TestAWorkloadThatLosesOnePodAfterTheOther(t *testing.T) {
@@ -105,7 +119,7 @@ func TestAWorkloadThatLosesOnePodAfterTheOther(t *testing.T) {
 		"one container":   {evictedAt(container1, every(9*time.Minute, 9*time.Minute, 3)...), "Storage limit exceeded", "the last one 9 minutes ago"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			res := diagnose(t, fake.NewSimpleClientset(loses(1, c.pods...)...), "deployment", "own")
+			res := diagnoseMany(t, loses(1, c.pods...), "deployment")
 			wantTop(t, res, model.CatStorage, c.claim)
 			top := topHypothesis(res)
 			if !strings.Contains(top.Claim, c.n) || !strings.Contains(top.Claim, "All replicas are ready for now, and the next pod can fail the same way") {
@@ -133,7 +147,7 @@ func TestAContainerThatEndsAgainAndAgain(t *testing.T) {
 	for _, d := range every(time.Minute, time.Minute, 4) {
 		pods = append(pods, lost{ago: d})
 	}
-	res := diagnose(t, fake.NewSimpleClientset(loses(1, pods...)...), "deployment", "own")
+	res := diagnoseMany(t, loses(1, pods...), "deployment")
 	text := res.Incident.Note
 	if top := topHypothesis(res); top != nil {
 		text = top.Claim
@@ -201,7 +215,7 @@ func TestAStatefulSetThatLosesOnePodAfterTheOther(t *testing.T) {
 			kept = append(kept, p)
 		}
 	}
-	res := diagnose(t, fake.NewSimpleClientset(kept...), "statefulset", "own")
+	res := diagnoseMany(t, kept, "statefulset")
 	wantTop(t, res, model.CatStorage, "5 pods of statefulset/prod/own failed like this")
 	if r, text := scanText(t, kept); len(r.Items) != 1 {
 		t.Errorf("scan:\n%s", text)

@@ -3,8 +3,9 @@ package scan
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -13,32 +14,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
+	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/together"
 )
-
-const (
-	// lostTogether is how close the ends of containers are when their node goes down.
-	lostTogether = time.Minute
-	// nodeSettles is how long the pods of a node may crash after that, because the
-	// network and the DNS of the cluster start at the same time as they do.
-	nodeSettles = 5 * time.Minute
-)
-
-// lostPod has a container that ended while nobody watched. The container runtime then
-// writes exit code 255 with the reason Unknown.
-type lostPod struct {
-	name string
-	at   time.Time
-}
-
-func lostOf(p *corev1.Pod, start time.Time) (lostPod, bool) {
-	for _, s := range p.Status.ContainerStatuses {
-		if t := s.LastTerminationState.Terminated; t != nil && t.Reason == "Unknown" && t.ExitCode == 255 && t.FinishedAt.After(start) {
-			return lostPod{p.Namespace + "/" + p.Name, t.FinishedAt.Time}, true
-		}
-	}
-	return lostPod{}, false
-}
 
 // nodeRestart is a node whose containers all ended at the same time.
 type nodeRestart struct {
@@ -49,59 +28,118 @@ type nodeRestart struct {
 
 // nodeRestarts finds the nodes that restarted, by the pods that ended together. One
 // pod is enough when the node says that it was not ready then.
-func nodeRestarts(ctx context.Context, client kubernetes.Interface, lost map[string][]lostPod) (out map[string]*nodeRestart, refused bool) {
+func nodeRestarts(ctx context.Context, client kubernetes.Interface, lost map[string][]k8scollect.LostPod) (out map[string]*nodeRestart, refused bool) {
 	out = map[string]*nodeRestart{}
 	for name, pods := range lost {
-		sort.Slice(pods, func(i, j int) bool { return pods[i].at.After(pods[j].at) })
-		r := &nodeRestart{at: pods[0].at}
-		n := 0
-		for _, p := range pods {
-			if pods[0].at.Sub(p.at) <= lostTogether {
-				n, r.at = n+1, p.at
-			}
-		}
 		node, err := client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
 		refused = refused || apierrors.IsForbidden(err)
-		if err == nil {
-			if !nodeReady(node) {
-				continue // it is not back, and the pods on it say so
-			}
-			for _, c := range node.Status.Conditions {
-				if t := c.LastTransitionTime.Time; c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue && t.After(r.at.Add(-lostTogether)) && t.Before(r.at.Add(nodeSettles)) {
-					r.ready = t
-				}
-			}
+		if err != nil {
+			node = nil
 		}
-		if n > 1 || !r.ready.IsZero() {
-			out[name] = r
+		if at, ready, ok := k8scollect.NodeRestart(node, pods); ok {
+			out[name] = &nodeRestart{at: at, ready: ready}
 		}
 	}
 	return out, refused
 }
 
-func nodeReady(n *corev1.Node) bool {
+// downNodes knows which nodes are not ready. One that just joined is still starting. It reads a node when a pod asks for it.
+type downNodes struct {
+	known   map[string]bool
+	now     time.Time
+	refused bool
+}
+
+func (d *downNodes) has(ctx context.Context, client kubernetes.Interface, name string) bool {
+	if name == "" {
+		return false
+	}
+	down, ok := d.known[name]
+	if !ok {
+		n, err := client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
+		d.refused = d.refused || apierrors.IsForbidden(err)
+		down = err == nil && !k8scollect.NodeReady(n) && d.now.Sub(n.CreationTimestamp.Time) > 2*analyze.StartupGrace*time.Second
+		d.known[name] = down
+	}
+	return down
+}
+
+// stillTroubled words the nodes that ended pods and are not well yet. The workloads run
+// elsewhere, so nothing else in the scan would name the node.
+func stillTroubled(ctx context.Context, client kubernetes.Interface, ended map[string][]string, evicted pressure) (out map[string]string, refused bool) {
+	out = map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(ended)) {
+		node, err := client.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
+		refused = refused || apierrors.IsForbidden(err)
+		if err != nil {
+			continue
+		}
+		var bad []string
+		for _, c := range node.Status.Conditions {
+			if c.Type == corev1.NodeReady && c.Status != corev1.ConditionTrue {
+				bad = append(bad, "is not ready")
+			}
+		}
+		for _, p := range pressures(node) {
+			bad = append(bad, "reports "+p)
+		}
+		if len(bad) == 0 {
+			continue
+		}
+		slices.Sort(ended[name])
+		w := slices.Compact(ended[name])
+		out[name] = fmt.Sprintf("node %s %s now, and pods of %d workload(s) ended there: %s. Their work is done or goes on without these pods%s. Next: kubetective investigate node/%s", name, strings.Join(bad, " and "), len(w), some(w, maxExamples), evicted.names(name), name)
+	}
+	return out, refused
+}
+
+func pressures(n *corev1.Node) (out []string) {
+	if n == nil {
+		return nil
+	}
 	for _, c := range n.Status.Conditions {
-		if c.Type == corev1.NodeReady {
-			return c.Status == corev1.ConditionTrue
+		if strings.HasSuffix(string(c.Type), "Pressure") && c.Status == corev1.ConditionTrue {
+			out = append(out, string(c.Type))
 		}
 	}
-	return true // it does not say
+	return out
+}
+
+// oneStory gives each node one line. What a group says about a node is not said again. Its
+// evictions become a fact of the group.
+func oneStory(groups []Group, trouble, pressed map[string]string) (notes []string) {
+	inGroup := map[string]bool{}
+	for i := range groups {
+		if g := &groups[i]; g.Kind == together.Node {
+			inGroup[g.Name] = true
+			if s := pressed[g.Name]; s != "" {
+				g.Facts = append(g.Facts, s)
+			}
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(trouble)) {
+		if !inGroup[n] {
+			notes = append(notes, trouble[n])
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(pressed)) {
+		if !inGroup[n] && trouble[n] == "" {
+			notes = append(notes, pressed[n])
+		}
+	}
+	return notes
 }
 
 // explains reports whether a container crashed because its node restarted. Too little
 // memory has another reason, and so has one that crashes all the time.
 func (r *nodeRestart) explains(b *back) bool {
 	return r != nil && b.State != analyze.Recurring && b.Reason != "OOMKilled" &&
-		!b.end.Before(r.at.Add(-lostTogether)) && !b.end.After(r.at.Add(nodeSettles))
+		!b.end.Before(r.at.Add(-k8scollect.LostTogether)) && !b.end.After(r.at.Add(k8scollect.NodeSettles))
 }
 
 func (r *nodeRestart) note(name string, now time.Time) string {
-	s := fmt.Sprintf("node %s, or only its container runtime, restarted at %s (%s ago)", name, r.at.UTC().Format("2006-01-02 15:04 UTC"), moments(now.Sub(r.at)))
-	if !r.ready.IsZero() {
-		s += ". It is ready again since " + r.ready.UTC().Format("15:04 UTC")
-	}
 	slices.Sort(r.took)
-	return s + fmt.Sprintf(". %d workload(s) on it restarted with it and are ready again: %s", len(r.took), some(r.took, maxExamples))
+	return analyze.NodeRestarted("node "+name, r.at, r.ready, now) + fmt.Sprintf(". %d workload(s) on it restarted with it and are ready again: %s. Next: kubetective investigate node/%s", len(r.took), some(r.took, maxExamples), name)
 }
 
 // back is a pod with a container that crashed and is ready again.

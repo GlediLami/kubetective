@@ -84,11 +84,7 @@ const likeThis = " failed like this in the last "
 
 // Text is the sentence behind the cause. ready says that the workload is up now.
 func (l Loss) Text(workload string, ready bool) string {
-	when := "less than a minute"
-	if l.Last >= time.Minute {
-		when = Age(l.Last)
-	}
-	s := fmt.Sprintf("%d pods of %s%s%s, the last one %s ago", l.N, workload, likeThis, Age(l.Span), when)
+	s := fmt.Sprintf("%d pods of %s%s%s, the last one %s ago", l.N, workload, likeThis, Age(l.Span), Age(l.Last))
 	if ready {
 		s += ". All replicas are ready for now, and the next pod can fail the same way"
 	}
@@ -186,3 +182,22 @@ func BigConsumer(message string) (quote string, big bool) {
 
 // Repeats reports a cause that is about a workload that loses one pod after the other.
 func Repeats(claim string) bool { return strings.Contains(claim, likeThis) }
+
+// UsedTooMuch follows the claim about an eviction by the node that the pod itself caused.
+const UsedTooMuch = ", which used much more than it asked for"
+
+// BlamesConsumer reports such a claim.
+func BlamesConsumer(claim string) bool { return strings.Contains(claim, UsedTooMuch) }
+
+// OwnEviction reports an eviction that the pod caused itself: it went over its own limit,
+// or the kubelet names it as the one that filled the node.
+func OwnEviction(reason, message string) bool {
+	_, big := BigConsumer(message)
+	return reason == "Evicted" && (big || EvictedByOwnLimit(message))
+}
+
+var ownLimitRE = regexp.MustCompile(`(?i)^(usage of emptydir volume .* exceeds the limit|pod ephemeral local storage usage exceeds|container .+ exceeded its local ephemeral storage limit)`)
+
+// EvictedByOwnLimit reports the text of an eviction because of a limit of the pod. The
+// node has nothing to do with it.
+func EvictedByOwnLimit(message string) bool { return ownLimitRE.MatchString(message) }

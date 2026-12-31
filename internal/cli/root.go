@@ -28,6 +28,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/createblocked"
 	"github.com/GlediLami/kubetective/internal/analyze/custom"
 	"github.com/GlediLami/kubetective/internal/analyze/customresource"
+	"github.com/GlediLami/kubetective/internal/analyze/diskfull"
 	"github.com/GlediLami/kubetective/internal/analyze/dns"
 	"github.com/GlediLami/kubetective/internal/analyze/drain"
 	"github.com/GlediLami/kubetective/internal/analyze/eviction"
@@ -42,6 +43,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/netpolicy"
 	"github.com/GlediLami/kubetective/internal/analyze/nodenotready"
 	"github.com/GlediLami/kubetective/internal/analyze/nodepressure"
+	"github.com/GlediLami/kubetective/internal/analyze/nodeunusable"
 	"github.com/GlediLami/kubetective/internal/analyze/oom"
 	"github.com/GlediLami/kubetective/internal/analyze/probe"
 	"github.com/GlediLami/kubetective/internal/analyze/pvc"
@@ -166,6 +168,11 @@ func newRoot() *cobra.Command {
 			// Structured logs (v1.0 ops): opt-in, env or flag; text default.
 			logFormat = firstNonEmptyFlag(cmd, "log-format", os.Getenv("KUBETECTIVE_LOG_FORMAT"))
 			logLevel = firstNonEmptyFlag(cmd, "log-level", os.Getenv("KUBETECTIVE_LOG_LEVEL"))
+			if logFormat == "" && cmd.Name() == "serve" {
+				// Nobody waits for an answer of the server, so what went wrong must be
+				// somewhere. The answers to alerts say "see the server log".
+				logFormat, logLevel = "text", "warn"
+			}
 			logging.Configure(logFormat, logLevel)
 			path := config.FirstNonEmpty(rulesPath, os.Getenv("KUBETECTIVE_RULES"), settingsFor(cmd).Rules)
 			parent := ""
@@ -197,6 +204,8 @@ Install as a kubectl plugin (binary named kubectl-investigate) and run:
 	}
 	root.AddCommand(newInvestigateCmd())
 	root.AddCommand(newScanCmd())
+	root.AddCommand(newUpgradeCheckCmd())
+	root.AddCommand(newChangesCmd())
 	root.AddCommand(newDemoCmd())
 	root.AddCommand(newReplayCmd())
 	root.AddCommand(newBenchmarkCmd())
@@ -212,7 +221,7 @@ Install as a kubectl plugin (binary named kubectl-investigate) and run:
 	root.AddCommand(newReportCmd())
 	root.AddCommand(newScenarioCmd())
 	root.AddCommand(newRulesCmd())
-	root.PersistentFlags().StringVar(&logFormat, "log-format", "", "structured logging: json | text (off unless set; KUBETECTIVE_LOG_FORMAT)")
+	root.PersistentFlags().StringVar(&logFormat, "log-format", "", "structured logging: json | text (off unless set, serve always logs warnings; KUBETECTIVE_LOG_FORMAT)")
 	root.PersistentFlags().StringVar(&rulesPath, "rules", "", "file or directory with your own rules (KUBETECTIVE_RULES)")
 	root.PersistentFlags().StringVar(&logLevel, "log-level", "info", "log level: debug | info | warn (KUBETECTIVE_LOG_LEVEL)")
 	return root
@@ -255,6 +264,7 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(upstream.New())
 	ar.Register(createblocked.New())
 	ar.Register(nodenotready.New())
+	ar.Register(nodeunusable.New())
 	ar.Register(loadbalancer.New())
 	ar.Register(volumeattach.New())
 	ar.Register(sandbox.New())
@@ -269,6 +279,7 @@ func newEngine(collectors ...collect.Collector) *engine.Engine {
 	ar.Register(drain.New())
 	ar.Register(customresource.New())
 	ar.Register(logcause.New())
+	ar.Register(diskfull.New())
 	ar.Register(readinessgate.New())
 	ar.Register(unreached.New())
 	ar.Register(stuckrun.New())
@@ -773,8 +784,11 @@ func parseResourceRef(raw, namespace string) (model.ResourceRef, error) {
 	if ref.Kind == "" || ref.Name == "" {
 		return model.ResourceRef{}, fmt.Errorf("invalid target %q - use kind/name (e.g. deployment/checkout)", raw)
 	}
-	if ref.Kind == "namespace" {
+	switch ref.Kind {
+	case "namespace":
 		ref.Namespace = ref.Name // it is in no other one
+	case "node":
+		ref.Namespace = "" // it is in none
 	}
 	return ref, nil
 }

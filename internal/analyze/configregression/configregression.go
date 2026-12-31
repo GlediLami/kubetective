@@ -219,7 +219,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 						Weight: weightRecency, Strength: 1.0,
 					}
 					evs = append(evs, eRec)
-					terms = append(terms, score.EvidenceTerm{ID: eRec.ID, Label: fmt.Sprintf("commit %d min before onset", int(age.Minutes())), Weight: weightRecency, Strength: 1.0, Polarity: +1})
+					terms = append(terms, score.EvidenceTerm{ID: eRec.ID, Label: "commit " + minutes(age) + " before onset", Weight: weightRecency, Strength: 1.0, Polarity: +1})
 				}
 			}
 		}
@@ -435,7 +435,7 @@ func rolledOutNear(obs []model.Observation, workload string, onset time.Time) bo
 
 func age(d time.Duration) string {
 	if d < 2*time.Hour {
-		return fmt.Sprintf("%d minutes", int(d.Minutes()))
+		return minutes(d)
 	}
 	if d < 48*time.Hour {
 		return fmt.Sprintf("%d hours", int(d.Hours()))

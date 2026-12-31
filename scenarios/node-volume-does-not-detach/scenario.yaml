@@ -1,0 +1,19 @@
+name: node-volume-does-not-detach
+description: >-
+  A volume hangs at a node, although nothing should use it there any more. The driver left no error.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_nodes_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The volume was never unmounted on the old node.
+  top_hypothesis_category: volume-attach
+  min_score: 0.8
+  expected_finding_analyzers: [nodeunusable]
+  expected_status: NODENOTUSABLE
+  who: unclear
+mutations:
+  - name: without-the-attachment
+    reason: >-
+      Only the VolumeAttachment shows it.
+    remove_kinds: [volume.attachment]
+    expect_category: "-"

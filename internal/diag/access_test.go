@@ -35,10 +35,10 @@ func TestAccess(t *testing.T) {
 		want  []string
 		not   string
 	}{
-		{"everything", func(*authv1.ResourceAttributes) bool { return true }, OK, []string{"all namespaces: 26 of 26 reads allowed"}, "unreadable"},
-		{"one namespace", inTeam, WARN, []string{"team-a: 20 of 26 reads allowed", "nodes unreadable: node causes will be missing", "a scan covers team-a only"}, "events unreadable"},
-		{"no logs", func(a *authv1.ResourceAttributes) bool { return inTeam(a) && a.Subresource != "log" }, WARN, []string{"team-a: 19 of 26", "pods/log unreadable"}, "pods unreadable"},
-		{"all but nodes", func(a *authv1.ResourceAttributes) bool { return a.Resource != "nodes" }, WARN, []string{"all namespaces: 25 of 26", "nodes unreadable"}, "team-a"},
+		{"everything", func(*authv1.ResourceAttributes) bool { return true }, OK, []string{"all namespaces: 32 of 32 reads allowed"}, "unreadable"},
+		{"one namespace", inTeam, WARN, []string{"team-a: 21 of 32 reads allowed", "nodes unreadable: node causes will be missing", "a scan covers team-a only"}, "events unreadable"},
+		{"no logs", func(a *authv1.ResourceAttributes) bool { return inTeam(a) && a.Subresource != "log" }, WARN, []string{"team-a: 20 of 32", "pods/log unreadable"}, "pods unreadable"},
+		{"all but nodes", func(a *authv1.ResourceAttributes) bool { return a.Resource != "nodes" }, WARN, []string{"all namespaces: 31 of 32", "nodes unreadable"}, "team-a"},
 		{"another namespace", func(a *authv1.ResourceAttributes) bool { return a.Namespace == "team-b" }, FAIL, []string{"in all namespaces or in team-a", "kubetective doctor -n"}, "reads allowed"},
 		// Half a right is not enough: finding a pod needs the list.
 		{"get without list", func(a *authv1.ResourceAttributes) bool { return inTeam(a) && a.Verb == "get" }, FAIL, []string{"pods cannot be read"}, ""},

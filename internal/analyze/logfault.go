@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/GlediLami/kubetective/internal/model"
 )
@@ -156,7 +157,46 @@ func CronJobOf(job string) (string, bool) {
 }
 
 // Killed is a process that SIGKILL ended, for a reason that Kubernetes does not know.
-type Killed struct{ Container, Node string }
+type Killed struct {
+	Container, Node string
+	// Why names what the node says about that moment, or is "".
+	Why      string
+	Says     string // the fact behind Why
+	at       time.Time
+	restarts int64
+}
+
+const (
+	// killedWithin is how close an event of the node has to be to a SIGKILL.
+	killedWithin = time.Minute
+	// rebootSeen is how long after its containers ended a node reports its new boot.
+	rebootSeen = 5 * time.Minute
+)
+
+// EndsProcesses reports an event of a node that explains a SIGKILL on it.
+func EndsProcesses(o model.Observation) bool {
+	r := str(o.Payload, "reason")
+	return o.Kind == "event.recorded" && o.Resource.Kind == "node" && (r == "SystemOOM" || r == "Rebooted")
+}
+
+// byNode finds the event of its node that explains the last end of the container. A
+// restart of the node explains one end, and not a container that ends again and again.
+func (k Killed) byNode(obs []model.Observation) (why, says string) {
+	for _, o := range obs {
+		if !EndsProcesses(o) || o.Resource.Name != k.Node || k.at.IsZero() || o.Timestamp.IsZero() {
+			continue
+		}
+		after := o.Timestamp.Sub(k.at)
+		says = str(o.Payload, "reason") + ": " + Short(str(o.Payload, "message"), 160)
+		switch {
+		case str(o.Payload, "reason") == "SystemOOM" && after.Abs() <= killedWithin:
+			return fmt.Sprintf("Node %s ran out of memory, and its kernel most likely killed container %s with SIGKILL (exit code 137)", k.Node, k.Container), says
+		case str(o.Payload, "reason") == "Rebooted" && after >= -killedWithin && after <= rebootSeen && k.restarts <= 1:
+			return fmt.Sprintf("Container %s most likely got SIGKILL (exit code 137) because node %s restarted", k.Container, k.Node), says
+		}
+	}
+	return "", ""
+}
 
 // KilledFromOutside finds the pods where that is the only thing left: no OOMKilled, no
 // memory limit that a child process could have hit, no failed probe, and no error in the
@@ -167,15 +207,16 @@ func KilledFromOutside(obs []model.Observation) map[string]Killed {
 	for _, o := range obs {
 		code, _ := PayloadInt64(o.Payload, "exit_code")
 		if o.Kind == "container.terminated" && code == 137 && str(o.Payload, "reason") != "OOMKilled" && kills[o.Resource.String()] == 0 && !oom[o.Resource.String()] {
-			out[o.Resource.String()] = Killed{Container: str(o.Payload, "container")}
+			n, _ := PayloadInt64(o.Payload, "restarts")
+			out[o.Resource.String()] = Killed{Container: str(o.Payload, "container"), at: o.Timestamp, restarts: n}
 		}
 	}
-	specs := map[string]bool{}
+	specs, short := map[string]bool{}, map[string]time.Time{} // nodes without memory, and since when
 	for _, o := range obs {
 		key := o.Resource.String()
 		k, ok := out[key]
 		if o.Kind == "node.condition" && str(o.Payload, "type") == "MemoryPressure" && str(o.Payload, "status") == "True" {
-			return nil // that says enough
+			short[o.Resource.Name] = o.Timestamp
 		}
 		if !ok {
 			continue
@@ -207,15 +248,25 @@ func KilledFromOutside(obs []model.Observation) map[string]Killed {
 			}
 		}
 	}
-	for key := range out {
+	for key, k := range out {
 		if !specs[key] {
 			delete(out, key)
+			continue
 		}
+		k.Why, k.Says = k.byNode(obs)
+		if since, ok := short[k.Node]; ok && k.Why == "" && !k.at.IsZero() && since.Sub(k.at) <= killedWithin {
+			k.Why = fmt.Sprintf("Node %s is short of memory (MemoryPressure), and container %s most likely got SIGKILL (exit code 137) because of that", k.Node, k.Container)
+			k.Says = "node condition: MemoryPressure=True"
+		}
+		out[key] = k
 	}
 	return out
 }
 
 // Claim says what is known and what is not.
 func (k Killed) Claim() string {
+	if k.Why != "" {
+		return k.Why + ". It has no memory limit, it was not OOMKilled, and no liveness or startup probe failed"
+	}
 	return fmt.Sprintf("Something outside of the container most likely kills container %s with SIGKILL (exit code 137). It has no memory limit, it was not OOMKilled, and no liveness or startup probe failed. The API does not show what sends the signal", k.Container)
 }

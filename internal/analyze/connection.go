@@ -97,6 +97,8 @@ func lastUnreached(lines []string) (line string, lookup bool) {
 			if workedRE.MatchString(l) && !notYetRE.MatchString(l) {
 				return "", false
 			}
+		case spaceGone(l):
+			return "", false // the disk is the reason then, whatever else the line names
 		case unresolvedRE.MatchString(l):
 			return l, true
 		case unreachedRE.MatchString(l):
@@ -111,6 +113,8 @@ func lastUnreached(lines []string) (line string, lookup bool) {
 	}
 	return "", false
 }
+
+func spaceGone(line string) bool { _, ok := DiskLine(line); return ok }
 
 // workAfter is how many other lines make a single failure a thing of the past.
 const workAfter = 3

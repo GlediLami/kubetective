@@ -289,7 +289,9 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 			return lookAt(on, "")
 		}
 	case model.CatNodeDown:
-		return fmt.Sprintf("check the machine, the kubelet and the network of node %s", at.Name)
+		return nodeDown(res, h, at)
+	case model.CatNodeUnusable:
+		return nodeUnusable(res, h, at.Name)
 	}
 	return other(res, h, at, labels)
 }
@@ -342,6 +344,9 @@ func investigates(kind string) bool {
 // Command looks closer at an object: an investigation where there is one for the
 // kind, and kubectl otherwise.
 func Command(at model.ResourceRef) string {
+	if at.Kind == "node" {
+		return "kubetective investigate node/" + at.Name
+	}
 	if !investigates(at.Kind) {
 		return fmt.Sprintf("kubectl describe %s %s -n %s", at.Kind, at.Name, at.Namespace)
 	}
@@ -541,7 +546,7 @@ func taintOf(o model.Observation) string {
 
 func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
 	if u, ok := analyze.UnseenPod(res.Observations, at); ok {
-		return reachScheduler(u, analyze.Workload(res.Observations, at))
+		return u.Next(analyze.Workload(res.Observations, at))
 	}
 	for _, o := range res.Observations {
 		if o.Kind != "scheduling.nodes" || o.Resource != at {
@@ -568,7 +573,7 @@ func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		}
 		if num("candidates") > 0 && num("open") == 0 {
 			if nodes := analyze.PayloadStrings(o.Payload, "cordoned_nodes"); len(nodes) > 0 {
-				return fmt.Sprintf("find out why %s is cordoned, then uncordon it", strings.Join(nodes, ", "))
+				return fmt.Sprintf("find out why %s is cordoned, then uncordon it", strings.Join(nodes, ", ")) + closer(res, nodes[0])
 			}
 			if t := taintOf(o); who.OfTheNode(t) {
 				return fmt.Sprintf("find out what is wrong with the nodes that have the taint %s: kubectl describe nodes", t)
@@ -599,18 +604,6 @@ func describePod(at model.ResourceRef) string {
 		return ""
 	}
 	return fmt.Sprintf(": kubectl describe pod %s -n %s", at.Name, at.Namespace)
-}
-
-func reachScheduler(u analyze.Unseen, owner string) string {
-	switch {
-	case u.Own:
-		return fmt.Sprintf("check that the scheduler %s runs, or correct schedulerName in %s", u.Scheduler, owner)
-	case u.Gone:
-		return "start kube-scheduler again on the node of the control plane. Its manifest is usually /etc/kubernetes/manifests/kube-scheduler.yaml"
-	case u.Pod != "" || u.Runs:
-		return "find out why kube-scheduler does not work: kubectl logs -n kube-system -l component=kube-scheduler"
-	}
-	return "ask who runs the control plane why default-scheduler places no pods. Its own pods are not visible in this cluster"
 }
 
 // isError reports a log line that names an error, and not just the last one.

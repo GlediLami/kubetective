@@ -55,7 +55,7 @@ func get(t *testing.T, u string) (*http.Response, string) {
 func TestConsolePagesAndAssets(t *testing.T) {
 	_, srv := consoleServer(t, "incident-1700000000-a")
 	_, page := get(t, srv.URL+"/")
-	for _, p := range []string{"/", "/scan", "/incidents/incident-1700000000-a"} {
+	for _, p := range []string{"/", "/scan", "/upgrade", "/incidents/incident-1700000000-a"} {
 		resp, body := get(t, srv.URL+p)
 		if resp.StatusCode != http.StatusOK || body != page {
 			t.Errorf("%s: status %d, or not the console page", p, resp.StatusCode)
@@ -193,7 +193,8 @@ func TestConsoleScan(t *testing.T) {
 func TestCrossSitePostsAreRefused(t *testing.T) {
 	s, srv := consoleServer(t)
 	s.Scan = func(context.Context, string) (any, error) { return nil, nil }
-	for _, p := range []string{"/v1/investigate", "/v1/scan"} {
+	s.UpgradeCheck = func(context.Context, UpgradeRequest) (any, error) { return nil, nil }
+	for _, p := range []string{"/v1/investigate", "/v1/scan", "/v1/upgrade-check"} {
 		for site, want := range map[string]int{"cross-site": http.StatusForbidden, "same-origin": http.StatusOK, "": http.StatusOK} {
 			req, _ := http.NewRequest(http.MethodPost, srv.URL+p, strings.NewReader(`{"target":"deployment/prod/checkout"}`))
 			req.Header.Set("Content-Type", "application/json")

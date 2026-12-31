@@ -35,7 +35,8 @@ func restsOn(h *model.Hypothesis) []string {
 
 // Injected is the setting behind a cause that the workload does not have, if any.
 func Injected(obs []model.Observation, h *model.Hypothesis, at model.ResourceRef, container string) (analyze.Injection, bool) {
-	if h.Category == model.CatStorage && strings.Contains(h.Claim, "emptyDir volume") {
+	// A full disk, and a volume with its own limit, are no matter of the pod's limits.
+	if h.Category == model.CatStorage && !strings.HasPrefix(h.Claim, "Storage limit exceeded: the pod used more ephemeral storage") {
 		return analyze.Injection{}, false
 	}
 	return analyze.Injected(obs, at, container, restsOn(h)...)

@@ -57,7 +57,7 @@ func TestMCPToolsList(t *testing.T) {
 	for _, tl := range tools {
 		names[tl.(map[string]any)["name"].(string)] = true
 	}
-	for _, want := range []string{"investigate", "replay", "list_incidents", "read_incident", "action_preview"} {
+	for _, want := range []string{"investigate", "replay", "list_incidents", "read_incident", "action_preview", "scan", "upgrade_check"} {
 		if !names[want] {
 			t.Errorf("tool %q missing", want)
 		}

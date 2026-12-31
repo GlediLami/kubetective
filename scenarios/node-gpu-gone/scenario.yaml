@@ -1,0 +1,19 @@
+name: node-gpu-gone
+description: >-
+  A node has 8 GPUs and offers 7. The device plugin calls one of them broken, and no condition of the node says so.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_nodes_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    One GPU of the node is broken.
+  top_hypothesis_category: node-unusable
+  min_score: 0.8
+  expected_finding_analyzers: [nodeunusable]
+  expected_status: NODENOTUSABLE
+  who: platform
+mutations:
+  - name: without-the-node-state
+    reason: >-
+      Capacity and allocatable are in the status of the node.
+    remove_kinds: [node.state]
+    expect_category: "-"

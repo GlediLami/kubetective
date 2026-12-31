@@ -1,12 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -244,6 +246,83 @@ func TestAlertsDedup(t *testing.T) {
 	}
 }
 
+// Within the ten minutes, only what was seen already is a repeat.
+func TestAlertsDedupLetsNewsThrough(t *testing.T) {
+	body := func(name, severity, since string) string {
+		return fmt.Sprintf(`{"alerts":[{"status":"firing","startsAt":%q,"labels":{"alertname":%q,"severity":%q,"namespace":"prod","pod":"a"}}]}`, since, name, severity)
+	}
+	const start, later = "2026-10-01T12:00:00Z", "2026-10-01T12:04:00Z"
+	for name, tt := range map[string]struct {
+		body string
+		want string
+	}{
+		"the same":             {body("X", "warning", start), "ignored"},
+		"without a time":       {body("X", "warning", ""), "ignored"},
+		"less severe":          {body("X", "info", start), "ignored"},
+		"more severe":          {body("X", "critical", start), "accepted"},
+		"resolved in between":  {body("X", "warning", later), "accepted"},
+		"another alert":        {body("Y", "warning", start), "accepted"},
+		"an unknown severity":  {body("X", "sev-7", start), "accepted"},
+		"started before that":  {body("X", "warning", "2026-10-01T11:00:00Z"), "ignored"},
+		"a time without sense": {body("X", "warning", "soon"), "ignored"},
+	} {
+		a, got, _ := startAlerts(t)
+		send(a, "alertmanager", body("X", "warning", start), bearer(testToken))
+		wantHandled(t, got)
+		for i, want := range []string{tt.want, "ignored"} {
+			if w := send(a, "alertmanager", tt.body, bearer(testToken)); !strings.Contains(w.Body.String(), want) {
+				t.Errorf("%s, %d: got %s, want %s", name, i, w.Body, want)
+			}
+		}
+	}
+}
+
+// Alerts with one name and target can be about two disks, two containers or two claims.
+func TestAlertsAboutSeveralThingsOfOneTarget(t *testing.T) {
+	alertmanager := func(id, labels string) string {
+		return `{"groupKey":"g","truncatedAlerts":` + id + `,"alerts":[{"status":"firing","startsAt":"2026-10-01T11:58:00Z","labels":{"alertname":"X","namespace":"prod",` + labels + `}}]}`
+	}
+	legacy := func(labels string) string {
+		return `{"title":"X","ruleName":"X","state":"alerting","evalMatches":[{"tags":{"namespace":"prod",` + labels + `}}]}`
+	}
+	for name, tt := range map[string]struct {
+		provider      string
+		first, second string
+		want          string
+	}{
+		"disks":                         {"alertmanager", alertmanager("0", `"node":"node-7","mountpoint":"/"`), alertmanager("0", `"node":"node-7","mountpoint":"/data"`), "accepted"},
+		"containers":                    {"alertmanager", alertmanager("0", `"pod":"a","container":"app"`), alertmanager("0", `"pod":"a","container":"proxy"`), "accepted"},
+		"Grafana":                       {"grafana", alertmanager("0", `"pod":"a","container":"app"`), alertmanager("0", `"pod":"a","container":"proxy"`), "accepted"},
+		"legacy Grafana":                {"grafana", legacy(`"pod":"a","container":"app"`), legacy(`"pod":"a","container":"proxy"`), "accepted"},
+		"the same, legacy Grafana":      {"grafana", legacy(`"pod":"a","container":"app"`), legacy(`"container":"app","pod":"a"`), "ignored"},
+		"another replica of Prometheus": {"alertmanager", alertmanager("0", `"pod":"a","prometheus_replica":"0"`), alertmanager("0", `"pod":"a","prometheus_replica":"1"`), "ignored"},
+		"kube-state-metrics came back":  {"alertmanager", alertmanager("0", `"pod":"a","job":"kube-state-metrics","instance":"10.0.0.1:8080"`), alertmanager("0", `"pod":"a","job":"kube-state-metrics","instance":"10.0.0.2:8080"`), "ignored"},
+		"the sender leaves more out":    {"alertmanager", alertmanager("0", `"pod":"a"`), alertmanager("40", `"pod":"a"`), "accepted"},
+		"the sender leaves as many out": {"alertmanager", alertmanager("40", `"pod":"a"`), alertmanager("40", `"pod":"a"`), "ignored"},
+	} {
+		a, got, _ := startAlerts(t)
+		wantStatus(t, send(a, tt.provider, tt.first, bearer(testToken)), http.StatusAccepted, "accepted")
+		wantHandled(t, got)
+		if w := send(a, tt.provider, tt.second, bearer(testToken)); !strings.Contains(w.Body.String(), tt.want) {
+			t.Errorf("%s: got %s, want %s", name, w.Body, tt.want)
+		}
+	}
+}
+
+func TestAlertsEveryIncidentIsHandled(t *testing.T) {
+	a, got, _ := startAlerts(t)
+	body := func(id string) string {
+		return fmt.Sprintf(`{"event":{"event_type":"incident.triggered","data":{"id":%q,"title":"pod/prod/a is down"}}}`, id)
+	}
+	for _, c := range [][2]string{{"P1", "accepted"}, {"P1", "ignored"}, {"P2", "accepted"}} {
+		if w := send(a, "pagerduty", body(c[0]), bearer(testToken)); !strings.Contains(w.Body.String(), c[1]) {
+			t.Errorf("%s: got %s, want %s", c[0], w.Body, c[1])
+		}
+	}
+	wantHandled(t, got)
+	wantHandled(t, got)
+}
+
 func TestAlertsQueueFull(t *testing.T) {
 	started, release := make(chan struct{}, 100), make(chan struct{})
 	a := &Alerts{Token: testToken, SlackSigningSecret: testSecret, Handle: func(context.Context, *alert.Payload) error {
@@ -337,6 +416,99 @@ func TestAlertsBeforeStartAndAfterShutdown(t *testing.T) {
 	wantStatus(t, send(a, "alertmanager", firing("b"), bearer(testToken)), http.StatusServiceUnavailable, "")
 }
 
+// The sender of a waiting alert got a 202, so it will not send it again soon.
+func TestDrain(t *testing.T) {
+	logged := func(t *testing.T) *lockedBuffer {
+		var b lockedBuffer
+		old := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&b, nil)))
+		t.Cleanup(func() { slog.SetDefault(old) })
+		return &b
+	}
+	start := func(t *testing.T, handle func(context.Context, *alert.Payload) error) *Alerts {
+		a := &Alerts{Token: testToken, Handle: handle}
+		a.Start(context.Background())
+		for _, pod := range []string{"a", "b", "c"} {
+			wantStatus(t, send(a, "alertmanager", firing(pod), bearer(testToken)), http.StatusAccepted, "")
+		}
+		return a
+	}
+	t.Run("in time", func(t *testing.T) {
+		b := logged(t)
+		var done []string
+		a := start(t, func(_ context.Context, p *alert.Payload) error {
+			time.Sleep(10 * time.Millisecond)
+			done = append(done, p.Target.Name)
+			return nil
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		a.Drain(ctx)
+		if got := strings.Join(done, " "); got != "a b c" || strings.Contains(b.String(), "not answered") {
+			t.Errorf("answered %q, log:\n%s", got, b)
+		}
+		wantStatus(t, send(a, "alertmanager", firing("d"), bearer(testToken)), http.StatusServiceUnavailable, "not accepting")
+		a.Drain(ctx) // twice does no harm
+	})
+	for name, stuck := range map[string]bool{"too late": false, "too late, and stuck": true} {
+		t.Run(name, func(t *testing.T) {
+			b := logged(t)
+			end := make(chan struct{})
+			a := start(t, func(ctx context.Context, _ *alert.Payload) error {
+				if stuck {
+					<-end
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+			defer cancel()
+			a.Drain(ctx)
+			defer func() { close(end); <-a.done }() // its log must not reach the next test
+			for _, pod := range []string{"a", "b", "c"} {
+				if got := strings.Count(b.String(), "alerts=X targets=pod/prod/"+pod+" "); got != 1 {
+					t.Errorf("%s is in the log %d times:\n%s", pod, got, b)
+				}
+			}
+		})
+	}
+	t.Run("the reply of Slack is cut off", func(t *testing.T) {
+		b := logged(t)
+		a := start(t, func(ctx context.Context, p *alert.Payload) error {
+			<-ctx.Done()
+			if p.Target.Name == "a" {
+				return fmt.Errorf("answer: %w", alert.Unsure{Err: ctx.Err()})
+			}
+			return ctx.Err()
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		a.Drain(ctx)
+		if s := b.String(); strings.Count(s, "not sure if the answer to this alert was posted") != 1 || strings.Count(s, "alert not answered") != 2 || !strings.Contains(s, `was posted" provider=alertmanager alerts=X targets=pod/prod/a `) {
+			t.Errorf("log:\n%s", s)
+		}
+	})
+	(*Alerts)(nil).Drain(context.Background())
+	(&Alerts{}).Drain(context.Background())
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 func TestAlertsConcurrentRepeats(t *testing.T) {
 	a, got, _ := startAlerts(t)
 	var wg sync.WaitGroup
@@ -353,7 +525,76 @@ func TestAlertsConcurrentRepeats(t *testing.T) {
 
 func TestRepeatKeyKeepsProvidersApart(t *testing.T) {
 	ref := model.ResourceRef{Kind: "deployment", Namespace: "prod", Name: "web"}
-	if repeatKey(&alert.Payload{Kind: alert.PagerDuty, Target: ref}) == repeatKey(&alert.Payload{Kind: alert.Alertmanager, Target: ref}) {
+	one := alert.Single{Name: "X", Target: ref}
+	if keyOf(&alert.Payload{Kind: alert.PagerDuty}, one, alert.Series{}) == keyOf(&alert.Payload{Kind: alert.Alertmanager}, one, alert.Series{}) {
 		t.Error("a PagerDuty incident would get no note after an Alertmanager alert")
+	}
+}
+
+func firingGroup(pods ...string) string {
+	var alerts []string
+	for _, p := range pods {
+		alerts = append(alerts, fmt.Sprintf(`{"status":"firing","labels":{"alertname":"X","namespace":"prod","pod":%q}}`, p))
+	}
+	return `{"version":"4","status":"firing","alerts":[` + strings.Join(alerts, ",") + `]}`
+}
+
+// A group is sent again when an alert joins it. Only the new target is looked at.
+func TestAlertsGroupThatGrows(t *testing.T) {
+	a, got, clock := startAlerts(t)
+	asks := func(pods ...string) string {
+		t.Helper()
+		w := send(a, "alertmanager", firingGroup(pods...), bearer(testToken))
+		if w.Code != http.StatusAccepted {
+			return "ignored"
+		}
+		p := <-got
+		var out []string
+		for _, r := range p.Targets() {
+			out = append(out, r.Name)
+		}
+		return fmt.Sprintf("%s, before %d", strings.Join(out, " "), p.Before)
+	}
+	for _, c := range [][2]string{{"a-1 b-1", "a-1 b-1, before 0"}, {"b-1 a-1", "ignored"}, {"a-1 b-1 c-1", "c-1, before 2"}, {"c-1", "ignored"}} {
+		if s := asks(strings.Fields(c[0])...); s != c[1] {
+			t.Errorf("%s: got %q, want %q", c[0], s, c[1])
+		}
+	}
+	clock.add(alertRepeat + time.Second)
+	if s := asks("a-1", "b-1", "c-1"); s != "a-1 b-1 c-1, before 0" {
+		t.Errorf("later: %q", s)
+	}
+}
+
+// What one answer did not get to has another chance when the group repeats.
+func TestAlertsLeftTargets(t *testing.T) {
+	got := make(chan string, 10)
+	a := &Alerts{Token: testToken, Handle: func(_ context.Context, p *alert.Payload) error {
+		var names []string
+		for _, r := range p.Targets() {
+			names = append(names, r.Name)
+		}
+		got <- strings.Join(names, " ")
+		if len(names) > 2 {
+			return alert.Left(p.Targets()[2:])
+		}
+		return nil
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.Start(ctx)
+	send(a, "alertmanager", firingGroup("a-1", "b-1", "c-1", "d-1"), bearer(testToken))
+	if s := <-got; s != "a-1 b-1 c-1 d-1" {
+		t.Fatal(s)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if send(a, "alertmanager", firingGroup("a-1", "b-1", "c-1", "d-1"), bearer(testToken)).Code == http.StatusAccepted {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if s := <-got; !strings.HasSuffix(s, "d-1") || strings.Contains(s, "a-1") {
+		t.Errorf("the second time: %s", s)
 	}
 }

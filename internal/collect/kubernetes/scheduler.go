@@ -2,9 +2,12 @@ package kubernetes
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
@@ -13,18 +16,36 @@ import (
 
 const controlPlane = "kube-system"
 
+func (c *run) unseen(pod *corev1.Pod) bool {
+	return pod.Spec.NodeName == "" && pod.Status.Phase == corev1.PodPending && pod.DeletionTimestamp == nil && len(pod.Spec.SchedulingGates) == 0 &&
+		secondsSince(pod.CreationTimestamp.Time, c.now) >= analyze.StartupGrace &&
+		!slices.ContainsFunc(pod.Status.Conditions, func(cond corev1.PodCondition) bool { return cond.Type == corev1.PodScheduled })
+}
+
+// waitsForScheduler reports a claim that gets its volume only after a scheduler chose a
+// node for its pod. The events of the claim say so, or its storage class.
+func (c *run) waitsForScheduler(ctx context.Context, pvc *corev1.PersistentVolumeClaim, evs []model.Observation) bool {
+	for _, e := range evs {
+		if r := e.Payload["reason"]; r == "WaitForFirstConsumer" || r == "WaitForPodScheduled" {
+			return true
+		}
+	}
+	name := pvc.Spec.StorageClassName
+	if name == nil || *name == "" {
+		return false
+	}
+	sc, err := c.client.StorageV1().StorageClasses().Get(ctx, *name, metav1.GetOptions{})
+	c.unreadFor(err, "storageclasses", "", "whether a volume claim waits for the scheduler", "")
+	return err == nil && sc.VolumeBindingMode != nil && *sc.VolumeBindingMode == storagev1.VolumeBindingWaitForFirstConsumer
+}
+
 // unseenByScheduler records a pod that no scheduler has looked at. Each scheduler that
 // does, sets the condition PodScheduled, also when it finds no node.
 func (c *run) unseenByScheduler(ctx context.Context, pod *corev1.Pod, res model.ResourceRef) []model.Observation {
-	age := secondsSince(pod.CreationTimestamp.Time, c.now)
-	if pod.Spec.NodeName != "" || pod.Status.Phase != corev1.PodPending || pod.DeletionTimestamp != nil || len(pod.Spec.SchedulingGates) > 0 || age < analyze.StartupGrace {
+	if !c.unseen(pod) {
 		return nil
 	}
-	for _, cond := range pod.Status.Conditions {
-		if cond.Type == corev1.PodScheduled {
-			return nil
-		}
-	}
+	age := secondsSince(pod.CreationTimestamp.Time, c.now)
 	name := pod.Spec.SchedulerName
 	if name == "" {
 		name = corev1.DefaultSchedulerName

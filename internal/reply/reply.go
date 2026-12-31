@@ -11,10 +11,12 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -103,30 +105,68 @@ func (c *Client) respond(ctx context.Context, raw, message string) error {
 // thread finds the message the alerting system posted and answers below it.
 // The alerting system posts to Slack at about the same time as it calls us, so
 // the message may not be there yet. The answer is already escaped.
+//
+// A server that stops has other alerts to answer. Then the answer goes to the channel
+// at once.
 func (c *Client) thread(ctx context.Context, p *alert.Payload, message string) (string, error) {
-	var ts string
-	var err error
-	for try := 0; try < 3 && ts == ""; try++ {
-		if try > 0 {
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case <-time.After(c.retryWait):
-			}
-		}
-		if ts, err = c.findAlert(ctx, p); err != nil {
-			break // a verdict outside the thread beats no verdict
-		}
+	ts, err := c.lookUp(ctx, p)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 	msg := map[string]any{"channel": c.SlackChannel, "text": message, "unfurl_links": false}
 	where := "slack channel (the alert message was not found)"
 	if ts != "" {
 		msg["thread_ts"] = ts
 		where = "slack thread"
+	} else if errors.Is(err, errStopping) {
+		where = "slack channel (the server stops, so nothing waited for the alert message)"
 	} else if err != nil {
 		where = fmt.Sprintf("slack channel (the thread could not be looked up: %v)", err)
 	}
 	return where, c.slack(ctx, http.MethodPost, "chat.postMessage", nil, msg, nil)
+}
+
+var errStopping = errors.New("the server stops")
+
+// lookUp looks for the message of the alert up to three times.
+func (c *Client) lookUp(ctx context.Context, p *alert.Payload) (ts string, err error) {
+	stopping := alert.Stopping(ctx)
+	look, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() { // a request that hangs must not hold up the others
+		select {
+		case <-stopping:
+			cancel()
+		case <-stop:
+		}
+	}()
+	for try := 0; try < 3 && ts == ""; try++ {
+		if try > 0 {
+			select {
+			case <-look.Done():
+			case <-time.After(c.retryWait):
+			}
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		select {
+		case <-stopping:
+			return "", errStopping
+		default:
+		}
+		if ts, err = c.findAlert(look, p); err != nil {
+			select {
+			case <-stopping:
+				return "", errStopping
+			default:
+				return "", err // a verdict outside the thread beats no verdict
+			}
+		}
+	}
+	return ts, nil
 }
 
 // findAlert returns the timestamp of the newest recent message that names the
@@ -275,6 +315,19 @@ func (c *Client) do(ctx context.Context, method, u string, header map[string]str
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
+	var sent atomic.Bool
+	if method == http.MethodPost {
+		req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			WroteRequest: func(i httptrace.WroteRequestInfo) { sent.Store(i.Err == nil) },
+		}))
+	}
+	// What was sent and got no reply can be posted all the same.
+	unsure := func(err error) error {
+		if sent.Load() {
+			return alert.Unsure{Err: err}
+		}
+		return err
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		// A url.Error prints the URL, and a response_url is a credential.
@@ -282,12 +335,12 @@ func (c *Client) do(ctx context.Context, method, u string, header map[string]str
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return nil, fmt.Errorf("reply to %s: %w", req.URL.Host, err)
+		return nil, unsure(fmt.Errorf("reply to %s: %w", req.URL.Host, err))
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return nil, err
+		return nil, unsure(fmt.Errorf("reply to %s: %w", req.URL.Host, err))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, fmt.Errorf("reply to %s: status %s", req.URL.Host, resp.Status)

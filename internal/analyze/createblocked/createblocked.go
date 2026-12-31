@@ -32,13 +32,15 @@ func (a *Analyzer) NeedsEvidence(_ model.Hypothesis) []analyze.EvidenceRequest {
 func (a *Analyzer) Explain(f model.Finding) string { return f.Title + ": " + f.Description }
 
 var (
-	quotaRE    = regexp.MustCompile(`exceeded quota: ([^,]+), requested: (.+?), used: (.+?), limited: (.+)$`)
-	policyRE   = regexp.MustCompile(`violates PodSecurity "([^"]+)"`)
-	deniedRE   = regexp.MustCompile(`admission webhook "([^"]+)" denied the request`)
-	admitRE    = regexp.MustCompile(`ValidatingAdmissionPolicy '([^']+)' with binding '[^']+' denied request: (.+)$`)
-	callingRE  = regexp.MustCompile(`failed calling webhook "([^"]+)"`)
-	accountRE  = regexp.MustCompile(`serviceaccount "([^"]+)" not found`)
-	limitsRE   = regexp.MustCompile(`(?:maximum|minimum) (?:cpu|memory|ephemeral-storage) usage per (?:Container|Pod) is`)
+	quotaRE   = regexp.MustCompile(`exceeded quota: ([^,]+), requested: (.+?), used: (.+?), limited: (.+)$`)
+	policyRE  = regexp.MustCompile(`violates PodSecurity "([^"]+)"`)
+	deniedRE  = regexp.MustCompile(`admission webhook "([^"]+)" denied the request`)
+	admitRE   = regexp.MustCompile(`ValidatingAdmissionPolicy '([^']+)' with binding '[^']+' denied request: (.+)$`)
+	callingRE = regexp.MustCompile(`failed calling webhook "([^"]+)"`)
+	accountRE = regexp.MustCompile(`serviceaccount "([^"]+)" not found`)
+	limitsRE  = regexp.MustCompile(`(?:maximum|minimum) [\w./-]+ usage per (?:Container|Pod) is [^\s,.\]]+(?:, but (?:limit|request) is [^\s,\]]+|\.\s+No (?:limit|request) is specified)?|` +
+		`[\w./-]+ max limit to request ratio per (?:Container|Pod) is [^\s,]+, but (?:provided ratio is [\d.]+|no request is specified or request is 0)`)
+	unsetRE    = regexp.MustCompile(`\.\s+No `)
 	priorityRE = regexp.MustCompile(`no PriorityClass with name (\S+) was found`)
 )
 
@@ -65,8 +67,8 @@ func why(msg string) string {
 	if g := priorityRE.FindStringSubmatch(msg); g != nil {
 		return fmt.Sprintf("the priority class %s does not exist", g[1])
 	}
-	if limitsRE.MatchString(msg) {
-		return "the pod is outside the LimitRange of the namespace"
+	if g := limitsRE.FindAllString(msg, -1); g != nil {
+		return "the pod is outside the LimitRange of the namespace: " + unsetRE.ReplaceAllString(strings.Join(g, " and "), ", and no ")
 	}
 	return "the API server refuses them"
 }

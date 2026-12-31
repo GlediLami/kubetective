@@ -1,0 +1,19 @@
+name: node-runtime-down
+description: >-
+  A node is not ready, because its container runtime stopped. The target is the node itself.
+  Recorded from the fake cluster in
+  internal/cli/diagnose_nodes_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The container runtime of the node is down.
+  top_hypothesis_category: node-not-ready
+  min_score: 0.8
+  expected_finding_analyzers: [nodenotready]
+  expected_status: NODENOTREADY
+  who: platform
+mutations:
+  - name: without-the-conditions
+    reason: >-
+      Without its conditions nothing says that the node is not ready.
+    remove_kinds: [node.condition]
+    expect_category: "-"

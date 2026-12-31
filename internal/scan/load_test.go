@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
@@ -42,5 +43,37 @@ func TestManyBrokenWorkloadsAndApps(t *testing.T) {
 		if _, _ = fmt.Sscanf(it.Target.Name, "w%d", &n); (len(it.AlsoFailing) == 1) != (n < 500) {
 			t.Errorf("%s: %v", it.Target, it.AlsoFailing)
 		}
+	}
+}
+
+// 5000 pods on 500 nodes, and a node pool of 50 nodes where everything fails.
+func TestGroupsOfABigCluster(t *testing.T) {
+	var objs []runtime.Object
+	for i := range 500 {
+		pool := "good"
+		if i < 50 {
+			pool = "bad"
+		}
+		at := fmt.Sprintf("node-%d", i)
+		objs = append(objs, node(at, fmt.Sprintf("eu-%d", i%3), pool, true))
+		for j := range 10 {
+			n := fmt.Sprintf("w-%d-%d", i, j)
+			opts := []func(*corev1.Pod){of(n), on(at)}
+			if pool == "bad" {
+				opts = append(opts, crashing)
+			}
+			objs = append(objs, pod(n, opts...))
+		}
+	}
+	w := newWorld(t, objs)
+	start := time.Now()
+	r := w.scan(t, &verdicts{}, Options{})
+	took := time.Since(start)
+	t.Logf("%s", took)
+	if took > 20*time.Second {
+		t.Errorf("took %s", took)
+	}
+	if len(r.Groups) != 1 || r.Groups[0].ID != "node-pool/bad" || r.Groups[0].Counts.Broken != 500 {
+		t.Errorf("groups %s", groupsOf(r))
 	}
 }

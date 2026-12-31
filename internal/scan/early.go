@@ -14,6 +14,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze/certificate"
 	"github.com/GlediLami/kubetective/internal/analyze/failedupdate"
 	"github.com/GlediLami/kubetective/internal/collect/gitops"
+	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
 )
 
@@ -44,17 +45,7 @@ func began(verb string, since, now time.Time) string {
 	if since.IsZero() {
 		return verb + " a moment ago, " + tooEarlyText
 	}
-	return fmt.Sprintf("%s %s ago, %s", verb, moments(now.Sub(since)), tooEarlyText)
-}
-
-func moments(d time.Duration) string {
-	switch {
-	case d < time.Minute:
-		return "less than a minute"
-	case d < 2*time.Minute:
-		return "1 minute"
-	}
-	return analyze.Age(d)
+	return fmt.Sprintf("%s %s ago, %s", verb, analyze.Moments(now.Sub(since)), tooEarlyText)
 }
 
 // startingAt starts the symptom of a pod that is not up and did not have the time.
@@ -62,7 +53,11 @@ const startingAt = "starting: "
 
 func earlyPod(target model.ResourceRef, p *corev1.Pod, reason string, now time.Time) Item {
 	at := since(p)
-	it := early(TypeWorkload, target, at, fmt.Sprintf("%s. Pod %s is %s", began("began to start", at, now), p.Name, strings.TrimPrefix(reason, startingAt)))
+	verb := "began to start"
+	if s := p.Status.StartTime; s != nil && at.Sub(s.Time) > analyze.StartupGrace*time.Second {
+		verb = "stopped being ready"
+	}
+	it := early(TypeWorkload, target, at, fmt.Sprintf("%s. Pod %s is %s", began(verb, at, now), p.Name, strings.TrimPrefix(reason, startingAt)))
 	it.pod = model.ResourceRef{Kind: "pod", Namespace: p.Namespace, Name: p.Name}
 	return it
 }
@@ -77,6 +72,17 @@ func earlyUpdate(f gitops.Failing, now time.Time) Item {
 		it.Affects = append(it.Affects, a.String())
 	}
 	return it
+}
+
+// earlyBudget is about a budget that Kubernetes has not counted since it changed. Until
+// then it allows no eviction, whatever its rule says.
+func earlyBudget(w model.ResourceRef, d k8scollect.Drain, now time.Time) Item {
+	what := "PodDisruptionBudget " + d.Budget + " was made or changed"
+	if d.Ready {
+		what = "A pod of PodDisruptionBudget " + d.Budget + " became ready"
+	}
+	return early(TypeWorkload, w, d.Young, fmt.Sprintf("%s. Kubernetes has not counted the pods of this budget yet, so nobody knows whether it holds up the drain of node %s",
+		began(what, d.Young, now), d.Pod.Spec.NodeName))
 }
 
 // earlyCustom puts young objects with one reason in one line, like customItems.
@@ -143,9 +149,8 @@ func (r *Result) addEarly(list []Item, elsewhere ...[]Item) {
 	})
 }
 
-// moveStarting takes out what an investigation found to be on its way up.
-func (r *Result) moveStarting() {
-	var young []Item
+// moveStarting takes out what an investigation found to be on its way up, and returns it.
+func (r *Result) moveStarting() (young []Item) {
 	r.Items = slices.DeleteFunc(r.Items, func(it Item) bool {
 		if it.Status != analyze.StatusStarting {
 			return false
@@ -156,6 +161,7 @@ func (r *Result) moveStarting() {
 		return true
 	})
 	r.addEarly(young, r.Items, r.TooEarly)
+	return young
 }
 
 // quiet is the first line of a scan without a problem.
@@ -167,6 +173,9 @@ func (r *Result) quiet() string {
 		return fmt.Sprintf("too early to say whether something is broken: %d thing(s) changed a moment ago (%d pods checked)", len(r.TooEarly), r.PodsScanned)
 	case r.canFailAgain() > 0:
 		return fmt.Sprintf("nothing fails right now, but %d workload(s) crashed more than once and can fail again (%d pods checked)", r.canFailAgain(), r.PodsScanned)
+	}
+	if r.badNodes > 0 {
+		return fmt.Sprintf("no workload is broken, but %d node(s) have a problem (%d pods checked)", r.badNodes, r.PodsScanned)
 	}
 	return fmt.Sprintf("nothing is broken (%d pods checked)", r.PodsScanned)
 }
