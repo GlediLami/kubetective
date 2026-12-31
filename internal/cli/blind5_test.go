@@ -288,6 +288,9 @@ func TestTheLineAfterAFailedCall(t *testing.T) {
 	for _, log := range []string{
 		"dial tcp 10.9.0.7:5432: connect: connection refused\ndisk quota is invalid\n",
 		strings.Repeat("dial tcp 10.9.0.7:5432: connect: connection refused\nretry in 5 s\n", 2) + strings.Repeat("schema version 7 is invalid\n", 2),
+		// A service that is only nice to have fails first, and the real reason comes after it, each time.
+		strings.Repeat("WARN lookup statsd.prod.svc.cluster.local: no such host\nERROR config key interval is invalid\n", 4),
+		strings.Repeat("WARN lookup statsd.prod.svc.cluster.local: no such host\nERROR migration failed: no column id\n", 4),
 	} {
 		if top := topHypothesis(run(log)); top != nil && top.Category == model.CatUpstream {
 			t.Errorf("%q: %s", log, top.Claim)

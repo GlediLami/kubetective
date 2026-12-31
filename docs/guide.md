@@ -1691,8 +1691,10 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
   such a case. The report then goes by the message of the API server.
 - The event of a probe does not name its container. When two containers of a pod have a liveness probe and
   both fail, the quoted message can be that of the other one.
-- When a log repeats the same line directly after each failed call, that line counts as a result of the
-  call. A second fault that comes in the same rhythm is not named then.
+- When a log repeats the same line directly after each failed call, and the line only says that something
+  failed, it counts as a result of the call. A line with a reason of its own does not.
+- A last line that ends with a word such as "exiting" counts as a result of the failed call before it. So
+  "license check failed, exiting" after a service that is only nice to have can blame that service.
 - The DNS of a pod with `hostNetwork` is named only when the log or a probe command says which name failed,
   and a Service of that name exists.
 - A volume on other nodes than the pod asks for is named only when the nodes and the volumes may be read.
@@ -1747,9 +1749,9 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 The scenario suite runs on every commit:
 
 ```
-137/137 scenarios passed
-mutation gate: 110/110 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    137/137 verdicts held under 500 irrelevant observations
+138/138 scenarios passed
+mutation gate: 111/111 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    138/138 verdicts held under 500 irrelevant observations
 calibration:   130 ground-truth points (0 incorrect), accuracy 100%
 ```
 

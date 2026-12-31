@@ -91,8 +91,12 @@ func FailedLookup(lines []string) string {
 }
 
 // consequence reports a line that comes again and again, and each time directly after a
-// failed call: "push failed, 0 samples delivered". An error of its own comes alone too.
+// failed call: "push failed, 0 samples delivered". An error of its own comes alone too, or
+// it has its own reason: "config key interval is invalid", "migration failed: no column id".
 func consequence(lines []string, line string) bool {
+	if !onlyFailedRE.MatchString(line) || ownReasonRE.MatchString(line) {
+		return false
+	}
 	line = digitsRE.ReplaceAllString(line, "0")
 	n, before := 0, ""
 	for _, l := range lines {
@@ -111,7 +115,11 @@ func consequence(lines []string, line string) bool {
 	return n > 1
 }
 
-var digitsRE = regexp.MustCompile(`\d+`)
+var (
+	digitsRE     = regexp.MustCompile(`\d+`)
+	onlyFailedRE = regexp.MustCompile(`(?i)\b(failed|failure|lost|dropped|skipped|gave up|giving up|not (sent|delivered|pushed|saved|stored))\b`)
+	ownReasonRE  = regexp.MustCompile(`(?i)\b(fatal|panic|exception|traceback|invalid|missing|denied|forbidden|unauthori[sz]ed|unknown|expired|exist|not found|because|due to|exit(ing|ed)?)\b|\b(failed|failure)\b[^,]*:\s*\S`)
+)
 
 func lastUnreached(lines []string) (line string, lookup bool) {
 	after := 0 // lines about something else that came later

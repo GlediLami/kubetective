@@ -78,7 +78,7 @@ adoptable at all. At 89% — the number before the live coverage-gap scenarios
 landed — every fit was refused, correctly: a default temperature is hard to beat
 out-of-sample when there is almost nothing for it to get wrong.
 
-## Current suite (137)
+## Current suite (138)
 
 **From a live cluster (75).** Recorded on real kind clusters with real kubelet
 events and container logs, then sanitised. The first six:

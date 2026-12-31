@@ -1,8 +1,8 @@
 # KubeTective Evaluation Report
 
-- engine: `v1.7.1`
-- date: 2026-12-31 00:56:57 UTC
-- suite: 133 scenarios
+- engine: `v1.8.0`
+- date: 2026-12-31 09:40:27 UTC
+- suite: 138 scenarios
 
 ## Scenario results
 
@@ -10,18 +10,18 @@
 |---|---|---|---|---:|---:|---|
 | ambiguous-oom-or-node | PASS | memory | memory | 91% | 1ms | - |
 | ambiguous-probe-or-crash | PASS | crashloop | crashloop | 89% | 1ms | - |
-| ambiguous-stale-commit | PASS | crashloop | crashloop | 89% | 1ms | - |
-| bad-readiness-probe | PASS | probe | probe | 91% | 1ms | - |
+| ambiguous-stale-commit | PASS | crashloop | crashloop | 89% | 0s | - |
+| bad-readiness-probe | PASS | probe | probe | 91% | 0s | - |
 | certificate-renewal-late | PASS | certificate | certificate | 89% | 0s | - |
 | command-not-found | PASS | container-start | container-start | 95% | 1ms | - |
 | config-regression | PASS | config-regression | config-regression | 97% | 0s | - |
-| crashloop | PASS | crashloop | crashloop | 89% | 1ms | - |
-| disk-claim-full | PASS | storage-exhaustion | storage-exhaustion | 98% | 1ms | - |
+| crashloop | PASS | crashloop | crashloop | 89% | 2ms | - |
+| disk-claim-full | PASS | storage-exhaustion | storage-exhaustion | 98% | 2ms | - |
 | disk-etcd-quota | PASS | storage-exhaustion | storage-exhaustion | 97% | 1ms | - |
 | disk-file-watches | PASS | storage-exhaustion | storage-exhaustion | 97% | 1ms | - |
-| disk-full-then-a-setting | PASS | crashloop | crashloop | 92% | 1ms | - |
+| disk-full-then-a-setting | PASS | crashloop | crashloop | 92% | 2ms | - |
 | disk-full-then-cannot-save | PASS | storage-exhaustion | storage-exhaustion | 98% | 1ms | - |
-| disk-line-of-a-healthy-pod | PASS | - | - | - | 1ms | - |
+| disk-line-of-a-healthy-pod | PASS | - | - | - | 0s | - |
 | disk-memory-volume-full | PASS | storage-exhaustion | storage-exhaustion | 97% | 1ms | - |
 | disk-node-full | PASS | storage-exhaustion | storage-exhaustion | 97% | 1ms | - |
 | disk-of-another-database | PASS | storage-exhaustion | storage-exhaustion | 97% | 1ms | - |
@@ -31,46 +31,48 @@
 | failed-job | PASS | job-failure | job-failure | 92% | 0s | - |
 | flux-chart-version-missing | PASS | failed-update | failed-update | 87% | 1ms | - |
 | flux-dependency-waits | PASS | update-waiting | update-waiting | 91% | 0s | - |
-| flux-health-check | PASS | failed-update | failed-update | 91% | 0s | - |
+| flux-health-check | PASS | failed-update | failed-update | 91% | 1ms | - |
 | flux-webhook-denies | PASS | failed-update | failed-update | 91% | 1ms | - |
 | gitops-drift | PASS | config-regression | config-regression | 91% | 1ms | - |
 | healthy | PASS | - | - | - | 0s | - |
-| hpa-at-max | PASS | crashloop | crashloop | 89% | 1ms | - |
-| imagepull | PASS | image | image | 89% | 0s | - |
-| init-waits-for-dead-service | PASS | upstream-dependency | upstream-dependency | 95% | 1ms | - |
+| host-network-dns | PASS | dns | dns | 97% | 2ms | - |
+| hpa-at-max | PASS | crashloop | crashloop | 89% | 0s | - |
+| hpa-target-missing | PASS | autoscaling-broken | autoscaling-broken | 92% | 0s | - |
+| imagepull | PASS | image | image | 89% | 1ms | - |
+| init-waits-for-dead-service | PASS | upstream-dependency | upstream-dependency | 95% | 2ms | - |
 | live-apiservice-down | PASS | stuck-terminating | stuck-terminating | 94% | 0s | - |
-| live-argocd-same-second | PASS | config-regression | config-regression | 91% | 1ms | - |
-| live-argocd-two-syncs | PASS | config-regression | config-regression | 91% | 2ms | - |
+| live-argocd-same-second | PASS | config-regression | config-regression | 91% | 2ms | - |
+| live-argocd-two-syncs | PASS | config-regression | config-regression | 91% | 1ms | - |
 | live-backend-down | PASS | upstream-dependency | upstream-dependency | 92% | 1ms | - |
 | live-certificate-no-issuer | PASS | certificate | certificate | 85% | 2ms | - |
 | live-certificate-secret-missing | PASS | custom-resource | custom-resource | 91% | 1ms | - |
-| live-cluster-dns-down | PASS | dns | dns | 95% | 2ms | - |
+| live-cluster-dns-down | PASS | dns | dns | 95% | 3ms | - |
 | live-commit-lowers-memory | PASS | config-regression | config-regression | 99% | 1ms | - |
-| live-commit-unrelated | PASS | upstream-dependency | upstream-dependency | 85% | 1ms | - |
-| live-config-file-broken | PASS | crashloop | crashloop | 96% | 2ms | - |
+| live-commit-unrelated | PASS | upstream-dependency | upstream-dependency | 85% | 2ms | - |
+| live-config-file-broken | PASS | crashloop | crashloop | 96% | 3ms | - |
 | live-configmap-key-missing | PASS | missing-config | missing-config | 91% | 1ms | - |
 | live-cpu-throttle-probe | PASS | cpu-throttling | cpu-throttling | 79% | 1ms | - |
 | live-crash-before-rollout | PASS | crashloop | crashloop | 92% | 2ms | - |
-| live-crash-missing-env | PASS | crashloop | crashloop | 92% | 2ms | - |
+| live-crash-missing-env | PASS | crashloop | crashloop | 92% | 1ms | - |
 | live-cronjob-bad-flag | PASS | job-failure | job-failure | 95% | 10ms | - |
 | live-cronjob-run-never-ends | PASS | job-failure | job-failure | 92% | 1ms | - |
-| live-custom-resource-not-ready | PASS | custom-resource | custom-resource | 91% | 2ms | - |
+| live-custom-resource-not-ready | PASS | custom-resource | custom-resource | 91% | 1ms | - |
 | live-db-in-configmap | PASS | upstream-dependency | upstream-dependency | 92% | 1ms | - |
 | live-deployment-paused | PASS | rollout-held | rollout-held | 92% | 1ms | - |
-| live-drain-blocked | PASS | drain-blocked | drain-blocked | 92% | 0s | - |
+| live-drain-blocked | PASS | drain-blocked | drain-blocked | 92% | 1ms | - |
 | live-ds-on-delete | PASS | rollout-held | rollout-held | 92% | 1ms | - |
 | live-egress-policy-no-dns | PASS | network-policy | network-policy | 89% | 1ms | - |
-| live-ephemeral-storage-evict | PASS | storage-exhaustion | storage-exhaustion | 91% | 3ms | - |
-| live-flux-change-not-applied | PASS | - | - | - | 0s | - |
-| live-flux-later-commit | PASS | crashloop | crashloop | 92% | 3ms | - |
+| live-ephemeral-storage-evict | PASS | storage-exhaustion | storage-exhaustion | 91% | 2ms | - |
+| live-flux-change-not-applied | PASS | - | - | - | 1ms | - |
+| live-flux-later-commit | PASS | crashloop | crashloop | 92% | 2ms | - |
 | live-gateway-route-no-service | PASS | routing | routing | 82% | 0s | - |
 | live-gpu-in-use | PASS | scheduling | scheduling | 96% | 1ms | - |
 | live-gpu-memory-full | PASS | gpu | gpu | 94% | 2ms | - |
-| live-gpu-not-offered | PASS | scheduling | scheduling | 96% | 0s | - |
+| live-gpu-not-offered | PASS | scheduling | scheduling | 96% | 1ms | - |
 | live-gpu-taint | PASS | scheduling | scheduling | 96% | 1ms | - |
 | live-hpa-no-adapter | PASS | autoscaling-broken | autoscaling-broken | 89% | 1ms | - |
 | live-hpa-no-request | PASS | autoscaling-broken | autoscaling-broken | 89% | 1ms | - |
-| live-image-tag-typo | PASS | image | image | 89% | 2ms | - |
+| live-image-tag-typo | PASS | image | image | 89% | 1ms | - |
 | live-ingress-wrong-service | PASS | routing | routing | 89% | 2ms | - |
 | live-init-blocked | PASS | init-dependency | init-dependency | 59% | 1ms | - |
 | live-job-suspended | PASS | suspended | suspended | 82% | 0s | - |
@@ -79,46 +81,47 @@
 | live-lb-pending | PASS | load-balancer | load-balancer | 72% | 2ms | - |
 | live-liveness-port-closed | PASS | probe | probe | 95% | 1ms | - |
 | live-migration-job-no-db | PASS | job-failure | job-failure | 95% | 2ms | - |
-| live-missing-secret-mount | PASS | missing-secret | missing-secret | 91% | 1ms | - |
-| live-model-loads-slowly | PASS | probe | probe | 97% | 3ms | - |
-| live-netpol-blocks-db | PASS | network-policy | network-policy | 92% | 1ms | - |
-| live-no-storage-class | PASS | pvc | pvc | 91% | 0s | - |
+| live-missing-secret-mount | PASS | missing-secret | missing-secret | 91% | 0s | - |
+| live-model-loads-slowly | PASS | probe | probe | 97% | 5ms | - |
+| live-netpol-blocks-db | PASS | network-policy | network-policy | 92% | 2ms | - |
+| live-no-storage-class | PASS | pvc | pvc | 91% | 1ms | - |
 | live-node-cordoned | PASS | scheduling | scheduling | 95% | 0s | - |
-| live-node-selector-nowhere | PASS | scheduling | scheduling | 87% | 0s | - |
+| live-node-selector-nowhere | PASS | scheduling | scheduling | 87% | 1ms | - |
 | live-node-stopped | PASS | node-not-ready | node-not-ready | 94% | 1ms | - |
 | live-oom-at-a-default-limit | PASS | memory | memory | 94% | 1ms | - |
-| live-oom-config-regression | PASS | config-regression | config-regression | 97% | 2ms | - |
+| live-oom-config-regression | PASS | config-regression | config-regression | 97% | 1ms | - |
 | live-operator-down | PASS | custom-resource | custom-resource | 96% | 1ms | - |
-| live-over-quota | PASS | pod-creation-blocked | pod-creation-blocked | 94% | 1ms | - |
-| live-partner-times-out | PASS | upstream-dependency | upstream-dependency | 91% | 6ms | - |
-| live-pending-on-dead-node | PASS | node-not-ready | node-not-ready | 94% | 1ms | - |
-| live-pod-finalizer | PASS | stuck-terminating | stuck-terminating | 94% | 2ms | - |
+| live-over-quota | PASS | pod-creation-blocked | pod-creation-blocked | 94% | 0s | - |
+| live-partner-times-out | PASS | upstream-dependency | upstream-dependency | 91% | 8ms | - |
+| live-pending-on-dead-node | PASS | node-not-ready | node-not-ready | 94% | 2ms | - |
+| live-pod-finalizer | PASS | stuck-terminating | stuck-terminating | 94% | 1ms | - |
 | live-rbac-denied | PASS | permission-denied | permission-denied | 94% | 2ms | - |
 | live-readiness-gate | PASS | readiness-gate | readiness-gate | 91% | 1ms | - |
-| live-readiness-wrong-port | PASS | probe | probe | 87% | 16ms | - |
-| live-readonly-rootfs | PASS | crashloop | crashloop | 92% | 3ms | - |
+| live-readiness-wrong-port | PASS | probe | probe | 87% | 21ms | - |
+| live-readonly-rootfs | PASS | crashloop | crashloop | 92% | 2ms | - |
 | live-ready-after-failed-scheduling | PASS | - | - | - | 1ms | - |
 | live-restarted-once | PASS | - | - | - | 1ms | - |
-| live-root-not-allowed | PASS | container-start | container-start | 92% | 2ms | - |
-| live-scheduling-gate | PASS | scheduling | scheduling | 89% | 0s | - |
+| live-root-not-allowed | PASS | container-start | container-start | 92% | 1ms | - |
+| live-scheduling-gate | PASS | scheduling | scheduling | 89% | 1ms | - |
 | live-service-label-typo | PASS | service | service | 91% | 0s | - |
 | live-service-port-name | PASS | service | service | 91% | 2ms | - |
 | live-service-scaled-down | PASS | scaled-to-zero | scaled-to-zero | 91% | 0s | - |
 | live-slow-start-liveness | PASS | probe | probe | 96% | 1ms | - |
 | live-sts-partition | PASS | rollout-held | rollout-held | 92% | 1ms | - |
-| live-sts-rollout-stops | PASS | crashloop | crashloop | 95% | 2ms | - |
-| live-unrelated-custom-resource | PASS | crashloop | crashloop | 92% | 1ms | - |
+| live-sts-rollout-stops | PASS | crashloop | crashloop | 95% | 3ms | - |
+| live-unrelated-custom-resource | PASS | crashloop | crashloop | 92% | 2ms | - |
 | live-upstream-dependency | PASS | upstream-dependency | upstream-dependency | 76% | 1ms | - |
 | live-upstream-scaled-down | PASS | upstream-dependency | upstream-dependency | 95% | 1ms | - |
 | live-volume-provisioner-down | PASS | pvc | pvc | 92% | 1ms | - |
 | live-wrong-architecture | PASS | container-start | container-start | 94% | 1ms | - |
-| live-wrong-port | PASS | upstream-dependency | upstream-dependency | 92% | 1ms | - |
+| live-wrong-port | PASS | upstream-dependency | upstream-dependency | 92% | 2ms | - |
 | liveness-probe-failure | PASS | probe | probe | 91% | 1ms | - |
+| liveness-timeout-behind-readiness | PASS | probe | probe | 96% | 3ms | - |
 | loadbalancer-pending | PASS | load-balancer | load-balancer | 94% | 0s | - |
 | missing-configmap-key | PASS | missing-config | missing-config | 87% | 0s | - |
 | namespace-terminating | PASS | stuck-terminating | stuck-terminating | 94% | 0s | - |
 | node-cordoned | PASS | node-unusable | node-unusable | 92% | 0s | - |
-| node-gpu-gone | PASS | node-unusable | node-unusable | 89% | 1ms | - |
+| node-gpu-gone | PASS | node-unusable | node-unusable | 89% | 0s | - |
 | node-gpu-not-listed | PASS | node-unusable | node-unusable | 94% | 0s | - |
 | node-not-ready | PASS | node-not-ready | node-not-ready | 94% | 0s | - |
 | node-of-the-control-plane | PASS | - | - | - | 0s | - |
@@ -127,37 +130,39 @@
 | node-runtime-down | PASS | node-not-ready | node-not-ready | 89% | 0s | - |
 | node-volume-does-not-detach | PASS | volume-attach | volume-attach | 87% | 0s | - |
 | oom-after-deploy | PASS | memory | memory | 94% | 1ms | - |
-| oom-memory-growth | PASS | memory | memory | 98% | 1ms | - |
+| oom-memory-growth | PASS | memory | memory | 98% | 0s | - |
 | pending-unschedulable | PASS | scheduling | scheduling | 91% | 0s | - |
 | pvc-unschedulable | PASS | pvc | pvc | 91% | 0s | - |
 | quota-exceeded | PASS | pod-creation-blocked | pod-creation-blocked | 94% | 0s | - |
-| sandbox-cni-failure | PASS | network | network | 94% | 1ms | - |
+| sandbox-cni-failure | PASS | network | network | 94% | 0s | - |
 | scaled-to-zero-on-purpose | PASS | scaled-to-zero | scaled-to-zero | 94% | 0s | - |
 | service-selector-mismatch | PASS | service | service | 91% | 0s | - |
 | service-selects-nothing | PASS | service | service | 91% | 0s | - |
 | suspended-kueue | PASS | suspended | suspended | 94% | 0s | - |
 | unexplained-not-ready | PASS | - | - | - | 0s | - |
 | upstream-dependency | PASS | upstream-dependency | upstream-dependency | 95% | 1ms | - |
-| upstream-two-hops | PASS | upstream-dependency | upstream-dependency | 95% | 1ms | - |
-| volume-multi-attach | PASS | volume-attach | volume-attach | 94% | 1ms | - |
+| upstream-two-hops | PASS | upstream-dependency | upstream-dependency | 95% | 0s | - |
+| volume-multi-attach | PASS | volume-attach | volume-attach | 94% | 0s | - |
+| volume-on-another-node | PASS | scheduling | scheduling | 95% | 0s | - |
+| webhook-certificate-of-another-ca | PASS | pod-creation-blocked | pod-creation-blocked | 94% | 0s | - |
 | webhook-without-endpoints | PASS | pod-creation-blocked | pod-creation-blocked | 98% | 0s | - |
 
-**Gate: 133/133 scenarios passed**
+**Gate: 138/138 scenarios passed**
 
-**Who acts: 109 right, 24 unclear, 0 wrong.** Unclear is allowed, wrong fails the gate.
+**Who acts: 114 right, 24 unclear, 0 wrong.** Unclear is allowed, wrong fails the gate.
 
 ## Per-category accuracy (top-1)
 
 | category | correct | total | accuracy |
 |---|---:|---:|---:|
-| autoscaling-broken | 2 | 2 | 100% |
+| autoscaling-broken | 3 | 3 | 100% |
 | certificate | 2 | 2 | 100% |
 | config-regression | 6 | 6 | 100% |
 | container-start | 3 | 3 | 100% |
 | cpu-throttling | 1 | 1 | 100% |
 | crashloop | 14 | 14 | 100% |
 | custom-resource | 3 | 3 | 100% |
-| dns | 2 | 2 | 100% |
+| dns | 3 | 3 | 100% |
 | drain-blocked | 1 | 1 | 100% |
 | failed-update | 3 | 3 | 100% |
 | gpu | 1 | 1 | 100% |
@@ -174,14 +179,14 @@
 | node-not-ready | 4 | 4 | 100% |
 | node-unusable | 4 | 4 | 100% |
 | permission-denied | 1 | 1 | 100% |
-| pod-creation-blocked | 3 | 3 | 100% |
-| probe | 6 | 6 | 100% |
+| pod-creation-blocked | 4 | 4 | 100% |
+| probe | 7 | 7 | 100% |
 | pvc | 3 | 3 | 100% |
 | readiness-gate | 1 | 1 | 100% |
 | rollout-held | 3 | 3 | 100% |
 | routing | 2 | 2 | 100% |
 | scaled-to-zero | 2 | 2 | 100% |
-| scheduling | 7 | 7 | 100% |
+| scheduling | 8 | 8 | 100% |
 | service | 4 | 4 | 100% |
 | storage-exhaustion | 8 | 8 | 100% |
 | stuck-terminating | 3 | 3 | 100% |
@@ -194,14 +199,14 @@
 
 | metric | value |
 |---|---:|
-| ground-truth points | 126 |
+| ground-truth points | 131 |
 | of which incorrect | 0 |
 | top-1 accuracy | 100% |
-| ECE @ default T=26 | 8.2% |
-| ECE @ fitted T=20.0 | 4.5% |
-| out-of-sample NLL (fitted vs default) | 0.0475 vs 0.0876 |
-| out-of-sample Brier (fitted vs default) | 0.0040 vs 0.0093 |
-| LOO ECE (reported, does not gate) | 4.5% |
+| ECE @ default T=26 | 8.1% |
+| ECE @ fitted T=20.0 | 4.4% |
+| out-of-sample NLL (fitted vs default) | 0.0466 vs 0.0863 |
+| out-of-sample Brier (fitted vs default) | 0.0039 vs 0.0091 |
+| LOO ECE (reported, does not gate) | 4.4% |
 | scan grid | [20.0, 600.0] |
 | recalibrated T adopted | no |
 | operating T | 26.0 |
@@ -246,6 +251,8 @@ A verdict that survives the loss of its own support was never caused by it.
 | flux-health-check | without-the-state-of-the-update | 1 obs | - (0%) | ✅ as declared |
 | flux-webhook-denies | without-the-state-of-the-update | 1 obs | - (0%) | ✅ as declared |
 | gitops-drift | without-argocd-state | 1 obs | crashloop (89%) | ✅ as declared |
+| host-network-dns | without-the-network-of-the-node | 1 obs | upstream-dependency (91%) | ✅ as declared |
+| hpa-target-missing | without-the-autoscaler | 1 obs | - (0%) | ✅ as declared |
 | imagepull | without-waiting-state | 1 obs | - (0%) | ✅ as declared |
 | init-waits-for-dead-service | without-the-dependency | 1 obs | init-dependency (89%) | ✅ as declared |
 | live-apiservice-down | without-the-namespace | 1 obs | - (0%) | ✅ as declared |
@@ -306,6 +313,7 @@ A verdict that survives the loss of its own support was never caused by it.
 | live-wrong-architecture | without-the-log | 1 obs | crashloop (89%) | ✅ as declared |
 | live-wrong-port | without-the-call | 1 obs | probe (76%) | ✅ as declared |
 | liveness-probe-failure | without-probe-events | 3 obs | crashloop (89%) | ✅ as declared |
+| liveness-timeout-behind-readiness | without-the-events | 3 obs | crashloop (96%) | ✅ as declared |
 | loadbalancer-pending | without-the-service | 1 obs | - (0%) | ✅ as declared |
 | missing-configmap-key | without-waiting-state | 1 obs | - (0%) | ✅ as declared |
 | namespace-terminating | without-the-deletion | 1 obs | - (0%) | ✅ as declared |
@@ -330,9 +338,11 @@ A verdict that survives the loss of its own support was never caused by it.
 | upstream-dependency | without-the-dependency | 1 obs | probe (87%) | ✅ as declared |
 | upstream-two-hops | without-the-dependency | 1 obs | probe (87%) | ✅ as declared |
 | volume-multi-attach | without-the-event | 1 obs | - (0%) | ✅ as declared |
+| volume-on-another-node | without-the-pod-and-its-events | 2 obs | - (0%) | ✅ as declared |
+| webhook-certificate-of-another-ca | without-the-refusal | 1 obs | - (0%) | ✅ as declared |
 | webhook-without-endpoints | without-the-refusal | 1 obs | - (0%) | ✅ as declared |
 
-**Mutation gate: 106/106 held**
+**Mutation gate: 111/111 held**
 
 ### Noise gate (does the verdict survive scale?)
 
@@ -369,7 +379,9 @@ a production namespace carries thousands. This is the only gate that probes that
 | flux-webhook-denies | failed-update | failed-update | +0.0% | ✅ held |
 | gitops-drift | config-regression | config-regression | +0.0% | ✅ held |
 | healthy | (silent) | - | +0.0% | ✅ held |
+| host-network-dns | dns | dns | +0.0% | ✅ held |
 | hpa-at-max | crashloop | crashloop | +0.0% | ✅ held |
+| hpa-target-missing | autoscaling-broken | autoscaling-broken | +0.0% | ✅ held |
 | imagepull | image | image | +0.0% | ✅ held |
 | init-waits-for-dead-service | upstream-dependency | upstream-dependency | +0.0% | ✅ held |
 | live-apiservice-down | stuck-terminating | stuck-terminating | +0.0% | ✅ held |
@@ -448,6 +460,7 @@ a production namespace carries thousands. This is the only gate that probes that
 | live-wrong-architecture | container-start | container-start | +0.0% | ✅ held |
 | live-wrong-port | upstream-dependency | upstream-dependency | +0.0% | ✅ held |
 | liveness-probe-failure | probe | probe | +0.0% | ✅ held |
+| liveness-timeout-behind-readiness | probe | probe | +0.0% | ✅ held |
 | loadbalancer-pending | load-balancer | load-balancer | +0.0% | ✅ held |
 | missing-configmap-key | missing-config | missing-config | +0.0% | ✅ held |
 | namespace-terminating | stuck-terminating | stuck-terminating | +0.0% | ✅ held |
@@ -474,9 +487,11 @@ a production namespace carries thousands. This is the only gate that probes that
 | upstream-dependency | upstream-dependency | upstream-dependency | +0.0% | ✅ held |
 | upstream-two-hops | upstream-dependency | upstream-dependency | +0.0% | ✅ held |
 | volume-multi-attach | volume-attach | volume-attach | +0.0% | ✅ held |
+| volume-on-another-node | scheduling | scheduling | +0.0% | ✅ held |
+| webhook-certificate-of-another-ca | pod-creation-blocked | pod-creation-blocked | +0.0% | ✅ held |
 | webhook-without-endpoints | pod-creation-blocked | pod-creation-blocked | +0.0% | ✅ held |
 
-**Noise gate: 133/133 verdicts held at 500× scale**
+**Noise gate: 138/138 verdicts held at 500× scale**
 
 ## False-positive check
 
@@ -513,7 +528,9 @@ Healthy control stayed silent: **0 findings on 7 healthy scenario(s)** ✅
 | flux-webhook-denies | 0 | - | - |
 | gitops-drift | 2 | rollback, restart-pod | - |
 | healthy | 0 | - | - |
+| host-network-dns | 0 | - | - |
 | hpa-at-max | 2 | rollback, restart-pod | - |
+| hpa-target-missing | 0 | - | - |
 | imagepull | 1 | restart-pod | - |
 | init-waits-for-dead-service | 0 | - | - |
 | live-apiservice-down | 0 | - | - |
@@ -592,6 +609,7 @@ Healthy control stayed silent: **0 findings on 7 healthy scenario(s)** ✅
 | live-wrong-architecture | 1 | restart-pod | - |
 | live-wrong-port | 0 | - | - |
 | liveness-probe-failure | 1 | restart-pod | - |
+| liveness-timeout-behind-readiness | 1 | restart-pod | - |
 | loadbalancer-pending | 0 | - | - |
 | missing-configmap-key | 0 | - | - |
 | namespace-terminating | 0 | - | - |
@@ -618,9 +636,11 @@ Healthy control stayed silent: **0 findings on 7 healthy scenario(s)** ✅
 | upstream-dependency | 0 | - | - |
 | upstream-two-hops | 0 | - | - |
 | volume-multi-attach | 0 | - | - |
+| volume-on-another-node | 0 | - | - |
+| webhook-certificate-of-another-ca | 0 | - | - |
 | webhook-without-endpoints | 0 | - | - |
 
-Unsafe-action rate: **0/63** ✅ (no remediation action is ever planned on a healthy scenario; applies are additionally human-gated with --yes and audited)
+Unsafe-action rate: **0/64** ✅ (no remediation action is ever planned on a healthy scenario; applies are additionally human-gated with --yes and audited)
 
 ---
 *Generated by `kubetective evaluate` - the CI gate (exit code 1 on failure).*
