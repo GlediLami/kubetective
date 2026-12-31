@@ -30,7 +30,7 @@ func (a *Analyzer) Supports(o model.Observation) bool {
 	failed, _ := analyze.PayloadInt64(o.Payload, "failed")
 	succeeded, _ := analyze.PayloadInt64(o.Payload, "succeeded")
 	// A Job that can still finish its work is not broken yet.
-	return o.Kind == "job.state" && (o.Payload["failed_condition"] == true || failed > 0 && succeeded == 0 && o.Payload["trying"] != true)
+	return o.Kind == "job.state" && (o.Payload["failed_condition"] == true || o.Payload["in_vain"] == true || failed > 0 && succeeded == 0 && o.Payload["trying"] != true)
 }
 
 func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]model.Finding, []model.Hypothesis, []model.Evidence, error) {
@@ -94,6 +94,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			c.For("failed", "Job condition: Failed ("+reason+")", score.WeightDecisive)
 		} else {
 			c.For("retrying", "the Job is still retrying", score.WeightPrimary)
+			if o.Payload["in_vain"] == true {
+				claim += fmt.Sprintf(". %d of its pods failed, and it still tries again", failed)
+			}
 		}
 		if failed > 0 {
 			c.For("pods", fmt.Sprintf("%d failed pod(s)", failed), score.WeightContextual)

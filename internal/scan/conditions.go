@@ -77,8 +77,9 @@ func saysError(typ string) bool {
 
 // pastState reports a condition that is an entry in a list of earlier states. Percona
 // adds one for each state, such as error and then ready, and never sets the old ones
-// to False. Only the one that status.state names is about now.
-func pastState(u *unstructured.Unstructured, list []any, typ string) bool {
+// to False. Only the one that status.state names is about now. An error counts again when
+// the object still starts long after it.
+func pastState(u *unstructured.Unstructured, list []any, typ string, now time.Time) bool {
 	if typ == "" || typ != strings.ToLower(typ) {
 		return false
 	}
@@ -86,7 +87,18 @@ func pastState(u *unstructured.Unstructured, list []any, typ string) bool {
 	if state == "" || typ == state {
 		return false
 	}
-	return slices.ContainsFunc(list, func(x any) bool { m, _ := x.(map[string]any); return m["type"] == state })
+	last := map[string]int{}
+	var since time.Time // of the state now
+	for i, x := range list {
+		m, _ := x.(map[string]any)
+		t, _ := m["type"].(string)
+		if last[t] = i + 1; t == state {
+			s, _ := m["lastTransitionTime"].(string)
+			since, _ = time.Parse(time.RFC3339, s)
+		}
+	}
+	stuck := saysStarting(state) && !since.IsZero() && now.Sub(since) > startingGrace && last["ready"] < last[typ]
+	return last[state] > 0 && !stuck
 }
 
 // pausedWhen are condition types that say that an operator was told to wait.
@@ -110,13 +122,40 @@ var (
 	// startingRE are reasons of an operator that is still at work. A cloud
 	// database takes most of an hour.
 	startingRE = regexp.MustCompile(`(?i)^(creating|provisioning|progressing|pending|in-?progress|installing|initiali[sz]ing|reconciling|scaling|updating|upgrading|deploying|issuing|binding|waiting|starting|deleting)`)
-	pausedRE   = regexp.MustCompile(`(?i)paused|suspend|hibernat|scaledtozero`)
-	doneRE     = regexp.MustCompile(`(?i)^(\w*completed?|\w*succeeded|finished)$`)
+	// Read them with saysStarting, saysPaused and saysDone.
+	pausedRE = regexp.MustCompile(`(?i)paused|suspend|hibernat|scaledtozero`)
+	doneRE   = regexp.MustCompile(`(?i)^(\w*completed?|\w*succeeded|finished)$`)
 	// offRE are the words for something that is switched off, and personRE for
 	// something that waits until a person agrees.
 	offRE    = regexp.MustCompile(`(?i)^(stopped|stopped-?by-?user|user-?stopped|halted|off|(powered|switched|turned)-?off|shut-?down|disabled|inactive|\w*standby|scaled-?down|zero-?replicas|paused|suspended|hibernat(ed|ing))$`)
 	personRE = regexp.MustCompile(`(?i)^(\w*(wait|pend|need|requir|manual)\w*(approv|confirm)\w*|(approval|confirmation)-?(required|pending|needed)|not-?approved|unapproved)$`)
 )
+
+// troubleWords end a reason that names a fault, and turnWords turn a good word around
+// wherever they are, such as in NotCompleted.
+var (
+	troubleWords = map[string]bool{"faulted": true, "crashed": true, "timeout": true, "exceeded": true, "denied": true, "forbidden": true, "rejected": true,
+		"refused": true, "invalid": true, "aborted": true, "blocked": true, "stuck": true, "exception": true, "impossible": true, "unavailable": true, "unsuccessful": true}
+	turnWords = map[string]bool{"not": true, "never": true, "cannot": true, "partially": true, "partial": true, "incomplete": true, "incompleted": true, "uncompleted": true, "unsucceeded": true}
+)
+
+// deniesGood reports a reason such as ProvisioningFailed or Incomplete. It begins or ends
+// like one that is fine, and says the opposite.
+func deniesGood(reason string) bool {
+	words := wordsOf(reason)
+	if len(words) == 0 {
+		return false
+	}
+	last := words[len(words)-1]
+	if strings.HasSuffix(strings.ToLower(reason), "timedout") {
+		return true
+	}
+	return faultWords[last] || troubleWords[last] || slices.ContainsFunc(words, func(w string) bool { return turnWords[w] })
+}
+
+func saysStarting(reason string) bool { return startingRE.MatchString(reason) && !deniesGood(reason) }
+func saysPaused(reason string) bool   { return pausedRE.MatchString(reason) && !deniesGood(reason) }
+func saysDone(reason string) bool     { return doneRE.MatchString(reason) && !deniesGood(reason) }
 
 // upTypes are the conditions that are bad on everything that does not run. The
 // others can still say something about an object that is off.
@@ -224,7 +263,7 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 		str := func(k string) string { s, _ := m[k].(string); return s }
 		typ, status := str("type"), str("status")
 		key := strings.ToLower(typ)
-		if pastState(u, list, typ) {
+		if pastState(u, list, typ, now) {
 			continue
 		}
 		if strings.EqualFold(status, "True") && (pausedWhen[key] || doneWhen[key]) {
@@ -243,7 +282,7 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 			continue
 		}
 		f := fault{typ: typ, status: status, reason: strings.Join(strings.Fields(redact.Credentials(str("reason"))), " "), message: redact.Credentials(str("message"))}
-		if doneRE.MatchString(f.reason) || pausedRE.MatchString(f.reason) {
+		if saysDone(f.reason) || saysPaused(f.reason) {
 			return silent, fault{}
 		}
 		if upTypes[key] && (off || offRE.MatchString(f.reason)) || personRE.MatchString(f.reason) {
@@ -258,7 +297,7 @@ func (c Conditions) judge(u *unstructured.Unstructured, now time.Time) (verdictO
 		if c.Grace == 0 && strings.EqualFold(status, "True") && saysError(typ) {
 			grace = errorGrace
 		}
-		if startingRE.MatchString(f.reason) {
+		if saysStarting(f.reason) {
 			grace = max(grace, startingGrace)
 		}
 		if now.Sub(began) < grace {
@@ -304,7 +343,7 @@ func pausedObject(u *unstructured.Unstructured) bool {
 		}
 	}
 	phase, _, _ := unstructured.NestedString(u.Object, "status", "phase")
-	return doneRE.MatchString(phase)
+	return saysDone(phase)
 }
 
 // switchedOff reports an object that is not meant to run. Only what somebody asked

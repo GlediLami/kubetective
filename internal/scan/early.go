@@ -89,7 +89,7 @@ func earlyCustom(faults []customFault, now time.Time) []Item {
 			at = *it.Since
 		}
 		verb := "began to fail"
-		if startingRE.MatchString(it.Objects.Reason) {
+		if saysStarting(it.Objects.Reason) {
 			verb = "began to start"
 		}
 		it.Cause = began(verb, at, now) + ": " + it.Cause

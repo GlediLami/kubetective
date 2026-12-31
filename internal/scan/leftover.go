@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -12,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect"
 	k8scollect "github.com/GlediLami/kubetective/internal/collect/kubernetes"
 	"github.com/GlediLami/kubetective/internal/model"
@@ -23,11 +25,17 @@ type deadPod struct {
 	name, reason string
 	old          bool
 	at           time.Time
+	born         time.Time
+	stopped      time.Time
 	owner        metav1.OwnerReference
+	repeats      bool          // it can be one of a loop
+	ran          time.Duration // from its creation to its end
+	revision     string        // of its workload
 }
 
 func deadPodOf(p *corev1.Pod, reason string, old bool) deadPod {
-	d := deadPod{name: p.Name, reason: reason, old: old, at: failedAt(p)}
+	d := deadPod{name: p.Name, reason: reason, old: old, at: k8scollect.FailedAt(p), born: p.CreationTimestamp.Time, stopped: k8scollect.StoppedAt(p), repeats: k8scollect.CanRepeat(p), revision: k8scollect.RevisionHash(p)}
+	d.ran = d.at.Sub(p.CreationTimestamp.Time)
 	if len(p.OwnerReferences) > 0 {
 		d.owner = p.OwnerReferences[0]
 	}
@@ -40,6 +48,7 @@ const (
 	stillMissing fate = iota // or nobody can say
 	replaced                 // its work is done, or another pod does it
 	triesAgain
+	inVain // its Job still runs, and cannot succeed or gets nowhere
 )
 
 // controllers answers what became of the work of a dead pod. It lists a kind only
@@ -48,6 +57,28 @@ type controllers struct {
 	ctx    context.Context
 	client kubernetes.Interface
 	ns     string
+	tries  jobTries
+}
+
+// jobTries are the pods of each Job, by namespace and name.
+type jobTries map[string]analyze.Tries
+
+func (j jobTries) see(p *corev1.Pod, now time.Time) {
+	if len(p.OwnerReferences) == 0 || p.OwnerReferences[0].Kind != "Job" {
+		return
+	}
+	k := p.Namespace + "/" + p.OwnerReferences[0].Name
+	t := j[k]
+	end := k8scollect.FailedAt(p)
+	switch p.Status.Phase {
+	case corev1.PodFailed:
+		t.Failed = append(t.Failed, analyze.Try{Ago: now.Sub(end), Ran: end.Sub(p.CreationTimestamp.Time)})
+	case corev1.PodSucceeded:
+		t.Succeeded = append(t.Succeeded, now.Sub(end))
+	case corev1.PodRunning:
+		t.Running = append(t.Running, now.Sub(p.CreationTimestamp.Time))
+	}
+	j[k] = t
 }
 
 func (c controllers) fate(w model.ResourceRef, d deadPod) fate {
@@ -95,6 +126,22 @@ func (c controllers) fate(w model.ResourceRef, d deadPod) fate {
 	return stillMissing
 }
 
+// keepsFailing reports a workload that is ready and loses one pod after the other.
+// These pods come back.
+func keepsFailing(g *group, replacedPods []deadPod, now time.Time) (pods []deadPod, l analyze.Loss) {
+	var fails []analyze.Fail
+	for _, d := range replacedPods {
+		if d.repeats && d.owner.Kind != "Job" && analyze.CurrentRevision(d.revision, g.revisions) {
+			pods, fails = append(pods, d), append(fails, analyze.Fail{Born: now.Sub(d.born), Stopped: now.Sub(d.stopped), Ago: now.Sub(d.at)})
+		}
+	}
+	l, yes := analyze.KeepsFailing(fails)
+	if !yes {
+		return nil, l
+	}
+	return slices.DeleteFunc(pods, func(d deadPod) bool { return !l.Counts(now.Sub(d.at)) }), l
+}
+
 func (c controllers) jobFate(w model.ResourceRef, d deadPod) fate {
 	list, err := collect.List(c.ctx, "jobs/"+c.ns, func() (*batchv1.JobList, error) {
 		return c.client.BatchV1().Jobs(c.ns).List(c.ctx, metav1.ListOptions{})
@@ -113,7 +160,15 @@ func (c controllers) jobFate(w model.ResourceRef, d deadPod) fate {
 		}
 	}
 	if k8scollect.JobTrying(j) {
+		t := c.tries[j.Namespace+"/"+j.Name]
+		t.Count, t.Worked = int64(j.Status.Failed), int64(j.Status.Succeeded)
+		if t.InVain() {
+			return inVain
+		}
 		return triesAgain
+	}
+	if j.Status.Active > 0 && k8scollect.JobFailure(j) == nil {
+		return inVain // one of its indexes has no tries left, however long that is ago
 	}
 	return stillMissing
 }

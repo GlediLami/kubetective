@@ -28,9 +28,10 @@ func sampleIncident() *model.Incident {
 			{
 				ID: "o2", Kind: "container.spec", Timestamp: base, Resource: pod,
 				Payload: map[string]any{
-					"container": "checkout",
-					"image":     "registry.acme.internal/checkout:v41",
-					"limits":    map[string]string{"memory": "1Gi"},
+					"container":     "checkout",
+					"image":         "registry.acme.internal/checkout:v41",
+					"backend_image": "registry.acme.internal/orders-db:v2",
+					"limits":        map[string]string{"memory": "1Gi"},
 				},
 			},
 			{

@@ -1,6 +1,9 @@
 package kubernetes
 
 import (
+	"strings"
+	"time"
+
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -79,4 +82,66 @@ func backoffLimit(j *batchv1.Job) int32 {
 		return 6 // the API default
 	}
 	return *j.Spec.BackoffLimit
+}
+
+// FailedAt is when a failed pod stopped, or one that is done. An evicted pod may have no
+// container statuses left, but its conditions changed when it was evicted.
+func FailedAt(p *corev1.Pod) time.Time {
+	at := p.CreationTimestamp.Time
+	for _, c := range p.Status.Conditions {
+		if c.LastTransitionTime.After(at) {
+			at = c.LastTransitionTime.Time
+		}
+	}
+	for _, s := range p.Status.ContainerStatuses {
+		if t := s.State.Terminated; t != nil && t.FinishedAt.After(at) {
+			at = t.FinishedAt.Time
+		}
+	}
+	return at
+}
+
+// StoppedAt is when the last container of a failed pod ended. Its controller makes the
+// next pod then. A condition about the sandbox can change some seconds later.
+func StoppedAt(p *corev1.Pod) (at time.Time) {
+	for _, s := range p.Status.ContainerStatuses {
+		if t := s.State.Terminated; t != nil && t.FinishedAt.After(at) {
+			at = t.FinishedAt.Time
+		}
+	}
+	if !at.IsZero() {
+		return at
+	}
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodReady && c.Status == corev1.ConditionFalse && !c.LastTransitionTime.IsZero() {
+			return c.LastTransitionTime.Time
+		}
+	}
+	return FailedAt(p)
+}
+
+// CanRepeat reports a failed pod that can be one of a loop: it was evicted, or its
+// container ended with an error. A preemption and a node that is shut down are not about
+// the workload, and a pod that its node rejected never ran.
+func CanRepeat(p *corev1.Pod) bool {
+	if p.Status.Phase != corev1.PodFailed {
+		return false
+	}
+	if p.Status.Reason != "" {
+		return p.Status.Reason == "Evicted" && !strings.HasPrefix(p.Status.Message, "Pod was rejected")
+	}
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.DisruptionTarget && c.Status == corev1.ConditionTrue {
+			return false
+		}
+	}
+	for _, list := range [][]corev1.ContainerStatus{p.Status.InitContainerStatuses, p.Status.ContainerStatuses} {
+		for _, s := range list {
+			// Without a known end nobody saw how it went, such as after a node was lost.
+			if t := s.State.Terminated; t != nil && t.ExitCode != 0 && t.Reason != "ContainerStatusUnknown" && t.Reason != "Unknown" {
+				return true
+			}
+		}
+	}
+	return false
 }

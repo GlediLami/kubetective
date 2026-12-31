@@ -195,6 +195,14 @@ func (h *Hypothesis) WithoutLog() string {
 	return h.Claim
 }
 
+// AddToClaim puts a sentence without log text behind the claim.
+func (h *Hypothesis) AddToClaim(text string) {
+	if h.ClaimNoLog != "" {
+		h.ClaimNoLog += ". " + text
+	}
+	h.Claim += ". " + text
+}
+
 // ScoreBreakdown is the explainable scoring output.
 type ScoreBreakdown struct {
 	Margin      float64     `json:"margin"`

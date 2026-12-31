@@ -33,6 +33,10 @@ func scanOf(t *testing.T, c *fake.Clientset, st *scan.State) (*scan.Result, stri
 // The count of restarts says nothing about now. What counts is how long the container
 // is ready, and scan and investigate say the same.
 func TestWhatPastRestartsMean(t *testing.T) {
+	// The rest of the package can take more than a minute before this test, and
+	// investigate has the real clock.
+	defer func(was time.Time) { testNow = was }(testNow)
+	testNow = time.Now().Add(-time.Second).Truncate(time.Second)
 	aged := func(w workload, age time.Duration) workload { w.age = age; return w }
 	const day = 24 * time.Hour
 	for name, c := range map[string]struct {

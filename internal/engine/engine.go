@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,7 +83,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 
 	// Stage 2 - initial collection.
 	observations, gaps, sources := e.collectAll(ctx, scopePlan)
-	observations, leftover := analyze.WithoutLeftovers(req.Target, dedup(observations))
+	observations, leftover, again := analyze.WithoutLeftovers(req.Target, dedup(observations))
 
 	// Stage 3–5 - build + analyze + score.
 	events, changes, g := e.buildStage(observations, req)
@@ -100,7 +101,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		scopePlan.EvidenceRequests = requests
 		newObs, ngaps, _ := e.collectAll(ctx, scopePlan)
 		gaps = append(gaps, ngaps...)
-		merged, _ := analyze.WithoutLeftovers(req.Target, dedup(append(observations, newObs...)))
+		merged, _, _ := analyze.WithoutLeftovers(req.Target, dedup(append(observations, newObs...)))
 		if len(merged) == len(observations) {
 			break // nothing new arrived; re-requesting would spin
 		}
@@ -186,8 +187,13 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		}
 		if len(summary.Unexplained) > 0 {
 			summary.Status = model.StatusUnknown
+			more := firstAgain(observations, again)
+			summary.Note = more.Text
 			if summary.Severity == model.SevInfo {
 				summary.Severity = model.SevHigh
+			}
+			if more.Slow {
+				summary.Severity = model.SevWarning
 			}
 		} else if clusterUnread(gaps, observations) || targetUnread(observations) {
 			// No access is not good health. Without this, a typo in the name
@@ -211,6 +217,12 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 		}
 	} else {
 		summary.Confidence = top.Score.Score
+		if more := aboutAgain(top, evidence, observations, again); more.Text != "" {
+			top.AddToClaim(more.Text)
+			if more.Slow {
+				summary.Severity = model.SevWarning
+			}
+		}
 		if analyze.OnlyPast(top, evidence, observations) {
 			summary.Severity = model.SevWarning
 			summary.Note, _ = analyze.RestartNote(observations, false)
@@ -220,7 +232,7 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 	if home == "" && req.Target.Kind == "namespace" {
 		home = req.Target.Name
 	}
-	res.EvidenceGaps = uniqueGaps(append(res.EvidenceGaps, unreadGaps(analyze.Current(observations), home, len(hypotheses)+len(summary.Unexplained) > 0)...))
+	res.EvidenceGaps = uniqueGaps(append(res.EvidenceGaps, unreadGaps(analyze.Current(observations), home, len(hypotheses)+len(summary.Unexplained) > 0 || summary.Status == analyze.StatusStarting)...))
 	if g := missingTarget(observations); g != nil {
 		res.EvidenceGaps = append([]model.EvidenceGap{*g}, res.EvidenceGaps...)
 	}
@@ -228,6 +240,32 @@ func (e *Engine) Investigate(ctx context.Context, req *api.InvestigationRequest)
 	// Deterministic, risk-leveled recommendations (Phase 2, read-only).
 	res.Recommendations, res.Check = recommend.For(res), recommend.Check(res)
 	return res, nil
+}
+
+// firstAgain is the sentence about the first pod that failed like the ones before it.
+func firstAgain(obs []model.Observation, again map[string]analyze.Again) analyze.Again {
+	for _, o := range obs {
+		if a := again[o.Resource.String()]; a.Text != "" {
+			return a
+		}
+	}
+	return analyze.Again{}
+}
+
+// aboutAgain is that sentence when the verdict rests on one of these pods.
+func aboutAgain(top *model.Hypothesis, evidence []model.Evidence, obs []model.Observation, again map[string]analyze.Again) analyze.Again {
+	if len(again) == 0 {
+		return analyze.Again{}
+	}
+	facts := map[string]bool{}
+	for _, e := range evidence {
+		if slices.Contains(top.Evidence, e.ID) {
+			for _, id := range e.Facts {
+				facts[id] = true
+			}
+		}
+	}
+	return firstAgain(slices.DeleteFunc(slices.Clone(obs), func(o model.Observation) bool { return !facts[o.ID] }), again)
 }
 
 func (e *Engine) sourceIDs() []string {

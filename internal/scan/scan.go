@@ -90,6 +90,8 @@ type Item struct {
 	node      string              // of the pod
 	unread    []string            // what its investigation could not read
 	noLog     string              // the cause without log text
+	repeats   string              // it loses one pod after the other, and is ready in between
+	slow      bool                // that happens only now and then
 	back      *back               // it crashed, and is ready again
 	nextNoLog string              // the next step without log text
 	key       string              // in the state file, when it is not the target
@@ -286,7 +288,9 @@ type group struct {
 	old     int // pods that failed before it
 	healthy int
 	back    []*back // pods that are ready again after a crash
-	young   *Item   // a pod that had no time to start, or a Job that tries again
+	// revisions are those of its pods that did not fail.
+	revisions []string
+	young     *Item // a pod that had no time to start, or a Job that tries again
 }
 
 // see picks the pod to investigate: one that is down rather than one that is up
@@ -303,7 +307,9 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 	res := &podScan{}
 	groups := map[string]*group{}
 	lost := map[string][]lostPod{} // by node
-	stuck := map[string]*Item{}    // deletions that do not finish, by workload
+	tries := jobTries{}
+	stuck := map[string]*Item{} // deletions that do not finish, by workload
+	pressed := pressure{}
 	dead := map[string][]deadPod{} // pods in phase Failed, by workload
 	for next := ""; ; {
 		list, err := client.CoreV1().Pods(opt.Namespace).List(ctx, metav1.ListOptions{Limit: pageSize, Continue: next})
@@ -333,6 +339,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				g = &group{Item: Item{Type: TypeWorkload, Target: w}}
 				groups[w.String()] = g
 			}
+			tries.see(p, opt.Now)
 			if p.Status.Phase == corev1.PodSucceeded {
 				g.healthy++
 				continue
@@ -340,8 +347,10 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 			reason, old := problem(p, opt)
 			if p.Status.Phase == corev1.PodFailed {
 				dead[w.String()] = append(dead[w.String()], deadPodOf(p, reason, old))
+				pressed.see(w, p, opt)
 				continue
 			}
+			g.revisions = append(g.revisions, k8scollect.RevisionHash(p))
 			rank := 3
 			switch {
 			case strings.HasPrefix(reason, startingAt):
@@ -370,18 +379,19 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 			break
 		}
 	}
-	after := controllers{ctx, client, opt.Namespace}
+	after := controllers{ctx, client, opt.Namespace, tries}
 	for k, pods := range dead {
 		g := groups[k]
+		var done, again []deadPod
+		// The latest one has the most to say, such as its events.
+		slices.SortStableFunc(pods, func(a, b deadPod) int { return b.at.Compare(a.at) })
 		for _, d := range pods {
 			switch f := after.fate(g.Target, d); {
 			case f == replaced:
+				done = append(done, d)
 			case f == triesAgain:
-				if g.young == nil {
-					it := earlyJob(g.Target, d, opt.Now)
-					g.young = &it
-				}
-			case d.old:
+				again = append(again, d)
+			case d.old && f != inVain:
 				g.old++
 				g.see(1, d.reason, d.name)
 			default:
@@ -390,6 +400,19 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 				g.see(3, d.reason, d.name)
 			}
 		}
+		if len(again) > 0 && g.young == nil {
+			it := earlyJob(g.Target, again[len(again)-1], opt.Now)
+			g.young = &it
+		}
+		if pods, l := keepsFailing(g, done, opt.Now); len(pods) > 0 {
+			g.lose(l)
+			g.now += len(pods)
+			g.PodsTotal += len(pods)
+			g.see(3, pods[0].reason, pods[0].name)
+		}
+	}
+	if !lostByController(ctx, client, groups, opt) {
+		res.unchecked = append(res.unchecked, "events")
 	}
 	restarts, refused := nodeRestarts(ctx, client, lost)
 	if refused {
@@ -441,6 +464,7 @@ func broken(ctx context.Context, client kubernetes.Interface, opt Options) (*pod
 			res.nodes = append(res.nodes, restarts[n].note(n, opt.Now))
 		}
 	}
+	res.nodes = append(res.nodes, pressed.notes(opt.Now)...)
 	res.failing = out
 	return res, nil
 }
@@ -454,7 +478,7 @@ func problem(p *corev1.Pod, opt Options) (reason string, old bool) {
 	start := opt.Now.Add(-opt.Since)
 	reason = k8scollect.PodProblem(p)
 	if p.Status.Phase == corev1.PodFailed {
-		return reason, failedAt(p).Before(start)
+		return reason, k8scollect.FailedAt(p).Before(start)
 	}
 	if (reason == "Pending" || reason == "NotReady") && opt.Now.Sub(since(p)) < analyze.StartupGrace*time.Second || reason == "NotReady" && k8scollect.StillStarting(p, opt.Now) {
 		reason = startingAt + reason
@@ -479,23 +503,6 @@ func since(p *corev1.Pod) time.Time {
 		}
 	}
 	return p.CreationTimestamp.Time
-}
-
-// failedAt is when a failed pod stopped. An evicted pod may have no container
-// statuses left, but its conditions changed when it was evicted.
-func failedAt(p *corev1.Pod) time.Time {
-	at := p.CreationTimestamp.Time
-	for _, c := range p.Status.Conditions {
-		if c.LastTransitionTime.After(at) {
-			at = c.LastTransitionTime.Time
-		}
-	}
-	for _, s := range p.Status.ContainerStatuses {
-		if t := s.State.Terminated; t != nil && t.FinishedAt.After(at) {
-			at = t.FinishedAt.Time
-		}
-	}
-	return at
 }
 
 func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) {
@@ -538,6 +545,15 @@ func diagnose(ctx context.Context, inv api.Investigator, it *Item, opt Options) 
 		it.Confidence, it.Category = top.Score.Score, top.Category
 		it.Cause, it.noLog = redact.Scrub(top.Claim), redact.Scrub(top.WithoutLog())
 		it.setNext(res, top)
+	}
+	if it.slow {
+		it.Severity = model.SevWarning
+	}
+	if it.repeats != "" && !analyze.Repeats(it.Cause) {
+		it.Cause += ". " + it.repeats
+		if it.noLog != "" {
+			it.noLog += ". " + it.repeats
+		}
 	}
 }
 
@@ -719,6 +735,9 @@ func (r *Result) fresh() string {
 func (it Item) pods(format string) string {
 	if it.PodsTotal == 0 {
 		return ""
+	}
+	if it.repeats != "" {
+		return strings.Replace(fmt.Sprintf(format, it.Pods, it.PodsTotal), "pods failing", "pods failed, ready for now", 1)
 	}
 	return fmt.Sprintf(format, it.Pods, it.PodsTotal)
 }
