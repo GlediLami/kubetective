@@ -277,6 +277,9 @@ func concrete(res *api.InvestigationResult, h *model.Hypothesis) string {
 		}
 		return route(at, labels)
 	case model.CatAutoscaling:
+		if a := scaleTarget(h, at, labels); a != "" {
+			return a
+		}
 		if m := find(requestRE, h.Claim); m != nil {
 			return fmt.Sprintf("add a %s request to container %s", m[2], m[1])
 		}
@@ -335,7 +338,7 @@ func lookAt(ref, group string) string {
 // investigates reports a kind that can be the target of an investigation.
 func investigates(kind string) bool {
 	switch kind {
-	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway", "certificate":
+	case "pod", "deployment", "statefulset", "daemonset", "job", "cronjob", "service", "ingress", "httproute", "gateway", "certificate", "hpa":
 		return true
 	}
 	return model.IsUpdateKind(kind)
@@ -558,6 +561,9 @@ func place(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 		}
 		if sel, _ := o.Payload["selector"].(string); num("matching") == 0 && sel != "" {
 			return fmt.Sprintf("fix the node selector of the pod, or give a node the labels %s", sel)
+		}
+		if claim, where := analyze.VolumeElsewhere(o.Payload); claim != "" {
+			return fmt.Sprintf("change the node selector of %s so that it fits %s, where the volume is, or move the data of claim %s to a node with %s", analyze.Workload(res.Observations, at), where, claim, o.Payload["selector"])
 		}
 		for _, r := range analyze.PayloadMaps(o.Payload, "resources") {
 			if offered, _ := analyze.PayloadInt64(r, "offered_by"); r["too_large"] == true && offered > 0 {

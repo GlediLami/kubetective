@@ -1,0 +1,22 @@
+name: liveness-timeout-behind-readiness
+description: >-
+  The liveness probe allows 1 s, and its path needs longer. The kubelet kills the
+  container for it. After each kill the readiness probe is refused for a moment, and that
+  event is the newest one. Recorded from the fake cluster in
+  internal/cli/blind5_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The liveness probe gets no answer within its timeout of 1 s.
+  top_hypothesis_category: probe
+  min_score: 0.9
+  expected_finding_analyzers: [probe]
+  expected_status: CRASHLOOPBACKOFF
+  who: unclear
+  names: The probe allows 1 s for an answer
+mutations:
+  - name: without-the-events
+    reason: >-
+      The kubelet writes that it killed the container because of the probe. Without
+      its events only a container that ends again and again is left.
+    remove_kinds: [event.recorded]
+    expect_category: crashloop

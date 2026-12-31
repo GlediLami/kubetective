@@ -129,7 +129,7 @@ The [results of 1.8](hack/live/blind/fifth/results.md) list what it got wrong.
 What was missed in the [first](hack/live/blind/third/results.md) and the
 [second](hack/live/blind/fourth/results.md) test was worked on afterwards, so these incidents cannot
 show whether it is better now.
-133 recorded incidents, 75 of them from a real cluster, also run on every commit. All pass, but
+138 recorded incidents, 75 of them from a real cluster, also run on every commit. All pass, but
 the rules were written with them in view, so they only show that known bugs stay fixed. The
 [scenario notes](scenarios/README.md) list each one, and the [guide](docs/guide.md#known-limits)
 lists the limits.

@@ -20,7 +20,8 @@ kubetective doctor                     # check kubeconfig, permissions, store an
 ```
 
 Supported targets are `pod`, `deployment`, `statefulset`, `daemonset`, `job`,
-`cronjob`, `service`, `ingress`, `httproute`, `gateway`, `certificate` and `namespace`. For
+`cronjob`, `service`, `ingress`, `httproute`, `gateway`, `certificate`,
+`hpa` and `namespace`. For
 [failed updates](#failed-updates) there are also `kustomization`, `helmrelease` and
 `application`, and the Flux sources `gitrepository`, `ocirepository`, `helmrepository`,
 `helmchart` and `bucket`.
@@ -127,7 +128,7 @@ always there.
        nodes unreadable: node causes will be missing
        leases and volumeattachments and csinodes unreadable: volumes that hang at a node, and its last sign of life will be missing
        storageclasses unreadable: whether a full volume claim can grow, and whether a new one waits for the scheduler will be missing
-       persistentvolumes unreadable: volumes that keep a pod on one node (only for upgrade-check) will be missing
+       persistentvolumes unreadable: volumes that keep a pod on one node will be missing
        ingressclasses unreadable: ingress classes that do not exist will be missing
        networkpolicies unreadable: network policies that block traffic will be missing
        apiservices unreadable: why an API that blocks a deletion is down will be missing
@@ -264,7 +265,7 @@ There are two kinds of groups. The JSON calls them `basis`:
 
 | Basis | What it rests on |
 |---|---|
-| `verdict` | The facts of each workload name the same thing: a service that is down, a registry that does not answer, an image that does not exist, an admission webhook, a policy or a quota that refuses the pods, a volume that is full, a provisioner of volumes that does not run, a scheduler that looks at no pod, or a node that is not ready, is under pressure or has a full disk |
+| `verdict` | The facts of each workload name the same thing: a service that is down, a registry that does not answer, an image that does not exist, an admission webhook, a policy or a quota that refuses the pods, a volume that is full, a provisioner of volumes that does not run, a scheduler that looks at no pod, a ConfigMap or a Secret that does not exist or lacks a key, a LimitRange whose limit evicts the pods, or a node that is not ready, is under pressure or has a full disk |
 | `comparison` | The broken pods share something that the healthy ones do not have: a node, a node pool, a zone, a storage class, or a deploy of Flux or Argo CD shortly before. The report calls it a common trait, not a proven cause |
 
 A node is one group, whatever is wrong with it, and the next step is
@@ -277,7 +278,7 @@ A comparison needs at least three broken workloads. These rules keep a coinciden
   trait too, there is no group.
 - The trait must be far more common among broken pods, and the difference must be larger than
   chance explains. Ten pods of one Deployment count as one there.
-- A workload whose own facts name another reason, such as a missing ConfigMap, stays outside.
+- A workload whose own facts name another reason, such as a memory limit, stays outside.
   So does one that also fails on other nodes. A workload that
   loses one pod after the other counts as broken, also when only events tell about it. A full volume or a memory limit goes with the workload
   to the next node, so it is no reason to blame a node. A full disk of the node is one.
@@ -304,6 +305,52 @@ Zones come from the label `topology.kubernetes.io/zone`. Node pools come from th
 EKS, AKS, Karpenter, eksctl, Gardener, DigitalOcean, Scaleway, IBM Cloud and Cluster API.
 Workloads over the limit of `--max` count for a node, a zone, a pool, a storage class and a
 deploy. They have no verdict of their own, and the group says how many there are.
+
+#### Workloads that miss the same object
+
+Several workloads can wait for one ConfigMap or Secret. That is one problem with one step:
+
+```
+  A. 4 of 4 broken workloads need ConfigMap common-env, which does not exist
+     healthy workloads that use it are not counted, because a pod reads it only when it starts
+     4 workloads: deployment/prod/checkout, deployment/prod/returns, deployment/prod/shipping, deployment/prod/vouchers
+     who acts: workload owner
+     next: create ConfigMap common-env in namespace prod, or correct the name in the workloads
+```
+
+- The name comes from the message of the kubelet. KubeTective never reads a Secret.
+- The namespace is part of the name. The same name in two namespaces is two problems.
+- Different missing keys of one object are one group, and the group lists the keys.
+- When a failed update should bring the object, the group names that update, and it is the first step.
+- When all of them belong to a deploy that came shortly before, a line says so.
+- A workload can wait for the object and have a fault of its own. Then its entry has the line
+  `it has another fault too`. If its own fault is the surer one, it is not in the group.
+
+#### An autoscaler without its target
+
+A Deployment gets a new name, and its HorizontalPodAutoscaler still names the old one. The pods are
+healthy, so nobody notices that they never scale. A scan lists the autoscaler itself:
+
+```
+ 1. WARNING  hpa/prod/shop
+    HorizontalPodAutoscaler shop cannot scale: its target Deployment shop does not exist (92%)
+    who acts: workload owner
+    next: set scaleTargetRef of hpa/shop to a workload that exists, or bring Deployment shop back. deployment/shop-web has a similar name and no autoscaler
+    details: kubetective investigate hpa/shop -n prod
+```
+
+- The controller of the autoscaler reports the fault, and KubeTective reads the Deployment or
+  StatefulSet to confirm it. A target that was made less than 3 minutes ago is too early to say.
+- The last sentence of the step is a hint and no cause. It is there only when exactly one Deployment
+  or StatefulSet has a similar name and no other autoscaler scales it.
+- A `kind` or `apiVersion` that the cluster does not have is named too. So is a kind without a number of
+  replicas, such as a DaemonSet.
+- Other kinds, such as a Rollout, are not read. The report then says that the controller did not find the
+  target, and that nobody checked whether it exists. The same is true when the account may not read
+  Deployments.
+- `kubetective investigate deployment/shop` says that the Deployment does not exist, and names the
+  autoscaler that still points to it.
+- An autoscaler that only misses its metrics is listed under its workload, as before.
 
 #### Too early to say
 
@@ -1114,7 +1161,9 @@ There are 39 analyzers:
 
 - **Crashes:** OOM kills, crash loops, containers that cannot start, liveness and
   readiness probes, applications that need longer to start than a probe allows (only when
-  the log stops in the middle of some work, else a closed port is named as the other reason), a
+  the log stops in the middle of some work, else a closed port is named as the other reason). When a
+  probe kills the container, the report quotes that probe, and for a timeout it says how many seconds
+  the probe allows. A readiness probe never kills, so its event is not the reason. Also a
   config file from a ConfigMap that the program cannot read, a write to a read-only root file
   system, CPU throttling, failed Jobs and CronJobs, Jobs that their queue can never admit. A run that
   does not end, so that `Forbid` skips the runs after it or `Replace` stops each one, and a Job
@@ -1124,9 +1173,12 @@ There are 39 analyzers:
   init containers, scheduling, PVC binding (with the provisioner that has to make the volume, and
   whether it runs), volumes that cannot be attached,
   network setup (CNI), suspended Jobs, Jobs that wait in a Kueue queue, and pods refused by a quota, a policy or a webhook.
+  A webhook can fail in one way first and in another way later. The report takes the newest message. For
+  a certificate that is not trusted, that expired or that has another name, it names the caBundle and the
+  webhook configuration.
   For a pending pod it names the reason: a GPU that no node offers or that others
   use, a request larger than every node, a label, a taint, a cordoned node, a host port, a
-  scheduling gate. When no scheduler has said anything about the pod for a minute, it says that,
+  scheduling gate, or a volume that exists only on other nodes than the ones the pod asks for. When no scheduler has said anything about the pod for a minute, it says that,
   names `spec.schedulerName`, and looks at the pods of kube-scheduler. A volume claim that waits for the
   first pod that uses it (`WaitForFirstConsumer`) is no cause of its own then.
 - **Rollouts:** a rollout that is paused, held by a partition or by the strategy `OnDelete`,
@@ -1144,9 +1196,11 @@ There are 39 analyzers:
   nobody listens on, a name that no Service has (with a similar one and the setting that holds the
   name), services
   whose workload is scaled to 0 (and [who did that on purpose](#paused-on-purpose)), HPA limits, autoscalers that cannot read their
-  metric, readiness gates and DNS. When a probe fails without a message, the log can name the
+  metric or [have no target](#an-autoscaler-without-its-target), readiness gates and DNS. When a probe fails without a message, the log can name the
   connection that does not work. The report names its address then. When the log cannot resolve a
-  name, the pods of the cluster DNS are read too.
+  name, the pods of the cluster DNS are read too. A pod with `hostNetwork: true` and `dnsPolicy: ClusterFirst`
+  asks the DNS of its node. When it cannot resolve a Service that exists, the report says that, and the next
+  step is `ClusterFirstWithHostNet`.
 - **Traffic from outside:** an Ingress, HTTPRoute or Gateway that points at a missing
   service, port or class, or that no controller accepts, and cert-manager certificates
   that expired, were never issued or are [not renewed](#risks).
@@ -1447,13 +1501,19 @@ The answer comes from the facts and not only from the kind of cause. Some exampl
 | A container ends with 137, and nothing in Kubernetes did that: no OOM kill, no memory limit, no failed probe | unclear |
 | The same, and its node ran out of memory, was short of memory or restarted at that moment | platform |
 | Another service refuses the password | unclear |
+| An autoscaler names a target that does not exist | workload owner |
+| An autoscaler names a kind that an add-on brings, and the cluster does not have it | unclear |
 | No scheduler looked at the pod, and it asks for `default-scheduler` | platform |
 | No scheduler looked at the pod, and it asks for another one | unclear |
 | A Service sends traffic to a port that nobody listens on | workload owner |
 | Nothing listens at the port of the probe, or the answer is 404 | workload owner |
 | A probe times out, or the answer is a 5xx | unclear |
+| The probe that kills the container times out, and the last rollout changed nothing but that probe | workload owner |
 | A probe fails, and the log names a connection that does not work | unclear |
 | The log cannot resolve a name, and the cluster DNS has no ready pods | platform |
+| A pod with `hostNetwork` cannot resolve a Service, because its `dnsPolicy` is `ClusterFirst` | workload owner |
+| The volume of the pod is on other nodes than the ones it asks for | unclear |
+| The same, and the last rollout changed on which nodes the pod may run | workload owner |
 | A claim waits for a provisioner that does not run | platform |
 | A claim waits for a provisioner that runs or was not found | unclear |
 | A run of a CronJob does not end, and the runs after it are skipped | unclear |
@@ -1627,7 +1687,19 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 - The expiry of a TLS certificate is known only when cert-manager manages it. Secrets are
   never read.
 - A webhook is checked by its Service and its CA, not by a call. One that runs and answers with
-  an error is found only after it refused something.
+  an error is found only after it refused something. A webhook with a certificate that is not trusted is
+  such a case. The report then goes by the message of the API server.
+- The event of a probe does not name its container. When two containers of a pod have a liveness probe and
+  both fail, the quoted message can be that of the other one.
+- When a log repeats the same line directly after each failed call, and the line only says that something
+  failed, it counts as a result of the call. A line with a reason of its own does not.
+- A last line that ends with a word such as "exiting" counts as a result of the failed call before it. So
+  "license check failed, exiting" after a service that is only nice to have can blame that service.
+- The DNS of a pod with `hostNetwork` is named only when the log or a probe command says which name failed,
+  and a Service of that name exists.
+- A volume on other nodes than the pod asks for is named only when the nodes and the volumes may be read.
+  Both have no namespace, so a [role for one namespace](../deploy/rbac-namespace.yaml) cannot give that.
+  The report then shows the message of the scheduler, and names what it could not read.
 - Without Prometheus, CPU throttling is inferred from a very small CPU limit and
   probe timeouts. The score stays below 80% then.
 - Dependencies are found by the name of a Service in the same namespace. A
@@ -1677,10 +1749,10 @@ This does not say that it worked. Check it: kubectl rollout status deployment/sh
 The scenario suite runs on every commit:
 
 ```
-133/133 scenarios passed
-mutation gate: 106/106 causal claims held (the verdict changes when its evidence is removed)
-noise gate:    133/133 verdicts held under 500 irrelevant observations
-calibration:   126 ground-truth points (0 incorrect), accuracy 100%
+138/138 scenarios passed
+mutation gate: 111/111 causal claims held (the verdict changes when its evidence is removed)
+noise gate:    138/138 verdicts held under 500 irrelevant observations
+calibration:   130 ground-truth points (0 incorrect), accuracy 100%
 ```
 
 75 scenarios were recorded on a real cluster, with faults put there on purpose. The

@@ -215,7 +215,9 @@ Record: incident-1798643364-db
   be read, or a pod that just started, so it is too early to say.
 
 A common cause is a service that is down, a registry that does not answer, an image, an admission
-webhook, a policy, a quota, a volume that is full, a provisioner of volumes that does not run, a scheduler that looks at no pod, or a node. For a node the text is the one of
+webhook, a policy, a quota, a volume that is full, a provisioner of volumes that does not run, a scheduler that looks at no pod, a ConfigMap or Secret that
+does not exist or lacks a key, a LimitRange whose limit evicts the pods, or a node. The namespace is part of
+the name, so a Secret that is missing in two namespaces is two causes. For a node the text is the one of
 [`investigate node`](guide.md#nodes). Two targets have to name it, or one target and the
 workload behind the service.
 

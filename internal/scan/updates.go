@@ -13,6 +13,7 @@ import (
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/collect/gitops"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/internal/together"
 )
 
 // Types of an Item.
@@ -332,6 +333,29 @@ func foldMissing(items []Item) []Item {
 		}
 	}
 	return out
+}
+
+// broughtBy names the failed update that should bring what a group waits for.
+func broughtBy(groups []Group, items []Item) {
+	for i := range groups {
+		x := &groups[i]
+		if x.Kind != together.ConfigMap && x.Kind != together.Secret {
+			continue
+		}
+		ns, name, _ := strings.Cut(x.Name, "/")
+		for j := range items {
+			u := &items[j]
+			if u.Type != TypeUpdate || !slices.Contains(u.names, model.ResourceRef{Kind: x.Kind, Namespace: ns, Name: name}) {
+				continue
+			}
+			x.Root, x.Next = u.Target.String(), "repair "+u.Target.String()+" first: "+u.command()
+			x.Facts = append(x.Facts, u.Target.String()+" should bring it, and that update failed")
+			if u.Who != nil {
+				x.Who = u.Who
+			}
+			break
+		}
+	}
 }
 
 // foldNamed drops the custom resources that a verdict already names. The pod that

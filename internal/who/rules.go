@@ -326,6 +326,8 @@ func probe(v *view) answer {
 		return unclear("The probe fails, and the log names something outside of the process. What is behind it was not recorded.")
 	case v.has("budget"):
 		return workload("The application needs longer to start than its own probe allows.")
+	case analyze.TimedOut(text) && onlyItsProbe(v):
+		return workload("The last rollout changed nothing but its probes, and since then the probe gets no answer in time.")
 	case analyze.TimedOut(text):
 		return unclear("The probe gets no answer in time. The application can be slow, or its node, or something that it waits for.")
 	case status == "5":
@@ -336,6 +338,13 @@ func probe(v *view) answer {
 		return workload("Nothing listens at the port that the probe asks.")
 	}
 	return unclear("The probe fails, and its message does not say why.")
+}
+
+// onlyItsProbe reports that the last rollout changed the probe that kills, and nothing else.
+func onlyItsProbe(v *view) bool {
+	key := v.at.String()
+	probe, ok := analyze.NewVersion(v.res.Observations)[key].OnlyProbes()
+	return ok && v.has("rollout") && probe != "" && probe == analyze.LastProbeKills(v.res.Observations)[key].Probe
 }
 
 func cpu(v *view) answer {
@@ -660,6 +669,9 @@ func network(v *view) answer {
 }
 
 func dns(v *view) answer {
+	if strings.HasPrefix(v.h.ID, "hostdns.") {
+		return workload("The pod spec sets hostNetwork without the dnsPolicy that goes with it.")
+	}
 	if v.has("coredns") {
 		return platform("The cluster DNS has no ready pods.")
 	}
@@ -710,6 +722,13 @@ func scheduling(v *view) answer {
 	}
 	if num("matching") == 0 {
 		return unclear("No node has the labels that the pod asks for. The selector can be wrong, or the label is missing on the nodes.")
+	}
+	if claim, where := analyze.VolumeElsewhere(p); claim != "" {
+		changes := analyze.PayloadMaps(analyze.NewVersion(v.res.Observations)[v.at.String()].Observation.Payload, "changes")
+		if slices.ContainsFunc(changes, func(c map[string]any) bool { return c["field"] == "scheduling rules" }) {
+			return workload("The last rollout changed on which nodes the pod may run, and its volume is on %s.", where)
+		}
+		return unclear("The pod asks for other nodes than the ones that have its volume. The selector, the labels of the nodes or the place of the volume can be wrong.")
 	}
 	autoscaled := slices.ContainsFunc(v.about("event.recorded"), ofTheAutoscaler)
 	for _, r := range analyze.PayloadMaps(p, "resources") {
@@ -809,8 +828,19 @@ func terminating(v *view) answer {
 	return answer{side: model.SideUnclear}
 }
 
+var noKindRE = regexp.MustCompile(`the cluster has no kind (\S+) in the API group \S+\.`)
+
 func autoscaling(v *view) answer {
 	_, why, _ := strings.Cut(v.h.Claim, ": ")
+	if v.has("target") {
+		switch g := noKindRE.FindStringSubmatch(why); {
+		case strings.Contains(why, "was not checked"):
+			return unclear("The autoscaler controller did not find the target, and nobody else looked for it.")
+		case g != nil:
+			return unclear("The scaleTargetRef names the kind %s. It can be wrong, or the program that brings this kind is not installed.", g[1])
+		}
+		return workload("The scaleTargetRef of the HorizontalPodAutoscaler leads nowhere, and its owner sets it.")
+	}
 	switch {
 	case v.has("pods"):
 		return unclear("The autoscaler gets no metric, and pods of the workload are broken. Look at the pods first.")

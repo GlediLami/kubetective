@@ -47,6 +47,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if !a.Supports(o) {
 			continue
 		}
+		if l, ok := o.Payload["lost_target"].(map[string]any); ok {
+			f, h, e := a.lostTarget(o, l, unhealthy)
+			findings, hypotheses, evidence = append(findings, f), append(hypotheses, h), append(evidence, e...)
+			continue
+		}
 		if cond, ok := o.Payload["inactive"].(map[string]any); ok {
 			f, h, e := a.inactive(o, cond, unhealthy)
 			findings, hypotheses, evidence = append(findings, f), append(hypotheses, h), append(evidence, e...)
@@ -145,6 +150,45 @@ func (a *Analyzer) inactive(o model.Observation, cond map[string]any, unhealthy 
 		c.Against("pods", "pods of the workload are broken, and a broken pod has no metrics", score.WeightStrong)
 	}
 	return model.Finding{ID: "hpa." + o.Resource.Name, Analyzer: a.ID(), Severity: model.SevWarning, Title: "Autoscaling does not work", Description: claim, Timestamp: o.Timestamp},
+		c.Hypothesis(claim, model.CatAutoscaling), c.Evidence()
+}
+
+// lostTarget explains an autoscaler whose scaleTargetRef leads nowhere.
+func (a *Analyzer) lostTarget(o model.Observation, l map[string]any, unhealthy bool) (model.Finding, model.Hypothesis, []model.Evidence) {
+	name, _ := o.Payload["workload"].(string)
+	kind, _ := l["target_kind"].(string)
+	target := kind + " " + name
+	why := fmt.Sprintf("its controller did not find the target %s. Whether it exists was not checked", target)
+	switch l["problem"] {
+	case "missing":
+		why = fmt.Sprintf("its target %s does not exist", target)
+	case "no-kind":
+		version, _ := l["api_version"].(string)
+		group, _, named := strings.Cut(version, "/")
+		if group = "API group " + group; !named {
+			group = "core API group"
+		}
+		why = fmt.Sprintf("its target is %s, and the cluster has no kind %s in the %s", target, kind, group)
+	case "no-scale":
+		why = fmt.Sprintf("the API has no scale for its target %s", target)
+	}
+	cond, _ := o.Payload["inactive"].(map[string]any)
+	msg, _ := cond["message"].(string)
+	claim := fmt.Sprintf("HorizontalPodAutoscaler %s cannot scale: %s", o.Resource.Name, why)
+	c := analyze.NewCase("hpa", o.Resource.Name)
+	c.For("target", "the autoscaler controller says: "+analyze.Message(msg), score.WeightDecisive)
+	c.For("replicas", "nothing changes the number of replicas now", score.WeightSupporting)
+	if s := analyze.PayloadStrings(l, "similar"); len(s) == 1 {
+		how := "a similar name and no autoscaler"
+		if strings.HasSuffix(s[0], "/"+name) {
+			how = "that name and no autoscaler"
+		}
+		c.For("similar", s[0]+" has "+how, score.WeightContextual)
+	}
+	if unhealthy {
+		c.Against("pods", "pods are broken, and the autoscaler does not explain that", score.WeightStrong)
+	}
+	return model.Finding{ID: "hpa." + o.Resource.Name, Analyzer: a.ID(), Severity: model.SevWarning, Title: "Autoscaler without a target", Description: claim, Timestamp: o.Timestamp},
 		c.Hypothesis(claim, model.CatAutoscaling), c.Evidence()
 }
 

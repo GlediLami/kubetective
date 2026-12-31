@@ -26,6 +26,15 @@ func missingTarget(obs []model.Observation) *model.EvidenceGap {
 		} else if gone, _ := o.Payload["namespace_missing"].(bool); gone {
 			text += ". That namespace does not exist either"
 		}
+		hpas := analyze.PayloadStrings(o.Payload, "scaled_by")
+		if len(hpas) > 0 && !strings.HasSuffix(text, "?") {
+			text += "."
+		}
+		if len(hpas) == 1 {
+			text += fmt.Sprintf(" HorizontalPodAutoscaler %s still has it as its target: kubetective investigate hpa/%s -n %s", hpas[0], hpas[0], t.Namespace)
+		} else if len(hpas) > 1 {
+			text += " These HorizontalPodAutoscalers still have it as their target: " + strings.Join(hpas, ", ")
+		}
 		return &model.EvidenceGap{Category: model.GapNotFound, Description: text}
 	}
 	return nil

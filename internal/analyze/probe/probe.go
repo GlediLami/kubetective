@@ -20,6 +20,7 @@ const (
 	weightRestart = score.WeightContextual
 	weightKill    = score.WeightStrong        // the kubelet says that the probe killed the container
 	weightBudget  = score.WeightCorroborating // the application was still starting, without an error
+	weightTimeout = score.WeightContextual
 	weightRollout = score.WeightContextual    // the pod is of the version rolled out last
 	weightOOM     = score.WeightCorroborating // contradiction: an OOMKill outranks a failing probe
 	// contradiction: the probe reports a problem that is explained elsewhere,
@@ -81,13 +82,14 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 	}
 	starved := analyze.CPUStarved(in.Observations)
 	dead := analyze.DeadDependencies(in.Observations)
-	kills := analyze.ProbeKills(in.Observations)
+	kills, killers := analyze.ProbeKills(in.Observations), analyze.LastProbeKills(in.Observations)
 	blocked := analyze.BlockedDependencies(in.Observations)
 	alone := analyze.ExitedAlone(in.Observations)
 	calls := analyze.UnansweredProbeCalls(in.Observations)
 	ports := analyze.WrongPorts(in.Observations)
 	version := analyze.NewVersion(in.Observations)
 	custom := analyze.WaitsForCustom(in.Observations)
+	hostDNS := analyze.HostDNSes(in.Observations)
 	unreached := analyze.UnreachedCalls(in.Observations)
 	slowStart := analyze.SlowStarts(in.Observations)
 	for _, o := range in.Observations {
@@ -108,27 +110,40 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		g := groups[key]
 		res := g.events[len(g.events)-1].Resource
 		last := g.events[len(g.events)-1]
+		seen := len(g.events)
+		killer, killed := killers[key]
+		if killed {
+			last, seen = killer.Message, killer.Failures
+		}
 		msg, _ := last.Payload["message"].(string)
+		about := msg
+		if killed && last.ID == "" {
+			last = g.events[len(g.events)-1]
+			about = fmt.Sprintf("the %s probe fails. Its message was not seen", killer.Probe)
+		}
 
 		findings = append(findings, model.Finding{
 			ID:          fmt.Sprintf("probe.%s", res.Name),
 			Analyzer:    a.ID(),
 			Severity:    model.SevHigh,
 			Title:       "Probe failing",
-			Description: msg,
+			Description: about,
 			Timestamp:   last.Timestamp,
 		})
 
 		var terms []score.EvidenceTerm
 		var evs []model.Evidence
 
-		eEvent := model.Evidence{
-			ID:     fmt.Sprintf("probe.%s.event", res.Name),
-			Claim:  "kubelet reports unhealthy container",
-			Weight: weightEvent, Strength: 1.0,
+		if seen > 0 {
+			eEvent := model.Evidence{
+				ID:     fmt.Sprintf("probe.%s.event", res.Name),
+				Claim:  "kubelet reports unhealthy container",
+				Weight: weightEvent, Strength: 1.0,
+			}
+			cite(&eEvent, killer.Message)
+			evs = append(evs, eEvent)
+			terms = append(terms, score.EvidenceTerm{ID: eEvent.ID, Label: fmt.Sprintf("Unhealthy event ×%d", seen), Weight: weightEvent, Strength: 1.0, Polarity: +1})
 		}
-		evs = append(evs, eEvent)
-		terms = append(terms, score.EvidenceTerm{ID: eEvent.ID, Label: fmt.Sprintf("Unhealthy event ×%d", len(g.events)), Weight: weightEvent, Strength: 1.0, Polarity: +1})
 
 		if says(msg) {
 			eMsg := model.Evidence{
@@ -136,6 +151,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 				Claim:  "probe failure message",
 				Weight: weightMessage, Strength: 1.0,
 			}
+			cite(&eMsg, killer.Message)
 			evs = append(evs, eMsg)
 			terms = append(terms, score.EvidenceTerm{ID: eMsg.ID, Label: fmt.Sprintf("probe: %s", analyze.ShortMessage(msg, 120)), Weight: weightMessage, Strength: 1.0, Polarity: +1})
 		}
@@ -148,15 +164,26 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			evs = append(evs, eRestart)
 			terms = append(terms, score.EvidenceTerm{ID: eRestart.ID, Label: fmt.Sprintf("restarted after probe failures (×%d)", g.restarts), Weight: weightRestart, Strength: 1.0, Polarity: +1})
 		}
-		claim, noLog := fmt.Sprintf("Probe failing: %s", msg), ""
+		claim, noLog := fmt.Sprintf("Probe failing: %s", about), ""
 		// A probe that fails because of something else is only the messenger, and so
 		// is its kill.
 		_, slow := starved[key]
 		if n := kills[key]; n > 0 && !slow && len(dead[key]) == 0 && len(blocked[key]) == 0 {
 			claim = fmt.Sprintf("The kubelet keeps killing the container because its probe fails: %s", msg)
-			eKill := model.Evidence{ID: fmt.Sprintf("probe.%s.kill", res.Name), Claim: "the kubelet killed the container because of the probe", Weight: weightKill, Strength: 1.0}
+			weight, why := weightKill, "because of it"
+			if seen == 0 { // then the kill is all there is, and the kubelet says why
+				claim = fmt.Sprintf("The kubelet keeps killing the container because its %s probe fails. The message of that probe was not seen", killer.Probe)
+				weight, why = weightKill+weightEvent, "because of its "+killer.Probe+" probe"
+			}
+			eKill := model.Evidence{ID: fmt.Sprintf("probe.%s.kill", res.Name), Claim: "the kubelet killed the container because of the probe", Weight: weight, Strength: 1.0}
 			evs = append(evs, eKill)
-			terms = append(terms, score.EvidenceTerm{ID: eKill.ID, Label: fmt.Sprintf("the kubelet killed the container because of it (×%d)", n), Weight: weightKill, Strength: 1.0, Polarity: +1})
+			terms = append(terms, score.EvidenceTerm{ID: eKill.ID, Label: fmt.Sprintf("the kubelet killed the container %s (×%d)", why, n), Weight: weight, Strength: 1.0, Polarity: +1})
+			if killer.Timeout > 0 && analyze.TimedOut(msg) {
+				claim += fmt.Sprintf(". The probe allows %d s for an answer", killer.Timeout)
+				e := model.Evidence{ID: fmt.Sprintf("probe.%s.timeout", res.Name), Claim: "the probe has a timeout", Weight: weightTimeout, Strength: 1.0}
+				evs = append(evs, e)
+				terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: fmt.Sprintf("timeoutSeconds of the %s probe is %d", killer.Probe, killer.Timeout), Weight: weightTimeout, Strength: 1.0, Polarity: +1})
+			}
 		}
 		if s, ok := slowStart[key]; ok && !slow && len(dead[key]) == 0 && len(blocked[key]) == 0 {
 			noLog = slowClaim(s)
@@ -166,7 +193,7 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 			e := model.Evidence{ID: fmt.Sprintf("probe.%s.budget", res.Name), Claim: "the application was still starting", Weight: weightBudget, Strength: 1.0}
 			evs = append(evs, e)
 			terms = append(terms, score.EvidenceTerm{ID: e.ID, Label: fmt.Sprintf("the %s probe allows about %d s, and the log stops in the middle of its work", s.Probe, s.Budget), Weight: weightBudget, Strength: 1.0, Polarity: +1})
-		} else if v, ok := version[key]; ok && v.Explains(msg, true) && !has(unreached, key) {
+		} else if v, ok := version[key]; ok && v.Explains(msg, true) && !has(unreached, key) && !(killed && otherProbe(v)) {
 			claim += v.Note()
 			if noLog != "" {
 				noLog += v.Note()
@@ -203,7 +230,9 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if r, ok := custom[key]; ok {
 			against("custom", fmt.Sprintf("this pod waits for %s, which is not ready", r.Name()), weightExplained)
 		}
-		if has(unreached, key) && len(dead[key]) == 0 && len(blocked[key]) == 0 {
+		if d, ok := hostDNS[key]; ok {
+			against("hostdns", "the pod asks the DNS of its node, which does not know service "+d.Service, weightExplained)
+		} else if has(unreached, key) && len(dead[key]) == 0 && len(blocked[key]) == 0 {
 			against("unreached", "the log names a call that failed", weightExplained)
 		}
 		if code, ok := alone[key]; ok {
@@ -231,6 +260,20 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		evidence = append(evidence, evs...)
 	}
 	return findings, hypotheses, evidence, nil
+}
+
+// cite names the event that was read, because the rules in trace.go would take every
+// Unhealthy event of the pod.
+func cite(e *model.Evidence, o model.Observation) {
+	if o.ID != "" {
+		e.Observation, e.Facts = o.ID, []string{o.ID}
+	}
+}
+
+// otherProbe reports a rollout that changed only the readiness probe, which kills nothing.
+func otherProbe(v analyze.Rollout) bool {
+	p, ok := v.OnlyProbes()
+	return ok && p == "readiness"
 }
 
 // says reports a message with a reason in it. A command that prints nothing leaves only

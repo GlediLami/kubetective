@@ -213,6 +213,12 @@ func pullFails(image, message string) *api.InvestigationResult {
 	return r
 }
 
+func missesConfig(ns, name string) *api.InvestigationResult {
+	r := verdict(model.SevHigh, 0.9, model.CatMissingConfig, `Missing ConfigMap "`+name+`": the pod references it and cannot start without it`)
+	r.Incident.Target = model.ResourceRef{Kind: "pod", Namespace: ns, Name: "x"}
+	return r
+}
+
 func TestGroupsByWhatTheVerdictsBlame(t *testing.T) {
 	webhook := verdict(model.SevHigh, 0.9, model.CatCreateBlocked, "Pods of deployment/prod/a cannot be created: the admission webhook check.example.com does not answer: its Service has no pods")
 	quota := func(ns string) *api.InvestigationResult {
@@ -278,6 +284,16 @@ func TestGroupByDeploy(t *testing.T) {
 	}
 	res := newWorld(t, objs, app("2026-10-01T11:38:00Z")).scan(t, &verdicts{}, Options{})
 	if got := groupsOf(res); got != "deploy/application/argocd/shop comparison 4/4 0/12 a-0,a-1,a-2,a-3" || !strings.Contains(textOf(res), "with revision 9f2c1a7d0011, and") {
+		t.Errorf("got %s\n%s", got, textOf(res))
+	}
+	// The object that all of them miss is the stronger answer, and the deploy may have
+	// taken it away.
+	lost := map[string]*api.InvestigationResult{}
+	for i := range 4 {
+		lost[fmt.Sprintf("a-%d", i)] = missesConfig("prod", "env")
+	}
+	res = newWorld(t, objs, app("2026-10-01T11:38:00Z")).scan(t, &verdicts{byPod: lost}, Options{})
+	if got := groupsOf(res); got != "configmap/prod/env verdict a-0,a-1,a-2,a-3" || !strings.Contains(textOf(res), "all of them belong to application/argocd/shop, and that was deployed at 2026-10-01 11:38 UTC with revision 9f2c1a7d0011") {
 		t.Errorf("got %s\n%s", got, textOf(res))
 	}
 	if got := groupsOf(newWorld(t, objs, app("2026-10-01T11:55:00Z")).scan(t, &verdicts{}, Options{})); got != "" {

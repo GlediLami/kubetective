@@ -82,6 +82,23 @@ func OnlyDownNodes(o model.Observation) bool {
 	return o.Kind == "scheduling.nodes" && candidates > 0 && open == 0 && cordoned == 0 && len(taints) > 0
 }
 
+// VolumeElsewhere names the claim whose volume exists only on nodes that the pod does not
+// ask for, and those nodes.
+func VolumeElsewhere(p map[string]any) (claim, where string) {
+	nodes := PayloadStrings(p, "volume_nodes")
+	if claim = str(p, "claim"); claim == "" || len(nodes) == 0 {
+		return "", ""
+	}
+	where = "node " + nodes[0]
+	if len(nodes) > 1 {
+		where = "nodes " + strings.Join(nodes, ", ")
+	}
+	if n, _ := PayloadInt64(p, "volume_node_count"); n > int64(len(nodes)) {
+		where += fmt.Sprintf(" and %d more", n-int64(len(nodes)))
+	}
+	return claim, where
+}
+
 // LoadBalancerPending reports a load balancer that should have an address by now.
 func LoadBalancerPending(o model.Observation) bool {
 	age, _ := PayloadInt64(o.Payload, "age_seconds")

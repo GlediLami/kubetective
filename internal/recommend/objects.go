@@ -17,6 +17,8 @@ import (
 
 var (
 	probeRE     = regexp.MustCompile(`(Liveness|Readiness|Startup) probe failed`)
+	unseenRE    = regexp.MustCompile(`because its (liveness|startup) probe fails\. The message of that probe was not seen`)
+	allowsRE    = regexp.MustCompile(`The probe allows (\d+) s for an answer`)
 	statusRE    = regexp.MustCompile(`statuscode: (\d+)`)
 	hookDenyRE  = regexp.MustCompile(`the admission (webhook|policy) (\S+) denied the pod`)
 	hookDownRE  = regexp.MustCompile(`the admission webhook ([^\s:]+) does not answer(: (?:the CA certificate|the certificate|its Certificate|the API server does not trust))?`)
@@ -203,6 +205,9 @@ func read(what, verb string, at model.ResourceRef) string {
 }
 
 func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceRef) string {
+	if m := find(unseenRE, h.Claim); m != nil && at.Kind == "pod" {
+		return read(fmt.Sprintf("read what the %s probe says", m[1]), "describe pod", at)
+	}
 	m := find(probeRE, h.Claim)
 	if m == nil {
 		return ""
@@ -217,6 +222,9 @@ func probe(res *api.InvestigationResult, h *model.Hypothesis, at model.ResourceR
 			slow = "raise failureThreshold of its startup probe"
 		}
 		return fmt.Sprintf("fix the port of the %s, or make the application listen on it. If it starts slowly, %s", name, slow)
+	}
+	if s := find(allowsRE, h.Claim); s != nil {
+		return fmt.Sprintf("find out why the %s gets no answer within %s s. If that check only needs longer, raise timeoutSeconds of the probe in %s, or let it ask a cheaper path or command", name, s[1], analyze.Workload(res.Observations, at))
 	}
 	if node := nodeOf(res, at); analyze.TimedOut(h.Claim) && safeRE.MatchString(node) {
 		return fmt.Sprintf("find out why the %s gets no answer in time: the application is slow, or its node is. Look at the node: %s", name, Command(model.ResourceRef{Kind: "node", Name: node}))
@@ -337,7 +345,7 @@ func refused(res *api.InvestigationResult, h *model.Hypothesis, at model.Resourc
 		return fmt.Sprintf("change what the admission %s %s refuses, or ask its owner", m[1], m[2])
 	} else if m := find(hookDownRE, h.Claim); m != nil {
 		if m[2] != "" {
-			return fmt.Sprintf("repair the certificate of the admission webhook %s", m[1])
+			return hookCertificate(res, h.Claim, m[1])
 		} else if a := behindHook(res, m[1]); a != "" {
 			return a + fmt.Sprintf(". The admission webhook %s needs it", m[1])
 		} else if s := find(hookSvcRE, h.Claim); s != nil {
@@ -357,6 +365,39 @@ func refused(res *api.InvestigationResult, h *model.Hypothesis, at model.Resourc
 		return fmt.Sprintf("create the PriorityClass %s, or fix its name in the workload", m[1])
 	}
 	return ""
+}
+
+var (
+	hookNameRE  = regexp.MustCompile(`is not made for the name (\S+)`)
+	hookTrustRE = regexp.MustCompile(`certificate of (?:its Service (\S+?)|its Service)(?:,|$| expired| is not)`)
+)
+
+// hookCertificate names both ends: the certificate of the server and the caBundle that
+// has to hold its CA.
+func hookCertificate(res *api.InvestigationResult, claim, hook string) string {
+	config, several := "its webhook configuration", ""
+	for _, o := range res.Observations {
+		if o.Kind != "webhook.state" || o.Payload["webhook"] != hook {
+			continue
+		}
+		ref := o.Resource.Kind + "/" + o.Resource.Name
+		if several != "" && several != ref {
+			config = "its webhook configuration"
+			break
+		}
+		config, several = ref, ref
+	}
+	server := "its server"
+	if m := find(hookTrustRE, claim); m != nil && m[1] != "" {
+		server = "service/" + m[1]
+	}
+	switch m := find(hookNameRE, claim); {
+	case m != nil:
+		return fmt.Sprintf("repair the certificate of the admission webhook %s: make one for the name %s, and check that the caBundle in %s holds its CA", hook, m[1], config)
+	case strings.Contains(claim, "expired") || strings.Contains(claim, "is not valid yet"):
+		return fmt.Sprintf("renew the certificate of the admission webhook %s, and check that the caBundle in %s holds the CA of the new one", hook, config)
+	}
+	return fmt.Sprintf("repair the certificate of the admission webhook %s: the caBundle in %s has to hold the CA that signed the certificate of %s", hook, config, server)
 }
 
 // behindHook is the advice for the workload that should answer for a webhook. Without
@@ -417,6 +458,37 @@ func route(at model.ResourceRef, labels map[string]string) string {
 	}
 	return ""
 }
+
+var scaleTargetRE = regexp.MustCompile(`(?:its|the) target (?:is )?((\S+) [^\s,]+?)(?:\.? |, |$)`)
+
+// scaleTarget repairs an autoscaler whose target is not there. A similar name is a hint
+// and stays behind the step.
+func scaleTarget(h *model.Hypothesis, at model.ResourceRef, labels map[string]string) string {
+	m := find(scaleTargetRE, h.Claim)
+	if labels["target"] == "" || m == nil {
+		return ""
+	}
+	out := ""
+	switch {
+	case strings.Contains(h.Claim, "was not checked"):
+		return fmt.Sprintf("check that %s exists in namespace %s, and correct scaleTargetRef of hpa/%s if it does not", m[1], at.Namespace, at.Name)
+	case strings.Contains(h.Claim, "has no scale"):
+		return fmt.Sprintf("point hpa/%s at a kind that has replicas, such as a Deployment, or remove it", at.Name)
+	case strings.Contains(h.Claim, "has no kind"):
+		out = fmt.Sprintf("set the correct kind and apiVersion in scaleTargetRef of hpa/%s", at.Name)
+		if thirdPartyRE.MatchString(h.Claim) {
+			out += ", or install the program that brings the kind " + m[2]
+		}
+	default:
+		out = fmt.Sprintf("set scaleTargetRef of hpa/%s to a workload that exists, or bring %s back", at.Name, m[1])
+	}
+	if s := labels["similar"]; s != "" {
+		out += ". " + s
+	}
+	return out
+}
+
+var thirdPartyRE = regexp.MustCompile(`in the API group \S+\.`)
 
 func metric(h *model.Hypothesis, at model.ResourceRef) string {
 	if m := find(adapterRE, h.Claim); m != nil {
@@ -540,7 +612,10 @@ func terminating(h *model.Hypothesis, labels map[string]string) string {
 func nameLookup(res *api.InvestigationResult, h *model.Hypothesis) []model.Recommendation {
 	r := rule{Action: "check the name that the log cannot resolve, and the DNS settings of the pod", Risk: model.RiskLow,
 		Reason: "the cluster DNS was not seen to be down"}
-	if labelsOf(h)["coredns"] != "" {
+	if strings.HasPrefix(h.ID, "hostdns.") {
+		r.Action = fmt.Sprintf("set dnsPolicy to ClusterFirstWithHostNet in %s, or turn hostNetwork off", analyze.Workload(res.Observations, who.Subject(res, h)))
+		r.Reason = "with hostNetwork, dnsPolicy ClusterFirst means the DNS of the node, and that one does not know the services of the cluster"
+	} else if labelsOf(h)["coredns"] != "" {
 		action := "repair the cluster DNS: kubectl get pods -n kube-system -l k8s-app=kube-dns"
 		if d := analyze.DNSState(res.Observations); d.Zero {
 			action = fmt.Sprintf("scale %s in %s up again. Nothing answers name lookups without it", d.Workload, d.Namespace)

@@ -190,6 +190,7 @@ var kinds = map[string]bool{
 	"statefulset": true, "sts": true, "daemonset": true, "ds": true, "namespace": true, "ns": true,
 	"job": true, "cronjob": true, "cj": true, "node": true, "no": true,
 	"ingress": true, "ing": true, "httproute": true, "gateway": true, "gtw": true, "certificate": true, "cert": true,
+	"hpa": true, "horizontalpodautoscaler": true,
 }
 
 // namespaceFirst reports the older form. "app" and "application" are kinds, and

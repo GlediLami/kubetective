@@ -192,6 +192,8 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 			o, r, err = c.collectRoute(ctx, scope, model.CanonicalKind(t.Kind), t.Namespace, t.Name)
 		case "certificate", "cert", "certs", "certificates":
 			o, r, err = c.collectCertificate(ctx, scope, t.Namespace, t.Name)
+		case "hpa", "horizontalpodautoscaler", "horizontalpodautoscalers":
+			o, r, err = c.collectAutoscaler(ctx, scope, t.Namespace, t.Name)
 		case "node", "no":
 			o, r, err = c.collectNode(ctx, scope, t.Name)
 		case "namespace", "ns":
@@ -206,7 +208,7 @@ func (c *run) collect(ctx context.Context, scope *collect.ScopePlan) ([]model.Ob
 		case "":
 			o, r, err = c.collectNamespace(ctx, scope, t.Namespace)
 		default:
-			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate, node, namespace, kustomization, helmrelease or application)", t.Kind)
+			err = fmt.Errorf("kubernetes collector: unsupported target kind %q (use pod, deployment, statefulset, daemonset, job, cronjob, service, ingress, httproute, gateway, certificate, hpa, node, namespace, kustomization, helmrelease or application)", t.Kind)
 		}
 		obs = append(obs, o...)
 		refs = append(refs, r...)
@@ -307,7 +309,7 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 	// selecting the pod, and the HPA that manages it (v0.3 analyzers).
 	obs = append(obs, c.pvcObservations(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.serviceObservations(ctx, pod, res, refs[0])...)
-	obs = append(obs, c.hpaObservations(ctx, pod, res, refs[0])...)
+	obs = append(obs, c.hpaObservations(ctx, pod, refs[0])...)
 	obs = append(obs, c.dependencyObservations(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.dnsBlocked(ctx, pod, res, refs[0])...)
 	obs = append(obs, c.placementObservation(ctx, pod, res)...)
@@ -357,6 +359,7 @@ func (c *run) collectPod(ctx context.Context, scope *collect.ScopePlan, ns, name
 		logs := c.logSnippets(ctx, scope, pod, res, refs[0])
 		obs = append(obs, logs...)
 		obs = append(obs, c.mountObservations(ctx, pod, res, refs[0], logs)...)
+		obs = append(obs, c.hostDNS(ctx, pod, res, refs[0], obs)...)
 		obs = append(obs, c.absentName(ctx, pod, res, refs[0], logs, obs)...)
 	}
 	return obs, refs, nil
@@ -687,44 +690,17 @@ func (c *run) serviceState(ctx context.Context, svc *corev1.Service, ref model.S
 
 // hpaObservations finds the HorizontalPodAutoscaler managing the pod's
 // workload (via owner chain) and normalizes its scaling state.
-func (c *run) hpaObservations(ctx context.Context, pod *corev1.Pod, res model.ResourceRef, ref model.SourceRef) []model.Observation {
+func (c *run) hpaObservations(ctx context.Context, pod *corev1.Pod, ref model.SourceRef) []model.Observation {
 	controller := c.topControllerName(ctx, pod)
 	if controller == "" {
 		return nil
 	}
-	hpas, err := collect.List(ctx, "horizontalpodautoscalers/"+pod.Namespace, func() (*autoscalingv2.HorizontalPodAutoscalerList, error) {
-		return c.client.AutoscalingV2().HorizontalPodAutoscalers(pod.Namespace).List(ctx, metav1.ListOptions{})
-	})
-	if err != nil {
-		c.unread(err, "horizontalpodautoscalers", pod.Namespace)
-		return nil
-	}
+	all, _ := c.autoscalers(ctx, pod.Namespace)
 	var obs []model.Observation
-	for i := range hpas.Items {
-		hpa := &hpas.Items[i]
-		if hpa.Spec.ScaleTargetRef.Name != controller {
-			continue
+	for i := range all {
+		if all[i].Spec.ScaleTargetRef.Name == controller {
+			obs = append(obs, c.autoscalerState(ctx, &all[i], ref))
 		}
-		current := int64(hpa.Status.CurrentReplicas)
-		desired := int64(hpa.Status.DesiredReplicas)
-		minReplicas := int64(1)
-		if hpa.Spec.MinReplicas != nil {
-			minReplicas = int64(*hpa.Spec.MinReplicas)
-		}
-		payload := map[string]any{
-			"min_replicas":     minReplicas,
-			"max_replicas":     int64(hpa.Spec.MaxReplicas),
-			"current_replicas": current,
-			"desired_replicas": desired,
-			"target":           hpa.Spec.Metrics,
-			"workload":         controller,
-			"at_max":           current >= int64(hpa.Spec.MaxReplicas),
-		}
-		if cond := HPAProblem(hpa, c.now); cond != nil {
-			payload["inactive"] = map[string]any{"type": string(cond.Type), "reason": cond.Reason, "message": cond.Message}
-		}
-		obs = append(obs, collect.NewObservation("hpa.state", ref, hpa.CreationTimestamp.Time,
-			model.ResourceRef{Kind: "hpa", Namespace: pod.Namespace, Name: hpa.Name}, payload, 1.0))
 	}
 	return obs
 }
@@ -1154,7 +1130,7 @@ func probeFacts(ctr *corev1.Container) []map[string]any {
 		if failures == 0 {
 			failures = 3
 		}
-		out = append(out, map[string]any{"type": p.kind, "budget_seconds": p.probe.InitialDelaySeconds + period*failures})
+		out = append(out, map[string]any{"type": p.kind, "budget_seconds": p.probe.InitialDelaySeconds + period*failures, "timeout_seconds": max(p.probe.TimeoutSeconds, 1)})
 	}
 	// Of the readiness probe only the delay counts, because it never kills a container.
 	if r := ctr.ReadinessProbe; r != nil && r.InitialDelaySeconds > 0 {
@@ -1347,12 +1323,16 @@ func startAllowance(ctr *corev1.Container) (n int64) {
 func deploymentConditions(dep *appsv1.Deployment) []map[string]any {
 	var out []map[string]any
 	for _, c := range dep.Status.Conditions {
-		out = append(out, map[string]any{
+		m := map[string]any{
 			"type":    string(c.Type),
 			"status":  string(c.Status),
 			"reason":  c.Reason,
 			"message": c.Message,
-		})
+		}
+		if c.Type == appsv1.DeploymentReplicaFailure && !c.LastUpdateTime.IsZero() {
+			m["since"] = c.LastUpdateTime.UTC().Format(time.RFC3339) // it keeps its first message
+		}
+		out = append(out, m)
 	}
 	return out
 }

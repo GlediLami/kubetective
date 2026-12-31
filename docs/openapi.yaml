@@ -269,6 +269,7 @@ paths:
                           type: array
                           items: { type: string }
                           description: Updates and custom resources that fail because of this item. They have no item of their own.
+                        other_fault: { type: string, description: The second fault of a workload that waits for a ConfigMap or Secret and is broken without that too. }
                         objects:
                           type: object
                           description: Only for custom resources. One item stands for all objects of a kind with the same reason.
@@ -291,7 +292,7 @@ paths:
                       required: [id, kind, name, basis, text, workloads, who, next]
                       properties:
                         id: { type: string, description: 'The kind and the name, such as node/node-7. Items name it in `group`.' }
-                        kind: { type: string, enum: [service, registry, image, admission, volume, provisioner, scheduler, node, zone, node-pool, storage-class, deploy] }
+                        kind: { type: string, enum: [service, registry, image, admission, volume, provisioner, scheduler, configmap, secret, limitrange, node, zone, node-pool, storage-class, deploy] }
                         name: { type: string }
                         basis: { type: string, enum: [verdict, comparison], description: 'verdict means that the facts of each workload name the same object. comparison means that the broken pods share a trait that the healthy ones do not have. That is no proof of a cause.' }
                         text: { type: string }
@@ -307,7 +308,7 @@ paths:
                             healthy: { type: integer, description: Healthy ones with the trait. }
                             healthy_total: { type: integer }
                         workloads: { type: array, items: { type: string }, description: As kind/namespace/name. }
-                        root: { type: string, description: 'The broken workload behind a service, if the scan found it.' }
+                        root: { type: string, description: 'The broken workload behind a service, or the failed update that should bring a missing ConfigMap or Secret, if the scan found it.' }
                         not_investigated: { type: integer, description: Members that were over the limit of the scan. }
                         also: { type: array, items: { type: string }, description: Other traits that exactly the same pods share. }
                         who: { $ref: '#/components/schemas/Who' }
@@ -971,7 +972,7 @@ components:
             required: [id, kind, name, text, confidence, who, next, explains, possible]
             properties:
               id: { type: string }
-              kind: { type: string, enum: [service, registry, image, admission, volume, provisioner, scheduler, node] }
+              kind: { type: string, enum: [service, registry, image, admission, volume, provisioner, scheduler, configmap, secret, limitrange, node] }
               name: { type: string }
               text: { type: string }
               confidence: { type: number, description: The lowest of the verdicts. }

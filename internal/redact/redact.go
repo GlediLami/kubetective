@@ -420,6 +420,7 @@ var identityKeys = map[string]string{
 	"node":                      "node",
 	"owner_name":                "workload",
 	"workload":                  "workload",
+	"scaled_by":                 "workload",
 	"pod":                       "workload",
 	"volume_name":               "workload",
 	"service":                   "workload",
@@ -434,6 +435,7 @@ var identityKeys = map[string]string{
 	"missing_gateways":          "workload",
 	"cordoned_nodes":            "node",
 	"down_nodes":                "node",
+	"volume_nodes":              "node",
 	"active_job":                "workload",
 	"holders":                   "workload",
 	"refused_callers":           "workload",
@@ -611,6 +613,11 @@ func (r *Redactor) payloadString(key, val string) string {
 	case "matches": // the API group of a custom resource names whose it is
 		if g := strings.SplitN(val, ".", 2); len(g) == 2 && g[1] != "*" && !builtinGroup(g[1]) {
 			return g[0] + ".<redacted>"
+		}
+		return val
+	case "api_version":
+		if g, v, ok := strings.Cut(val, "/"); ok && !builtinGroup(g) {
+			return "<redacted>/" + v
 		}
 		return val
 	case "namespace_selector", "object_selector", "match_conditions":

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/GlediLami/kubetective/internal/collect"
 	"github.com/GlediLami/kubetective/internal/model"
+	"github.com/GlediLami/kubetective/pkg/api"
 )
 
 // Where a pod could run, and what keeps a node from being drained. The message
@@ -121,6 +123,9 @@ func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res mod
 	if s := selectorText(pod); s != "" {
 		payload["selector"] = s
 	}
+	if matching > 0 && payload["selector"] != nil {
+		c.volumeElsewhere(ctx, pod, nodes, payload)
+	}
 	var resources []map[string]any
 	if matching > 0 {
 		for name, q := range want {
@@ -198,6 +203,79 @@ func (c *run) placementObservation(ctx context.Context, pod *corev1.Pod, res mod
 		}
 	}
 	return append(emit(payload), down...)
+}
+
+var volumePlaceRE = regexp.MustCompile(`PersistentVolume's node affinity|volume node affinity conflict`)
+
+// volumeElsewhere names a claim whose volume exists only on nodes that the pod does not
+// ask for. The volumes are read when the scheduler speaks of them.
+func (c *run) volumeElsewhere(ctx context.Context, pod *corev1.Pod, nodes []corev1.Node, payload map[string]any) {
+	if !volumePlaceRE.MatchString(c.schedulerSays(ctx, pod)) {
+		return
+	}
+	for _, v := range pod.Spec.Volumes {
+		if v.PersistentVolumeClaim == nil {
+			continue
+		}
+		claim := v.PersistentVolumeClaim.ClaimName
+		pvc, err := c.client.CoreV1().PersistentVolumeClaims(pod.Namespace).Get(ctx, claim, metav1.GetOptions{})
+		if err != nil || pvc.Spec.VolumeName == "" {
+			continue // pvcObservations notes a claim that cannot be read
+		}
+		pv, err := c.persistentVolume(ctx, pvc.Spec.VolumeName)
+		if err != nil {
+			c.unreadFor(err, "persistentvolumes", "", "on which nodes the volumes of the pod exist", "")
+			return
+		}
+		if pv == nil || pv.Spec.NodeAffinity == nil || pv.Spec.NodeAffinity.Required == nil {
+			continue
+		}
+		var has []string
+		both := false
+		for i := range nodes {
+			if termsMatch(pv.Spec.NodeAffinity.Required.NodeSelectorTerms, &nodes[i]) {
+				has = append(has, nodes[i].Name)
+				both = both || nodeSelected(pod, &nodes[i])
+			}
+		}
+		if len(has) > 0 && !both {
+			payload["claim"], payload["volume_nodes"], payload["volume_node_count"] = claim, firstNames(has), len(has)
+			return
+		}
+	}
+}
+
+func (c *run) schedulerSays(ctx context.Context, pod *corev1.Pod) string {
+	var out []string
+	for _, cond := range pod.Status.Conditions {
+		if cond.Type == corev1.PodScheduled {
+			out = append(out, cond.Message)
+		}
+	}
+	if len(out) == 0 {
+		evs, _ := c.eventsFor(ctx, pod.Namespace, "Pod", pod.Name, api.Window{}) // a refused read is noted there
+		for _, e := range evs {
+			if m, _ := e.Payload["message"].(string); e.Payload["reason"] == "FailedScheduling" {
+				out = append(out, m)
+			}
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// persistentVolume reads one volume with list, which is the only right that rbac.yaml
+// gives for volumes.
+func (c *run) persistentVolume(ctx context.Context, name string) (*corev1.PersistentVolume, error) {
+	list, err := c.client.CoreV1().PersistentVolumes().List(ctx, metav1.ListOptions{FieldSelector: "metadata.name=" + name})
+	if err != nil {
+		return nil, err
+	}
+	for i := range list.Items {
+		if list.Items[i].Name == name {
+			return &list.Items[i], nil
+		}
+	}
+	return nil, nil
 }
 
 func notReporting(taint string) bool {
@@ -344,7 +422,12 @@ func nodeSelected(pod *corev1.Pod, n *corev1.Node) bool {
 	if a == nil || a.NodeAffinity == nil || a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
 		return true
 	}
-	for _, term := range a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
+	return termsMatch(a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms, n)
+}
+
+// termsMatch reports a node that fits one of the terms, for a pod or for a volume.
+func termsMatch(terms []corev1.NodeSelectorTerm, n *corev1.Node) bool {
+	for _, term := range terms {
 		if len(term.MatchExpressions)+len(term.MatchFields) > 0 &&
 			expressionsMatch(term.MatchExpressions, n.Labels) && expressionsMatch(term.MatchFields, map[string]string{"metadata.name": n.Name}) {
 			return true

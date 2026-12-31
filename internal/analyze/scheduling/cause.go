@@ -82,6 +82,10 @@ func cause(p map[string]any, msg string) (why, label string) {
 		}
 		return fmt.Sprintf("none of the %d nodes has the labels it asks for (%s)", nodes, selector), "0 nodes match " + selector
 	}
+	if claim, where := analyze.VolumeElsewhere(p); claim != "" {
+		return fmt.Sprintf("claim %s lives on %s, and the pod asks for a node with %s, so no node fits both", claim, where, selector),
+			fmt.Sprintf("the volume of claim %s exists only on %s, and no node with %s is one of them", claim, where, selector)
+	}
 	for _, r := range analyze.PayloadMaps(p, "resources") {
 		name, _ := r["name"].(string)
 		want, _ := r["request"].(string)

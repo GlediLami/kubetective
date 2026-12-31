@@ -1,0 +1,21 @@
+name: webhook-certificate-of-another-ca
+description: >-
+  The first pod was refused while the webhook still started. The condition of the
+  Deployment keeps that message. Since then the webhook runs, and the API server does not
+  trust its certificate. Recorded from the fake cluster in
+  internal/cli/blind5_test.go, not from a live one.
+ground_truth:
+  root_cause: >-
+    The caBundle of the webhook configuration does not fit the certificate of its Service.
+  top_hypothesis_category: pod-creation-blocked
+  min_score: 0.8
+  expected_finding_analyzers: [createblocked]
+  expected_status: CREATEBLOCKED
+  who: cluster-setup
+  names: caBundle in validatingwebhookconfiguration/policy-guard
+mutations:
+  - name: without-the-refusal
+    reason: >-
+      Without a refusal, a webhook is not the cause of anything.
+    remove_kinds: [deployment.state]
+    expect_category: "-"

@@ -158,6 +158,12 @@ var traceRules = map[string]traceRule{
 	"crashloop.upstream":  {onSelf, dependencyNamed},
 
 	"crashloop.dnspolicy":   {onSelf, kind("network.dns")},
+	"crashloop.hostdns":     {onSelf, kind("network.hostdns")},
+	"initblocked.hostdns":   {onSelf, kind("network.hostdns")},
+	"probe.hostdns":         {onSelf, kind("network.hostdns")},
+	"hostdns.network":       {onSelf, kind("network.hostdns")},
+	"hostdns.log":           {onSelf, kind("log.snippet")},
+	"hostdns.broken":        {onSelf, anyOf(kind("pod.state"), waiting)},
 	"initblocked.dnspolicy": {onSelf, kind("network.dns")},
 	"crashloop.netpolicy":   {onSelf, dependencyNamed},
 	"initblocked.netpolicy": {onSelf, dependencyNamed},
@@ -401,6 +407,7 @@ var traceRules = map[string]traceRule{
 	"upstream.port":     {onSelf, dependencyNamed},
 	"upstream.portcall": {onSelf, dependencyNamed},
 	"upstream.scaled":   {onSelf, dependencyNamed},
+	"probe.timeout":     {onSelf, kind("container.spec")},
 	"probe.budget":      {onSelf, anyOf(kind("container.spec"), kind("log.snippet"))},
 
 	"scheduling.unseen":  {onSelf, kind("scheduling.none")},
@@ -409,6 +416,8 @@ var traceRules = map[string]traceRule{
 
 	"hpa.inactive": {onSelf, kind("hpa.state")},
 	"hpa.replicas": {onSelf, kind("hpa.state")},
+	"hpa.target":   {onSelf, kind("hpa.state")},
+	"hpa.similar":  {onSelf, kind("hpa.state")},
 	"hpa.pods":     {anywhere, anyOf(failing, kind("container.running"))},
 
 	"service.scaled":       {onSelf, kind("service.state")},

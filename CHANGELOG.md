@@ -6,6 +6,29 @@ does **not** yet follow Semantic Versioning (0.x - API may change).
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-31
+
+The [blind test of v1.8.0](hack/live/blind/fifth/results.md) found six answers that were wrong or half
+right. This version works on them. No new rights are needed.
+
+### Added
+
+- `investigate hpa/NAME` explains an autoscaler.
+- Workloads that miss the same ConfigMap, Secret or key are one group in a scan and in the answer to many
+  alerts. So are evictions by the limit of one LimitRange.
+- A second fault beside a missing object is shown, in the JSON as `other_fault`.
+
+### Fixed
+
+- A scan names an autoscaler whose target does not exist. Before, it said "unknown" about a Deployment
+  that is not there.
+- A refused pod is explained by the newest message of the webhook. When its certificate is not trusted,
+  the answer names the caBundle and the webhook configuration, not the Service.
+- The report quotes the probe that killed the container, and gives the seconds of a timeout. Before, it
+  could quote the readiness probe.
+- `hostNetwork` with the dnsPolicy `ClusterFirst` is named when the name of a Service cannot be resolved.
+- A volume that lives on other nodes than the pod asks for is named, with both sides.
+
 ## [1.8.0] - 2026-12-31
 
 ### Action needed

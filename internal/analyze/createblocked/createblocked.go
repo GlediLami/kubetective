@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/GlediLami/kubetective/internal/analyze"
 	"github.com/GlediLami/kubetective/internal/analyze/webhook"
@@ -136,11 +137,16 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		if seen(findings, id) {
 			continue
 		}
+		from := ""
+		if later, ok := newest(in.Observations, o, cond, msg); ok {
+			msg, _ = later.Payload["message"].(string)
+			from = later.ID
+		}
 		reason, hook, factID := why(msg), webhook.Problem{}, ""
 		if g := callingRE.FindStringSubmatch(msg); g != nil {
 			if hook, factID = blamed(in.Observations, g[1]); factID != "" {
 				reason += ": " + hook.Why
-			} else if s := fromMessage(msg); s != "" {
+			} else if s := fromMessage(msg, configOf(in.Observations, g[1])); s != "" {
 				reason += ": " + s
 			}
 		}
@@ -151,7 +157,11 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		c := analyze.NewCase("createblocked", o.Resource.Name)
 		c.For("refused", "the API server refuses to create the pods", score.WeightDecisive)
 		if msg != "" {
+			if from != "" {
+				c.From(from)
+			}
 			c.For("message", "message: "+analyze.Message(msg), score.WeightCorroborating)
+			c.From()
 		}
 		if want > 0 && have < want {
 			c.For("replicas", fmt.Sprintf("%d of %d pods exist", have, want), score.WeightContextual)
@@ -169,6 +179,46 @@ func (a *Analyzer) Analyze(_ context.Context, in *analyze.AnalysisInput) ([]mode
 		findings = append(findings, model.Finding{ID: id, Analyzer: a.ID(), Severity: model.SevHigh, Title: "Pods cannot be created", Description: claim, Timestamp: o.Timestamp})
 	}
 	return findings, hypotheses, evidence, nil
+}
+
+// newest is the last answer of the webhook that msg names. The condition of a Deployment
+// keeps its first message, and every other failure has an event of its own.
+func newest(obs []model.Observation, o model.Observation, cond map[string]any, msg string) (model.Observation, bool) {
+	name := hookOf(msg)
+	if name == "" {
+		return model.Observation{}, false
+	}
+	at := o.Timestamp
+	if cond != nil {
+		since, _ := cond["since"].(string)
+		at, _ = time.Parse(time.RFC3339, since)
+	}
+	var last model.Observation
+	for _, e := range obs {
+		text, _ := e.Payload["message"].(string)
+		if e.Kind == "event.recorded" && e.Payload["reason"] == "FailedCreate" && madeBy(e.Resource, o.Resource) && hookOf(text) == name && !e.Timestamp.Before(at) {
+			last, at = e, e.Timestamp
+		}
+	}
+	return last, last.ID != "" && last.ID != o.ID
+}
+
+func hookOf(msg string) string {
+	for _, re := range []*regexp.Regexp{callingRE, deniedRE} {
+		if g := re.FindStringSubmatch(msg); g != nil {
+			return g[1]
+		}
+	}
+	return ""
+}
+
+// madeBy reports the workload itself, or a ReplicaSet of the Deployment: <name>-<hash>.
+func madeBy(ref, w model.ResourceRef) bool {
+	if ref == w {
+		return true
+	}
+	i := strings.LastIndex(ref.Name, "-")
+	return ref.Kind == "replicaset" && w.Kind == "deployment" && ref.Namespace == w.Namespace && i > 0 && ref.Name[:i] == w.Name
 }
 
 func seen(fs []model.Finding, id string) bool {
@@ -190,11 +240,29 @@ func blamed(obs []model.Observation, name string) (webhook.Problem, string) {
 	return webhook.Problem{}, ""
 }
 
+// configOf names the configuration of a webhook, or "" when several have one of that name.
+func configOf(obs []model.Observation, name string) string {
+	out := ""
+	for _, o := range obs {
+		if o.Kind != "webhook.state" || o.Payload["webhook"] != name {
+			continue
+		}
+		ref := o.Resource.Kind + "/" + o.Resource.Name
+		if out != "" && out != ref {
+			return ""
+		}
+		out = ref
+	}
+	return out
+}
+
+var otherNameRE = regexp.MustCompile(`x509: certificate is (?:valid for .+, not|not valid for any names, but wanted to match) ([\w.*-]+)`)
+
 var hookURLRE = regexp.MustCompile(`https://([a-z0-9-]+)\.([a-z0-9-]+)\.svc[:/]`)
 
 // fromMessage is what the message of the API server says about the webhook. It is
 // used when the configuration could not be read, or shows nothing wrong now.
-func fromMessage(msg string) string {
+func fromMessage(msg, config string) string {
 	at := "its Service"
 	if g := hookURLRE.FindStringSubmatch(msg); g != nil {
 		at += " " + g[2] + "/" + g[1]
@@ -203,9 +271,20 @@ func fromMessage(msg string) string {
 	case strings.Contains(msg, "no endpoints available"):
 		return at + " had no ready endpoints"
 	case strings.Contains(msg, "certificate has expired"):
+		if strings.Contains(msg, " is before ") {
+			return "the certificate of " + at + " is not valid yet"
+		}
 		return "the certificate of " + at + " expired"
-	case strings.Contains(msg, "x509:"), strings.Contains(msg, "tls:"):
-		return "the API server does not trust the certificate of " + at
+	case otherNameRE.MatchString(msg):
+		return "the certificate of " + at + " is not made for the name " + otherNameRE.FindStringSubmatch(msg)[1]
+	case strings.Contains(msg, "x509:"):
+		s := "the API server does not trust the certificate of " + at
+		if config != "" && strings.Contains(msg, "unknown authority") {
+			s += ", because the caBundle in " + config + " does not fit it"
+		}
+		return s
+	case strings.Contains(msg, "tls:"):
+		return "the TLS connection to " + at + " fails"
 	case strings.Contains(msg, "connection refused"):
 		return at + " refused the connection"
 	case strings.Contains(msg, "deadline exceeded"), strings.Contains(msg, "timeout"):

@@ -286,7 +286,7 @@ type AlertGroup struct {
 // SharedCause is one object that the verdicts of several targets blame.
 type SharedCause struct {
 	ID         string  `json:"id"`   // kind/name
-	Kind       string  `json:"kind"` // service | registry | image | admission | volume | provisioner | scheduler | node
+	Kind       string  `json:"kind"` // service | registry | image | admission | volume | provisioner | scheduler | configmap | secret | limitrange | node
 	Name       string  `json:"name"`
 	Text       string  `json:"text"`
 	Confidence float64 `json:"confidence"` // the lowest of the verdicts
@@ -463,6 +463,7 @@ var kindAliases = map[string]string{
 	"ing": "ingress", "ingresses": "ingress",
 	"httproutes": "httproute", "gtw": "gateway", "gateways": "gateway",
 	"cert": "certificate", "certs": "certificate", "certificates": "certificate",
+	"hpas": "hpa", "horizontalpodautoscaler": "hpa", "horizontalpodautoscalers": "hpa",
 	"ks": "kustomization", "kustomizations": "kustomization",
 	"hr": "helmrelease", "helmreleases": "helmrelease",
 	"app": "application", "applications": "application",
